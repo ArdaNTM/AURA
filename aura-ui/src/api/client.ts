@@ -1,4 +1,5 @@
 ﻿import type { UIContractResponse, UIErrorEnvelope } from "./contracts";
+import { allowProductFrame, parseProductFrameDescription } from "../spatial/productFrame";
 
 export interface TaskStep {
   step_id: string;
@@ -372,6 +373,22 @@ export function analyzeLocalVision(body: {
   prompt: string;
 }): Promise<{ model: string; analysis: string; provider: string; cloud_used: boolean }> {
   return request("/api/vision/analyze", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function canDescribeLocalProductFrame(): boolean {
+  return allowProductFrame(window.location, window.top === window, window.isSecureContext, API_BASE);
+}
+
+export async function describeLocalProductFrame(imageBase64: string, signal: AbortSignal): Promise<string> {
+  if (!canDescribeLocalProductFrame()) throw new Error("Nesne tanıma yalnızca yerel AURA oturumunda kullanılabilir.");
+  const result = await request<{ analysis: unknown; provider: string; cloud_used: boolean }>("/api/vision/product-frame", {
+    method: "POST", cache: "no-store", redirect: "error", signal,
+    body: JSON.stringify({ image_base64: imageBase64, confirmed: true }),
+  });
+  if (result.cloud_used !== false || result.provider !== "local_ollama") {
+    throw new Error("Yerel görüntü sağlayıcısı doğrulanamadı.");
+  }
+  return parseProductFrameDescription(result.analysis);
 }
 
 export async function readSelectedLocalPng(body: {

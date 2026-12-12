@@ -25,7 +25,7 @@ test("each capture source stages a review and shortcuts stay on the HUD", () => 
   for (const source of ["microphone", "continuous", "full-duplex"]) {
     assert.match(app, new RegExp(`stageTranscript\\(directive, "${source}"\\)`));
   }
-  const callback = app.slice(app.indexOf("function applyVoiceHudShortcut"), app.indexOf("  const quick"));
+  const callback = app.slice(app.indexOf("function applyVoiceHudShortcut"), app.indexOf("  function inspectPart"));
   assert.match(callback, /setMainView\("capabilities"\)/);
   assert.doesNotMatch(callback, /executeDirective|fetch\(|runGovernedGoal|setCommand\(/);
 });

@@ -2,6 +2,9 @@ import AstralCore from "./components/AstralCore";
 import AstralAtmosphere from "./components/AstralAtmosphere";
 import SystemDrawer, { type DrawerSection } from "./components/SystemDrawer";
 import "./astral-hud.css";
+import "./voice-home.css";
+import HomeActions from "./components/HomeActions";
+import { homeSessionLabel } from "./components/homeShortcuts";
 import DynamicHologram3D, { type VisualizationModelId } from "./components/DynamicHologram3D";
 import type { HologramControls } from "./components/DynamicHologram3D";
 import { hologramIntentStatus, parseHologramIntent, type HologramAction } from "./components/hologramIntent";
@@ -50,7 +53,6 @@ import {
 import {
   captureToSessionState,
   operationToSessionState,
-  sessionStateLabel,
   type VoiceSessionState,
 } from "./voice/sessionState";
 
@@ -209,8 +211,26 @@ export default function App() {
   const [mainView, setMainView] = useState<"capabilities" | "hud">("hud");
   const [drawer, setDrawer] = useState(false);
   const [drawerSection, setDrawerSection] = useState<DrawerSection>("system");
-  function showDrawer(section: DrawerSection = "system") { setDrawerSection(section); setDrawer(true); }
-  const closeDrawer = useCallback(() => setDrawer(false), []);
+  const drawerOpenRef = useRef(false);
+  const drawerFocusOrigin = useRef<HTMLElement | null>(null);
+  const showDrawer = useCallback((section: DrawerSection = "system") => {
+    if (!drawerOpenRef.current) {
+      drawerFocusOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      drawerOpenRef.current = true;
+    }
+    setDrawerSection(section);
+    setDrawer(true);
+  }, []);
+  const closeDrawer = useCallback(() => {
+    if (!drawerOpenRef.current) return;
+    drawerOpenRef.current = false;
+    const origin = drawerFocusOrigin.current;
+    drawerFocusOrigin.current = null;
+    setDrawer(false);
+    requestAnimationFrame(() => {
+      if (!drawerOpenRef.current && origin?.isConnected) origin.focus();
+    });
+  }, []);
   const [speechEnabled, setSpeechEnabled] = useState(true);
   const [llmOffline, setLlmOffline] = useState(false);
   const [audioEnergy, setAudioEnergy] = useState(0);
@@ -236,6 +256,7 @@ export default function App() {
 
   const [command, setCommand] = useState("");
   const commandInputRef = useRef<HTMLInputElement>(null);
+  const [composerOpen, setComposerOpen] = useState(false);
   const [voiceReview, setVoiceReview] = useState<ReviewedTranscript | null>(null);
   const [replayRate, setReplayRate] = useState(1);
   const stageTranscript = useCallback((value: string, source: VoiceCaptureSource) => {
@@ -763,11 +784,6 @@ export default function App() {
   const learningStatus =
     health?.components?.learning?.status ?? "unknown";
 
-  const isHealthyStatus = (status: string | undefined) =>
-    ["ok", "healthy", "ready", "running"].includes(
-      (status ?? "").toLowerCase()
-    );
-
   const latestReply = [...chatHistory].reverse().find(turn => turn.role === "assistant");
   const blocked = systemState !== "idle" || sessionBusy;
   const micCapturing = voice.state === "recording" || voice.state === "listening";
@@ -783,7 +799,8 @@ export default function App() {
     const text = voiceReview.text;
     setCommand(current => current.trim() ? current.trimEnd() + " " + text : text);
     setVoiceReview(null);
-    commandInputRef.current?.focus();
+    setComposerOpen(true);
+    requestAnimationFrame(() => commandInputRef.current?.focus());
   }
   function applyVoiceHudShortcut(shortcut: VoiceHudShortcut) {
     if (!voiceReview || blocked) return;
@@ -794,16 +811,15 @@ export default function App() {
         break;
       case "capabilities":
         setMainView("capabilities");
-        setDrawer(false);
+        closeDrawer();
         break;
       case "hud":
         setMainView("hud");
-        setDrawer(false);
+        closeDrawer();
         break;
     }
     setVoiceReview(null);
   }
-  const quick = ["Küçük modern mavi ev tasarla", "Fütüristik yeşil robot karakter oluştur", "Küçük modern çalışma odası tasarla", "Porsche 911'in motorunu göster"];
   function inspectPart(part: string) {
     if (blocked || !hologramTarget) return;
     const text = hologramTarget + " — " + part + " bölümünü açıkla; araştırma kanıtı ile temsili geometrinin farkını belirt.";
@@ -818,24 +834,17 @@ export default function App() {
   return <>
     <div className="astral-dashboard">
       <AstralAtmosphere />
-      <header className="astral-top">
-        <div className="astral-brand" data-online={isHealthyStatus(coreStatus)}><i /><b>AURA <span style={{color:"#00e7f1"}}>//</span> CORE</b><small>Core: {durumMetni(coreStatus)} · Gateway: {durumMetni(gatewayStatus)}</small></div>
-        <div className="astral-actions">
-          {llmOffline && <span className="astral-degraded" role="status">LLM OFFLINE / DEGRADED</span>}
-          <button type="button" className="astral-pill" aria-pressed={speechEnabled} onClick={() => {
+      <header className="aura-home-header">
+        <p className="aura-home-brand">AURA</p>
+        <HomeActions modalOpen={drawer} approvalCount={approvals.length} speechEnabled={speechEnabled}
+          onSpeechToggle={() => {
             if (speechEnabled) { window.dispatchEvent(new Event("aura:voice-mute")); void fullDuplex.interrupt(false); }
             setSpeechEnabled(value => !value);
-          }}>{speechEnabled ? "Ses aktif" : "Ses kapalı"}</button>
-          <button type="button" className="astral-pill" onClick={() => setMainView(mainView === "hud" ? "capabilities" : "hud")}>{mainView === "hud" ? "Yetenek merkezi" : "HUD"}</button>
-          <button type="button" className="astral-pill" onClick={() => showDrawer("image")}>Görüntü stüdyosu</button>
-          <button type="button" className="astral-pill" onClick={() => showDrawer("documents")}>Belgeler</button>
-          <a className="astral-pill" href="./recovery.html">Arayüz kurtarma</a>
-          <button type="button" className="astral-pill" onClick={() => showDrawer()}>Sistem Çekirdeği &amp; Evrim{approvals.length ? " · " + approvals.length : ""}</button>
-        </div>
+          }} onOpen={showDrawer} onSwitchView={() => setMainView(view => view === "hud" ? "capabilities" : "hud")}
+          capabilityView={mainView === "capabilities"} />
       </header>
-      {mainView === "capabilities" ? <CapabilityAndToolCenter onInsertDirective={value => { setCommand(value); setMainView("hud"); }} /> :
+      {mainView === "capabilities" ? <CapabilityAndToolCenter onInsertDirective={value => { setCommand(value); setComposerOpen(true); setMainView("hud"); }} /> :
         <main className={"astral-stage" + (hologramTarget ? " astral-stage-projection" : "")}>
-          <div className="astral-stage-caption" aria-hidden="true"><span>PERSONAL INTELLIGENCE</span><strong>ASTRAL INTERFACE</strong><span>CORE / {sessionStateLabel(visibleSessionState)}</span></div>
           <AstralCore state={visibleSessionState} amplitude={visibleSessionState === "speaking" ? audioEnergy : Math.max(micEnergy, voice.amplitude)} docked={!!hologramTarget} />
           {hologramTarget && <div className="astral-projection">
             <div className="astral-projection-beam" aria-hidden="true" />
@@ -844,9 +853,16 @@ export default function App() {
           </div>}
         </main>}
       <footer className="astral-bottom">
-        <div className="astral-subtitle" role="status"><small>AURA // HOLOGRAFİK İLETİŞİM</small>{latestReply?.content || (blocked ? sessionStateLabel(visibleSessionState) : "Komutunuzu bekliyorum. Araştırma, 3B projeksiyon veya sistem incelemesi isteyebilirsiniz.")}</div>
+        {mainView === "hud" && <div className="aura-home-conversation">
+          {!latestReply?.content && <h1>Nasıl yardımcı olabilirim?</h1>}
+          {latestReply?.content && <p className="aura-home-reply" tabIndex={0}>{latestReply.content}</p>}
+          <span className="aura-home-session" role="status">{blocked || micCapturing || fullDuplex.active
+            ? homeSessionLabel(visibleSessionState)
+            : continuousVoice.active ? "Uyandırma sözcüğü bekleniyor." : ""}</span>
+        </div>}
+        {llmOffline && <p role="status" className="astral-degraded">Dil modeli çevrimdışı. Bazı özellikler kullanılamıyor.</p>}
         {error && <div role="alert" className="astral-degraded">{error}</div>}
-        {latestReply?.content && <div className="astral-chips">
+        {latestReply?.content && <details className="aura-home-replay"><summary>Yanıtı yeniden dinle</summary><div className="astral-chips">
           <label className="flex items-center gap-2 text-xs">
             Okuma hızı
             <select className="astral-pill" value={replayRate} disabled={replay.active}
@@ -860,12 +876,12 @@ export default function App() {
                 title={!canReplay ? "Tekrar okumak için sesi aç, etkin mikrofonu durdur ve yanıtı bekle." : undefined}
                 onClick={() => replay.play(latestReply.content, replayRate)}>Son yanıtı seslendir</button>}
           {replay.message && <span role={replay.state === "error" ? "alert" : "status"} className="text-xs">{replay.message}</span>}
-        </div>}
+        </div></details>}
         {voiceReview && <VoiceTranscriptReview pending={voiceReview} hasDraft={Boolean(command.trim())} blocked={blocked}
           onInsert={insertVoiceReview} onDiscard={() => setVoiceReview(null)} onShortcut={applyVoiceHudShortcut} />}
 
         {visibleSessionState === "awaiting_approval" && <div className="astral-chips"><button type="button" className="astral-pill" onClick={() => showDrawer()}>Bağımsız Owner onayı gerekiyor · İncele</button><button type="button" className="astral-pill" onClick={() => { setSessionState("idle"); setTaskId(null); setTaskState("BEKLEMEDE"); }}>Yeni komut (onayı değiştirmez)</button></div>}
-        <div className="astral-chips">{quick.map(value => <button type="button" className="astral-pill" key={value} disabled={blocked} onClick={() => { void executeDirective(value); setCommand(""); }}>{value}</button>)}<button type="button" className="astral-pill" onClick={() => showDrawer()}>Sistem ve MCP durumu</button><button type="button" className="astral-pill" onClick={() => showDrawer("evolution")}>Yeni evrim önerileri</button></div>
+
         {diskWarning.active && diskWarning.reading?.warning && <div className="astral-chips">
           <span role="alert">{diskWarning.reading.band === "unavailable"
             ? "Son disk uyarısı açık; yeni ölçüm alınamıyor."
@@ -884,14 +900,25 @@ export default function App() {
           <button type="button" className="astral-pill" onClick={localReminder.stop}>Kuralı durdur</button>
         </div>}
         {localSceneStatus && <p className="astral-status" role="status">{localSceneStatus}</p>}
-        <form className="astral-command" onSubmit={handleSubmit}>
-          <button type="button" className="astral-pill" disabled={!voice.available || blocked || fullDuplex.active || continuousVoice.active || replay.active} onClick={voice.state === "recording" || voice.state === "listening" ? voice.stop : voice.start}>{voice.state === "recording" || voice.state === "listening" ? "Durdur" : "Mikrofon"}</button>
-          <input ref={commandInputRef} aria-label="AURA komutu" value={command} onChange={event => setCommand(event.target.value)} placeholder="AURA'ya seslenin veya komut yazın…" disabled={blocked} />
-          <button type="button" className="astral-pill" aria-pressed={continuousVoice.active} disabled={blocked || fullDuplex.active || micCapturing || replay.active} onClick={() => continuousVoice.active ? continuousVoice.stop() : void continuousVoice.start()}>{continuousVoice.active ? "Dinlemeyi kapat" : "Sürekli dinle"}</button>
-          <button type="submit" className="astral-pill astral-send" disabled={blocked || !command.trim()}>İlet</button>
-        </form>
+        <div className="aura-home-controls">
+          <button type="button" className="astral-pill aura-home-mic"
+            aria-pressed={micCapturing || continuousVoice.active} disabled={!continuousVoice.active && (!voice.available || blocked || fullDuplex.active || replay.active)}
+            onClick={continuousVoice.active ? continuousVoice.stop : micCapturing ? voice.stop : voice.start}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+              {micCapturing || continuousVoice.active ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></>}
+            </svg>
+            {micCapturing || continuousVoice.active ? "Dinlemeyi durdur" : "Konuş"}
+          </button>
+          <details className="aura-home-text" open={composerOpen} onToggle={event => setComposerOpen(event.currentTarget.open)}>
+            <summary>Yazarak devam et</summary>
+            <form className="astral-command" onSubmit={handleSubmit}>
+              <input ref={commandInputRef} aria-label="AURA komutu" value={command} onChange={event => setCommand(event.target.value)} placeholder="AURA’ya yaz…" disabled={blocked} />
+              <button type="submit" className="astral-pill astral-send" disabled={blocked || !command.trim()}>Gönder</button>
+            </form>
+          </details>
+        </div>
         {voice.state !== "idle" && voice.state !== "unavailable" && <div role={voice.state === "error" ? "alert" : "status"} className="astral-status">{voice.message}</div>}
-        <div className="astral-status">{sessionStateLabel(visibleSessionState)} · {eventsConnected ? "GÜVENLİ OLAY BAĞLANTISI" : taskState}{continuousVoice.active ? " · " + continuousVoice.message : ""}</div>
+        {continuousVoice.active && <p role="status" className="astral-status">{continuousVoice.message}</p>}
       </footer>
       <SystemDrawer open={drawer} startSection={drawerSection} onClose={closeDrawer} sections={{
         system: <section className="astral-card"><h3>CANLI CORE DURUMU</h3>
@@ -909,12 +936,22 @@ export default function App() {
             </> : <p>Yalnızca aynı cihazdaki yerel AURA oturumunda kullanılabilir.</p>}
           </section>
           <StatusItem label="Çekirdek" value={kernelStatus} /><StatusItem label="Gateway" value={gatewayStatus} /><StatusItem label="PermissionEngine" value={permissionStatus} /><StatusItem label="EventBus" value={eventBusStatus} /><StatusItem label="Öğrenme" value={learningStatus} />
-          <p>Görev: {taskState} {taskId && <small>{taskId}</small>}</p><p>Plan: {plan.map(step => step.tool_name).join(" → ") || "Direktif bekleniyor"}</p><p>{sources.length} araştırma olayı · {approvals.length} yetki olayı</p>
+          <p>{durumMetni(coreStatus)} · {eventsConnected ? "Olay bağlantısı açık" : "Olay bağlantısı kapalı"}</p><p>Görev: {taskState} {taskId && <small>{taskId}</small>}</p><p>Plan: {plan.map(step => step.tool_name).join(" → ") || "Direktif bekleniyor"}</p><p>{sources.length} araştırma olayı · {approvals.length} yetki olayı</p>
           {approvals.map((event, index) => <p key={event.id ?? index}>{event.event ?? event.type}</p>)}
           <a href="http://localhost:8766/" target="_blank" rel="noopener noreferrer">Bağımsız Owner incelemesini aç</a>
           <details><summary>Olay günlüğü</summary>{telemetry.map((line, index) => <p key={index}>{line}</p>)}</details>
         </section>,
-        voice: <><SemanticIntentReview draft={command} blocked={blocked} sceneOpen={Boolean(hologramTarget)}
+        voice: <><section className="astral-card" aria-label="Mikrofon seçenekleri">
+          <h3>Mikrofon seçenekleri</h3>
+          <p>Bu seçenek, AURA’nın uyandırma sözcüğünü dinlemesini sağlar. Varsayılan olarak kapalıdır.</p>
+          <button type="button" className="astral-pill" aria-pressed={continuousVoice.active}
+            disabled={blocked || fullDuplex.active || micCapturing || replay.active}
+            onClick={() => continuousVoice.active ? continuousVoice.stop() : void continuousVoice.start()}>
+            {continuousVoice.active ? "Dinlemeyi kapat" : "Uyandırma sözcüğünü dinle"}
+          </button>
+          {continuousVoice.message && <p role="status">{continuousVoice.message}</p>}
+          {replay.active && <button type="button" className="astral-pill" onClick={replay.stop}>Okumayı durdur</button>}
+        </section><SemanticIntentReview draft={command} blocked={blocked} sceneOpen={Boolean(hologramTarget)}
           onNavigate={(target) => {
             if (target === "system_status") showDrawer();
             if (target === "agenda") showDrawer("agenda");
@@ -930,7 +967,14 @@ export default function App() {
         image: <><LocalWindowPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
         documents: <LocalDocumentPreview />,
         agenda: <LocalCalendarPreview />,
-        tools: <><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
+        tools: <><section className="astral-card" aria-label="Örnek komutlar">
+          <h3>Örnek komutlar</h3>
+          <div className="astral-chips">
+          {["Küçük modern mavi ev tasarla", "Fütüristik yeşil robot karakter oluştur", "Küçük modern çalışma odası tasarla", "Porsche 911'in motorunu göster"].map(value =>
+            <button type="button" className="astral-pill" key={value} disabled={blocked}
+              onClick={() => { closeDrawer(); void executeDirective(value); setCommand(""); }}>{value}</button>)}
+          </div>
+        </section><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
       }} />
     </div>
     <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speak} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} onDelta={handleAssistantDelta} />

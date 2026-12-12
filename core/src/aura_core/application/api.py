@@ -90,6 +90,7 @@ from aura_core.runtime.transport import HttpJsonTransport, JsonTransport
 
 
 from aura_core.memory.chat_memory import ChatMemory
+from aura_core.memory.conversation_context import collect_conversation_memory
 from aura_core.memory.embeddings import OllamaEmbeddingProvider
 from aura_core.memory.semantic_store import SemanticMemoryStore
 from aura_core.observability.pipeline_trace import PipelineTrace
@@ -364,6 +365,12 @@ class VisionAnalyzeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     image_base64: str = Field(min_length=4, max_length=11_200_000)
     prompt: str = Field(min_length=1, max_length=4000)
+
+
+class ProductFrameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    image_base64: str = Field(min_length=28, max_length=4 * 1024 * 1024)
+    confirmed: StrictBool
 
 
 class VectorMemoryWrite(BaseModel):
@@ -1219,6 +1226,9 @@ def create_api(
             "simulation": app.state.predictive_simulator.simulate(plan.steps),
         }
 
+    def _chat_vector_memory_enabled() -> bool:
+        return os.getenv("AURA_CHAT_MEMORY_VECTOR_ENABLED", "1").strip() == "1"
+
     async def _prepare_assistant_inference(
         request: AssistantRespondRequest,
         http_request: Request,
@@ -1252,49 +1262,49 @@ def create_api(
             "local-request",
         )
 
-        memory_context = ""
+        memory_context: tuple[str, ...] = ()
         memory_enabled = (
             os.getenv("AURA_CHAT_MEMORY_ENABLED", "0").strip() == "1"
         )
 
         if memory_enabled:
-            try:
-                memories = await app.state.async_work.run_async(
+            async def read_episodic() -> list[str]:
+                def recall_for_owner() -> list[dict]:
+                    store = getattr(app.state, "episodic_memory", None)
+                    if store is None:
+                        store = local_episodic_store()
+                        app.state.episodic_memory = store
+                    return store.recall_related(
+                        principal_id=principal_id,
+                        query=request.message,
+                        limit=5,
+                    )
+
+                records = await app.state.async_work.run(recall_for_owner)
+                return [
+                    content
+                    for item in records
+                    if type(content := item.get("content")) is str
+                ]
+
+            async def read_vector() -> list[str]:
+                records = await app.state.async_work.run_async(
                     lambda: app.state.chat_memory.recall(
                         scope=principal_id,
                         query=request.message,
                     )
                 )
-                memory_context = "\n".join(
-                    item.content for item in memories
-                )[:6000]
-                episodic_store = getattr(app.state, "episodic_memory", None)
-                if episodic_store is None:
-                    episodic_store = local_episodic_store()
-                    app.state.episodic_memory = episodic_store
-                episodic_records = await app.state.async_work.run(
-                    lambda: episodic_store.recall_related(
-                        principal_id=principal_id,
-                        query=request.message,
-                        limit=5,
-                    )
-                )
-                episodic_context = "\n".join(
-                    str(item.get("kind", "memory")) + ": " + str(item.get("content", ""))
-                    for item in episodic_records
-                )[:3000]
-                if episodic_context:
-                    memory_context = (memory_context + "\n" + episodic_context)[:8000]
-            except Exception:
-                logger.warning(
-                    "Chat memory recall unavailable",
-                    extra={"request_id": request_id},
-                    exc_info=True,
-                )
+                return [item.content for item in records]
+
+            memory_context = await collect_conversation_memory(
+                episodic_read=read_episodic,
+                vector_read=read_vector if _chat_vector_memory_enabled() else None,
+                request_id=request_id,
+            )
         tone = os.getenv("AURA_CHAT_TONE", "adaptive").strip().casefold()
         synthesized = app.state.context_synthesizer.synthesize(
             message=request.message,
-            memories=memory_context.splitlines() if memory_context else (),
+            memories=memory_context,
             research_context=research_context,
             tone=tone,
         )
@@ -1441,40 +1451,48 @@ def create_api(
         )
 
         if memory_enabled:
+            episode = ("User: " + request.message + "\nAssistant: " + assistant_reply)[:8000]
+
+            def remember_episode() -> None:
+                store = getattr(app.state, "episodic_memory", None)
+                if store is None:
+                    store = local_episodic_store()
+                    app.state.episodic_memory = store
+                store.remember(
+                    principal_id=principal_id,
+                    kind="episode",
+                    content=episode,
+                    tags=("conversation",),
+                    source_task_id=request_id,
+                    importance=2,
+                )
+
             try:
-                await app.state.async_work.run_async(
-                    lambda: app.state.chat_memory.remember(
-                        scope=principal_id,
-                        content=(
-                            "User: "
-                            + request.message
-                            + "\nAssistant: "
-                            + assistant_reply
-                        ),
-                        source="assistant_chat",
-                        metadata={"request_id": request_id},
-                    )
-                )
-                episodic_store = getattr(app.state, "episodic_memory", None)
-                if episodic_store is None:
-                    episodic_store = local_episodic_store()
-                    app.state.episodic_memory = episodic_store
-                await app.state.async_work.run(
-                    lambda: episodic_store.remember(
-                        principal_id=principal_id,
-                        kind="episode",
-                        content=("User: " + request.message + "\nAssistant: " + assistant_reply)[:8000],
-                        tags=("conversation",),
-                        source_task_id=request_id,
-                        importance=2,
-                    )
-                )
-            except Exception:
+                await app.state.async_work.run(remember_episode)
+            except Exception as exc:
                 logger.warning(
-                    "Chat memory write unavailable",
+                    "Episodic chat memory write unavailable (%s)",
+                    type(exc).__name__,
                     extra={"request_id": request_id},
-                    exc_info=True,
                 )
+
+            if _chat_vector_memory_enabled():
+                try:
+                    async with asyncio.timeout(1.0):
+                        await app.state.async_work.run_async(
+                            lambda: app.state.chat_memory.remember(
+                                scope=principal_id,
+                                content=episode,
+                                source="assistant_chat",
+                                metadata={"request_id": request_id},
+                            )
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "Vector chat memory write unavailable (%s)",
+                        type(exc).__name__,
+                        extra={"request_id": request_id},
+                    )
 
         return AssistantRespondResponse(
             assistant_reply=assistant_reply,
@@ -2725,6 +2743,37 @@ def create_api(
             logger.warning("Local vision request failed", exc_info=True)
             raise HTTPException(status_code=503, detail="Local vision provider unavailable or request failed") from exc
         return {"model": os.getenv("AURA_VISION_MODEL", "qwen2.5vl:3b"), "analysis": description, "provider": "local_ollama", "cloud_used": False}
+
+    @app.post("/api/vision/product-frame")
+    async def describe_product_frame(
+        body: ProductFrameRequest,
+        http_request: Request,
+        principal_id: str = Depends(authenticated_principal),
+    ) -> dict[str, object]:
+        require_local_client(http_request)
+        from aura_core.application.product_frame import PRODUCT_FRAME_PROMPT, decode_product_frame
+        from aura_core.providers.local_vision import LocalOllamaVisionProvider
+
+        if not body.confirmed:
+            raise HTTPException(status_code=422, detail="product_frame_confirmation_required")
+        try:
+            image = decode_product_frame(body.image_base64)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="invalid_product_frame") from exc
+        try:
+            model = os.getenv("AURA_VISION_MODEL", "qwen2.5vl:3b")
+            provider = LocalOllamaVisionProvider(
+                model=model,
+                base_url=os.getenv("AURA_VISION_BASE_URL", "http://127.0.0.1:11434"),
+                timeout=float(os.getenv("AURA_VISION_TIMEOUT_SECONDS", "60")),
+            )
+            description = await provider.analyze(image_bytes=image, prompt=PRODUCT_FRAME_PROMPT, verify_local_vision_model=True)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=503, detail="product_frame_local_model_unavailable") from exc
+        except Exception as exc:
+            logger.warning("Product frame local vision request failed", exc_info=True)
+            raise HTTPException(status_code=503, detail="product_frame_local_model_unavailable") from exc
+        return {"analysis": description, "provider": "local_ollama", "cloud_used": False}
 
     def get_local_vector_memory():
         require_local_storage()

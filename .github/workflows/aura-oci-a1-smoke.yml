@@ -1,0 +1,35 @@
+name: AURA Oracle ARM64 Core Smoke
+on:
+  pull_request:
+    paths:
+      - "core/deployment/oci/**"
+      - "core/tests/test_oci_a1_core_launch.py"
+      - "core/src/**"
+      - "core/uv.lock"
+      - "core/pyproject.toml"
+      - ".github/workflows/aura-oci-a1-smoke.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-aarch64:
+    # Native ARM runner, not QEMU, not OCI deployment and no cloud credentials.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Require Linux ARM64 and install repository lock
+        run: |
+          test "$(uname -s):$(uname -m)" = Linux:aarch64
+          uv sync --frozen --group dev
+      - name: Test true Core launch against a loopback inference fixture
+        run: uv run --frozen pytest -q --tb=short tests/test_oci_a1_core_launch.py

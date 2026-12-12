@@ -1,0 +1,114 @@
+// Run against the local AURA Vite entry point with a test-only API interception:
+// AURA_PLAYWRIGHT_MODULE=/absolute/path/to/playwright-core/index.mjs \
+// AURA_TEST_URL=http://127.0.0.1:5189 node --test tests/local-product-camera-browser.mjs
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+import test from "node:test";
+
+const testUrl = process.env.AURA_TEST_URL ?? "http://127.0.0.1:5189";
+const modulePath = process.env.AURA_PLAYWRIGHT_MODULE;
+
+test("AURA's real image drawer only sends an explicitly confirmed frozen camera frame", { skip: !modulePath }, async () => {
+  const { chromium } = await import(pathToFileURL(modulePath).href);
+  const browser = await chromium.launch({
+    executablePath: process.env.AURA_CHROMIUM ?? "/usr/bin/chromium",
+    args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+  });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+    page.setDefaultTimeout(7500);
+    const browserErrors = [];
+    page.on("pageerror", error => browserErrors.push(error.message));
+    const requests = [];
+    let releaseSlowReply;
+    const slowReply = new Promise(resolve => { releaseSlowReply = resolve; });
+    await page.route(url => url.origin === new URL(testUrl).origin && url.pathname.startsWith("/api/"), async route => {
+      if (new URL(route.request().url()).pathname === "/api/vision/product-frame") {
+        requests.push(route.request().postDataJSON());
+        if (requests.length === 2) await slowReply;
+        return route.fulfill({ json: {
+          analysis: JSON.stringify({ description: "Yeşil renkli bir deneme nesnesi." }),
+          provider: "local_ollama", cloud_used: false,
+        } }).catch(() => { /* An already aborted fetch need not receive a reply. */ });
+      }
+      return route.fulfill({ status: 503, json: { detail: "Test backend unused" } });
+    });
+    await page.addInitScript(() => {
+      const devices = navigator.mediaDevices;
+      const get = devices.getUserMedia.bind(devices);
+      window.auraTestTracks = [];
+      window.auraTestConstraints = [];
+      window.auraTestAborts = 0;
+      const fetchOriginal = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        if (String(input) === "/api/vision/product-frame") {
+          init.signal.addEventListener("abort", () => { window.auraTestAborts++; }, { once: true });
+        }
+        return fetchOriginal(input, init);
+      };
+      devices.getUserMedia = async constraints => {
+        window.auraTestConstraints.push(constraints);
+        const stream = await get(constraints);
+        window.auraTestTracks.push(...stream.getTracks());
+        return stream;
+      };
+    });
+    const landing = await page.goto(testUrl);
+    assert.equal(landing.status(), 200);
+    await page.getByLabel("Kısayollar", { exact: true }).click();
+    const direct = page.getByRole("button", { name: "Görüntü stüdyosu", exact: true });
+    try { await direct.click(); } catch (error) {
+      throw new Error(`AURA görüntü girişine ulaşılamadı: ${browserErrors.join("; ")} :: ${(await page.locator("body").innerText()).slice(0, 1300)}`, { cause: error });
+    }
+    const panel = page.getByRole("region", { name: "Kameradan nesne tanıma" });
+    assert.deepEqual(await page.evaluate(() => window.auraTestConstraints), []);
+    const start = () => panel.getByRole("button", { name: "Kamerayı aç", exact: true }).click();
+    const take = () => panel.getByRole("button", { name: "Tek kare al", exact: true }).click();
+    await start();
+    await panel.getByText("Kamera açık", { exact: true }).waitFor();
+    const constraints = await page.evaluate(() => window.auraTestConstraints);
+    assert.equal(constraints.length, 1);
+    assert.equal(constraints[0].audio, false);
+    assert.deepEqual(requests, []);
+    await take();
+    await panel.getByRole("img", { name: "Gönderilmek üzere seçilen kamera karesi" }).waitFor();
+    const preview = await panel.getByRole("img").getAttribute("src");
+    assert.deepEqual(await page.evaluate(() => window.auraTestTracks.map(track => track.readyState)), ["ended"]);
+    assert.deepEqual(requests, []);
+    await panel.getByRole("button", { name: "Bu kareyi yerel modele gönder", exact: true }).click();
+    await panel.getByText("Model tahmini: Yeşil renkli bir deneme nesnesi.").waitFor();
+    assert.deepEqual(requests, [{ image_base64: preview.split(",")[1], confirmed: true }]);
+    assert.equal(await panel.getByRole("button", { name: "Kare incelendi" }).isDisabled(), true);
+
+    await start();
+    await take();
+    await panel.getByRole("button", { name: "Kareyi sil", exact: true }).click();
+    assert.equal(await panel.getByRole("img").count(), 0);
+    assert.equal(requests.length, 1);
+
+    await start();
+    await panel.getByText("Kamera açık", { exact: true }).waitFor();
+    const drawerNavigation = page.getByRole("navigation", { name: "Panel bölümleri" });
+    await drawerNavigation.getByRole("button", { name: "Belgeler", exact: true }).click();
+    assert.equal(await panel.count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.auraTestTracks.map(track => track.readyState)), ["ended", "ended", "ended"]);
+    assert.equal(requests.length, 1);
+
+    const imageTab = drawerNavigation.getByRole("button", { name: "Görüntü", exact: true });
+    await imageTab.click();
+    await start();
+    await take();
+    const submitted = page.waitForRequest(request => new URL(request.url()).pathname === "/api/vision/product-frame");
+    await panel.getByRole("button", { name: "Bu kareyi yerel modele gönder", exact: true }).click();
+    await submitted;
+    await drawerNavigation.getByRole("button", { name: "Belgeler", exact: true }).click();
+    await page.waitForFunction(() => window.auraTestAborts >= 1);
+    releaseSlowReply();
+    await imageTab.click();
+    assert.equal(await panel.getByRole("img").count(), 0);
+    assert.equal(await panel.getByText(/^Model tahmini:/).count(), 0);
+    assert.equal(requests.length, 2);
+  } finally {
+    await browser.close();
+  }
+});
