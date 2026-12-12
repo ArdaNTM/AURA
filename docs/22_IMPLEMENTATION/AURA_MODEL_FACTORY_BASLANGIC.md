@@ -95,3 +95,20 @@ tüketiciler split filtresini açıkça uygulamalı. Başarılı çıkıştan ö
 ZSTD sıkıştırması ve içerik özeti diskten geri okunarak doğrulanır. Çıktı dosyası
 daha önce varsa üzerine yazılmaz. Dosyalar, ağırlıklar ve kişisel örnekler
 GitHub'a veya buluta gönderilmez.
+
+### Veri seti teslimini tekrar doğrula
+
+Hazırlama komutu, split sayılarına ek olarak tam Parquet dosyasının `sha256`
+özetini döndürür. Bu özeti onayladığın hazırlama çıktısından al; hedefteki
+dosyadan tekrar hesaplayarak beklenen değer yerine kullanma.
+
+```bash
+python scripts/model_factory/verify_dataset.py \
+  "$AURA_MF_ROOT/datasets/reviewed.parquet" \
+  --expected-sha256 ONAYLANAN_DOSYA_SHA256_DEGERI --allow-license CC0-1.0
+```
+
+Bu salt okunur adım ham NDJSON gerektirmez. Tam dosya özeti, Parquet/ZSTD
+şeması, her konuşmanın içerik özeti, lisans/onay alanları ve split sızıntısı
+kontrol edilir. Başarı çıktısı yalnızca dosya özeti ve split sayılarını taşır.
+Bu bir dijital imza, kişisel veri taraması veya eğitim başlatma yetkisi değildir.

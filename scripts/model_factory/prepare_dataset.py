@@ -44,6 +44,16 @@ def validate_messages(messages):
         raise gate.ValidationError("İletiler kullanıcı ve asistan sırasıyla tamamlanmalı.")
 
 
+def gated_metadata(row):
+    """Bind the existing manifest gate to the conversation it describes."""
+    if not isinstance(row, dict) or set(row) != gate.REQUIRED | {"messages"}:
+        raise gate.ValidationError("Veri alanları geçersiz.")
+    validate_messages(row["messages"])
+    if row["content_sha256"] != content_digest(row["messages"]):
+        raise gate.ValidationError("İleti özeti eşleşmiyor.")
+    return {key: row[key] for key in gate.REQUIRED}
+
+
 def records(path):
     if not path.is_file():
         raise gate.ValidationError("Girdi normal bir yerel dosya olmalı.")
@@ -61,16 +71,12 @@ def records(path):
                 raise gate.ValidationError("Kayıt sayısı sınırı aşıldı.")
             try:
                 row = json.loads(raw.decode("utf-8"), object_pairs_hook=gate.unique_object)
-                if not isinstance(row, dict) or set(row) != gate.REQUIRED | {"messages"}:
-                    raise gate.ValidationError("Veri alanları geçersiz.")
-                validate_messages(row["messages"])
-                if row["content_sha256"] != content_digest(row["messages"]):
-                    raise gate.ValidationError("İleti özeti eşleşmiyor.")
+                metadata = gated_metadata(row)
             except gate.ValidationError as exc:
                 raise gate.ValidationError(f"Satır {index}: {exc}") from None
             except (UnicodeError, ValueError, RecursionError):
                 raise gate.ValidationError(f"Satır {index}: geçersiz JSON veya UTF-8.") from None
-            yield row
+            yield metadata, row
 
 
 def schema_for(pa):
@@ -108,9 +114,9 @@ def prepare(input_path, output_path, allowed, pa, pq):
             pending = []
 
             def metadata():
-                for row in records(input_path):
+                for entry, row in records(input_path):
                     # Gate consumes this metadata before the generator resumes and stages the row.
-                    yield {key: row[key] for key in gate.REQUIRED}
+                    yield entry
                     expected.update(canonical(row) + b"\n")
                     pending.append(row)
                     if len(pending) == BATCH_ROWS:
@@ -136,10 +142,12 @@ def prepare(input_path, output_path, allowed, pa, pq):
                     observed.update(canonical(row) + b"\n")
         if expected.digest() != observed.digest():
             raise gate.ValidationError("Parquet içerik doğrulaması başarısız.")
+        with temporary.open("rb") as stream:
+            artifact_sha = hashlib.file_digest(stream, "sha256").hexdigest()
         os.link(temporary, output_path)  # Atomic no-clobber: never replace an existing file.
     finally:
         temporary.unlink()
-    return counts
+    return counts, artifact_sha
 
 
 def main():
@@ -155,14 +163,14 @@ def main():
         print("Model Factory ortamında PyArrow gerekli.", file=sys.stderr)
         return 2
     try:
-        counts = prepare(args.input, args.output, set(args.allow_license), pa, pq)
+        counts, artifact_sha = prepare(args.input, args.output, set(args.allow_license), pa, pq)
     except gate.ValidationError as exc:
         print(exc, file=sys.stderr)
         return 2
     except (OSError, pa.ArrowException):
         print("Girdi okunamadı veya güvenli Parquet çıktısı yazılamadı.", file=sys.stderr)
         return 2
-    print(json.dumps({"status": "dataset_prepared", "split_counts": counts}, sort_keys=True))
+    print(json.dumps({"status": "dataset_prepared", "sha256": artifact_sha, "split_counts": counts}, sort_keys=True))
     return 0
 
 

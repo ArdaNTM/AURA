@@ -1,0 +1,120 @@
+"""Contract checks for the operator's read-only OCI Ampere A1 preflight."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPT = Path(__file__).resolve().parents[1] / "deployment" / "oci" / "oci_a1_host.py"
+SPEC = importlib.util.spec_from_file_location("oci_a1_host", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+PROBE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PROBE)
+GIB = PROBE.GIB
+
+
+class TestHostReadiness(unittest.TestCase):
+    def setUp(self):
+        isolated = tempfile.TemporaryDirectory()
+        self.addCleanup(isolated.cleanup)
+        self.root = Path(isolated.name)
+        self.proc = self.root / "proc"
+        (self.proc / "self").mkdir(parents=True)
+        self.cg = self.root / "cgroup"
+        self.group = self.cg / "parent" / "session"
+        self.group.mkdir(parents=True)
+        (self.proc / "meminfo").write_text(
+            "MemTotal: 11800000 kB\nMemAvailable: 6000000 kB\n", encoding="ascii"
+        )
+        self.membership = self.proc / "self" / "cgroup"
+        self.membership.write_text("0::/parent/session\n", encoding="ascii")
+        (self.cg / "cgroup.controllers").write_text("cpu memory\n", encoding="ascii")
+        self.set_cgroup(self.group, "max 100000", "max")
+        self.set_cgroup(self.group.parent, "max 100000", "max")
+
+    @staticmethod
+    def set_cgroup(group, cpu, memory, used=None):
+        (group / "cpu.max").write_text(cpu + "\n", encoding="ascii")
+        (group / "memory.max").write_text(str(memory) + "\n", encoding="ascii")
+        if used is not None:
+            (group / "memory.current").write_text(str(used) + "\n", encoding="ascii")
+
+    def inspect(self, *, cpu=2, machine="aarch64", disk=None):
+        with patch.object(PROBE, "_disk_free", side_effect=disk or [45 * GIB, 41 * GIB]):
+            return PROBE.inspect(
+                self.root, self.root, 15 * GIB, operating_system="Linux",
+                machine=machine, logical_affinity=cpu, proc=self.proc, cgroup_mount=self.cg,
+            )
+
+    def test_guest_ram_allows_firmware_overhead_for_twelve_gb_shape(self):
+        result = self.inspect()
+        self.assertEqual(result["status"], "host_profile_ready")
+        self.assertEqual(result["effective_cpu_millicores"], 2000)
+        self.assertIsNone(result["cgroup"]["memory_limit_bytes"])
+        self.assertEqual(result["effective_ram_bytes"], 11800000 * 1024)
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(result["scope"], "current_linux_shell_not_oracle_or_systemd_acceptance")
+
+    def test_ancestor_limits_are_enforced_and_parent_pressure_is_visible(self):
+        self.set_cgroup(self.group, "400000 100000", 12 * GIB, GIB)
+        self.set_cgroup(self.group.parent, "150000 100000", 8 * GIB, 7 * GIB)
+        result = self.inspect(cpu=8)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["effective_cpu_millicores"], 1500)
+        self.assertEqual(result["effective_ram_bytes"], 8 * GIB)
+        self.assertEqual(result["current_ram_headroom_bytes"], GIB)
+        self.assertCountEqual(result["blockers"], [
+            "effective_cpu_below_profile", "effective_memory_below_profile",
+        ])
+        self.assertEqual(result["notices"], ["current_memory_headroom_low"])
+
+    def test_affinity_can_be_more_restrictive_than_cgroup(self):
+        self.set_cgroup(self.group, "200000 100000", "max")
+        result = self.inspect(cpu=1)
+        self.assertEqual(result["effective_cpu_millicores"], 1000)
+        self.assertIn("effective_cpu_below_profile", result["blockers"])
+
+    def test_unsupported_cgroup_or_invisible_membership_never_passes(self):
+        for membership in ("1:memory:/parent\n", "0::/missing\n", "0::/../../outside\n"):
+            with self.subTest(membership=membership):
+                self.membership.write_text(membership, encoding="ascii")
+                self.assertIn("cgroup_v2_unverified", self.inspect()["blockers"])
+
+    def test_missing_current_counter_prevents_claiming_cgroup_verified(self):
+        self.set_cgroup(self.group, "200000 100000", 12 * GIB)
+        self.assertIn("cgroup_v2_unverified", self.inspect()["blockers"])
+
+    def test_disk_checks_are_separate_and_missing_is_not_zero(self):
+        result = self.inspect(disk=[14 * GIB, None])
+        self.assertEqual(result["status"], "blocked")
+        self.assertCountEqual(result["blockers"], [
+            "release_filesystem_low_free", "state_filesystem_unverified",
+        ])
+        self.assertEqual(result["release_filesystem_free_bytes"], 14 * GIB)
+        self.assertIsNone(result["state_filesystem_free_bytes"])
+
+    def test_unknown_cpu_affinity_is_blocker(self):
+        result = self.inspect(cpu=None)
+        self.assertIn("cpu_affinity_unverified", result["blockers"])
+
+    def test_real_cli_missing_paths_fail_without_creating_them(self):
+        missing = self.root / "owner-private-label"
+        run = subprocess.run(
+            [sys.executable, str(SCRIPT), "--release-dir", str(missing),
+             "--state-dir", str(missing), "--min-free-gib", "1"],
+            text=True, capture_output=True, timeout=5,
+        )
+        self.assertEqual(run.returncode, 1)
+        self.assertFalse(missing.exists())
+        self.assertNotIn(missing.name, run.stdout + run.stderr)
+        result = json.loads(run.stdout)
+        self.assertIn("release_filesystem_unverified", result["blockers"])
+        if platform.machine().lower() not in {"aarch64", "arm64"}:
+            self.assertIn("linux_arm64_required", result["blockers"])

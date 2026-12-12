@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T17:43:05.170179+00:00",
-  "git_commit": "4e00c648e6d86755ea7c9883bff46fd9ded2c1c7",
+  "generated_at": "2026-12-12T18:09:08.757337+00:00",
+  "git_commit": "e8e61b799eb80336068ad0ac315678efa9e75a91",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:0e4200c9a6c6019cf68c394369c95c4224348a8192bb54b43258895bf3622544",
-  "file_count": 621,
+  "release_digest": "sha256:1b5255a1b414d5b3c7863e1e6be50a7243544858061bbe7cc39c0b85e8a7627c",
+  "file_count": 622,
   "files": [
     {
       "path": ".gitattributes",
@@ -18,7 +18,7 @@
     },
     {
       "path": ".github/workflows/aura-oci-a1-smoke.yml",
-      "sha256": "10fffbf37d26d5f99a35fb8edf0c88e0cfc306469d362f678e98afc46b67977f"
+      "sha256": "9318b5e6df3b58aea67bb5b4efcc36003c37f39ad325357ef3e61f334e21d6da"
     },
     {
       "path": ".github/workflows/aura-osworld-secure-live.yml",
@@ -653,6 +653,10 @@
       "sha256": "c58717242a1fc12787bc077eb69e7b3eb49e36c58a6d8c2099e7e3103b8a9cbe"
     },
     {
+      "path": "core/deployment/oci/oci_a1_host.py",
+      "sha256": "de690e36928ecaf60ca1425a014c9d1fc4fee603d239ea40ac38e8ec9fe526ab"
+    },
+    {
       "path": "core/deployment/oci/oci_a1_state.py",
       "sha256": "4fa0ce188779ca96bd18aa2d50846e62bf7923eb14109ce70cdb4c13a82cd575"
     },
@@ -662,7 +666,7 @@
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "e521938b835f61d3e147e02cbfda4ef01a2d0a5e7fb15ab274e80509c0e2b125"
+      "sha256": "1b3562c2002c0da7dde006a20e4775964b644293ca27e28814f3b2aed9b18eb0"
     },
     {
       "path": "core/frontend/package-lock.json",

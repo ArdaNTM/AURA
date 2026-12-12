@@ -9,6 +9,35 @@ Bu profil **Ubuntu/Oracle Linux ARM64, 2 OCPU ve 12 GB RAM için başlangıç ad
 - `/opt/aura/JAS/core` altından `uv sync --frozen --no-dev --python 3.13` çalıştır. Kurulumda mevcut kilit dosyasını değiştirerek sorun gizleme. Bu kilit isteğe bağlı ses yollarının çok büyük bağımlılıklarını da içerir; baştan disk alanını kontrol et. ARM64 wheel bulunmazsa söz konusu paketi ve hatayı kaydet. Çapraz çözümleme native çalışma testi değildir. İlk profil metin ağırlıklıdır. Bu kurulumda güvenilmeyen ses/video yüklemelerini açma.
 - Kullanılacak Ollama örneğini ayrıca hazırla. İlk kapasite denemesinde küçük bir model kullan veya onaylı bir çıkarım hizmetine özel bağlantı kur. Sebepsiz model indirilmez; örnek ayar Ollama'yı veya modeli kurmaz. Ollama'nın kullandığı kaynaklar Core servis sınırına dahil değildir.
 
+### Kaynak ön kontrolü (salt okunur)
+
+Onayladığın ARM64 sunucuda, servis kurulumundan önce sürümün bulunduğu
+dosya sistemini ve veri dizininin bağlanacağı dosya sistemini denetle:
+
+```sh
+python3 /opt/aura/JAS/core/deployment/oci/oci_a1_host.py \
+  --release-dir /opt/aura/JAS --state-dir /var/lib
+```
+
+Ayrı bir veri diski kullanacaksan onu bağladıktan sonra gerçek dizini
+`--state-dir` olarak ver; araç yoksa başka bir dosya sistemini onun yerine
+kullanmaz. Çıkış kodu 0 (`host_profile_ready`) yalnızca bu kabuk için ölçülen
+önkoşulların karşılandığını gösterir. Kod 1 ile `blockers` listesi hangi
+ölçümün yetersiz kaldığını veya doğrulanamadığını bildirir. Araç dosya
+oluşturmaz, ağ isteği yapmaz ve yönetici izni istemez.
+
+Ön kontrol en az 2 CPU kapasitesi (işlemci yakınlığı ve görünür cgroup v2
+kotalarının daha dar olanı), işletim sistemi payı sonrası en az 10 GiB
+kullanılabilir toplam RAM ve her belirtilen dosya sisteminde varsayılan 15 GiB
+boş alan arar. Disk alt sınırı `--min-free-gib` ile değiştirilebilir; model ve
+yedek boyutuna göre ayrıca planla. 2 GiB altındaki anlık bellek payı uyarıdır.
+İki dizin aynı dosya sistemindeyse boş alanları toplama.
+
+Bu kontrol Oracle hesabının Always Free kotasını, gerçek kurulum veya Ollama
+performansını doğrulamaz. Çalıştığı kabuğun cgroup sınırını ölçer, bir systemd
+servisinin sınırını değil. Core biriminin kendi 8 GiB bellek üst sınırı bu
+sonuçtan bağımsızdır; 3. bölümde Core ve Ollama'yı ayrı ölç.
+
 ## 2. Loopback servis kurulumu
 
 AURA'nın gerçek giriş noktası `python -m aura_core` ağ dinlemesini loopback ile sınırlar. Bu korumayı kaldırma; ilk erişim yönetim makinesinden SSH tüneli üzerinden olmalı.
