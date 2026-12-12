@@ -68,3 +68,30 @@ python -B -m unittest discover -s tests/model_factory -v
 
 Testler sentetik depolama ve eğitim meta verileri kullanır; gerçek Windows
 preflight, WSL/CUDA kabulü, QLoRA ve GPU eğitimi farklı kabul adımlarıdır.
+
+## Onaylı eğitim verisini Parquet/ZSTD olarak hazırlama
+
+Bu adım eğitimi başlatmaz, ağ bağlantısı kurmaz ve hiçbir metni terminale
+yazdırmaz. İlk olarak D: üzerindeki doğrulanmış Model Factory ortamında ayrı
+PyArrow bağımlılığını kur. AURA Core'un bağımlılıklarına ekleme.
+
+```bash
+python -m pip install 'pyarrow==21.0.0'
+python scripts/model_factory/prepare_dataset.py \
+  "$AURA_MF_ROOT/raw/reviewed.ndjson" "$AURA_MF_ROOT/datasets/reviewed.parquet" \
+  --allow-license CC0-1.0
+```
+
+Her NDJSON satırı mevcut meta veri kapısının alanlarına ek olarak iç içe
+`messages` dizisini taşır. `content_sha256`, dizinin UTF-8, sıralanmış JSON
+anahtarlı, boşluksuz gösteriminin SHA-256 değeridir. Metin, baştaki/sondaki
+boşluklar ve Türkçe karakterler değiştirilmez. Lisans, kullanıcı onayı ve
+gizlilik incelemesi gerçek iş akışında doğrulanır; araç bu kayıtları doğrular
+fakat hak sahipliği veya kişisel veri konusunda kendi başına karar vermez.
+
+Çıktıda `split` sütunu korunur. `train`, `validation` ve `test` ayrı
+gruplardan gelmeli; varsa `calibration` eğitim dışında tutulur. Sonraki
+tüketiciler split filtresini açıkça uygulamalı. Başarılı çıkıştan önce satırlar,
+ZSTD sıkıştırması ve içerik özeti diskten geri okunarak doğrulanır. Çıktı dosyası
+daha önce varsa üzerine yazılmaz. Dosyalar, ağırlıklar ve kişisel örnekler
+GitHub'a veya buluta gönderilmez.
