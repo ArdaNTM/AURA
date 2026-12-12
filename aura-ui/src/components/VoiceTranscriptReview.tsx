@@ -1,3 +1,4 @@
+import { useId } from "react";
 import TranscriptTaskReview from "./TranscriptTaskReview";
 import { voiceHudShortcut, type ReviewedTranscript, type VoiceHudShortcut } from "../voice/reviewTranscript";
 
@@ -23,10 +24,13 @@ export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSe
   onShortcut: (shortcut: VoiceHudShortcut) => void;
 }) {
   const shortcut = voiceHudShortcut(pending.text);
+  const keyboardHelp = useId();
   return (
     <section className="astral-card" aria-label="Ses metnini incele">
       <div role="status">{CAPTURE_LABELS[pending.source]} · Ses metni onay bekliyor</div>
-      <p className="max-h-28 overflow-auto whitespace-pre-wrap break-words">{pending.text}</p>
+      <div role="region" aria-label="Algılanan ses metni" aria-describedby={keyboardHelp} tabIndex={0}
+        className="max-h-28 overflow-auto whitespace-pre-wrap break-words focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">{pending.text}</div>
+      <p id={keyboardHelp} className="sr-only">Metni ok tuşlarıyla kaydırabilir, Tab ile seçeneklere geçebilirsin.</p>
       <p>Bu metin gönderilmedi. {hasDraft ? "Yazdığın taslak korunuyor. Ses metnini önce komut alanına ekleyebilirsin." : "Komut alanına alıp düzenleyebilirsin."}</p>
       {pending.source !== "microphone" && <p><small>Yeni konuşmalar incelemekte olduğun metni değiştirmez.</small></p>}
       <div className="astral-chips">
