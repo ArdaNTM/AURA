@@ -218,3 +218,31 @@ python -B scripts/model_factory/verify_collator.py \
   dosya yazmaz. Geçen sonuç referans sözleşmesini doğrular; harici trainer
   eşdeğerliği, gerçek veri, eğitimin sonucu ve CUDA/VRAM hâlâ ayrı kabul
   adımlarıdır.
+
+### Türkçe aday karşılaştırması (çevrimdışı, model çalıştırmaz)
+
+Eğitimden ayrı tutulduğu doğrulanmış, onaylı Türkçe test vakalarını ve iki
+model için **aynı ölçütle** ayrı ayrı verilmiş insan hükümlerini üç UTF-8
+NDJSON dosyasında hazırla. Bu komut test kümesinin eğitimden gerçekten ayrı
+olduğunu veya hükümleri kimin verdiğini doğrulamaz. Gerçek girdileri ve
+özetlerini yerel tut; depoya koyma.
+
+- Vaka alanları: `id`, `lang: "tr"`, `split: "test"`, `approved: true`,
+  `privacy_reviewed: true`, `critical` (boolean). En az bir kritik vaka gerekli.
+- Her hüküm satırı yalnızca `id` ve `passed` (boolean) içerir. İki dosya da
+  aynı vaka kimliklerini eksiksiz ve birer kez kapsamalı.
+- Her dosyaya önceden kaydedilen SHA-256 özetini ver; model yanıtı veya istem
+  ekleme. Komut dosyaları değiştirmez ve ağ kullanmaz.
+
+```sh
+python3 scripts/model_factory/compare_evaluation.py \
+  --cases cases.jsonl --cases-sha256 "$CASES_SHA256" \
+  --baseline baseline.jsonl --baseline-sha256 "$BASELINE_SHA256" \
+  --candidate candidate.jsonl --candidate-sha256 "$CANDIDATE_SHA256"
+```
+
+Çıktı toplamları ve girdi özetlerini verir, vaka kimliği veya içerik vermez.
+Bir aday kritik vakayı geçemezse veya başlangıç sürümünün geçtiği bir vaka
+bozulursa çıkış kodu 3 (inceleme gerekli); biçim veya kapsam hatasında 2.
+Çıkış kodu 0 yalnızca verilen hükümler için gözlenen gerileme olmadığını
+söyler; yayın veya gerçek model kalite onayı değildir.
