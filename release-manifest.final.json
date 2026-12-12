@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T21:41:12.289874+00:00",
-  "git_commit": "effc0bef8c61d9dc3f284c09151948ff8e42907e",
+  "generated_at": "2026-12-12T22:11:03.722156+00:00",
+  "git_commit": "2c797bf00a84db05256e21f291e262ee1841c176",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6d4545e0c317a4666770107470ea19b8fe2e85210ed0bcbb69e619ea32e56f68",
-  "file_count": 652,
+  "release_digest": "sha256:441f7ad1f0054d007213f2d92c0501c26d841934424a4e85ab5d8d70712d7821",
+  "file_count": 653,
   "files": [
     {
       "path": ".gitattributes",
@@ -310,7 +310,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalProductCamera.tsx",
-      "sha256": "5eb095fddbf0c293bee322a6198020a0b80c47e416f914013788f7e070097d79"
+      "sha256": "52b25f0d1fdc7521f54a76ddea90c0e0387b631224a40e79f28d6c9518006722"
     },
     {
       "path": "aura-ui/src/components/LocalReplyPreview.tsx",
@@ -538,7 +538,7 @@
     },
     {
       "path": "aura-ui/src/spatial/sceneCameraSession.ts",
-      "sha256": "ec83f78f7e1bce3742b37a76041dc3844f4d873178d5efce6bd91d6cc614d4b3"
+      "sha256": "dd2c294bcfe1f9991a09bbd29ecbf260f4f87171559f86f1da7f8f46ec8fb1de"
     },
     {
       "path": "aura-ui/src/spatial/sceneDetectorFrames.ts",
@@ -646,7 +646,7 @@
     },
     {
       "path": "aura-ui/tests/local-product-camera-browser.mjs",
-      "sha256": "2a0cd62be351aa9f08d1ad39b5a04fa2d201fc4639c18153db07f0d551bd96a1"
+      "sha256": "44906cc1fa7769a7ca58ec65a8e167b0a8ba2691cc213bc2ae8f2c354c972c93"
     },
     {
       "path": "aura-ui/tests/product-frame.test.mjs",
@@ -655,6 +655,10 @@
     {
       "path": "aura-ui/tests/recovery-shell.test.mjs",
       "sha256": "aa034666620940dd3c69297af1fe5ecf45248119efdf27383cf4e40c220eb7b5"
+    },
+    {
+      "path": "aura-ui/tests/scene-camera-session.test.mjs",
+      "sha256": "26ebc74dfee0678d69d7b251aa7b3e15db40e1605b89be9f2e80fbe989f6151a"
     },
     {
       "path": "aura-ui/tests/voice-home.test.mjs",
@@ -786,7 +790,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "e732a8088a40e72535e5035bc04b4e61d16a97e2e525a47191de461e6f21f536"
+      "sha256": "797afbd8f4a8c3ddf7439c9dbb0a2966cbe1709d0ea831b0561eb2b24b6f357c"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",

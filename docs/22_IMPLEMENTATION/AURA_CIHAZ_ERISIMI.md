@@ -150,3 +150,17 @@ PYTHONPATH=core/src python -B -m unittest discover -s core/tests -p test_device_
 Bu adım giriş, tarayıcı çerezi, CSRF, paylaşılan hafıza, birden fazla
 sunucu süreci veya sağlayıcı bağlantısı eklemez. Gerçek cihaz ve Oracle
 kabulü yapılmamıştır.
+
+### Nesne kamerasında ön ve arka kamera tercihi
+
+Görüntü stüdyosunda, kamerayı açmadan önce **Kamera tercihi** listesinden
+Otomatik, Arka kamera öncelikli ya da Ön kamera öncelikli seçilebilir.
+Öncelik seçimleri donanım zorunluluğu değildir; tarayıcı uygun kamerayı
+seçer. Tercih değiştirmek kamerayı açmaz, izin istemez veya görüntü
+göndermez. Kamerayı durdurduktan sonra yeniden açmak gerekir.
+
+Tarayıcı izin vermezse, kamera bulunamazsa veya kamera başka bir
+uygulamada kullanılıyorsa AURA Türkçe bir sonraki adımı gösterir.
+Kamerayı açmak, tek kareyi almak ve onu yerel modele göndermek üç ayrı
+işlem olarak kalır. İzin verilmediğinde kare oluşmaz. Gerçek Android,
+iPhone veya iPad donanımındaki kamera seçimi ayrı doğrulanmalıdır.

@@ -1,4 +1,5 @@
 // Run against the local AURA Vite entry point with a test-only API interception:
+// AURA_UI_PORT=5189 npm run dev -- --host 127.0.0.1 --port 5189 --strictPort
 // AURA_PLAYWRIGHT_MODULE=/absolute/path/to/playwright-core/index.mjs \
 // AURA_TEST_URL=http://127.0.0.1:5189 node --test tests/local-product-camera-browser.mjs
 import assert from "node:assert/strict";
@@ -15,7 +16,9 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
     args: ["--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
   });
   try {
-    const page = await browser.newPage({ viewport: { width: 1200, height: 900 } });
+    const viewport = process.env.AURA_CAMERA_MOBILE === "1"
+      ? { width: 390, height: 844 } : { width: 1200, height: 900 };
+    const page = await browser.newPage({ viewport });
     page.setDefaultTimeout(7500);
     const browserErrors = [];
     page.on("pageerror", error => browserErrors.push(error.message));
@@ -39,6 +42,7 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
       window.auraTestTracks = [];
       window.auraTestConstraints = [];
       window.auraTestAborts = 0;
+      window.auraTestDenyNext = false;
       const fetchOriginal = window.fetch.bind(window);
       window.fetch = (input, init) => {
         if (String(input) === "/api/vision/product-frame") {
@@ -48,6 +52,10 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
       };
       devices.getUserMedia = async constraints => {
         window.auraTestConstraints.push(constraints);
+        if (window.auraTestDenyNext) {
+          window.auraTestDenyNext = false;
+          throw new DOMException("PRIVATE-CAMERA-IDENTIFIER", "NotAllowedError");
+        }
         const stream = await get(constraints);
         window.auraTestTracks.push(...stream.getTracks());
         return stream;
@@ -64,11 +72,27 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
     assert.deepEqual(await page.evaluate(() => window.auraTestConstraints), []);
     const start = () => panel.getByRole("button", { name: "Kamerayı aç", exact: true }).click();
     const take = () => panel.getByRole("button", { name: "Tek kare al", exact: true }).click();
+    const facing = panel.getByLabel("Kamera tercihi");
+    assert.equal(await facing.inputValue(), "auto");
+    await facing.selectOption("environment");
+    await page.evaluate(() => { window.auraTestDenyNext = true; });
+    assert.deepEqual(await page.evaluate(() => window.auraTestConstraints), []);
+    await start();
+    await panel.getByRole("status").filter({ hasText: "Kamera izni verilmedi." }).waitFor();
+    assert.doesNotMatch(await panel.innerText(), /PRIVATE-CAMERA-IDENTIFIER/);
+    assert.equal(await panel.getByRole("button", { name: "Tek kare al" }).count(), 0);
+    assert.deepEqual(requests, []);
+    assert.deepEqual(await page.evaluate(() => window.auraTestTracks), []);
+
+    await facing.selectOption("user");
+    assert.equal((await page.evaluate(() => window.auraTestConstraints)).length, 1);
     await start();
     await panel.getByText("Kamera açık", { exact: true }).waitFor();
+    assert.equal(await facing.isDisabled(), true);
     const constraints = await page.evaluate(() => window.auraTestConstraints);
-    assert.equal(constraints.length, 1);
-    assert.equal(constraints[0].audio, false);
+    assert.equal(constraints.length, 2);
+    assert.deepEqual(constraints.map(value => value.video.facingMode), [{ ideal: "environment" }, { ideal: "user" }]);
+    assert.ok(constraints.every(value => value.audio === false));
     assert.deepEqual(requests, []);
     await take();
     await panel.getByRole("img", { name: "Gönderilmek üzere seçilen kamera karesi" }).waitFor();
