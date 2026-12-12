@@ -755,14 +755,12 @@ export default function App() {
 ,
   ) {
     event.preventDefault();
+    submitExplicitCommand(command, performance.now());
+  }
 
-    const text = command.trim();
-
-    if (!text || blocked) {
-      return;
-    }
-
-    const explicitlySentAt = performance.now();
+  function submitExplicitCommand(input: string, explicitlySentAt: number): boolean {
+    const text = input.trim();
+    if (!text || blocked || executionRef.current) return false;
     modelTextTiming.current = undefined;
     setLastModelTextMs(undefined);
     replay.stop();
@@ -770,7 +768,7 @@ export default function App() {
     if (localPanel) {
       showDrawer(localPanel === "agenda" ? "agenda" : "system");
       setCommand("");
-      return;
+      return true;
     }
     const sceneCommand = parseHologramIntent(text);
     if (sceneCommand) {
@@ -785,6 +783,7 @@ export default function App() {
       void executeDirective(text, explicitlySentAt);
     }
     setCommand("");
+    return true;
   }
 
   const coreStatus =
@@ -814,6 +813,16 @@ export default function App() {
     !speechEnabled || systemState !== "idle" || micCapturing || fullDuplex.active || continuousVoice.active
       || replay.active || ["processing", "responding", "speaking", "listening"].includes(visibleSessionState),
     fullDuplex.operationalNotice);
+
+  function sendVoiceReview(reviewed: ReviewedTranscript) {
+    // Requires an explicit click on this exact displayed transcript. Draft edits
+    // must use the composer instead of being silently dropped or submitted.
+    if (voiceReview !== reviewed || command.trim() || blocked) return;
+    const explicitlySentAt = performance.now();
+    if (!submitExplicitCommand(reviewed.text, explicitlySentAt)) return;
+    setLastVoiceTiming(finishReview(reviewed.timing, explicitlySentAt));
+    setVoiceReview(null);
+  }
 
   function insertVoiceReview() {
     if (!voiceReview || blocked) return;
@@ -905,7 +914,7 @@ export default function App() {
           {replay.message && <span role={replay.state === "error" ? "alert" : "status"} className="text-xs">{replay.message}</span>}
         </div></details>}
         {voiceReview && <VoiceTranscriptReview pending={voiceReview} hasDraft={Boolean(command.trim())} blocked={blocked}
-          onInsert={insertVoiceReview} onDiscard={discardVoiceReview} onShortcut={applyVoiceHudShortcut} />}
+          onSend={sendVoiceReview} onInsert={insertVoiceReview} onDiscard={discardVoiceReview} onShortcut={applyVoiceHudShortcut} />}
         {!voiceReview && lastVoiceTiming && <details className="text-xs">
           <summary>Son ses metni zamanlaması</summary>
           <dl>

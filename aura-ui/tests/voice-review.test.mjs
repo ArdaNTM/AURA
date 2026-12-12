@@ -29,3 +29,13 @@ test("each capture source stages a review and shortcuts stay on the HUD", () => 
   assert.match(callback, /setMainView\("capabilities"\)/);
   assert.doesNotMatch(callback, /executeDirective|fetch\(|runGovernedGoal|setCommand\(/);
 });
+
+test("direct send is a separate explicit choice on the same review, with no draft overwrite", () => {
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const card = readFileSync(new URL("../src/components/VoiceTranscriptReview.tsx", import.meta.url), "utf8");
+  const direct = app.slice(app.indexOf("function sendVoiceReview"), app.indexOf("function insertVoiceReview"));
+  assert.match(direct, /voiceReview !== reviewed \|\| command.trim\(\) \|\| blocked/);
+  assert.match(direct, /if \(!submitExplicitCommand\(reviewed.text, explicitlySentAt\)\) return;/);
+  assert.match(direct, /finishReview\(reviewed.timing, explicitlySentAt\)/);
+  assert.match(card, /!hasDraft && <button type="button"[^>]+disabled=\{blocked\}\s+onClick=\{\(\) => onSend\(pending\)\}>Bu metni gönder/);
+});

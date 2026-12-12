@@ -4,6 +4,8 @@ on:
     paths:
       - "aura-ui/src/App.tsx"
       - "aura-ui/src/AuraJarvisBridge.tsx"
+      - "aura-ui/src/components/VoiceTranscriptReview.tsx"
+      - "aura-ui/tests/voice-review-send-browser-smoke.mjs"
       - "aura-ui/src/voice/**"
       - "aura-ui/tests/voice-*.test.mjs"
       - "aura-ui/tests/voice-prefetch-browser-smoke.mjs"

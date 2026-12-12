@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T21:41:12.289874+00:00",
-  "git_commit": "effc0bef8c61d9dc3f284c09151948ff8e42907e",
+  "generated_at": "2026-12-12T22:10:27.186946+00:00",
+  "git_commit": "e57e635d72142258532afaf8f764251012126bcf",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6d4545e0c317a4666770107470ea19b8fe2e85210ed0bcbb69e619ea32e56f68",
-  "file_count": 652,
+  "release_digest": "sha256:26584bd61d519aae7bbf5b703c32ec30d7c55f0ab8911f43fd19fc2586fed843",
+  "file_count": 654,
   "files": [
     {
       "path": ".gitattributes",
@@ -46,7 +46,7 @@
     },
     {
       "path": ".github/workflows/aura-voice-output-measurement.yml",
-      "sha256": "ebedca39b93f4f876df8bb97232db58fc6da4b696f4a0bdda9b0d479bada9462"
+      "sha256": "e7c01da52490d5f546d35938036f8b85dbe22a46f8caa75a09ca414fa53d2f0b"
     },
     {
       "path": ".github/workflows/aura-windows-launcher.yml",
@@ -134,7 +134,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "d7e01cc94969a345f4dcf8ab8efa39790f2c6e8701dce951cbc085a142eade1a"
+      "sha256": "cc1d901f179765848560bad42feebf804c220cf41eb58fb09b1d5d3b64d69061"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -378,7 +378,7 @@
     },
     {
       "path": "aura-ui/src/components/VoiceTranscriptReview.tsx",
-      "sha256": "1ba3984cbd61840d76d56970730127bcab30e1e7b21b807c3083b58c4dbee7d8"
+      "sha256": "8403fe36c3349f2ae1c3e36421a77d5ef9fe9ccd7bf3d7a965d8055f1aa1e0da"
     },
     {
       "path": "aura-ui/src/developer/localPatchReview.ts",
@@ -666,7 +666,7 @@
     },
     {
       "path": "aura-ui/tests/voice-model-text-timing.test.mjs",
-      "sha256": "deb1cb1e4759a22ae223cca1135966828bb3ce37cdb6c02f79a3be87fb3df815"
+      "sha256": "be7f188e93259292866ad05c5b9a4c121e5ddaf78469608db05c5a498ef9f4cf"
     },
     {
       "path": "aura-ui/tests/voice-output-browser-smoke.mjs",
@@ -685,8 +685,12 @@
       "sha256": "99d029c6c6bc39f28a751af43e527a395a1a40f5c05c92e4952ca27735643217"
     },
     {
+      "path": "aura-ui/tests/voice-review-send-browser-smoke.mjs",
+      "sha256": "187a440d33196313a98a33a724f028eb378a4672f8eea785226b283cca3d8c6c"
+    },
+    {
       "path": "aura-ui/tests/voice-review.test.mjs",
-      "sha256": "078de220100592e94cecab7d100412fa4e6394837491571f8bd5b16775c41e20"
+      "sha256": "e12f925650f417e621c2c20b5b499a40a085c07e332782629b3fb161ac069475"
     },
     {
       "path": "aura-ui/tests/voice-stage-timing.test.mjs",
@@ -786,7 +790,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "e732a8088a40e72535e5035bc04b4e61d16a97e2e525a47191de461e6f21f536"
+      "sha256": "1127da89947bca403a3c72b331bb98ed2e568463d2c2d103ef84bfa3c577261c"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2547,6 +2551,10 @@
     {
       "path": "docs/22_IMPLEMENTATION/AURA_SES_CIKIS_OLCUMU.md",
       "sha256": "1633a8c4ed7fafae4bca5fbe6a70bcda08201726d163c94560120c7d27ab90d8"
+    },
+    {
+      "path": "docs/22_IMPLEMENTATION/AURA_SES_METNI_INCELEME.md",
+      "sha256": "657170a814ec893dab1f5c344ade8e0f973c6a198998c160b3b54826afc0b9bd"
     },
     {
       "path": "docs/aura-f27-operator-acceptance.md",

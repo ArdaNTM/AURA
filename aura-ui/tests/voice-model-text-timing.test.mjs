@@ -34,7 +34,8 @@ test("the normal submitted chat is the only measured route and review does not s
   assert.match(chat, /beginModelTextTiming\(replyId, explicitlySentAt\)/);
   assert.equal([...app.matchAll(/= beginModelTextTiming\(/g)].length, 1);
   const submit = app.slice(app.indexOf("function handleSubmit"), app.indexOf("const coreStatus"));
-  assert.match(submit, /const explicitlySentAt = performance.now\(\);[\s\S]*executeDirective\(text, explicitlySentAt\)/);
+  assert.match(submit, /submitExplicitCommand\(command, performance.now\(\)\)/);
+  assert.match(submit, /function submitExplicitCommand\(input: string, explicitlySentAt: number\)[\s\S]*executeDirective\(text, explicitlySentAt\)/);
   const review = app.slice(app.indexOf("function insertVoiceReview"), app.indexOf("function inspectPart"));
   assert.doesNotMatch(review, /beginModelTextTiming\(|handleSubmit\(|executeDirective\(/);
   const bridge = readFileSync(new URL("../src/AuraJarvisBridge.tsx", import.meta.url), "utf8");
