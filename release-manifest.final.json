@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T22:11:04.620867+00:00",
-  "git_commit": "c29b2656e7428afe85ea19ab28ceac375cc46a4d",
+  "generated_at": "2026-12-12T22:38:08.376400+00:00",
+  "git_commit": "7ca4b2ede6c8b21edfb2eafac61b7844df35d3f0",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:d2a7215b66b99e56c57eff05f004be483dc93618e7f275aff382df64c28558ff",
-  "file_count": 655,
+  "release_digest": "sha256:29f4547eddb8f8f3d3017345f127ec28a1033b5f2d1ae2747d90924c9f18c0e5",
+  "file_count": 657,
   "files": [
     {
       "path": ".gitattributes",
@@ -134,7 +134,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "cc1d901f179765848560bad42feebf804c220cf41eb58fb09b1d5d3b64d69061"
+      "sha256": "07d6bd6705f2a464b2a2edef4d5b8f74c97e6d6c409db013576072180c3124ec"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -207,6 +207,10 @@
     {
       "path": "aura-ui/src/components/AstralCore.tsx",
       "sha256": "81874eaaa8f722720b3a59143cceef7daf161281eae770476f83d4a79edee8fc"
+    },
+    {
+      "path": "aura-ui/src/components/BrowserConnectionNotice.tsx",
+      "sha256": "551f344cfacaf2416f8f5e02bbfb7e758a2550b9e0ba1c5880d57e534cdd62eb"
     },
     {
       "path": "aura-ui/src/components/CanvasHologramRenderer.ts",
@@ -641,6 +645,10 @@
       "sha256": "9cbff3709257947b6e2fa035368048a9c4638ee79b404f560c10c627e216c23f"
     },
     {
+      "path": "aura-ui/tests/browser-connection-smoke.mjs",
+      "sha256": "5a584261f694f65ed45623f73a47d35e5c9fb135fe6bd6b49028a8b879b446cb"
+    },
+    {
       "path": "aura-ui/tests/installable-web.test.mjs",
       "sha256": "3d1b43d095f8ac257213b8ad6c96e56bec23bb1073d23bed8255ad0b504bbcc1"
     },
@@ -794,7 +802,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "1976c2fb06de2bfa2a6b8ee0d7b4cf8784c99e44d3518f289b046fae26af8bb8"
+      "sha256": "d2e42e6da8c65c07d12914fcf6d817e19bc465ba14ca449dd88f81860755cfb0"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
