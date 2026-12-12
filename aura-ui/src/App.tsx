@@ -58,6 +58,7 @@ import {
 
 import VoiceTranscriptReview from "./components/VoiceTranscriptReview";
 import { stageVoiceReview, type ReviewedTranscript, type VoiceCaptureSource, type VoiceHudShortcut } from "./voice/reviewTranscript";
+import { finishReview, type CaptureStageTiming, type ReviewedVoiceTiming } from "./voice/voiceStageTiming";
 import { useSpeechReplay } from "./voice/useSpeechReplay";
 import { useAuraVoice } from "./voice/useAuraVoice";
 import { useContinuousAuraVoice } from "./voice/useContinuousAuraVoice";
@@ -258,9 +259,10 @@ export default function App() {
   const commandInputRef = useRef<HTMLInputElement>(null);
   const [composerOpen, setComposerOpen] = useState(false);
   const [voiceReview, setVoiceReview] = useState<ReviewedTranscript | null>(null);
+  const [lastVoiceTiming, setLastVoiceTiming] = useState<ReviewedVoiceTiming>();
   const [replayRate, setReplayRate] = useState(1);
-  const stageTranscript = useCallback((value: string, source: VoiceCaptureSource) => {
-    setVoiceReview(pending => stageVoiceReview(pending, value, source));
+  const stageTranscript = useCallback((value: string, source: VoiceCaptureSource, timing?: CaptureStageTiming) => {
+    setVoiceReview(pending => stageVoiceReview(pending, value, source, timing));
   }, []);
   const [hologramTarget, setHologramTarget] = useState("");
   const hologramControls = useRef<HologramControls>(null);
@@ -304,7 +306,7 @@ export default function App() {
   const continuousVoice = useContinuousAuraVoice((directive) => stageTranscript(directive, "continuous"));
 
   const fullDuplex = useFullDuplexAura(
-    (directive) => stageTranscript(directive, "full-duplex"),
+    (directive, timing) => stageTranscript(directive, "full-duplex", timing),
     (status) => {
       if (status === "speaking") setSessionState("speaking");
       else if (status === "listening") setSessionState(current => current === "processing" || current === "responding" || current === "awaiting_approval" ? current : "listening");
@@ -797,6 +799,7 @@ export default function App() {
   function insertVoiceReview() {
     if (!voiceReview || blocked) return;
     const text = voiceReview.text;
+    setLastVoiceTiming(finishReview(voiceReview.timing, performance.now()));
     setCommand(current => current.trim() ? current.trimEnd() + " " + text : text);
     setVoiceReview(null);
     setComposerOpen(true);
@@ -818,7 +821,12 @@ export default function App() {
         closeDrawer();
         break;
     }
+    setLastVoiceTiming(finishReview(voiceReview.timing, performance.now()));
     setVoiceReview(null);
+  }
+  function discardVoiceReview() {
+    setVoiceReview(null);
+    setLastVoiceTiming(undefined);
   }
   function inspectPart(part: string) {
     if (blocked || !hologramTarget) return;
@@ -878,7 +886,16 @@ export default function App() {
           {replay.message && <span role={replay.state === "error" ? "alert" : "status"} className="text-xs">{replay.message}</span>}
         </div></details>}
         {voiceReview && <VoiceTranscriptReview pending={voiceReview} hasDraft={Boolean(command.trim())} blocked={blocked}
-          onInsert={insertVoiceReview} onDiscard={() => setVoiceReview(null)} onShortcut={applyVoiceHudShortcut} />}
+          onInsert={insertVoiceReview} onDiscard={discardVoiceReview} onShortcut={applyVoiceHudShortcut} />}
+        {!voiceReview && lastVoiceTiming && <details className="text-xs">
+          <summary>Son ses metni zamanlaması</summary>
+          <dl>
+            <dt>Son algılanan ses → sessizlik kararı</dt><dd>{Math.round(lastVoiceTiming.lastVoiceToVadMs)} ms</dd>
+            <dt>Sessizlik kararı → son ses metni</dt><dd>{Math.round(lastVoiceTiming.vadToFinalAsrMs)} ms</dd>
+            <dt>Ses metni → inceleme seçimin</dt><dd>{Math.round(lastVoiceTiming.reviewWaitMs)} ms</dd>
+          </dl>
+          <p>Bu ölçüm yanıt veya hoparlör gecikmesini içermez.</p>
+        </details>}
 
         {visibleSessionState === "awaiting_approval" && <div className="astral-chips"><button type="button" className="astral-pill" onClick={() => showDrawer()}>Bağımsız Owner onayı gerekiyor · İncele</button><button type="button" className="astral-pill" onClick={() => { setSessionState("idle"); setTaskId(null); setTaskState("BEKLEMEDE"); }}>Yeni komut (onayı değiştirmez)</button></div>}
 

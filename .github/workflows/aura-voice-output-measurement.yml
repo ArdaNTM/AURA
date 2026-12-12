@@ -2,6 +2,7 @@ name: AURA browser voice output measurement
 on:
   pull_request:
     paths:
+      - "aura-ui/src/App.tsx"
       - "aura-ui/src/voice/**"
       - "aura-ui/tests/voice-*.test.mjs"
       - "aura-ui/package.json"
@@ -24,8 +25,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Verify playback timing and review invariants
-        run: node --experimental-strip-types --test tests/voice-output-measurement.test.mjs tests/voice-readiness.test.mjs tests/voice-review.test.mjs
+      - name: Verify playback, capture timings and review invariants
+        run: node --experimental-strip-types --test tests/voice-output-measurement.test.mjs tests/voice-stage-timing.test.mjs tests/voice-readiness.test.mjs tests/voice-review.test.mjs
       - name: Install locked web dependencies
         run: npm ci --ignore-scripts
       - name: Compile the browser application
