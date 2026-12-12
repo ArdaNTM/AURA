@@ -268,6 +268,7 @@ class A1SourceBundleTest(unittest.TestCase):
         self.assertEqual(self.verify_stage(stage, commit, digest, 1)["status"], "blocked")
         path.unlink()
         path.write_bytes(outside.read_bytes())
+        path.chmod(0o644)  # Match the bundle regardless of prior tests' process umask.
         unexpected = stage / "test-data" / "ignored.txt"
         unexpected.write_bytes(b"fixture")
         self.assertIn("paket dışı", self.verify_stage(stage, commit, digest, 1)["reason"])
