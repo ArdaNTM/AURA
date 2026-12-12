@@ -57,7 +57,7 @@ def file_digest(stream):
     return digest.hexdigest()
 
 
-def verify(path, expected_sha, allowed, pa, pq):
+def verify(path, expected_sha, allowed, pa, pq, *, observe=None):
     if not gate.exact(expected_sha, gate.SHA):
         raise gate.ValidationError("Beklenen SHA-256, 64 küçük onaltılık basamaktan oluşmalı.")
     if path.suffix.lower() != ".parquet" or not path.is_file():
@@ -85,7 +85,12 @@ def verify(path, expected_sha, allowed, pa, pq):
                     total_bytes += row_bytes
                     if row_bytes > MAX_ROW_BYTES or total_bytes > MAX_INPUT_BYTES:
                         raise gate.ValidationError("Parquet içerik boyutu sınırı aşıldı.")
-                    yield gated_metadata(row)
+                    entry = gated_metadata(row)
+                    yield entry
+                    # The gate checks this metadata before the generator resumes.
+                    # The caller must not expose observations until verification ends.
+                    if observe is not None:
+                        observe(entry["split"], row["messages"])
 
         counts = gate.validate(metadata_rows(), allowed)
         if not MINIMUM_SPLITS.issubset(counts) or sum(counts.values()) != parquet.metadata.num_rows:
