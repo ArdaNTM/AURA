@@ -46,11 +46,12 @@ class TestHostReadiness(unittest.TestCase):
         if used is not None:
             (group / "memory.current").write_text(str(used) + "\n", encoding="ascii")
 
-    def inspect(self, *, cpu=2, machine="aarch64", disk=None):
-        with patch.object(PROBE, "_disk_free", side_effect=disk or [45 * GIB, 41 * GIB]):
+    def inspect(self, *, cpu=2, machine="aarch64", disk=None, **options):
+        default_disk = [PROBE.Filesystem(1, 45 * GIB, False), PROBE.Filesystem(2, 41 * GIB, False)]
+        with patch.object(PROBE, "_filesystem", side_effect=disk or default_disk):
             return PROBE.inspect(
                 self.root, self.root, 15 * GIB, operating_system="Linux",
-                machine=machine, logical_affinity=cpu, proc=self.proc, cgroup_mount=self.cg,
+                machine=machine, logical_affinity=cpu, proc=self.proc, cgroup_mount=self.cg, **options,
             )
 
     def test_guest_ram_allows_firmware_overhead_for_twelve_gb_shape(self):
@@ -92,13 +93,84 @@ class TestHostReadiness(unittest.TestCase):
         self.assertIn("cgroup_v2_unverified", self.inspect()["blockers"])
 
     def test_disk_checks_are_separate_and_missing_is_not_zero(self):
-        result = self.inspect(disk=[14 * GIB, None])
+        result = self.inspect(disk=[PROBE.Filesystem(1, 14 * GIB, False), None])
         self.assertEqual(result["status"], "blocked")
         self.assertCountEqual(result["blockers"], [
             "release_filesystem_low_free", "state_filesystem_unverified",
         ])
         self.assertEqual(result["release_filesystem_free_bytes"], 14 * GIB)
         self.assertIsNone(result["state_filesystem_free_bytes"])
+
+    def test_explicit_budgets_sum_only_on_shared_filesystem(self):
+        for state_device, expected in ((1, "blocked"), (2, "host_profile_ready")):
+            with self.subTest(state_device=state_device):
+                result = self.inspect(
+                    disk=[PROBE.Filesystem(1, 20 * GIB, False),
+                          PROBE.Filesystem(state_device, 20 * GIB, False)],
+                    disk_budgets=(12 * GIB, 10 * GIB),
+                )
+                self.assertEqual(result["status"], expected)
+                self.assertEqual(result["release_and_state_share_filesystem"], state_device == 1)
+                self.assertEqual(result["shared_minimum_free_bytes"], 22 * GIB if state_device == 1 else None)
+                self.assertEqual(result["blockers"], ["shared_filesystem_low_free"] if state_device == 1 else [])
+
+    def test_shared_budget_boundary_uses_lower_snapshot(self):
+        for state_free, expected in ((22, "host_profile_ready"), (21, "blocked")):
+            with self.subTest(state_free=state_free):
+                result = self.inspect(
+                    disk=[PROBE.Filesystem(1, 24 * GIB, False),
+                          PROBE.Filesystem(1, state_free * GIB, False)],
+                    disk_budgets=(12 * GIB, 10 * GIB),
+                )
+                self.assertEqual(result["status"], expected)
+
+    def test_default_threshold_is_not_additive_on_shared_filesystem(self):
+        result = self.inspect(disk=[PROBE.Filesystem(1, 16 * GIB, False)] * 2)
+        self.assertEqual(result["status"], "host_profile_ready")
+        self.assertIsNone(result["shared_minimum_free_bytes"])
+        self.assertIn("release_and_state_share_filesystem", result["notices"])
+
+    def test_required_separate_and_read_only_are_independent_blockers(self):
+        result = self.inspect(
+            disk=[PROBE.Filesystem(1, 45 * GIB, True), PROBE.Filesystem(1, 45 * GIB, False)],
+            require_separate_state=True,
+        )
+        self.assertEqual(result["blockers"], [
+            "release_filesystem_read_only", "state_filesystem_not_separate",
+        ])
+
+    def test_real_cli_recognizes_same_backing_filesystem(self):
+        release = self.root / "private-release-name"
+        state = self.root / "private-state-name"
+        release.mkdir()
+        state.mkdir()
+        run = subprocess.run(
+            [sys.executable, str(SCRIPT), "--release-dir", str(release),
+             "--state-dir", str(state), "--release-budget-gib", "1",
+             "--state-budget-gib", "1", "--require-separate-state-filesystem"],
+            text=True, capture_output=True, timeout=5,
+        )
+        self.assertEqual(run.returncode, 1)
+        if platform.system() == "Linux":
+            result = json.loads(run.stdout)
+            self.assertTrue(result["release_and_state_share_filesystem"])
+            self.assertEqual(result["shared_minimum_free_bytes"], 2 * GIB)
+            self.assertIn("state_filesystem_not_separate", result["blockers"])
+        self.assertEqual(list(release.iterdir()) + list(state.iterdir()), [])
+        self.assertNotIn(release.name, run.stdout + run.stderr)
+        self.assertNotIn(state.name, run.stdout + run.stderr)
+
+    def test_cli_rejects_ambiguous_budget_flags(self):
+        for flags in (
+            ["--release-budget-gib", "1"],
+            ["--release-budget-gib", "1", "--state-budget-gib", "201"],
+            ["--release-budget-gib", "1", "--state-budget-gib", "1", "--min-free-gib", "5"],
+        ):
+            with self.subTest(flags=flags):
+                run = subprocess.run([sys.executable, str(SCRIPT), *flags],
+                                     text=True, capture_output=True, timeout=5)
+                self.assertEqual(run.returncode, 2)
+                self.assertEqual(run.stdout, "")
 
     def test_unknown_cpu_affinity_is_blocker(self):
         result = self.inspect(cpu=None)

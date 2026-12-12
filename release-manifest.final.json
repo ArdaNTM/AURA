@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T23:08:55.981879+00:00",
-  "git_commit": "91132c283e58700fc4085ecf5c26c4b4b6ad3d30",
+  "generated_at": "2026-12-12T23:38:15.626048+00:00",
+  "git_commit": "957b7da808c8b5a27d975097a81ef93680a42055",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:b31a9faadd4714770a2a6fd669a592722d68eb9f44a6629144dd6af4d534be35",
+  "release_digest": "sha256:4b149c28b289b92a808b15551acefe99ef600e9e440f3f13f0015f99a7e977fd",
   "file_count": 658,
   "files": [
     {
@@ -730,7 +730,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_host.py",
-      "sha256": "de690e36928ecaf60ca1425a014c9d1fc4fee603d239ea40ac38e8ec9fe526ab"
+      "sha256": "3305ebde4a3281b3089259106183883d33d0632faae2fa3c7ac76bf0f084fab9"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -758,7 +758,7 @@
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "33a299a2957cc069ba618f629202ea7a69e0539665fce614d1405313b0ebca2e"
+      "sha256": "e118f7b5c27a687575f9b19f496eaa01b0cc6e70f8d246bc81e6f250c05d80fa"
     },
     {
       "path": "core/frontend/package-lock.json",

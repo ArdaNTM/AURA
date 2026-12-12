@@ -94,7 +94,31 @@ kotalarının daha dar olanı), işletim sistemi payı sonrası en az 10 GiB
 kullanılabilir toplam RAM ve her belirtilen dosya sisteminde varsayılan 15 GiB
 boş alan arar. Disk alt sınırı `--min-free-gib` ile değiştirilebilir; model ve
 yedek boyutuna göre ayrıca planla. 2 GiB altındaki anlık bellek payı uyarıdır.
-İki dizin aynı dosya sistemindeyse boş alanları toplama.
+İki dizin aynı dosya sistemindeyse boş alanları toplama. Rapor bunu
+`release_and_state_share_filesystem` alanında gösterir. Salt okunur bir
+dosya sistemi ön kontrolden geçmez; bu kontrol yazma izni veya kullanıcı
+kotasını doğrulamaz.
+
+Sürüm ve veri için **ayrı ayrı** alan ayırmayı planlıyorsan, örneğin
+hazırlık/bağımlılıklar için 20 GiB ve veri için 30 GiB, iki bütçeyi birlikte
+ver:
+
+```sh
+python3 /opt/aura/JAS/core/deployment/oci/oci_a1_host.py \
+  --release-dir /opt/aura/JAS --state-dir /var/lib \
+  --release-budget-gib 20 --state-budget-gib 30
+```
+
+Aynı dosya sisteminde bu örnek 50 GiB boş alan ister
+(`shared_filesystem_low_free` yetersiz alanı bildirir); farklı dosya
+sistemlerindeyse her biri yalnız kendi bütçesiyle karşılaştırılır.
+Bu iki seçenek `--min-free-gib` ile birlikte kullanılmaz. Veriyi farklı
+bir dosya sisteminde tutmayı planlıyorsan ek olarak
+`--require-separate-state-filesystem` ver. Hedef dizin oluşmuş ama veri
+dosya sistemi henüz bağlanmamışsa araç aynı dosya sistemine sessizce
+devam etmez (`state_filesystem_not_separate`). Bu seçenek belirli bir OCI
+diskinin kimliğini doğrulamaz; doğru diskin doğru yere bağlandığını ayrıca
+kontrol et. Model, yedek ve büyüme için kendi bütçeni kullan.
 
 Bu kontrol Oracle hesabının Always Free kotasını, gerçek kurulum veya Ollama
 performansını doğrulamaz. Çalıştığı kabuğun cgroup sınırını ölçer, bir systemd
