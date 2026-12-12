@@ -147,3 +147,40 @@ python -B scripts/model_factory/plan_training.py \
   yerel WSL/CUDA doğrulaması, ölçülmüş bellek ve bütçe, lisans/onay, sabit
   eğitim bağımlılıkları ve açık kabul gerekir. Özet, veri dosyasının özetini
   içerdiği için yerel Model Factory alanında kalmalı.
+
+### Sabit Türkçe örneklerde tokenizer ve asistan etiketi
+
+Model Factory ortamında ayrı, yüklenebilir paketler kullan. Bu doğrulayıcı
+eğitim verisini veya ağırlıkları açmaz, Hugging Face istemcisiyle bağlantı
+kurmaz ve model kodu yüklemez. Aynı onaylı Qwen commit'inden aldığın mevcut
+`tokenizer.json` ile `tokenizer_config.json` dosyalarını ve önceden onaylanmış
+SHA-256 özetlerini kullan. Kontrol edilen dosyadan yeni özet üretip beklenen
+değer yerine koyma. Sabit commit etiketi bir kaynak/kimlik ispatı değildir.
+
+```bash
+python -m pip install --only-binary=:all: --no-deps \
+  tokenizers==0.23.2 jinja2==3.1.6 markupsafe==3.0.4
+python -B scripts/model_factory/verify_tokenizer.py \
+  --tokenizer "$AURA_MF_ROOT/tokenizer/tokenizer.json" \
+  --tokenizer-sha256 ONAYLANAN_TOKENIZER_SHA256 \
+  --tokenizer-config "$AURA_MF_ROOT/tokenizer/tokenizer_config.json" \
+  --config-sha256 ONAYLANAN_CONFIG_SHA256 \
+  --model-revision ONAYLANAN_QWEN_40_HANELI_COMMIT_SHA \
+  --max-sequence-tokens 512
+```
+
+Qwen'in [düz sohbet ayarları](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/blob/main/tokenizer_config.json)
+üç sentetik Türkçe konuşmada sınanır: tek dönüş, sistem mesajı ve birden fazla
+dönüş, çok satırlı ve Türkçe karakterli metin. Onaylı şablon, araçlar kapalı
+ve üretim başlangıç satırı olmadan işlenir. Etiketler tüm konuşmanın token
+konumlarından çıkarılır; asistanın içerik alanı dışındaki her şey `-100`
+olarak kalır. Bu testte rol işaretleri ve EOS da eğitim etiketine girmez.
+Karma sınırda anlamlı asistan içeriği, eksik kapsam veya tokenizasyon sonrası
+metin farkı varsa komut başarısız olur. Token sayısı planı aşarsa sessizce
+kesmek yerine durur.
+
+Çıktı toplam token, asistan etiketli token ve yok sayılan token sayılarını
+içerir; metin, token kimlikleri veya dosya yolu içermez. Test, gerçek eğitim
+verisinin sınırlarını, trainer/collator eşdeğerliğini, GPU'yu veya eğitim
+başarısını kanıtlamaz. Eğitimden önce gerçek yerel collator maskesi, EOS
+politikası ve güvenli taşma kuralı ayrı bir kabul testiyle doğrulanmalı.

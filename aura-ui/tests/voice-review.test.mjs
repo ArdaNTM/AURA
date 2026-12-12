@@ -23,7 +23,7 @@ test("capture cannot replace a transcript already shown for review", () => {
 test("each capture source stages a review and shortcuts stay on the HUD", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   for (const source of ["microphone", "continuous", "full-duplex"]) {
-    assert.match(app, new RegExp(`stageTranscript\\(directive, "${source}"\\)`));
+    assert.match(app, new RegExp(`stageTranscript\\(directive, "${source}"(?:, timing)?\\)`));
   }
   const callback = app.slice(app.indexOf("function applyVoiceHudShortcut"), app.indexOf("  function inspectPart"));
   assert.match(callback, /setMainView\("capabilities"\)/);

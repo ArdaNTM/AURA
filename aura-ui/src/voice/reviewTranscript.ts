@@ -1,9 +1,12 @@
+import type { CaptureStageTiming } from "./voiceStageTiming";
+
 export type VoiceCaptureSource = "microphone" | "continuous" | "full-duplex";
 export type VoiceHudShortcut = "status" | "capabilities" | "hud";
 
 export interface ReviewedTranscript {
   text: string;
   source: VoiceCaptureSource;
+  timing?: CaptureStageTiming;
 }
 
 const HUD_SHORTCUTS: ReadonlyMap<string, VoiceHudShortcut> = new Map([
@@ -25,7 +28,8 @@ export function stageVoiceReview(
   pending: ReviewedTranscript | null,
   transcript: string,
   source: VoiceCaptureSource,
+  timing?: CaptureStageTiming,
 ): ReviewedTranscript | null {
   const text = transcript.trim();
-  return pending ?? (text ? { text, source } : null);
+  return pending ?? (text ? { text, source, ...(timing ? { timing } : {}) } : null);
 }

@@ -43,3 +43,20 @@ AURA_TEST_CHROMIUM=/path/to/chromium node tests/voice-output-browser-smoke.mjs
 Bir saniyelik hedef için ayrı kabul gerekir: konuşma bitişi, VAD, son ASR,
 açık gönderme/onay, modelin ilk metni ve fiziksel ses ayrı zamanlanır.
 Kullanıcının incelemede beklediği süreyi ayrıca göster; korumaları atlama.
+
+## Ses metni ve inceleme aşamaları
+
+Çift yönlü sesin mikrofonu kullanıcı tarafından başlatıldığında tarayıcı,
+son RMS eşiği aşımı → sessizlik kararı → son ASR metni zamanlarını aynı
+tekdüze saatte izler. Sessizlik eşiğinin beklemesi ilk aşamaya dahildir;
+ikinci aşama sesin paketlenmesi, sıra beklemesi ve ASR yanıtını kapsar.
+İncelenen metni komut alanına alırsan veya yerel HUD kısayolunu seçersen
+“Son ses metni zamanlaması” altında bu iki süre ve metin hazır olduktan
+seçimine kadar geçen süre ayrı ayrı görünür.
+
+Bu seçim **komutun gönderilmesi değildir** ve ölçüm model yanıtı veya
+hoparlör gecikmesini kapsamaz. Yeni ses önceki incelemeyi değiştirmez;
+boş, eski oturuma ait, kapatılmış veya bırakılmış incelemeler yeni bir
+ölçüm üretmez. Sayaçlar yalnızca sekmenin belleğinde ve geçerli incelemeye
+aittir; bu ekran ses veya metni ek bir kayda ya da API'ye göndermez.
+Normal mikrofon/sürekli dinleme modları bu teşhise dahil değildir.
