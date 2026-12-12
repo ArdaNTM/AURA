@@ -55,8 +55,9 @@ py -3 -B scripts/model_factory/dataset_manifest.py D:\aura-model-factory\input\m
 kümeye dağılamaz; birebir içerik özeti yinelenemez. Kaynak kimliği anonim bir
 yerel tanıtıcı olmalı. Denetleyici bütün eğitim verisini, lisansı, kullanıcı
 onayını veya semantik tekrarları doğrulamaz; manifestteki bildirimleri ve
-birebir özetleri denetler. Gerçek içerik SHA-256 doğrulaması, semantik
-sızıntı kontrolü ve Parquet+ZSTD dönüşümü henüz dahil değildir. Sohbet
+birebir özetleri denetler. İçerik SHA-256 doğrulaması ve Parquet+ZSTD
+dönüşümü aşağıdaki ayrı hazırlama adımındadır; semantik sızıntı kontrolü
+yapılmaz. Sohbet
 geçmişini otomatik içeri aktarmaz. Veri, onay kanıtı ve model dosyalarını
 depo dışında tut.
 
@@ -112,3 +113,37 @@ Bu salt okunur adım ham NDJSON gerektirmez. Tam dosya özeti, Parquet/ZSTD
 şeması, her konuşmanın içerik özeti, lisans/onay alanları ve split sızıntısı
 kontrol edilir. Başarı çıktısı yalnızca dosya özeti ve split sayılarını taşır.
 Bu bir dijital imza, kişisel veri taraması veya eğitim başlatma yetkisi değildir.
+
+### Onaylı Parquet ile yerel deneme planı
+
+Aşağıdaki adım eğitmen, model veya tokenizer başlatmaz ya da indirmez. Onaylı
+SHA-256 ile Parquet'i tekrar doğrular ve standart çıktıya yalnızca sabit bir
+profil, küme sayıları, UTF-8 boyut özeti ve plan özeti verir. Modelin tam
+commit SHA'sını güvenilir model kaynağından ayrıca doğrula; planın model
+sürümünü çevrimdışı biçim kontrolünden geçirmesi, gerçekten bulunduğunu
+göstermez.
+
+```bash
+python -B scripts/model_factory/plan_training.py \
+  "$AURA_MF_ROOT/datasets/reviewed.parquet" \
+  --expected-sha256 ONAYLANAN_DOSYA_SHA256_DEGERI --allow-license CC0-1.0 \
+  --model-revision ONAYLANAN_QWEN_40_HANELI_COMMIT_SHA \
+  --min-train 8 --min-validation 2 --min-test 2 \
+  --max-sequence-tokens 512 --microbatch 1 --accumulate 4 --epochs 1 --max-updates 200
+```
+
+- Özet, tek cihazda paketleme ve son partiyi atma olmadan, birikimi her
+  epoch sonunda tamamlayacak **taslak** optimizasyon adımlarını hesaplar.
+  Yalnızca train iş yüküne girer; validation, test ve calibration ayrı kalır.
+  Küme veya adım bütçesi geçmezse plan üretilmez. Kesin aynı dosya, lisans
+  listesi ve profil aynı `plan_sha256` değerini verir; imza ya da eğitim izni
+  değildir. Kayıt kimlikleri, tekil kayıt özetleri ve metinler yazılmaz.
+- UTF-8 özeti tokenizer veya chat template kullanmaz. 512 token ayarı profil
+  hedefi, bayt dağılımı yalnızca inceleme işaretidir; kısa/uzun konuşmalar
+  otomatik atılmaz. Gerçek tokenizer, özel mesaj işaretleri, taşma ve
+  assistant-only etiket maskesi ayrı ölçülüp onaylanmalıdır.
+- Bu komut bağımlılık yüklemez, dosya yazmaz, GPU/WSL denetlemez ve eğitmenin
+  adım sayısını ya da 6 GB VRAM'e sığmayı garanti etmez. Gerçek koşu için ayrı
+  yerel WSL/CUDA doğrulaması, ölçülmüş bellek ve bütçe, lisans/onay, sabit
+  eğitim bağımlılıkları ve açık kabul gerekir. Özet, veri dosyasının özetini
+  içerdiği için yerel Model Factory alanında kalmalı.
