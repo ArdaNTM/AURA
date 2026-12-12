@@ -108,6 +108,11 @@ gizli terminal istemine gir; eski etiketsiz anahtarı kullanmak yerine bu
 izole doğrulama adayında yeni bir anahtar üret. Core Owner anahtarını
 kullanma. Anahtar gizli olarak yazılamıyorsa istemci isteği göndermeden durur.
 
+Yanıt beklerken **Ctrl+C** istemcinin beklemesini keser ve seni `Sen:`
+istemine döndürür; aynı mesaj kendiliğinden yeniden gönderilmez. Sunucudaki
+işlemin de durduğu anlamına gelmez; Core hâlâ meşgulse yeni isteği reddedebilir.
+Mesaj yazma istemindeyken Ctrl+C veya `/çık` sohbeti kapatır.
+
 Her satır ayrı bir metin isteğidir. Önceki konuşmalar yeni isteğe eklenmez,
 dosyaya kayıt yapılmaz ve araç çağrısı desteklenmez. Terminalin kendi ekran
 geçmişi görünür mesajları tutabilir. `/çık` veya `Ctrl+C` oturumu kapatır.
