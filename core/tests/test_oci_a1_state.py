@@ -1,4 +1,6 @@
 """Standard-library A1 backup entry-point acceptance with real SQLite files."""
+from contextlib import closing
+import json
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -86,6 +88,128 @@ def test_restore_corrupt_allowlisted_database_rolls_back(tmp_path):
     result = call("restore-sqlite", backup, tmp_path / "new")
     assert result.returncode != 0
     assert sorted(tmp_path.iterdir()) == [backup]
+
+
+def test_restore_rehearsal_checks_closed_wal_snapshot_without_touching_original(tmp_path):
+    if sys.platform == "win32":
+        return
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    original_state = tmp_path / "live"
+    (original_state / "AURA").mkdir(parents=True)
+    live_path = original_state / "AURA/tasks.sqlite3"
+    label = "fixture-private-value"
+    with closing(sqlite3.connect(live_path)) as live:
+        live.execute("PRAGMA journal_mode=WAL")
+        live.executescript(
+            "PRAGMA user_version=9; PRAGMA application_id=16;"
+            "CREATE TABLE task (id PRIMARY KEY, message TEXT, attachment BLOB);"
+            "CREATE INDEX task_message ON task(message);"
+            "CREATE VIEW visible_task AS SELECT id FROM task;"
+        )
+        live.execute("INSERT INTO task VALUES (1, ?, ?)", (label, b"x" * 50_000))
+        live.commit()
+        assert live_path.with_name("tasks.sqlite3-wal").exists()
+        assert call("backup-sqlite", original_state, tmp_path / "backup").returncode == 0
+    backup = tmp_path / "backup"
+    snapshot = backup / "AURA/tasks.sqlite3"
+    original_bytes = snapshot.read_bytes()
+    before = sorted(path.relative_to(backup) for path in backup.rglob("*"))
+    result = call("rehearse-sqlite", backup, scratch)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == {
+        "backup_bytes_unchanged": True, "copied_pages_match": True, "databases_checked": 1,
+        "scope": "closed_backup_disposable_roundtrip_not_live_restore",
+        "scratch_copy_removed": True, "status": "sqlite_restore_rehearsed",
+    }
+    assert label not in result.stdout + result.stderr and "CREATE" not in result.stdout + result.stderr
+    assert snapshot.read_bytes() == original_bytes
+    assert sorted(path.relative_to(backup) for path in backup.rglob("*")) == before
+    assert not list(scratch.iterdir())
+
+
+def test_restore_rehearsal_blocks_corruption_sidecars_and_unsafe_scratch(tmp_path):
+    if sys.platform == "win32":
+        return
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    backup = tmp_path / "backup"
+    (backup / "AURA").mkdir(parents=True)
+    database = backup / "AURA/tasks.sqlite3"
+    database.write_bytes(b"corrupt")
+    assert call("rehearse-sqlite", backup, scratch).returncode == 1
+    assert not list(scratch.iterdir())
+    database.unlink()
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute("CREATE TABLE task (id)")
+    sidecar = database.with_name("tasks.sqlite3-wal")
+    sidecar.write_bytes(b"not a closed snapshot")
+    assert call("rehearse-sqlite", backup, scratch).returncode == 1
+    assert sidecar.read_bytes() == b"not a closed snapshot"
+    assert not list(scratch.iterdir())
+    sidecar.unlink()
+    scratch.chmod(0o755)
+    assert call("rehearse-sqlite", backup, scratch).returncode == 1
+    assert not list(scratch.iterdir())
+
+
+def test_restore_rehearsal_rejects_virtual_tables_before_staging(tmp_path):
+    if sys.platform == "win32":
+        return
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    backup = tmp_path / "backup"
+    (backup / "AURA").mkdir(parents=True)
+    database = backup / "AURA/tasks.sqlite3"
+    with closing(sqlite3.connect(database)) as conn:
+        # Use a normal virtual table fixture when SQLite supplies FTS5; no
+        # extension is loaded. Skip only this test on builds without FTS5.
+        if not conn.execute("SELECT sqlite_compileoption_used('ENABLE_FTS5')").fetchone()[0]:
+            return
+        conn.execute("CREATE VIRTUAL TABLE documents USING fts5(title)")
+    before = database.read_bytes()
+    result = call("rehearse-sqlite", backup, scratch)
+    assert result.returncode == 1 and "sıradan SQLite tabloları" in result.stderr
+    assert "documents" not in result.stderr
+    assert database.read_bytes() == before and not list(scratch.iterdir())
+
+
+def test_restore_rehearsal_removes_copy_when_valid_sqlite_pages_differ(tmp_path):
+    if sys.platform == "win32":
+        return
+    import importlib.util
+    from unittest.mock import patch
+
+    spec = importlib.util.spec_from_file_location("a1_state_rehearsal", CLI)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    backup = tmp_path / "backup"
+    (backup / "AURA").mkdir(parents=True)
+    database = backup / "AURA/tasks.sqlite3"
+    with closing(sqlite3.connect(database)) as conn:
+        conn.execute("CREATE TABLE task (id PRIMARY KEY)")
+        conn.execute("INSERT INTO task VALUES (1)")
+        conn.commit()
+    before = database.read_bytes()
+    copy = module.copy_database
+
+    def change_only_disposable_copy(source, destination, **options):
+        copy(source, destination, **options)
+        with closing(sqlite3.connect(destination)) as conn:
+            conn.execute("UPDATE task SET id = 2")
+            conn.commit()
+
+    with patch.object(module, "copy_database", change_only_disposable_copy):
+        try:
+            module.rehearse(backup, scratch)
+        except ValueError as exc:
+            assert "sayfaları yedekle eşleşmedi" in str(exc)
+        else:
+            raise AssertionError("Mismatched copy passed the rehearsal")
+    assert database.read_bytes() == before and not list(scratch.iterdir())
 
 
 def test_installer_help_syntax_and_unsupported_host():

@@ -205,7 +205,7 @@ olmadığından geniş kapsamlı bir yedekten önce servisi durdur. Özel verita
 yolları, yüklenen dosyalar, servis anahtarı, modeller, PostgreSQL, MinIO ve
 işletim sistemi imajı bu yedeğe dahil değil.
 
-Yalnızca sahibinin eriştiği diskte gerçek bir hedef oluştur. Alttaki iki isim
+Yalnızca sahibinin eriştiği diskte gerçek bir hedef oluştur. İlk yedek dizini
 önceden var olmamalı. Yedek kişisel veri içerebilir; Git'e veya harici bir
 hizmete yükleme.
 
@@ -217,12 +217,25 @@ sudo -u aura-core /opt/aura/JAS/core/.venv/bin/python \
   /var/lib/aura-core /var/backups/aura-core/a1-ilk-yedek
 sudo systemctl start aura-core-a1.service
 sudo -u aura-core /opt/aura/JAS/core/.venv/bin/python \
-  /opt/aura/JAS/core/deployment/oci/oci_a1_state.py restore-sqlite \
-  /var/backups/aura-core/a1-ilk-yedek /var/backups/aura-core/a1-geri-yukleme-provasi
+  /opt/aura/JAS/core/deployment/oci/oci_a1_state.py rehearse-sqlite \
+  /var/backups/aura-core/a1-ilk-yedek /var/backups/aura-core
 ```
 
-İki komut SQLite bütünlüğünü kontrol eder. Geri yükleme provası hiçbir zaman
-canlı dizinin üstüne yazmaz. Gerçek geri yükleme için servisi durdurup çalışma
+`rehearse-sqlite` yalnız kapanmış, yan dosyasız, varsayılan profile ait
+yedekleri ve kullanıcıya ait 0700 izinli bir geçici üst dizini kabul eder.
+Kaynak dosyaları salt okunur açar; yeni bir özel geçici dizine kopyalar,
+iki tarafta SQLite bütünlüğünü ve sayfaları karşılaştırır, orijinal
+dosyaların baytlarının değişmediğini doğrular ve geçici kopyayı kaldırır.
+SQLite'ın kopya başlığında değiştirdiği sayaçlar karşılaştırmanın dışındadır.
+Kişisel satır, SQL veya veri özeti göstermez. Prova toplam 512 MiB'a kadar
+normal SQLite tablolarına sahip yedekleri destekler. Prova sırasında
+yedek dosyalarını başka bir süreç değiştirmemeli.
+
+`sqlite_restore_rehearsed` yalnızca bu kapalı yedekten kopyanın geri
+oluşturulduğunu gösterir; çalışan servisin veya çoklu dosya işleminin
+doğrulandığı anlamına gelmez. Kalıcı bir inceleme kopyasına özellikle
+ihtiyaç varsa `restore-sqlite YEDEK YENI_DIZIN` ayrı bir komuttur ve mevcut
+hedefi değiştirmez. Gerçek geri yükleme için servisi durdurup çalışma
 durumunu sakla; doğrulanmış dosyaların canlı dizine kontrollü geçirilmesi ve
 servisin yeniden test edilmesi ayrı işletim kararıdır.
 
