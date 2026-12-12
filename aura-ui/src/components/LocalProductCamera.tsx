@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { canDescribeLocalProductFrame, describeLocalProductFrame } from "../api/client";
 import { readSceneCameraFrame } from "../spatial/sceneCameraOcr";
-import { createSceneCameraSession, type CameraPreviewState } from "../spatial/sceneCameraSession";
+import {
+  cameraIssueMessage, createSceneCameraSession, type CameraFacingPreference, type CameraIssue, type CameraPreviewState,
+} from "../spatial/sceneCameraSession";
 
 const PNG_PREFIX = "data:image/png;base64,";
 
@@ -9,6 +11,8 @@ type Result = { text: string; ok: boolean };
 
 export default function LocalProductCamera() {
   const [camera, setCamera] = useState<CameraPreviewState>("off");
+  const [issue, setIssue] = useState<CameraIssue>();
+  const [facing, setFacing] = useState<CameraFacingPreference>("auto");
   const [ready, setReady] = useState(false);
   const [frame, setFrame] = useState<string | null>(null);
   const [result, setResult] = useState<Result | null>(null);
@@ -35,11 +39,12 @@ export default function LocalProductCamera() {
     const nextSession = createSceneCameraSession({
       allowed: () => mounted && document.visibilityState === "visible",
       request: constraints => navigator.mediaDevices.getUserMedia(constraints),
-      publish: (state, stream) => {
+      publish: (state, stream, nextIssue) => {
         video.srcObject = stream;
         if (mounted) {
           setReady(false);
           setCamera(state);
+          setIssue(nextIssue);
         }
       },
     });
@@ -102,16 +107,29 @@ export default function LocalProductCamera() {
       <p>Kamera yalnız sen açınca çalışır. Ses kaydedilmez. Model, yalnızca seçip onayladığın tek kareyi alır.
         Kişileri ve özel belgeleri kadraj dışında tut.</p>
       <p role="status">{camera === "live" ? "Kamera açık" : camera === "requesting" ? "Kamera izni bekleniyor"
-        : camera === "unavailable" ? "Kamera açılamadı. İzni ve cihazı kontrol et." : "Kamera kapalı"}</p>
+        : issue ? cameraIssueMessage(issue)
+        : camera === "unavailable" ? cameraIssueMessage("unknown") : "Kamera kapalı"}</p>
+      <label className="block">Kamera tercihi
+        <select className="ml-2" value={facing} disabled={camera === "requesting" || camera === "live"}
+          onChange={event => {
+            const value = event.currentTarget.value;
+            if (value === "auto" || value === "environment" || value === "user") setFacing(value);
+          }}>
+          <option value="auto">Otomatik</option>
+          <option value="environment">Arka kamera öncelikli</option>
+          <option value="user">Ön kamera öncelikli</option>
+        </select>
+      </label>
+      <p className="text-sm">Tercih, kamerayı bir sonraki açışında ve cihaz destekliyorsa uygulanır.</p>
       {camera === "off" || camera === "unavailable" ? <button className="astral-pill" type="button" onClick={() => {
         discardFrame();
-        void session.current?.start();
+        void session.current?.start(facing);
       }}>Kamerayı aç</button> : <button className="astral-pill" type="button" onClick={() => session.current?.stop()}>
         Kamerayı durdur
       </button>}
       <video ref={videoRef} autoPlay muted playsInline disablePictureInPicture
         aria-label="Nesne için canlı kamera önizlemesi" className="max-h-60 max-w-full" hidden={camera !== "live"}
-        onLoadedData={() => setReady(true)} onError={() => session.current?.stop("unavailable")} />
+        onLoadedData={() => setReady(true)} onError={() => session.current?.stop("unavailable", "buffer")} />
       {camera === "live" && <button className="astral-pill" type="button" disabled={!ready} onClick={freezeFrame}>
         Tek kare al
       </button>}
