@@ -45,7 +45,7 @@ REQUIRED = {
         "oci_a1_verify_install.py", "oci_core_probe.py",
     )),
 }
-OPTIONAL = {OCI_PREFIX + "oci_a1_source_bundle.py"}
+OPTIONAL = {OCI_PREFIX + name for name in ("oci_a1_source_bundle.py", "oci_a1_verify_stage.py")}
 
 
 class BundleError(ValueError):
@@ -236,7 +236,8 @@ def build(repo: Path, commit: str, output: Path) -> dict[str, object]:
             temporary.unlink(missing_ok=True)
     return {
         "status": "a1_source_bundle_ready", "commit": commit, "release_digest": release_digest,
-        "archive_sha256": digest, "file_count": len(paths), "scope": inventory["scope"],
+        "archive_sha256": digest, "bundle_manifest_sha256": hashlib.sha256(metadata).hexdigest(),
+        "file_count": len(paths), "scope": inventory["scope"],
     }
 
 
