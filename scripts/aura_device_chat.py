@@ -147,7 +147,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         credential = _credential()
-        print("AURA metin sohbeti hazır. Geçmiş tutulmaz. Çıkmak için /çık.", flush=True)
+        print("AURA metin sohbeti hazır. Geçmiş tutulmaz. Çıkmak için /çık. Yanıt beklerken Ctrl+C ile beklemeyi bırakabilirsin.", flush=True)
         while True:
             print("Sen: ", end="", flush=True)
             line = sys.stdin.readline(_MESSAGE_LIMIT + 2)
@@ -167,6 +167,9 @@ def main() -> int:
                 continue
             try:
                 reply = ask(args.port, credential, message)
+            except KeyboardInterrupt:
+                print("Yanıtı bekleme iptal edildi. Aynı mesaj yeniden gönderilmedi.", file=sys.stderr, flush=True)
+                continue
             except ConversationError as error:
                 print(f"Hata: {error}", file=sys.stderr, flush=True)
             else:

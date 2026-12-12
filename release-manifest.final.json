@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T22:39:03.889824+00:00",
-  "git_commit": "a8848d917bbf774f116beff1cb11923a3c5fd279",
+  "generated_at": "2026-12-12T23:07:32.174463+00:00",
+  "git_commit": "8d7736d808f2fea859b4fc6f4e30e14429427611",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:61080a9315b1dbdb88dbcf43dbed3bb098153930dfbbc2d0938a9fe6712295b3",
+  "release_digest": "sha256:88909cd422dea92063dff3e20a68d53669a68eb7a06f35998b70db096db32080",
   "file_count": 658,
   "files": [
     {
@@ -2586,7 +2586,7 @@
     },
     {
       "path": "scripts/aura_device_chat.py",
-      "sha256": "8adbcacc167601becd2a53e421aef0515641811a3f1ee0ed8b4310efda2aacf1"
+      "sha256": "99f37ef7e219059c2f80f1a989420c7a0a75d011b71320b720f84baa25304577"
     },
     {
       "path": "scripts/check_local_hand_assets.py",
@@ -2638,7 +2638,7 @@
     },
     {
       "path": "tests/device/test_aura_device_chat.py",
-      "sha256": "c08cc4da645dca34980d7ecdd67791ed9b32007867e3815bbcadb97a33709eca"
+      "sha256": "1de4006f9d925d92a0e2664b6e730895a9bd564c8d61230fe015f72abb4937e2"
     }
   ],
   "governance": "JAS-Framework"

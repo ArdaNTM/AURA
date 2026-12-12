@@ -7,6 +7,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
@@ -25,7 +26,7 @@ OWNER_KEY = "owner-credential-never-forwarded"
 
 
 @contextmanager
-def local_server(*, status=200, body=b'{"assistant_reply":"Yerel deneme."}', headers=None):
+def local_server(*, status=200, body=b'{"assistant_reply":"Yerel deneme."}', headers=None, before_reply=None):
     calls = []
     supplied_headers = headers if headers is not None else {"Content-Type": "application/json"}
 
@@ -36,12 +37,18 @@ def local_server(*, status=200, body=b'{"assistant_reply":"Yerel deneme."}', hea
                 dict(self.headers.items()),
                 json.loads(self.rfile.read(int(self.headers["Content-Length"]))),
             ))
-            self.send_response(status)
-            for name, value in supplied_headers.items():
-                self.send_header(name, value)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            if before_reply is not None:
+                before_reply(len(calls))
+            try:
+                self.send_response(status)
+                for name, value in supplied_headers.items():
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            except (BrokenPipeError, ConnectionResetError):
+                if before_reply is None:
+                    raise
 
         def log_message(self, *_):
             pass
@@ -151,10 +158,24 @@ class DeviceChatTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "PTY entrypoint test runs on Linux")
     def test_cli_two_turns_with_hidden_token_and_no_shared_context(self):
+        self._exercise_terminal(cancel_first=False)
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "PTY entrypoint test runs on Linux")
+    def test_cli_cancels_wait_without_replay_or_exit(self):
+        self._exercise_terminal(cancel_first=True)
+
+    def _exercise_terminal(self, *, cancel_first):
         import pty
         import select
 
-        with local_server() as (port, calls):
+        first_received, release_first = threading.Event(), threading.Event()
+
+        def delay_first(number):
+            if number == 1:
+                first_received.set()
+                release_first.wait(8)
+
+        with local_server(before_reply=delay_first if cancel_first else None) as (port, calls):
             master, terminal = pty.openpty()
             output = bytearray()
 
@@ -192,7 +213,13 @@ class DeviceChatTests(unittest.TestCase):
                         os.write(master, (KEY + "\n").encode())
                         expect("Sen: ")
                         os.write(master, "Birinci soru.\n".encode())
-                        expect("AURA: Yerel deneme.")
+                        if cancel_first:
+                            self.assertTrue(first_received.wait(5))
+                            proc.send_signal(signal.SIGINT)
+                            expect("Yanıtı bekleme iptal edildi.")
+                            self.assertNotIn(b"AURA: Yerel deneme.", output)
+                        else:
+                            expect("AURA: Yerel deneme.")
                         before = bytes(output)
                         output.clear()
                         os.write(master, "İkinci soru.\n".encode("utf-8"))
@@ -206,6 +233,7 @@ class DeviceChatTests(unittest.TestCase):
                             proc.kill()
                             proc.wait(timeout=5)
             finally:
+                release_first.set()
                 os.close(master)
                 os.close(terminal)
             self.assertEqual([body for _, _, body in calls], [
