@@ -145,6 +145,7 @@ def files_to_hash() -> list[Path]:
         ROOT / "aura-ui" / "tests" / "installable-web.test.mjs",
         ROOT / "aura-ui" / "tests" / "product-frame.test.mjs",
         ROOT / "aura-ui" / "tests" / "local-product-camera-browser.mjs",
+        ROOT / "aura-ui" / "tests" / "scene-camera-session.test.mjs",
         ROOT / "core" / "tests" / "test_product_frame.py",
         ROOT / "aura-ui" / "tests" / "voice-home.test.mjs",
         ROOT / "aura-ui" / "tests" / "voice-output-measurement.test.mjs",
