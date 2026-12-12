@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T22:11:04.620867+00:00",
-  "git_commit": "c29b2656e7428afe85ea19ab28ceac375cc46a4d",
+  "generated_at": "2026-12-12T22:39:03.273078+00:00",
+  "git_commit": "6f2617d505ffbcf2f91e4740e34d744d15c3376a",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:d2a7215b66b99e56c57eff05f004be483dc93618e7f275aff382df64c28558ff",
-  "file_count": 655,
+  "release_digest": "sha256:5d20afc183cae37981362ace3097987815c4cc0a1d0cea90e8f5c52403ae48fa",
+  "file_count": 656,
   "files": [
     {
       "path": ".gitattributes",
@@ -334,7 +334,7 @@
     },
     {
       "path": "aura-ui/src/components/MemoryReflectionPanel.tsx",
-      "sha256": "4e2892951a6fc23381651861d6aa244544d9c5c0dc3ad0b93c1d9bc301947243"
+      "sha256": "e671bb9849a191558693712b6c33ec3dc58c02b0d4c7b2fcfab45ebebcf95606"
     },
     {
       "path": "aura-ui/src/components/OfflineImageExamplePanel.tsx",
@@ -649,6 +649,10 @@
       "sha256": "44906cc1fa7769a7ca58ec65a8e167b0a8ba2691cc213bc2ae8f2c354c972c93"
     },
     {
+      "path": "aura-ui/tests/memory-reflection-browser.mjs",
+      "sha256": "790532cdfba2ce38c677588e9681c791f7c5fce92ba8a749d29bad2be3ed0928"
+    },
+    {
       "path": "aura-ui/tests/product-frame.test.mjs",
       "sha256": "f992dc40915aefd61b06d8468ac0e13cd87d8c5cca6b66d02c21aa8481a85901"
     },
@@ -794,7 +798,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "1976c2fb06de2bfa2a6b8ee0d7b4cf8784c99e44d3518f289b046fae26af8bb8"
+      "sha256": "ef1d1042965e108e70bae4219a43df71281ac3f694c63610bb78d6a3669f6ebe"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
