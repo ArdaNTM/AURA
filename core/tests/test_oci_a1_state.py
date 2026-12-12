@@ -9,11 +9,11 @@ import sys
 CLI = Path(__file__).resolve().parents[1] / "deployment/oci/oci_a1_state.py"
 
 
-def call(action, source, target):
-    return subprocess.run(
-        [sys.executable, str(CLI), action, str(source), str(target)],
-        text=True, capture_output=True, check=False,
-    )
+def call(action, source, target=None, *options):
+    argv = [sys.executable, str(CLI), action, str(source)]
+    if target is not None:
+        argv.append(str(target))
+    return subprocess.run([*argv, *options], text=True, capture_output=True, check=False)
 
 
 def test_backup_includes_committed_wal_and_ignores_non_database_files(tmp_path):
@@ -210,6 +210,71 @@ def test_restore_rehearsal_removes_copy_when_valid_sqlite_pages_differ(tmp_path)
         else:
             raise AssertionError("Mismatched copy passed the rehearsal")
     assert database.read_bytes() == before and not list(scratch.iterdir())
+
+
+def test_pinned_snapshot_rejects_different_valid_sqlite_backup_without_writes(tmp_path):
+    if sys.platform == "win32":
+        return
+    scratch = tmp_path / "scratch"
+    scratch.mkdir(mode=0o700)
+    original = tmp_path / "original"
+    substitute = tmp_path / "substitute"
+    for snapshot, value in ((original, "private-fixture-a"), (substitute, "private-fixture-b")):
+        (snapshot / "AURA").mkdir(parents=True)
+        with closing(sqlite3.connect(snapshot / "AURA/tasks.sqlite3")) as conn:
+            conn.execute("CREATE TABLE task (label)")
+            conn.execute("INSERT INTO task VALUES (?)", (value,))
+            conn.commit()
+    assert call("rehearse-sqlite", substitute, scratch).returncode == 0
+    report = call("fingerprint-sqlite", original)
+    assert report.returncode == 0, report.stderr
+    fact = json.loads(report.stdout)
+    assert set(fact) == {"status", "scope", "databases_checked", "snapshot_fingerprint"}
+    assert fact["status"] == "sqlite_backup_fingerprinted"
+    assert fact["databases_checked"] == 1
+    assert "private-fixture" not in report.stdout + report.stderr
+    receipt = fact["snapshot_fingerprint"]
+    assert receipt.startswith("sha256:") and len(receipt) == 71
+    assert json.loads(call("fingerprint-sqlite", original).stdout) == fact
+    assert json.loads(call("fingerprint-sqlite", substitute).stdout)["snapshot_fingerprint"] != receipt
+    pinned = call("rehearse-sqlite", original, scratch, "--expected-fingerprint", receipt)
+    assert pinned.returncode == 0 and json.loads(pinned.stdout)["expected_fingerprint_matches"] is True
+    assert receipt not in pinned.stdout
+    blocked = call("rehearse-sqlite", substitute, scratch, "--expected-fingerprint", receipt)
+    assert blocked.returncode == 1 and "güvenilen özetle eşleşmiyor" in blocked.stderr
+    assert receipt not in blocked.stderr and not list(scratch.iterdir())
+    refused_path = tmp_path / "refused"
+    refused = call("restore-sqlite", substitute, refused_path, "--expected-fingerprint", receipt)
+    assert refused.returncode == 1 and not refused_path.exists()
+    destination = tmp_path / "restore-copy"
+    copied = call("restore-sqlite", original, destination, "--expected-fingerprint", receipt)
+    assert copied.returncode == 0, copied.stderr
+    with closing(sqlite3.connect(destination / "AURA/tasks.sqlite3")) as conn:
+        assert conn.execute("SELECT label FROM task").fetchall() == [("private-fixture-a",)]
+
+
+def test_snapshot_fingerprint_binds_inventory_and_refuses_incomplete_sources(tmp_path):
+    if sys.platform == "win32":
+        return
+    original = tmp_path / "original"
+    (original / "AURA").mkdir(parents=True)
+    data = original / "AURA/tasks.sqlite3"
+    with closing(sqlite3.connect(data)) as conn:
+        conn.execute("CREATE TABLE task (id)")
+    expected = json.loads(call("fingerprint-sqlite", original).stdout)["snapshot_fingerprint"]
+    moved = original / "AURA/workflows.sqlite3"
+    data.rename(moved)
+    renamed = json.loads(call("fingerprint-sqlite", original).stdout)["snapshot_fingerprint"]
+    assert renamed != expected, "identical bytes under a different profile path are a different backup"
+    extra = moved.with_name(moved.name + "-wal")
+    extra.write_bytes(b"synthetic stale wal")
+    bad = call("fingerprint-sqlite", original)
+    assert bad.returncode == 1 and "snapshot_fingerprint" not in bad.stdout
+    assert extra.read_bytes() == b"synthetic stale wal"
+    extra.unlink()
+    moved.write_bytes(b"corrupt")
+    bad = call("fingerprint-sqlite", original)
+    assert bad.returncode == 1 and not bad.stdout
 
 
 def test_installer_help_syntax_and_unsupported_host():

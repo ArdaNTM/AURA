@@ -74,7 +74,9 @@ def copy_database(source: Path, target: Path, *, closed_snapshot: bool = False) 
     target.chmod(0o600)
 
 
-def transfer(source: Path, target: Path, *, restoring: bool) -> int:
+def transfer(
+    source: Path, target: Path, *, restoring: bool, expected_fingerprint: str | None = None,
+) -> int:
     if source.is_symlink() or not source.is_dir():
         raise ValueError("Kaynak mevcut ve gerçek bir dizin olmalı.")
     source = source.resolve(strict=True)
@@ -83,7 +85,13 @@ def transfer(source: Path, target: Path, *, restoring: bool) -> int:
     target = parent / target.name
     if target.exists() or target.is_symlink() or source in target.parents:
         raise ValueError("Hedef kaynak dışında ve henüz var olmayan bir dizin olmalı.")
-    if restoring:
+    pinned_bytes = None
+    if expected_fingerprint is not None:
+        if not restoring:
+            raise ValueError("Yedek özeti yalnız geri yüklemede karşılaştırılabilir.")
+        pinned_bytes = _snapshot_bytes(source)
+        _check_fingerprint(pinned_bytes, expected_fingerprint)
+    elif restoring:
         restore_inventory(source)
     entries = [
         (relative, path)
@@ -102,6 +110,8 @@ def transfer(source: Path, target: Path, *, restoring: bool) -> int:
             destination = staged / relative
             destination.parent.mkdir(exist_ok=True, mode=0o700)
             copy_database(path, destination, closed_snapshot=restoring)
+        if pinned_bytes is not None and _snapshot_bytes(source) != pinned_bytes:
+            raise ValueError("Geri yükleme sırasında kaynak yedek değişti.")
         staged.rename(target)
     except BaseException:
         target.rmdir()
@@ -120,6 +130,8 @@ BACKUP_HEADER_BOOKKEEPING = ((24, 28), (40, 44), (92, 100))
 SQLITE_MAGIC = b"SQLite format 3\0"
 ORDINARY_TABLE = re.compile(r"^CREATE\s+TABLE\s", re.IGNORECASE)
 MAX_SCHEMA_TABLES = 4096
+FINGERPRINT = re.compile(r"sha256:[0-9a-f]{64}")
+SNAPSHOT_FINGERPRINT_DOMAIN = b"aura-oci-a1-sqlite-snapshot-v1\0"
 
 
 def _snapshot_entries(root: Path) -> list[tuple[Path, Path]]:
@@ -182,7 +194,46 @@ def _integrity_check(path: Path) -> None:
             raise ValueError("SQLite bütünlük kontrolü başarısız.")
 
 
-def rehearse(source: Path, scratch: Path) -> dict[str, object]:
+def _snapshot_bytes(root: Path) -> dict[Path, bytes]:
+    return {relative: _file_digest(path) for relative, path in _snapshot_entries(root)}
+
+
+def _fingerprint(snapshot: dict[Path, bytes]) -> str:
+    digest = hashlib.sha256(SNAPSHOT_FINGERPRINT_DOMAIN)
+    for relative, physical in sorted(snapshot.items(), key=lambda entry: entry[0].as_posix()):
+        key = relative.as_posix().encode("ascii")
+        digest.update(len(key).to_bytes(4, "big"))
+        digest.update(key)
+        digest.update(physical)
+    return "sha256:" + digest.hexdigest()
+
+
+def _check_fingerprint(snapshot: dict[Path, bytes], expected: str) -> None:
+    if not FINGERPRINT.fullmatch(expected):
+        raise ValueError("Güvenilen yedek özeti sha256: ve 64 küçük onaltılık basamak içermeli.")
+    if not hmac.compare_digest(_fingerprint(snapshot), expected):
+        raise ValueError("Kapalı yedek güvenilen özetle eşleşmiyor.")
+
+
+def fingerprint(source: Path) -> dict[str, object]:
+    if source.is_symlink() or not source.is_dir():
+        raise ValueError("Kaynak mevcut ve gerçek bir kapalı yedek dizini olmalı.")
+    source = source.resolve(strict=True)
+    entries = _snapshot_entries(source)
+    before = {relative: _file_digest(path) for relative, path in entries}
+    for _, original in entries:
+        _integrity_check(original)
+    if _snapshot_bytes(source) != before:
+        raise ValueError("Özet alınırken kaynak yedek değişti.")
+    return {
+        "status": "sqlite_backup_fingerprinted",
+        "scope": "closed_backup_byte_identity_not_signature_or_live_restore",
+        "databases_checked": len(before),
+        "snapshot_fingerprint": _fingerprint(before),
+    }
+
+
+def rehearse(source: Path, scratch: Path, *, expected_fingerprint: str | None = None) -> dict[str, object]:
     if os.name != "posix" or not hasattr(os, "geteuid"):
         raise ValueError("Salt okunur geri yükleme provası bir POSIX sistemde çalıştırılmalı.")
     if source.is_symlink() or not source.is_dir() or scratch.is_symlink() or not scratch.is_dir():
@@ -196,6 +247,8 @@ def rehearse(source: Path, scratch: Path) -> dict[str, object]:
 
     entries = _snapshot_entries(source)
     before = {name: _file_digest(path) for name, path in entries}
+    if expected_fingerprint is not None:
+        _check_fingerprint(before, expected_fingerprint)
     for _, original in entries:
         _integrity_check(original)
     with tempfile.TemporaryDirectory(prefix=".aura-sqlite-rehearsal-", dir=scratch) as area:
@@ -209,8 +262,7 @@ def rehearse(source: Path, scratch: Path) -> dict[str, object]:
             if not hmac.compare_digest(_file_digest(original, normalize_header=True),
                                        _file_digest(clone, normalize_header=True)):
                 raise ValueError("Prova kopyasının SQLite sayfaları yedekle eşleşmedi.")
-        after = {name: _file_digest(path) for name, path in _snapshot_entries(source)}
-        if after != before:
+        if _snapshot_bytes(source) != before:
             raise ValueError("Prova sırasında kaynak yedek değişti.")
     return {
         "status": "sqlite_restore_rehearsed",
@@ -219,20 +271,34 @@ def rehearse(source: Path, scratch: Path) -> dict[str, object]:
         "copied_pages_match": True,
         "backup_bytes_unchanged": True,
         "scratch_copy_removed": True,
+        **({"expected_fingerprint_matches": True} if expected_fingerprint is not None else {}),
     }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["backup-sqlite", "restore-sqlite", "rehearse-sqlite"])
+    parser.add_argument("action", choices=["backup-sqlite", "restore-sqlite", "rehearse-sqlite", "fingerprint-sqlite"])
     parser.add_argument("source", type=Path)
-    parser.add_argument("target", type=Path, help="Yeni hedef dizin veya prova için mevcut özel geçici üst dizin")
+    parser.add_argument("target", type=Path, nargs="?", help="Yeni hedef veya prova için mevcut özel üst dizin")
+    parser.add_argument("--expected-fingerprint", help="Özel, bağımsız kayıttaki tam sha256: yedek özeti")
     args = parser.parse_args()
+    if args.action == "fingerprint-sqlite":
+        if args.target is not None or args.expected_fingerprint is not None:
+            parser.error("fingerprint-sqlite yalnız kaynak dizinini alır.")
+    elif args.target is None:
+        parser.error("Bu işlem bir hedef dizin gerektirir.")
+    if args.action == "backup-sqlite" and args.expected_fingerprint is not None:
+        parser.error("--expected-fingerprint yalnız geri yükleme ve prova için kullanılabilir.")
     try:
-        if args.action == "rehearse-sqlite":
-            print(json.dumps(rehearse(args.source, args.target), sort_keys=True))
+        if args.action == "fingerprint-sqlite":
+            print(json.dumps(fingerprint(args.source), sort_keys=True))
             return 0
-        count = transfer(args.source, args.target, restoring=args.action == "restore-sqlite")
+        if args.action == "rehearse-sqlite":
+            print(json.dumps(rehearse(args.source, args.target, expected_fingerprint=args.expected_fingerprint),
+                             sort_keys=True))
+            return 0
+        count = transfer(args.source, args.target, restoring=args.action == "restore-sqlite",
+                         expected_fingerprint=args.expected_fingerprint)
     except (ValueError, sqlite3.Error, OSError) as exc:
         # Avoid echoing raw paths, credentials, or data rows from failures.
         message = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
