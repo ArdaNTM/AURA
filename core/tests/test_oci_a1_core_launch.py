@@ -9,6 +9,7 @@ import subprocess
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -141,6 +142,13 @@ def test_real_core_entrypoint_and_turkish_response_transport(tmp_path):
                         pytest.fail(log.read_text(errors="replace")[-6000:])
                     assert not PROBE.health(port, "ready")
                     stub.model_ready = True
+                    ready = subprocess.run(
+                        [sys.executable, str(DEPLOY / "oci_core_probe.py"), "wait-ready", "--timeout", "8"],
+                        env={**env, "AURA_API_BEARER_TOKEN": ""}, text=True,
+                        capture_output=True, timeout=10, check=True,
+                    )
+                    assert json.loads(ready.stdout)["status"] == "ready"
+                    assert not hasattr(stub, "captured")
                     if not PROBE.health(port, "ready"):
                         try:
                             build_opener(ProxyHandler({})).open(
@@ -201,10 +209,13 @@ class ProbeFixture(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        self.server.health_requests.append((self.path, self.headers.get("Authorization")))
         if self.path == "/api/health/live":
             self.send(200, b'{"status":"ok"}')
         elif self.path == "/api/health/ready":
-            status = b'"ready"' if self.server.ready else b'"unavailable"'
+            self.server.ready_checks += 1
+            available = self.server.ready or self.server.ready_checks >= self.server.ready_after
+            status = b'"ready"' if available else b'"unavailable"'
             self.send(200, b'{"status":' + status + b'}')
         else:
             self.server.redirect_reached = True
@@ -226,6 +237,9 @@ class ProbeFixture(BaseHTTPRequestHandler):
 def probe_fixture():
     with ThreadingHTTPServer(("127.0.0.1", 0), ProbeFixture) as server:
         server.ready = True
+        server.ready_checks = 0
+        server.ready_after = float("inf")
+        server.health_requests = []
         server.reply = b'{"delta":"deneme-cevabi"}\n{"done":true,"finish_reason":"stop"}\n'
         server.redirect = None
         server.captured = None
@@ -283,3 +297,44 @@ def test_accept_does_not_follow_redirect(probe_fixture):
     assert not passed
     assert report == {"status": "failed", "stage": "conversation"}
     assert not probe_fixture.redirect_reached
+
+
+def test_wait_ready_cli_recovers_without_using_credentials(probe_fixture):
+    probe_fixture.ready = False
+    probe_fixture.ready_after = 2
+    env = dict(os.environ, AURA_CORE_PORT=str(probe_fixture.server_port), AURA_API_BEARER_TOKEN="")
+    run = subprocess.run(
+        [sys.executable, str(DEPLOY / "oci_core_probe.py"), "wait-ready", "--timeout", "4"],
+        env=env, text=True, capture_output=True, timeout=6, check=True,
+    )
+    report = json.loads(run.stdout)
+    assert report["status"] == report["stage"] == "ready"
+    assert report["attempts"] == 2
+    assert probe_fixture.captured is None
+    assert probe_fixture.health_requests == [
+        (f"/api/health/{stage}", None) for stage in ("live", "ready", "live", "ready")
+    ]
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_wait_ready_timeout_distinguishes_live_from_ready(monkeypatch, live):
+    now = 0.0
+    calls: list[tuple[str, float, float]] = []
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    def health(_port, stage, timeout):
+        calls.append((stage, now, timeout))
+        return bool(live and stage == "live")
+
+    monkeypatch.setattr(PROBE, "time", SimpleNamespace(monotonic=lambda: now, sleep=advance))
+    monkeypatch.setattr(PROBE, "health", health)
+    report, ok = PROBE.wait_ready(8000, 3)
+    assert not ok
+    assert report == {
+        "status": "timed_out", "stage": "ready" if live else "live",
+        "attempts": 6, "elapsed_ms": 3000,
+    }
+    assert all(0 <= at < 3 and 0 < timeout <= min(2, 3 - at) for _, at, timeout in calls)
