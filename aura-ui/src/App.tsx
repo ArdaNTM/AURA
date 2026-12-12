@@ -825,6 +825,11 @@ export default function App() {
     setVoiceReview(null);
   }
 
+  function correctVoiceReview(reviewed: ReviewedTranscript, corrected: ReviewedTranscript) {
+    if (blocked) return;
+    setVoiceReview(current => current === reviewed ? corrected : current);
+  }
+
   function insertVoiceReview() {
     if (!voiceReview || blocked) return;
     const text = voiceReview.text;
@@ -915,7 +920,7 @@ export default function App() {
           {replay.message && <span role={replay.state === "error" ? "alert" : "status"} className="text-xs">{replay.message}</span>}
         </div></details>}
         {voiceReview && <VoiceTranscriptReview pending={voiceReview} hasDraft={Boolean(command.trim())} blocked={blocked}
-          onSend={sendVoiceReview} onInsert={insertVoiceReview} onDiscard={discardVoiceReview} onShortcut={applyVoiceHudShortcut} />}
+          onSend={sendVoiceReview} onEdit={correctVoiceReview} onInsert={insertVoiceReview} onDiscard={discardVoiceReview} onShortcut={applyVoiceHudShortcut} />}
         {!voiceReview && lastVoiceTiming && <details className="text-xs">
           <summary>Son ses metni zamanlaması</summary>
           <dl>

@@ -8,7 +8,8 @@ const browser = await chromium.launch({
   args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
 });
 try {
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: process.env.AURA_TEST_MOBILE === "1"
+    ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
   page.setDefaultTimeout(7500);
   const plans = [], replies = [], sessionSpeech = [];
   let recognition = 0, duplex = 0;
@@ -67,6 +68,9 @@ try {
   await page.getByRole("button", { name: "Sesli yanıtı kapat", exact: true }).click();
   const review = page.getByRole("region", { name: "Ses metnini incele" });
   const transcript = review.getByRole("region", { name: "Algılanan ses metni", exact: true });
+  const editButton = review.getByRole("button", { name: "Ses metnini düzelt", exact: true });
+  const editor = review.getByRole("textbox", { name: "Ses metnini düzelt", exact: true });
+  const saveEdit = review.getByRole("button", { name: "Düzeltmeyi uygula", exact: true });
   const capture = async expected => {
     await page.getByRole("button", { name: "Konuş", exact: true }).click();
     const stop = page.getByRole("button", { name: "Dinlemeyi durdur", exact: true });
@@ -88,20 +92,40 @@ try {
   await page.getByText("Yazarak devam et", { exact: true }).click();
   await composer.fill("Mevcut yazılı taslak");
   assert.equal(await review.getByRole("button", { name: "Bu metni gönder", exact: true }).count(), 0);
+  await editButton.click();
+  assert.equal(await editor.evaluate(el => el === document.activeElement), true);
+  assert.equal(await editor.inputValue(), longTranscript);
+  await editor.fill("Gönderilmemesi gereken düzenleme");
+  await page.keyboard.press("Enter");
+  assert.deepEqual(plans, []);
+  assert.equal(await composer.inputValue(), "Mevcut yazılı taslak");
+  await review.getByRole("button", { name: "Düzenlemeyi iptal et", exact: true }).click();
+  assert.equal(await transcript.textContent(), longTranscript);
+  await page.waitForFunction(() => document.activeElement?.textContent === "Ses metnini düzelt");
   await review.getByRole("button", { name: "Ses metnini bırak", exact: true }).click();
   assert.equal(await composer.inputValue(), "Mevcut yazılı taslak");
   assert.deepEqual(plans, []);
   await composer.fill("");
   await capture(shortTranscript);
   assert.deepEqual(plans, []);
-  await transcript.focus();
+  await editButton.click();
+  await editor.fill(" ");
+  assert.equal(await saveEdit.isDisabled(), true);
+  await editor.fill("a".repeat(4001));
+  assert.equal(await saveEdit.isDisabled(), true);
+  const correctedTranscript = "Mikrofon denemesi düzeltildi.";
+  await editor.fill(correctedTranscript);
+  await saveEdit.click();
+  assert.equal(await transcript.textContent(), correctedTranscript);
+  assert.deepEqual(plans, []);
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Algılanan ses metni");
   await page.keyboard.press("Tab");
   const send = review.getByRole("button", { name: "Bu metni gönder", exact: true });
   assert.equal(await send.evaluate(el => el === document.activeElement), true);
   await page.keyboard.press("Space");
   await review.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.body.textContent.includes("Son sohbet yanıtı zamanlaması"));
-  assert.deepEqual(plans, ["Mikrofon deneme cümlesi."]);
+  assert.deepEqual(plans, [correctedTranscript]);
   assert.deepEqual(replies, plans);
 
   const enableSpeech = page.getByRole("button", { name: "Sesli yanıtı aç", exact: true });
@@ -122,7 +146,7 @@ try {
   await page.getByText("Son ses metni zamanlaması", { exact: true }).click();
   await page.getByText("Ses metni → inceleme seçimin", { exact: true }).waitFor();
   await page.waitForFunction(() => document.body.textContent.includes("Son sohbet yanıtı zamanlaması"));
-  assert.deepEqual(plans, ["Mikrofon deneme cümlesi.", "Çift yönlü deneme cümlesi."]);
+  assert.deepEqual(plans, [correctedTranscript, "Çift yönlü deneme cümlesi."]);
   assert.deepEqual(replies, plans);
   assert.equal(sessionSpeech.length, 1);
   assert.equal(sessionSpeech[0].confirmed, true);
@@ -130,7 +154,7 @@ try {
   assert.equal(recognition, 2);
   assert.equal(duplex, 1);
   console.log(JSON.stringify({ kind: "synthetic_voice_review_send", recorded: recognition + duplex,
-    approvedPlanRequests: plans.length, activeSessionSpeech: sessionSpeech.length, draftPreserved: true }));
+    approvedPlanRequests: plans.length, activeSessionSpeech: sessionSpeech.length, draftPreserved: true, explicitCorrection: true }));
 } finally {
   await browser.close();
 }
