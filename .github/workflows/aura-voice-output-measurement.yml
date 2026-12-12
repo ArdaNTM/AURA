@@ -3,8 +3,10 @@ on:
   pull_request:
     paths:
       - "aura-ui/src/App.tsx"
+      - "aura-ui/src/AuraJarvisBridge.tsx"
       - "aura-ui/src/voice/**"
       - "aura-ui/tests/voice-*.test.mjs"
+      - "aura-ui/tests/voice-model-text-browser-smoke.mjs"
       - "aura-ui/package.json"
       - "aura-ui/package-lock.json"
       - ".github/workflows/aura-voice-output-measurement.yml"
@@ -26,7 +28,7 @@ jobs:
         with:
           node-version: "24"
       - name: Verify playback, capture timings and review invariants
-        run: node --experimental-strip-types --test tests/voice-output-measurement.test.mjs tests/voice-stage-timing.test.mjs tests/voice-readiness.test.mjs tests/voice-review.test.mjs
+        run: node --experimental-strip-types --test tests/voice-output-measurement.test.mjs tests/voice-stage-timing.test.mjs tests/voice-model-text-timing.test.mjs tests/voice-readiness.test.mjs tests/voice-review.test.mjs
       - name: Install locked web dependencies
         run: npm ci --ignore-scripts
       - name: Compile the browser application

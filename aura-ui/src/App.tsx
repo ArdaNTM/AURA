@@ -59,6 +59,10 @@ import {
 import VoiceTranscriptReview from "./components/VoiceTranscriptReview";
 import { stageVoiceReview, type ReviewedTranscript, type VoiceCaptureSource, type VoiceHudShortcut } from "./voice/reviewTranscript";
 import { finishReview, type CaptureStageTiming, type ReviewedVoiceTiming } from "./voice/voiceStageTiming";
+import {
+  beginModelTextTiming, completeModelTextTiming, observeModelText,
+  type ModelTextTiming, type ModelTurnOutcome,
+} from "./voice/modelTextTiming";
 import { useSpeechReplay } from "./voice/useSpeechReplay";
 import { useAuraVoice } from "./voice/useAuraVoice";
 import { useContinuousAuraVoice } from "./voice/useContinuousAuraVoice";
@@ -240,11 +244,21 @@ export default function App() {
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
   const [assistantHistory, setAssistantHistory] = useState<Array<{role: "user" | "assistant"; content: string}>>([]);
   const activeReplyId = useRef<string | null>(null);
-  const handleAssistantDelta = useCallback((delta: string) => {
+  const modelTextTiming = useRef<ModelTextTiming>();
+  const [lastModelTextMs, setLastModelTextMs] = useState<number>();
+  const handleAssistantDelta = useCallback((delta: string, replyId: string | null) => {
+    if (!replyId || replyId !== activeReplyId.current) return;
+    modelTextTiming.current = observeModelText(modelTextTiming.current, replyId, delta, performance.now());
     setLlmOffline(false);
     setChatHistory((current) => current.map((turn) =>
-      turn.id === activeReplyId.current ? { ...turn, content: turn.content + delta } : turn
+      turn.id === replyId ? { ...turn, content: turn.content + delta } : turn
     ));
+  }, []);
+  const handleAssistantTurnEnd = useCallback((replyId: string, outcome: ModelTurnOutcome) => {
+    const matchesActive = replyId === activeReplyId.current;
+    const result = completeModelTextTiming(modelTextTiming.current, replyId, matchesActive ? outcome : "cancelled");
+    modelTextTiming.current = result.pending;
+    if (result.sampleMs !== undefined) setLastModelTextMs(result.sampleMs);
   }, []);
   const [researchOutput, setResearchOutput] =
     useState<unknown>(null);
@@ -430,6 +444,7 @@ export default function App() {
 
   async function executeDirective(
     directive: string,
+    explicitlySentAt?: number,
   ) {
     const text = directive.trim();
 
@@ -540,12 +555,13 @@ export default function App() {
         setResearchOutput(null);
         const replyId = makeId();
         activeReplyId.current = replyId;
+        if (explicitlySentAt !== undefined) modelTextTiming.current = beginModelTextTiming(replyId, explicitlySentAt);
         setChatHistory((current) => [...current, { id: replyId, role: "assistant" as const, content: "", source: "Ollama · yerel model" }].slice(-40));
         setAssistantDirective(text.replace(/^aura(?:[\s,:;.!?-]+|$)/i, "").trim() || text);
         setAssistantRequestId((current) => current + 1);
         setSystemState("idle");
         setTaskState("YANIT ÜRETİLİYOR");
-        pushTelemetry("YEREL ASİSTAN: STREAMING YANIT BAŞLATILDI");
+        pushTelemetry("YEREL ASİSTAN: MODEL YANITI BAŞLATILDI");
         return;
       }
 
@@ -746,6 +762,9 @@ export default function App() {
       return;
     }
 
+    const explicitlySentAt = performance.now();
+    modelTextTiming.current = undefined;
+    setLastModelTextMs(undefined);
     replay.stop();
     const localPanel = parseLocalPanelIntent(text);
     if (localPanel) {
@@ -763,7 +782,7 @@ export default function App() {
         : "3B sahne henüz hazır değil.";
       setLocalSceneStatus(message);
     } else {
-      void executeDirective(text);
+      void executeDirective(text, explicitlySentAt);
     }
     setCommand("");
   }
@@ -897,6 +916,12 @@ export default function App() {
           <p>Bu ölçüm yanıt veya hoparlör gecikmesini içermez.</p>
         </details>}
 
+        {lastModelTextMs !== undefined && <details className="text-xs">
+          <summary>Son sohbet yanıtı zamanlaması</summary>
+          <p>Gönder → ilk görünür model metni: {Math.round(lastModelTextMs)} ms.</p>
+          <p>Yerel planlama ve yanıtın tarayıcıya gelişini içerir. İnceleme beklemesi ve ses çıkışı dahil değildir.</p>
+        </details>}
+
         {visibleSessionState === "awaiting_approval" && <div className="astral-chips"><button type="button" className="astral-pill" onClick={() => showDrawer()}>Bağımsız Owner onayı gerekiyor · İncele</button><button type="button" className="astral-pill" onClick={() => { setSessionState("idle"); setTaskId(null); setTaskState("BEKLEMEDE"); }}>Yeni komut (onayı değiştirmez)</button></div>}
 
         {diskWarning.active && diskWarning.reading?.warning && <div className="astral-chips">
@@ -994,6 +1019,6 @@ export default function App() {
         </section><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
       }} />
     </div>
-    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speak} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} onDelta={handleAssistantDelta} />
+    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speak} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} replyId={activeReplyId.current} onDelta={handleAssistantDelta} onTurnEnd={handleAssistantTurnEnd} />
   </>;
 }

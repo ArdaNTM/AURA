@@ -60,3 +60,28 @@ boş, eski oturuma ait, kapatılmış veya bırakılmış incelemeler yeni bir
 ölçüm üretmez. Sayaçlar yalnızca sekmenin belleğinde ve geçerli incelemeye
 aittir; bu ekran ses veya metni ek bir kayda ya da API'ye göndermez.
 Normal mikrofon/sürekli dinleme modları bu teşhise dahil değildir.
+
+## Açık gönderme → ilk sohbet metni
+
+Normal yerel sohbette “Gönder” seçildiğinde tarayıcı tekdüze saati başlatır.
+Yerel planlama sonrası, aynı yanıt kimliğine bağlı ilk boş olmayan gerçek
+model metni geldiğinde süreyi alır. Yerel düğme/kısayol mesajları, keşif
+özetleri, hata metni ve eski oturum yanıtları örnek değildir. Başarısız
+veya iptal edilen tur yayınlanmaz; sonraki açık gönderme eski sayıyı temizler. Sonuç başarılı tamamlanmadan gösterilmez. Sayaç metin
+geldiğinde durur; sonraki ses işlemlerinin süresi sayıya eklenmez.
+Son başarılı ölçüm, sekmede “Son sohbet yanıtı zamanlaması” altında görünür.
+
+Bu ekranın mevcut model yolu yanıtı tek parça döndürür; değer ilk kullanılabilir
+**tarayıcı metnidir**, modelin ilk tokenı değildir. Ses metnini komut alanına
+almak zamanlayıcıyı başlatmaz; düzenlendikten sonra gönderilen komut da ses
+kökenli diye etiketlenmez. İnceleme beklemesi dahil değildir. Tarayıcı ses
+ölçümü bağımsızdır; ses olayında doğrulanmış aynı-tur kimliği olmadığından
+bu metin örneğiyle birleştirilmez. Fiziksel hoparlör ölçülmez ve bu yerel
+zamanlama ölçümü hiçbir API'ye gönderilmez.
+
+Playwright ve Chromium bulunan bir geliştirme ortamında, ayrı terminalde
+`AURA_UI_PORT=5198 npm run dev` çalıştır; ardından
+`AURA_TEST_URL=http://127.0.0.1:5198 node tests/voice-model-text-browser-smoke.mjs`
+gerçek AURA arayüzünü yapay planlama/model yanıtlarıyla sınar. Gerekirse
+`AURA_TEST_CHROMIUM` ile kurulu Chromium yolunu ver. Ölçüm gerçek model
+performansı değildir.

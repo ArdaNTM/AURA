@@ -149,6 +149,8 @@ def files_to_hash() -> list[Path]:
         ROOT / "aura-ui" / "tests" / "voice-home.test.mjs",
         ROOT / "aura-ui" / "tests" / "voice-output-measurement.test.mjs",
         ROOT / "aura-ui" / "tests" / "voice-stage-timing.test.mjs",
+        ROOT / "aura-ui" / "tests" / "voice-model-text-timing.test.mjs",
+        ROOT / "aura-ui" / "tests" / "voice-model-text-browser-smoke.mjs",
         ROOT / "aura-ui" / "tests" / "voice-review.test.mjs",
         ROOT / "aura-ui" / "tests" / "voice-output-browser-smoke.mjs",
         ROOT / ".github" / "workflows" / "aura-voice-output-measurement.yml",
