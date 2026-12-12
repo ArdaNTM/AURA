@@ -239,4 +239,29 @@ hedefi değiştirmez. Gerçek geri yükleme için servisi durdurup çalışma
 durumunu sakla; doğrulanmış dosyaların canlı dizine kontrollü geçirilmesi ve
 servisin yeniden test edilmesi ayrı işletim kararıdır.
 
+### Aktarılan yedeğin doğru kopya olduğunu doğrula
+
+Yeni kapalı yedekte, sahibi olduğun makinede ve aktarmadan **önce** ayrı
+bir kimlik kontrolü al. Komut dosyaları değiştirmez ve tek bir birleşik
+`snapshot_fingerprint` değeri verir; yedek satırı, SQL veya dosya başına
+özet göstermez. Bu değeri yedekten ayrı, güvenilen **özel** bir kayda al;
+başka bir kaynaktan gelen yedek için aynı makinede yeniden üretilen
+özet tek başına kökeni kanıtlamaz. Bu bir imza veya şifreleme değildir.
+
+```sh
+sudo -u aura-core /opt/aura/JAS/core/.venv/bin/python \
+  /opt/aura/JAS/core/deployment/oci/oci_a1_state.py fingerprint-sqlite \
+  /var/backups/aura-core/a1-ilk-yedek
+EXPECTED_FINGERPRINT='sha256:BURAYA_AYRI_KAYITTAKI_64_BASAMAK'
+sudo -u aura-core /opt/aura/JAS/core/.venv/bin/python \
+  /opt/aura/JAS/core/deployment/oci/oci_a1_state.py rehearse-sqlite \
+  /var/backups/aura-core/a1-ilk-yedek /var/backups/aura-core \
+  --expected-fingerprint "$EXPECTED_FINGERPRINT"
+```
+
+Baytlar veya dosya envanteri farklıysa prova dizini oluşturulmadan
+işlem durur; başka bir sağlam SQLite yedeği de bu kontrolden geçmez.
+Özellikle kalıcı inceleme kopyası oluşturulacaksa `restore-sqlite` da
+aynı seçeneği kabul eder. Bu kontrol canlı dizine yazma izni vermez.
+
 Kaynak: [Oracle Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm).
