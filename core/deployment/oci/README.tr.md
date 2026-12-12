@@ -55,7 +55,11 @@ curl --fail http://127.0.0.1:18000/api/health/ready
 ## 3. A1 üzerinde gerçek kabul
 
 1. Yeniden başlatma sonrası iki kontrol çalışsın. `ss -lnt` Core'un yalnızca loopback dinlediğini göstersin.
-2. Kurulumun sahibine ait istemciden yeni bir Türkçe mesajla gerçek yanıt üret; gönderimden ilk parçaya gecikme ve toplam süreyi kayıt altına al. Windows/mikrofon testi ayrı raporlanır.
+2. Kurulumun sahibine ait istemciden, tercihen yukarıdaki SSH tüneli üzerinden, aşağıdaki komutu bir kez çalıştır. Sabit Türkçe bir kontrol sorusunu yetkili akış ucuna gönderir. İlk görünen metne ve normal bitiş olayına kadar geçen süreyi milisaniye olarak raporlar. Hazır olmayan, boş, eksik veya kesilen yanıt başarılı sayılmaz.
+   ```sh
+   AURA_CORE_PORT=18000 python3 core/deployment/oci/oci_core_probe.py accept --timeout 120
+   ```
+   Sunucuda doğrudan çalıştırırsan tünel portu yerine Core'un yerel portunu kullan. Anahtarı görünmeden isteyen terminalde gir; komut satırına düz metin olarak yazma. Araç yönlendirmeleri ve sistem HTTP vekil ayarlarını kullanmaz. Çıktıda anahtar, yanıt metni veya hata gövdesi yoktur. Normal tamamlanma mesajın dil kalitesini doğrulamaz; doğal Türkçe kalite, fiziksel mikrofon ve diğer cihazlar ayrı kabul edilir. Sunucuda sohbet hafızası özellikle açılmışsa sabit deneme sorusu normal sohbet gibi kaydedilebilir.
 3. Boşta ve en az üç gerçek istek boyunca `systemctl show aura-core-a1 -p MemoryCurrent -p MemoryPeak` ve `free -h` ile hem Core hem sunucunun belleğini kaydet. OOM veya tekrar başlatma olmamalı; Ollama modelini aynı makinede çalıştırıyorsan ayrıca izle. Bir saniyelik hedef bu ölçüm olmadan doğrulanmaz.
 4. İlk kurulum yerel SQLite ile izole. Mevcut PostgreSQL/S3 verisini taşımaz ve boş depoyu eski verinin yerine koymaz. Çok cihazlı üretim, TLS korumalı istemci geçidi, kalıcı yedekleme ve PostgreSQL/S3 geçişi ayrı kabul adımlarıdır.
 5. Sorun çıkarsa `sudo systemctl disable --now aura-core-a1.service` ile yalnızca bu servisi durdur. Durum/veri dizinini silme; eski kurulum veya servis olduğu gibi kalır.

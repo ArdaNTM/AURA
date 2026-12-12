@@ -89,6 +89,20 @@ class OllamaFixture(BaseHTTPRequestHandler):
             return
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.captured = (payload["model"], payload["messages"][-1]["content"])
+        if payload.get("stream") is True:
+            data = b"".join(
+                (json.dumps(event, ensure_ascii=False) + "\n").encode()
+                for event in (
+                    {"message": {"content": REPLY}, "done": False},
+                    {"message": {"content": ""}, "done": True, "done_reason": "stop"},
+                )
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
         self._json({"message": {"content": REPLY}, "done": True})
 
 
@@ -149,6 +163,18 @@ def test_real_core_entrypoint_and_turkish_response_transport(tmp_path):
                     assert body["model"] == MODEL
                     assert stub.captured[0] == MODEL
                     assert stub.captured[1].endswith(MESSAGE)
+                    measured = subprocess.run(
+                        [sys.executable, str(DEPLOY / "oci_core_probe.py"), "accept"],
+                        env=env, text=True, capture_output=True, timeout=15, check=True,
+                    )
+                    report = json.loads(measured.stdout)
+                    assert set(report) == {"status", "stage", "first_text_ms", "total_ms"}
+                    assert report["status"] == "passed"
+                    assert 0 <= report["first_text_ms"] <= report["total_ms"]
+                    assert REPLY not in measured.stdout + measured.stderr
+                    assert TOKEN not in measured.stdout + measured.stderr
+                    assert stub.captured[0] == MODEL
+                    assert stub.captured[1].endswith(PROBE._ACCEPTANCE_MESSAGE)
                 finally:
                     process.terminate()
                     try:
@@ -159,3 +185,101 @@ def test_real_core_entrypoint_and_turkish_response_transport(tmp_path):
         finally:
             stub.shutdown()
             worker.join(timeout=3)
+
+
+class ProbeFixture(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def send(self, code, body, content_type="application/json", headers=None):
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        for key, value in (headers or {}).items():
+            self.send_header(key, value)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/api/health/live":
+            self.send(200, b'{"status":"ok"}')
+        elif self.path == "/api/health/ready":
+            status = b'"ready"' if self.server.ready else b'"unavailable"'
+            self.send(200, b'{"status":' + status + b'}')
+        else:
+            self.server.redirect_reached = True
+            self.send(404, b'{}')
+
+    def do_POST(self):
+        self.server.captured = (
+            self.path,
+            self.headers.get("Authorization"),
+            json.loads(self.rfile.read(int(self.headers["Content-Length"]))),
+        )
+        if self.server.redirect:
+            self.send(302, b"", headers={"Location": self.server.redirect})
+            return
+        self.send(200, self.server.reply, "application/x-ndjson")
+
+
+@pytest.fixture
+def probe_fixture():
+    with ThreadingHTTPServer(("127.0.0.1", 0), ProbeFixture) as server:
+        server.ready = True
+        server.reply = b'{"delta":"deneme-cevabi"}\n{"done":true,"finish_reason":"stop"}\n'
+        server.redirect = None
+        server.captured = None
+        server.redirect_reached = False
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            yield server
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)
+
+
+def test_accept_cli_positive_contract(probe_fixture):
+    env = dict(os.environ, AURA_CORE_PORT=str(probe_fixture.server_port), AURA_API_BEARER_TOKEN=TOKEN)
+    output = subprocess.run([sys.executable, str(DEPLOY / "oci_core_probe.py"), "accept"],
+                            env=env, text=True, capture_output=True, timeout=5, check=True)
+    report = json.loads(output.stdout)
+    assert report["status"] == "passed"
+    assert 0 <= report["first_text_ms"] <= report["total_ms"]
+    assert TOKEN not in output.stdout + output.stderr
+    assert "deneme-cevabi" not in output.stdout + output.stderr
+    path, auth, payload = probe_fixture.captured
+    assert path == "/api/assistant/respond/stream"
+    assert auth == f"Bearer {TOKEN}"
+    assert payload == {"message": PROBE._ACCEPTANCE_MESSAGE}
+
+
+def test_accept_gates_conversation_on_readiness(probe_fixture):
+    probe_fixture.ready = False
+    report, passed = PROBE.accept(probe_fixture.server_port, TOKEN, 5)
+    assert not passed
+    assert report == {"status": "failed", "stage": "ready"}
+    assert probe_fixture.captured is None
+
+
+@pytest.mark.parametrize("reply", [
+    b'{"delta":"test"}\n',
+    b'{"delta":"test"}\n{"done":true,"finish_reason":"length"}\n',
+    b'{"status":"waiting"}\n{"done":true,"finish_reason":"stop"}\n',
+    b'{"error":"unavailable","message":"should-not-be-emitted"}\n',
+    b'{"delta":"test"}\n{"done":true,"finish_reason":"stop"}',
+    b'[' + b' ' * (128 * 1024) + b']\n',
+])
+def test_accept_rejects_incomplete_or_invalid_streams(probe_fixture, reply):
+    probe_fixture.reply = reply
+    report, passed = PROBE.accept(probe_fixture.server_port, TOKEN, 5)
+    assert not passed
+    assert report == {"status": "failed", "stage": "conversation"}
+
+
+def test_accept_does_not_follow_redirect(probe_fixture):
+    probe_fixture.redirect = f"http://127.0.0.1:{probe_fixture.server_port}/unexpected"
+    report, passed = PROBE.accept(probe_fixture.server_port, TOKEN, 5)
+    assert not passed
+    assert report == {"status": "failed", "stage": "conversation"}
+    assert not probe_fixture.redirect_reached

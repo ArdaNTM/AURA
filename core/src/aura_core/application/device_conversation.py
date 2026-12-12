@@ -1,0 +1,163 @@
+"""Loopback-only text endpoint for a future authenticated device gateway."""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+import re
+
+import httpx
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+
+from aura_core.application.semantic_intent_review import numeric_loopback_base
+from aura_core.config.backend import BackendConfig
+from aura_core.config.runtime import RuntimeConfig
+from aura_core.runtime.adapter import normalize_ollama_model
+
+PATH = "/api/device/conversation"
+_TOKEN_HEADER = "x-aura-conversation-token"
+_TOKEN = re.compile(r"[A-Za-z0-9_-]{43,128}")
+_MAX_REQUEST = 24 * 1024
+_MAX_MESSAGE = 4000
+_MAX_BACKEND = 256 * 1024
+_MAX_REPLY = 8000
+_STATIC_PROMPT = (
+    "Sen AURA'nın yalnızca metinle sohbet eden kipisin. Doğal Türkçe yanıt ver. "
+    "Araç, dosya, hafıza, kamera veya yönetim erişimin yok. Bir işlem yaptığını iddia etme."
+)
+_HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
+
+
+def _error(status: int, code: str) -> JSONResponse:
+    return JSONResponse({"error": code}, status_code=status, headers=_HEADERS)
+
+
+def _unique_pairs(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate key")
+        result[key] = value
+    return result
+
+
+async def _read_json(response: httpx.Response) -> dict:
+    response.raise_for_status()
+    if response.headers.get("content-encoding", "identity") != "identity":
+        raise ValueError("Compressed reply is not accepted")
+    data = bytearray()
+    async for chunk in response.aiter_raw(chunk_size=16384):
+        if len(data) + len(chunk) > _MAX_BACKEND:
+            raise ValueError("Reply exceeds byte limit")
+        data.extend(chunk)
+    decoded = json.loads(data)
+    if not isinstance(decoded, dict):
+        raise ValueError("Invalid reply object")
+    return decoded
+
+
+async def _infer(base: str, model: str, max_tokens: int, message: str, timeout: float) -> str:
+    # Metadata must identify a local model before the prompt leaves this app.
+    # A local Ollama daemon still must be operated with cloud disabled.
+    async with asyncio.timeout(timeout), httpx.AsyncClient(
+        timeout=timeout, trust_env=False, follow_redirects=False,
+        headers={"Accept-Encoding": "identity"},
+    ) as client:
+        async with client.stream("POST", base + "/api/show", json={"model": model}) as response:
+            metadata = await _read_json(response)
+        capabilities = metadata.get("capabilities")
+        info = metadata.get("model_info")
+        if (metadata.get("remote_host") or metadata.get("remote_model")
+                or not isinstance(capabilities, list) or "completion" not in capabilities
+                or not isinstance(info, dict) or not info):
+            raise ValueError("Local model not verified")
+        payload = {
+            "model": model, "stream": False,
+            "messages": [
+                {"role": "system", "content": _STATIC_PROMPT},
+                {"role": "user", "content": message},
+            ],
+            "options": {"temperature": 0.3, "num_predict": max_tokens},
+        }
+        async with client.stream("POST", base + "/api/chat", json=payload) as response:
+            result = await _read_json(response)
+    answer = result.get("message")
+    if (result.get("remote_host") or result.get("remote_model") or result.get("done") is not True
+            or not isinstance(answer, dict) or not isinstance(answer.get("content"), str)
+            or answer.get("tool_calls")):
+        raise ValueError("Not a completed plain text reply")
+    text = answer["content"].strip()
+    if not text or len(text) > _MAX_REPLY:
+        raise ValueError("Reply outside character limit")
+    text.encode("utf-8")
+    return text
+
+
+def install_device_conversation(app: FastAPI, runtime: RuntimeConfig, backend: BackendConfig) -> None:
+    if os.getenv("AURA_DEVICE_CONVERSATION_ENABLED") != "1":
+        return
+    token = os.getenv("AURA_DEVICE_CONVERSATION_TOKEN", "")
+    base = numeric_loopback_base(backend.endpoint)
+    try:
+        model = normalize_ollama_model(runtime.model)
+    except ValueError:
+        model = ""
+    if (not _TOKEN.fullmatch(token) or runtime.runtime != "ollama" or base is None
+            or not model or model.lower().endswith(("-cloud", ":cloud"))):
+        return
+
+    busy = asyncio.Lock()
+
+    @app.post(PATH, include_in_schema=False)
+    async def device_conversation(request: Request) -> JSONResponse:
+        if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
+            return _error(403, "loopback_required")
+
+        # Never grant a remote participant the existing Owner credential. The
+        # Core composition root provides it after installing this route.
+        owner_token = getattr(app.state, "http_bearer_token", None)
+        if not isinstance(owner_token, str) or not owner_token:
+            return _error(503, "conversation_unavailable")
+        if hmac.compare_digest(token.encode(), owner_token.encode()):
+            return _error(503, "conversation_unavailable")
+
+        credentials = request.headers.getlist(_TOKEN_HEADER)
+        if (len(credentials) != 1 or not _TOKEN.fullmatch(credentials[0])
+                or not hmac.compare_digest(token, credentials[0])):
+            return _error(401, "conversation_auth_required")
+        if (request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json"
+                or request.headers.get("content-encoding", "identity") != "identity"):
+            return _error(415, "uncompressed_json_required")
+        if busy.locked():
+            return _error(429, "conversation_busy")
+
+        async with busy:
+            raw = bytearray()
+            try:
+                async with asyncio.timeout(5):
+                    async for chunk in request.stream():
+                        if len(raw) + len(chunk) > _MAX_REQUEST:
+                            return _error(413, "conversation_body_too_large")
+                        raw.extend(chunk)
+                body = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+                if (not isinstance(body, dict) or set(body) != {"message"}
+                        or not isinstance(body["message"], str)):
+                    return _error(422, "only_message_allowed")
+                message = body["message"].strip()
+                if not 1 <= len(message) <= _MAX_MESSAGE:
+                    return _error(422, "message_length_invalid")
+                message.encode("utf-8")  # fail closed on escaped lone surrogates
+            except TimeoutError:
+                return _error(408, "conversation_body_timeout")
+            except (ValueError, RecursionError):
+                return _error(422, "conversation_json_invalid")
+
+            try:
+                answer = await _infer(base, model, min(runtime.max_tokens or 256, 256),
+                                      message, min(backend.timeout, 30))
+            except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
+                # Do not log request/response contents or exception bodies.
+                return _error(503, "conversation_model_unavailable")
+        return JSONResponse({"assistant_reply": answer}, headers=_HEADERS)

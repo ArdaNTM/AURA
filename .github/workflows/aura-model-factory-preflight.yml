@@ -33,6 +33,22 @@ jobs:
           status=0
           python -B scripts/model_factory/dataset_manifest.py "$manifest" --allow-license MIT || status=$?
           test "$status" -eq 2
+  linux-parquet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install isolated dataset dependency
+        run: |
+          python -m pip install --only-binary=:all: --no-deps pyarrow==21.0.0
+          python -c "import pyarrow.parquet"
+      - name: Verify the reviewed-dataset CLI
+        run: python -B -m unittest discover -s tests/model_factory -p test_prepare_dataset.py -v
   windows-host-probe:
     # Hosted CLI smoke; not proof of owner hardware, WSL CUDA, or training.
     runs-on: windows-2022

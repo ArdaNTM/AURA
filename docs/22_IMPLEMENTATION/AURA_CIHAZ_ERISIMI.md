@@ -62,3 +62,28 @@ cümlelerini yorumlayan bir yol içerir. Loopback'ten bağlanan vekil, istemciyi
 yerel gösterir. Uzak sohbet, bu kontrol yoluna girmeyen ayrı bir giriş
 noktasını ve sunucunun doğruladığı oturum kapsamını kullanmalı. Entegrasyon
 testi uzaktaki sohbet yolunun bir yönetim işlemi başlatmadığını doğrulamalı.
+
+### İlk yerel adım: yalnızca metin konuşması
+
+Varsayılan durumda `POST /api/device/conversation` kayıtlı değildir. Yalnızca
+izole doğrulama adayında `AURA_DEVICE_CONVERSATION_ENABLED=1` ve
+`AURA_DEVICE_CONVERSATION_TOKEN` ile açılabilir. İkinci değer, Core'un mevcut
+`AURA_API_BEARER_TOKEN` değerinden farklı olmalıdır. Yeni anahtarı
+`python -c 'from secrets import token_urlsafe; print(token_urlsafe(32))'`
+ile özel olarak oluştur. Bunu tarayıcıya/cihaza, depoya, terminal geçmişine veya
+URL'ye koyma. Bu, ileride sunucu tarafındaki geçide verilecek ayrı bir servis
+anahtarıdır; cihaz oturumu değildir.
+
+Core ve Ollama yalnızca loopback dinlemeye devam eder. Core adayını
+`AURA_RUNTIME=ollama` ve portu belirtilmiş yerel `AURA_BACKEND_ENDPOINT`
+ile çalıştır. Ollama üzerinde [bulut özelliklerini kapalı tut](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
+(`OLLAMA_NO_CLOUD=1`); uç nokta kullanıcı metnini göndermeden önce yerel
+model bilgilerini ayrıca doğrular ve ortam proxy'lerini kullanmaz. İstek
+loopback üzerinden, ayrı `X-AURA-Conversation-Token` başlığı ve
+`application/json` içerik türüyle yalnızca `{"message":"Merhaba"}` gibi bir
+metin nesnesi kabul eder. Yetki, araç, model, ağ hedefi ve hafıza istemciden
+seçilemez. Yanıt `{"assistant_reply":"…"}` biçiminde, önbelleksiz metindir.
+İlk adayda hafıza okuma/yazma veya komut yürütme yoktur.
+
+Bu uç noktayı internete veya doğrudan cihazlara açma. Ayrı HTTPS geçidi,
+süreli cihaz oturumları, iptal ve gerçek cihaz kabulü henüz tamamlanmadı.

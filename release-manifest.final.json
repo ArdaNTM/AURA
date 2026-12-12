@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T16:15:05.180059+00:00",
-  "git_commit": "70ebb63837baf3d039c09f421e67750e8bb3aa84",
+  "generated_at": "2026-12-12T17:43:05.170179+00:00",
+  "git_commit": "4e00c648e6d86755ea7c9883bff46fd9ded2c1c7",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:0aab54f7bbe4e56597ba4c820f8ae0fce6ec5f2f2e853f81f097f1ec2c3c3eab",
-  "file_count": 620,
+  "release_digest": "sha256:0e4200c9a6c6019cf68c394369c95c4224348a8192bb54b43258895bf3622544",
+  "file_count": 621,
   "files": [
     {
       "path": ".gitattributes",
@@ -658,11 +658,11 @@
     },
     {
       "path": "core/deployment/oci/oci_core_probe.py",
-      "sha256": "937ca3d718469858f8fcc6b68a363e7704d41e3c31f6d06063261d6756c53603"
+      "sha256": "9b89b2f6d80f719d114aa2b239d3f07d83ad50167080d6eb38b5618700b382af"
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "45a1373cb63b19447876ef4d2b6319f142184f0091ac6fecbbc44497e63826c9"
+      "sha256": "e521938b835f61d3e147e02cbfda4ef01a2d0a5e7fb15ab274e80509c0e2b125"
     },
     {
       "path": "core/frontend/package-lock.json",
@@ -842,7 +842,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "df143af9ba7fa93a233da8e83d9919935e9f4c3e0773951caca063ebda33d34c"
+      "sha256": "a12165f0434555fb739000599a5172cd8d24c17d27e71f45d038627f5a688eb0"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -911,6 +911,10 @@
     {
       "path": "core/src/aura_core/application/desktop_awareness.py",
       "sha256": "76c18158bb0b54cb7f114d0941bc75d792b8e87ed862743cc601047f1399372a"
+    },
+    {
+      "path": "core/src/aura_core/application/device_conversation.py",
+      "sha256": "64a69dede310688729ccf62647b07e5e77b552a08beb175409501b575beedde6"
     },
     {
       "path": "core/src/aura_core/application/diagnostics_api.py",
@@ -2386,7 +2390,7 @@
     },
     {
       "path": "core/tests/test_oci_a1_core_launch.py",
-      "sha256": "fde58d4eeea2ea0c8ea54392226353ef725a08e186a4a77eb68d1622db9c6e58"
+      "sha256": "1892309afab27ee66635a2e2426d5eae646afe6e76c3550214f9af7e9eb246d9"
     },
     {
       "path": "core/tests/test_osworld_secure_live.py",

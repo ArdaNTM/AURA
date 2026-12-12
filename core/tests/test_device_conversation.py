@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import threading
+from urllib.error import URLError
+from urllib.request import ProxyHandler, Request, build_opener
+
+from fastapi.testclient import TestClient
+import pytest
+
+from aura_core.application.api import create_api
+from aura_core.application.device_conversation import PATH
+from aura_core.config.backend import BackendConfig
+from aura_core.config.runtime import RuntimeConfig
+
+OWNER = "O" * 43
+DEVICE = "D" * 43
+DEVICE_AUTH = {"X-AURA-Conversation-Token": DEVICE}
+
+
+@pytest.fixture
+def local_model():
+    requests = []
+    replies = {
+        "/api/show": {"model_info": {"general.architecture": "qwen3"}, "capabilities": ["completion"]},
+        "/api/chat": {"done": True, "message": {"content": " Yerel Türkçe yanıt. "}},
+    }
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            requests.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            payload = json.dumps(replies[self.path]).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}", requests, replies
+        finally:
+            server.shutdown()
+            thread.join(timeout=3)
+
+
+def build(monkeypatch, endpoint, *, enabled="1", token=DEVICE, owner_token=OWNER, model="qwen3:4b"):
+    monkeypatch.setenv("AURA_DEVICE_CONVERSATION_ENABLED", enabled)
+    monkeypatch.setenv("AURA_DEVICE_CONVERSATION_TOKEN", token)
+    app = create_api(
+        RuntimeConfig(runtime="ollama", model=model, max_tokens=1024),
+        backend_config=BackendConfig(endpoint=endpoint, timeout=2),
+    )
+    app.state.http_bearer_token = owner_token
+    app.state.http_principal_id = "local_owner"
+    return app
+
+
+def test_route_sends_only_one_text_turn_without_owner_control_or_memory(local_model, monkeypatch, tmp_path):
+    endpoint, requests, _ = local_model
+    db = tmp_path / "not-written.sqlite3"
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "1")
+    monkeypatch.setenv("AURA_MEMORY_DB", str(db))
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("NO_PROXY", "")
+
+    class MustNotStart:
+        def start(self):
+            raise AssertionError("Owner actions must not be called")
+
+    app = build(monkeypatch, endpoint)
+    app.state.continuous_evolution = MustNotStart()
+    client = TestClient(app, client=("127.0.0.1", 50000))
+    response = client.post(PATH, json={"message": "sürekli kendini geliştir"}, headers=DEVICE_AUTH)
+    assert response.status_code == 200 and response.json() == {"assistant_reply": "Yerel Türkçe yanıt."}
+    assert response.headers["cache-control"] == "no-store"
+    assert not db.exists()
+    assert [path for path, _ in requests] == ["/api/show", "/api/chat"]
+    assert requests[0][1] == {"model": "qwen3:4b"}
+    payload = requests[1][1]
+    assert set(payload) == {"model", "stream", "messages", "options"}
+    assert payload["stream"] is False
+    assert [entry["role"] for entry in payload["messages"]] == ["system", "user"]
+    assert payload["messages"][1]["content"] == "sürekli kendini geliştir"
+    assert payload["options"]["num_predict"] == 256
+
+
+@pytest.mark.parametrize(
+    ("enabled", "token", "owner_token", "endpoint", "model", "expected"),
+    [
+        ("0", DEVICE, OWNER, "http://127.0.0.1:11434", "qwen3:4b", 404),
+        ("1", "weak", OWNER, "http://127.0.0.1:11434", "qwen3:4b", 404),
+        ("1", DEVICE, OWNER, "https://example.test:11434", "qwen3:4b", 404),
+        ("1", DEVICE, OWNER, "http://127.0.0.1:11434", "qwen3:cloud", 404),
+        ("1", DEVICE, DEVICE, "http://127.0.0.1:11434", "qwen3:4b", 503),
+        ("1", DEVICE, None, "http://127.0.0.1:11434", "qwen3:4b", 503),
+    ],
+)
+def test_route_fails_closed(monkeypatch, enabled, token, owner_token, endpoint, model, expected):
+    app = build(monkeypatch, endpoint, enabled=enabled, token=token, owner_token=owner_token, model=model)
+    response = TestClient(app, client=("127.0.0.1", 50000)).post(
+        PATH, json={"message": "Test"}, headers=DEVICE_AUTH,
+    )
+    assert response.status_code == expected
+
+
+def test_credentials_and_local_routes_stay_separate(monkeypatch, local_model):
+    endpoint, inference_requests, _ = local_model
+    app = build(monkeypatch, endpoint)
+    local = TestClient(app, client=("127.0.0.1", 50000))
+    remote = TestClient(app, client=("192.0.2.31", 50000))
+    data = {"message": "Merhaba"}
+    assert remote.post(PATH, json=data, headers=DEVICE_AUTH).status_code == 403
+    assert local.post(PATH, json=data).status_code == 401
+    assert local.post(PATH, json=data, headers={"Authorization": f"Bearer {OWNER}"}).status_code == 401
+    assert local.post(PATH, json=data, headers={"X-AURA-Conversation-Token": OWNER}).status_code == 401
+    assert local.post(PATH, json=data, headers=[
+        ("X-Aura-Conversation-Token", DEVICE), ("X-Aura-Conversation-Token", DEVICE),
+    ]).status_code == 401
+    for route in ("/api/assistant/respond", "/api/assistant/respond/stream"):
+        assert local.post(route, json=data, headers={"Authorization": f"Bearer {DEVICE}"}).status_code == 401
+    assert inference_requests == []
+
+
+@pytest.mark.parametrize("body", [
+    b'{"message":"a","message":"b"}',
+    b'{"message":"a","history":[]}',
+    b'{"message":42}',
+    b'{"message":" "}',
+    b'{"message":"\\udc00"}',
+    b'["a"]',
+])
+def test_bad_input_never_reaches_model(monkeypatch, local_model, body):
+    endpoint, inference_requests, _ = local_model
+    app = build(monkeypatch, endpoint)
+    client = TestClient(app, client=("127.0.0.1", 50000))
+    headers = {"Content-Type": "application/json", **DEVICE_AUTH}
+    assert client.post(PATH, content=body, headers=headers).status_code == 422
+    assert inference_requests == []
+
+
+def test_byte_bounds_apply_before_metadata_call(monkeypatch, local_model):
+    endpoint, inference_requests, _ = local_model
+    client = TestClient(build(monkeypatch, endpoint), client=("127.0.0.1", 50000))
+    headers = {"Content-Type": "application/json", **DEVICE_AUTH}
+    assert client.post(PATH, content=b" " * (24 * 1024 + 1), headers=headers).status_code == 413
+    assert client.post(PATH, content=b"{}", headers={"Content-Encoding": "gzip", **headers}).status_code == 415
+    assert inference_requests == []
+
+
+@pytest.mark.parametrize("metadata", [
+    {"capabilities": ["completion"], "model_info": {"name": "alias"}, "remote_model": "cloud"},
+    {"capabilities": ["completion"], "model_info": {}},
+    {"capabilities": ["embedding"], "model_info": {"name": "embedding"}},
+])
+def test_unqualified_model_never_receives_user_text(monkeypatch, local_model, metadata):
+    endpoint, inference_requests, replies = local_model
+    replies["/api/show"] = metadata
+    client = TestClient(build(monkeypatch, endpoint), client=("127.0.0.1", 50000))
+    response = client.post(PATH, json={"message": "Özel kullanıcı metni"}, headers=DEVICE_AUTH)
+    assert response.status_code == 503
+    assert inference_requests == [("/api/show", {"model": "qwen3:4b"})]
+
+
+def test_model_tools_are_not_returned_or_executed(monkeypatch, local_model):
+    endpoint, _, replies = local_model
+    replies["/api/chat"] = {"done": True, "message": {"content": "gizli", "tool_calls": [{"name": "boom"}]}}
+    client = TestClient(build(monkeypatch, endpoint), client=("127.0.0.1", 50000))
+    response = client.post(PATH, json={"message": "Test"}, headers=DEVICE_AUTH)
+    assert response.status_code == 503
+    assert response.json() == {"error": "conversation_model_unavailable"}
+
+
+def test_route_is_not_registered_by_default(monkeypatch, local_model):
+    endpoint, _, _ = local_model
+    monkeypatch.delenv("AURA_DEVICE_CONVERSATION_ENABLED", raising=False)
+    monkeypatch.setenv("AURA_DEVICE_CONVERSATION_TOKEN", DEVICE)
+    app = create_api(
+        RuntimeConfig(runtime="ollama", model="qwen3:4b"),
+        backend_config=BackendConfig(endpoint=endpoint),
+    )
+    client = TestClient(app, client=("127.0.0.1", 50000))
+    assert client.post(PATH, json={"message": "Test"}, headers=DEVICE_AUTH).status_code == 404
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Native Linux OCI smoke; Windows is separate")
+def test_real_core_entrypoint_serves_device_conversation(local_model, tmp_path):
+    backend, calls, _ = local_model
+    with socket.socket() as available_port:
+        available_port.bind(("127.0.0.1", 0))
+        port = available_port.getsockname()[1]
+    core = f"http://127.0.0.1:{port}"
+    env = {
+        key: value for key, value in os.environ.items()
+        if not key.startswith(("AURA_", "OLLAMA_", "LOCALAPPDATA", "XDG_"))
+        and not key.lower().endswith("_proxy")
+    }
+    env.update(
+        HOME=str(tmp_path), XDG_DATA_HOME=str(tmp_path / "data"),
+        AURA_CORE_HOST="127.0.0.1", AURA_CORE_PORT=str(port),
+        AURA_STORAGE_MODE="local", AURA_RUNTIME="ollama", AURA_MODEL="qwen3:4b",
+        AURA_BACKEND_ENDPOINT=backend, AURA_OLLAMA_BASE_URL=backend,
+        AURA_API_BEARER_TOKEN=OWNER, AURA_DEVICE_CONVERSATION_ENABLED="1",
+        AURA_DEVICE_CONVERSATION_TOKEN=DEVICE,
+    )
+    opener = build_opener(ProxyHandler({}))
+    log = tmp_path / "core.log"
+    with log.open("wb") as stream, subprocess.Popen(
+        [sys.executable, "-m", "aura_core"], env=env, cwd=tmp_path,
+        stdout=stream, stderr=subprocess.STDOUT,
+    ) as process:
+        try:
+            deadline = time.monotonic() + 30
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    with opener.open(core + "/api/health/live", timeout=1):
+                        break
+                except (URLError, TimeoutError):
+                    time.sleep(0.1)
+            else:
+                pytest.fail(log.read_text(errors="replace")[-6000:])
+            request = Request(
+                core + PATH,
+                data=json.dumps({"message": "Merhaba"}).encode(),
+                headers={"Content-Type": "application/json", **DEVICE_AUTH},
+            )
+            with opener.open(request, timeout=5) as response:
+                assert json.load(response) == {"assistant_reply": "Yerel Türkçe yanıt."}
+            assert [path for path, _ in calls] == ["/api/show", "/api/chat"]
+        finally:
+            process.terminate()
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)

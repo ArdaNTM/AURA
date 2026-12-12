@@ -2909,6 +2909,10 @@ def create_api(
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"items": items, "count": len(items)}
 
+    from aura_core.application.device_conversation import install_device_conversation
+
+    install_device_conversation(app, config, resolved_backend_config)
+
     app.include_router(continuous_router)
     app.include_router(jarvis_router)
 
