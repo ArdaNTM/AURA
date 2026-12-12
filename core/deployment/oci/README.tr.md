@@ -278,3 +278,33 @@ işlem durur; başka bir sağlam SQLite yedeği de bu kontrolden geçmez.
 aynı seçeneği kabul eder. Bu kontrol canlı dizine yazma izni vermez.
 
 Kaynak: [Oracle Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm).
+
+### Ayrı statik web paketi (yayın veya eşleşme değil)
+
+Oracle Core kaynak paketinin yanında, **aynı Git commit'inden** tarayıcı arayüzü ZIP'i
+üretilebilir. Bu paket sadece mevcut Türkçe Vite arayüzünü, kurulum bildirimini,
+simgeleri ve statik varlıkları içerir. Birleşik ürünün arayüz bileşenidir; Core
+kurucusu bunu yayınlamaz ve bu aşamada hesaba, mikrofona, kameraya veya Core'a bağlamaz.
+
+Derleme makinesinde Git, Python 3.13 ve Node.js 24 gerekir. npm, depodaki
+`package-lock.json` ile kurulum yapar; Electron kurulum betikleri çalıştırılmaz.
+Tekrarlanabilirlik aynı commit, Node/npm sürümleri ve derleme platformu içindir.
+Yerel düzenlemeler, ortam dosyaları ve Owner anahtarı derlemeye alınmaz.
+
+```bash
+commit="$(git rev-parse HEAD)"
+python3.13 core/deployment/oci/oci_a1_web_bundle.py build \
+  --repo . --commit "$commit" --output /tmp/aura-web.zip
+python3.13 core/deployment/oci/oci_a1_web_bundle.py verify \
+  --bundle /tmp/aura-web.zip
+python3.13 core/deployment/oci/oci_a1_web_bundle.py preview \
+  --bundle /tmp/aura-web.zip --port 5280
+```
+
+Makinedeki tarayıcıda `http://127.0.0.1:5280/` adresini açın. Önizleme sadece
+ZIP'in doğrulanmış statik dosyalarını sunar, önbelleğe aldırmaz ve hiçbir API'yi
+aktarmadan çalışır. Telefon görünümü tarayıcının cihaz görünümüyle sınanabilir;
+bu gerçek telefon eşleşmesi veya TLS doğrulaması değildir. Uzak cihaz erişimi için
+Vite'ın geliştirme/önizleme proxy'sini veya Core'un Owner API'sini internete açmayın.
+Kaynağı doğrulanmış ZIP için derlemenin verdiği dış SHA-256 değerini kullanın;
+ZIP içi dosya özeti tek başına yayıncı kimliğini doğrulamaz.

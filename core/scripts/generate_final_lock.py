@@ -168,6 +168,7 @@ def files_to_hash() -> list[Path]:
         ROOT / "core" / "tests" / "test_oci_a1_verify_install.py",
         ROOT / "core" / "tests" / "test_oci_a1_verify_runtime.py",
         ROOT / "core" / "tests" / "test_oci_a1_source_bundle.py",
+        ROOT / "core" / "tests" / "test_oci_a1_web_bundle.py",
         ROOT / "core" / "tests" / "test_device_conversation.py",
         ROOT / "core" / "tests" / "test_device_sessions.py",
         ROOT / "scripts" / "aura_device_chat.py",

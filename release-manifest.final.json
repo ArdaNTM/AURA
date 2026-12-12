@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T23:08:55.981879+00:00",
-  "git_commit": "91132c283e58700fc4085ecf5c26c4b4b6ad3d30",
+  "generated_at": "2026-12-12T23:39:37.118430+00:00",
+  "git_commit": "d6b476b197214b5763c0b21f5d3e74a3205113f1",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:b31a9faadd4714770a2a6fd669a592722d68eb9f44a6629144dd6af4d534be35",
-  "file_count": 658,
+  "release_digest": "sha256:a032dd21d54c025ac7191ca2fefbd10909090bfba76d897e3e18ba416d1c9316",
+  "file_count": 660,
   "files": [
     {
       "path": ".gitattributes",
@@ -470,7 +470,7 @@
     },
     {
       "path": "aura-ui/src/jarvis-clean.css",
-      "sha256": "80ad60b07bcdc40b73c55263244c4791931fc53b71e5c0039d2fd37a96c5bcea"
+      "sha256": "ed23c925b2ea8b366ebbdfe70f3b6d79b6e6fa28bf396912b11a814ec2764029"
     },
     {
       "path": "aura-ui/src/mail/localReplyPreview.ts",
@@ -753,12 +753,16 @@
       "sha256": "a0a28f3dc782919aae65f7bcbd0729bd81a208a9558c3f98966dabd62ca1e407"
     },
     {
+      "path": "core/deployment/oci/oci_a1_web_bundle.py",
+      "sha256": "557fd47b98155d86a1d34288960e04d05d973ad529042f506e68edc9f4a733ed"
+    },
+    {
       "path": "core/deployment/oci/oci_core_probe.py",
       "sha256": "de569a57158302c899619efd71d538be42f69f875d31d356101444c63704449c"
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "33a299a2957cc069ba618f629202ea7a69e0539665fce614d1405313b0ebca2e"
+      "sha256": "82f7177be6facc020a4b89997ffa475c430e5110faa6d218375252abdd9ec473"
     },
     {
       "path": "core/frontend/package-lock.json",
@@ -806,7 +810,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "c92e3417e0fdf2da6a6f72aed5b080040c00f98e205addbe268801698f313d07"
+      "sha256": "9696121723530e51a01987a55d5b26c05fdd2dd2c2ddd36d97364a12e976964a"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2523,6 +2527,10 @@
     {
       "path": "core/tests/test_oci_a1_verify_runtime.py",
       "sha256": "a9db4d37910d3bfb2b75de3548a2bff2964b24b200742e1e19f9b383d53e879e"
+    },
+    {
+      "path": "core/tests/test_oci_a1_web_bundle.py",
+      "sha256": "68dfa6efceffcf33e39ab0ea3a4674a8c3b245d591e2357f784d15a5bb53b7f8"
     },
     {
       "path": "core/tests/test_osworld_secure_live.py",
