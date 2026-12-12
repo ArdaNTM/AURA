@@ -137,6 +137,8 @@ def files_to_hash() -> list[Path]:
         # Integrate opt-in voice artifacts and the privileged Electron shell.
         ROOT / "core" / "scripts" / "install_nirvana_voice_models.py",
         ROOT / "core" / "scripts" / "kokoro_tts_mcp.py",
+        ROOT / "core" / "scripts" / "local_research_mcp.py",
+        ROOT / "core" / "scripts" / "aura_local_filesystem_mcp.py",
         ROOT / "aura-ui" / "index.html",
         ROOT / "aura-ui" / "public" / "aura.webmanifest",
         ROOT / "aura-ui" / "public" / "app-icons",
@@ -148,6 +150,7 @@ def files_to_hash() -> list[Path]:
         ROOT / "core" / "tests" / "test_first_party_chat_memory.py",
         ROOT / "core" / "tests" / "test_oci_a1_core_launch.py",
         ROOT / "core" / "tests" / "test_oci_a1_verify_install.py",
+        ROOT / "core" / "tests" / "test_oci_a1_source_bundle.py",
         ROOT / "core" / "tests" / "test_device_conversation.py",
         ROOT / "scripts" / "aura_device_chat.py",
         ROOT / "tests" / "device" / "test_aura_device_chat.py",
