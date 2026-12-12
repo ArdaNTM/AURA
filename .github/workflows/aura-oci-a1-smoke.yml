@@ -49,3 +49,11 @@ jobs:
           PY_CHECK
       - name: Test true Core launch against a loopback inference fixture
         run: uv run --frozen pytest -q --tb=short tests/test_oci_a1_core_launch.py tests/test_oci_a1_state.py tests/test_oci_a1_host.py tests/test_oci_a1_verify_install.py tests/test_oci_a1_source_bundle.py tests/test_device_conversation.py
+      - name: Start Core from the extracted source package
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d "$RUNNER_TEMP/aura-a1-release.XXXXXX")"
+          mkdir "$temp_dir/staged"
+          python deployment/oci/oci_a1_source_bundle.py --repo .. --commit "$(git rev-parse HEAD)" --output "$temp_dir/a1.tar.gz"
+          tar -xzf "$temp_dir/a1.tar.gz" -C "$temp_dir/staged"
+          PYTHONPATH="$temp_dir/staged/core/src" uv run --frozen pytest -q --tb=short tests/test_oci_a1_core_launch.py::test_real_core_entrypoint_and_turkish_response_transport

@@ -42,8 +42,9 @@ EXPECTED_SHA256='BURAYA_GUVENILIR_KAYITTAKI_64_HANELI_PAKET_OZETI'
 ```
 
 Özet kontrolü başarısız olursa **arşivi açma**. Pakette Core kaynakları,
-kilitli Python bağımlılık listesi, OCI kurulum dosyaları, örnek ayar ve terminal
-sohbet istemcisi bulunur. `AURA-OCI-BUNDLE.json` tam commit ve taşınan
+kilitli Python bağımlılık listesi, OCI kurulum dosyaları, örnek ayar, terminal
+sohbet istemcisi ve başlatmada kullanılan üç ayrı yerel sağlayıcı betiği bulunur.
+Dosya sağlayıcısının gerekli `test-data` dizini boş gelir; örnek dosya taşınmaz. `AURA-OCI-BUNDLE.json` tam commit ve taşınan
 dosyaların özetlerini listeler. Model, bağımlılık wheel'leri, gerçek
 `.env`, kişisel veri, Git geçmişi, testler ve UI pakette yoktur. Bu bir
 çevrimdışı kurulum değil; reçetedeki `uv sync` ve gerçek ARM64 kabul

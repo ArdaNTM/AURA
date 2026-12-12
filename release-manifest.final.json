@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T20:10:49.560314+00:00",
-  "git_commit": "17461d6aa2a7dde1474edd9427c40ea732359781",
+  "generated_at": "2026-12-12T20:12:38.592628+00:00",
+  "git_commit": "9a47c9253ed77150a45f2ab37e5c4b65190f4b7a",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:abd6ca01b22bca7d888a287a228b0d8e454d6b743f708e02825441ea78af3573",
-  "file_count": 630,
+  "release_digest": "sha256:2c73fa9c95cfc66f4eef652bdb28e24603a40ff510a6bbd7552e66ba6e2a2708",
+  "file_count": 632,
   "files": [
     {
       "path": ".gitattributes",
@@ -22,7 +22,7 @@
     },
     {
       "path": ".github/workflows/aura-oci-a1-smoke.yml",
-      "sha256": "a478fe44c346ff1c6d770b52c595cf64994d686046ef12ca4e2b81fc4949a196"
+      "sha256": "b2d3e4f060c52ed9403ee8dfe5979f64c687fc9941983b0380e062ca649c2f4e"
     },
     {
       "path": ".github/workflows/aura-osworld-secure-live.yml",
@@ -662,7 +662,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
-      "sha256": "e6c0563c5c42f0d385fb8e5bff545c946f432f1648ff5bc2b3251a492ebe5b58"
+      "sha256": "72ff808a5473741bae140792c8ecbca34a7fbf9b7e4bb58d62b76346aab8cafe"
     },
     {
       "path": "core/deployment/oci/oci_a1_state.py",
@@ -678,7 +678,7 @@
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "2c15d2c0cada5b198ec6c0ae7c9178b4e25ffdbfa57b8eafc8bc130bd7d319ba"
+      "sha256": "2d27ad70ae113c9601956c0e170fe9e2ca508f3866164d5b6f055843111b7e94"
     },
     {
       "path": "core/frontend/package-lock.json",
@@ -699,6 +699,10 @@
     {
       "path": "core/scripts/aura_docker_broker_service.py",
       "sha256": "bf96177fbc4f5ff79de5b22b84240f5ca153dec8108f1fc584f28101c86edc9d"
+    },
+    {
+      "path": "core/scripts/aura_local_filesystem_mcp.py",
+      "sha256": "2d9fe8b3eeb86147b502b25f1826df6d93387a83d3739e0a8866c5890c18884b"
     },
     {
       "path": "core/scripts/aura_ubuntu_broker_forced_command.py",
@@ -722,7 +726,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "a8f08b348168c60892d5796d12777e4f6e9b5f4b26c25486ae8a3d33a9846831"
+      "sha256": "1d4977ac551e5062bdc488e3199bbb46bb990478fa080150266b484663411878"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -739,6 +743,10 @@
     {
       "path": "core/scripts/kokoro_tts_mcp.py",
       "sha256": "f757e40d73ed74a8cdbc698895a05bfcb2b2364be97d2df4209c18f30f76bc5d"
+    },
+    {
+      "path": "core/scripts/local_research_mcp.py",
+      "sha256": "d864ceb845fedc245539d4b43ec984e667fb0a06dbfe83b3546e3bc8efa3d355"
     },
     {
       "path": "core/scripts/osworld_gateway_support.py",
@@ -2414,7 +2422,7 @@
     },
     {
       "path": "core/tests/test_oci_a1_source_bundle.py",
-      "sha256": "3d894dc093139989d4a04e295c8aa72668b3796151b7f03532881c5b188c1948"
+      "sha256": "773ecafb8a5795f4a9e16edb5c59e759684a1229dc67f57aa0f3439c75797ed4"
     },
     {
       "path": "core/tests/test_oci_a1_verify_install.py",

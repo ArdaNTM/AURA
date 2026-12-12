@@ -35,6 +35,9 @@ RUNTIME_RESOURCES = {
 REQUIRED = {
     "core/pyproject.toml",
     "core/uv.lock",
+    "core/scripts/local_research_mcp.py",
+    "core/scripts/aura_local_filesystem_mcp.py",
+    "core/scripts/kokoro_tts_mcp.py",
     "scripts/aura_device_chat.py",
     *(OCI_PREFIX + name for name in (
         "README.tr.md", "aura-a1-install.sh", "aura-core-a1.service",
@@ -197,6 +200,7 @@ def build(repo: Path, commit: str, output: Path) -> dict[str, object]:
         "commit": commit,
         "release_digest": release_digest,
         "scope": "source_only_no_dependencies_or_install",
+        "empty_runtime_directories": ["test-data"],
         "files": [{"path": path, "sha256": locked[path], "mode": f"{mode[path]:04o}"} for path in paths],
     }
     metadata = (json.dumps(inventory, ensure_ascii=True, sort_keys=True, indent=2) + "\n").encode("ascii")
@@ -208,6 +212,12 @@ def build(repo: Path, commit: str, output: Path) -> dict[str, object]:
             with gzip.GzipFile(fileobj=handle, filename="", mode="wb", mtime=0) as zipped:
                 with tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as archive:
                     _tar_member(archive, BUNDLE_MANIFEST, metadata)
+                    # The bounded filesystem provider requires this directory to
+                    # exist at startup; never ship its repository fixture files.
+                    empty = tarfile.TarInfo("test-data")
+                    empty.type = tarfile.DIRTYPE
+                    empty.mode = 0o755
+                    archive.addfile(empty)
                     for path in paths:
                         _tar_member(archive, path, payload[path], mode[path])
             handle.flush()

@@ -22,6 +22,8 @@ METADATA = "AURA-OCI-BUNDLE.json"
 
 SOURCES = {
     "core/pyproject.toml", "core/uv.lock", "scripts/aura_device_chat.py",
+    "core/scripts/local_research_mcp.py", "core/scripts/aura_local_filesystem_mcp.py",
+    "core/scripts/kokoro_tts_mcp.py",
     *(OCI + name for name in (
         "README.tr.md", "aura-a1-install.sh", "aura-core-a1.service",
         "core-a1.env.example", "oci_a1_host.py", "oci_a1_state.py",
@@ -48,6 +50,7 @@ class A1SourceBundleTest(unittest.TestCase):
         self.write(".env", b"dummy unshippable file")
         self.write("models/example.gguf", b"example model fixture")
         self.write("data/state.json", b"example private state fixture")
+        self.write("test-data/never-package.txt", b"unshippable fixture")
         self.write(OCI + "unexpected.py", b"non-allowlisted helper")
         self.files = SOURCES | {"aura-ui/test.js"}
 
@@ -105,9 +108,11 @@ class A1SourceBundleTest(unittest.TestCase):
         self.assertEqual(report["release_digest"], manifest["release_digest"])
         self.assertEqual(report["file_count"], len(SOURCES))
         with tarfile.open(first, "r:gz") as archive:
-            self.assertEqual(archive.getnames(), [METADATA, *sorted(SOURCES)])
+            self.assertEqual(archive.getnames(), [METADATA, "test-data", *sorted(SOURCES)])
+            self.assertTrue(archive.getmember("test-data").isdir())
             metadata = json.load(archive.extractfile(METADATA))
             self.assertEqual(metadata["commit"], commit)
+            self.assertEqual(metadata["empty_runtime_directories"], ["test-data"])
             self.assertEqual(metadata["release_digest"], report["release_digest"])
             self.assertEqual(set(item["path"] for item in metadata["files"]), SOURCES)
             for identity in metadata["files"]:
@@ -118,6 +123,7 @@ class A1SourceBundleTest(unittest.TestCase):
                 self.assertEqual(hashlib.sha256(payload).hexdigest(), identity["sha256"])
             archive.extractall(self.root / "source", filter="data")
         self.assertEqual((self.root / "source" / ENTRY).read_bytes(), f"source fixture:{ENTRY}\n".encode())
+        self.assertEqual(list((self.root / "source/test-data").iterdir()), [])
 
     def test_full_lock_payload_must_match_even_outside_packaged_paths(self):
         self.lock()
