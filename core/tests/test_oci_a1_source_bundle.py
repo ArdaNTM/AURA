@@ -1,0 +1,191 @@
+"""User-entry-point tests for the OCI source archive (no installation)."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "core/deployment/oci/oci_a1_source_bundle.py"
+OCI = "core/deployment/oci/"
+ENTRY = "core/src/aura_core/__main__.py"
+LOCK = "release-manifest.final.json"
+METADATA = "AURA-OCI-BUNDLE.json"
+
+SOURCES = {
+    "core/pyproject.toml", "core/uv.lock", "scripts/aura_device_chat.py",
+    *(OCI + name for name in (
+        "README.tr.md", "aura-a1-install.sh", "aura-core-a1.service",
+        "core-a1.env.example", "oci_a1_host.py", "oci_a1_state.py",
+        "oci_a1_verify_install.py", "oci_core_probe.py",
+    )),
+    ENTRY, "core/src/aura_core/application/feature_index.json",
+}
+
+
+@unittest.skipUnless(shutil.which("git"), "Git is needed for fixture commits")
+class A1SourceBundleTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.repo = self.root / "fixture"
+        self.repo.mkdir()
+        self.git("init", "--quiet")
+        self.git("config", "user.name", "AURA test fixture")
+        self.git("config", "user.email", "test@example.invalid")
+        for path in SOURCES:
+            self.write(path, f"source fixture:{path}\n".encode())
+        self.write("aura-ui/test.js", b"non-runtime locked input")
+        self.write(".env", b"dummy unshippable file")
+        self.write("models/example.gguf", b"example model fixture")
+        self.write("data/state.json", b"example private state fixture")
+        self.write(OCI + "unexpected.py", b"non-allowlisted helper")
+        self.files = SOURCES | {"aura-ui/test.js"}
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-C", str(self.repo), *args], stderr=subprocess.PIPE, text=True,
+        ).strip()
+
+    def write(self, name, content):
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+
+    def lock(self, files=None):
+        paths = self.files if files is None else files
+        entries = [
+            {"path": path, "sha256": hashlib.sha256((self.repo / path).read_bytes()).hexdigest()}
+            for path in sorted(paths, key=str.lower)
+        ]
+        identity = "".join(f"{e['path']}\t{e['sha256']}\n" for e in entries).encode("ascii")
+        manifest = {
+            "algorithm": "SHA-256", "files": entries, "file_count": len(entries),
+            "release_digest": "sha256:" + hashlib.sha256(identity).hexdigest(),
+        }
+        self.write(LOCK, json.dumps(manifest).encode())
+        return manifest
+
+    def commit(self):
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "-m", "Exact packaging fixture")
+        return self.git("rev-parse", "HEAD")
+
+    def pack(self, commit, file, expected=0):
+        report = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", str(self.repo), "--commit", commit,
+             "--output", str(file)],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(report.returncode, expected, report.stdout + report.stderr)
+        return json.loads(report.stdout)
+
+    def test_exact_commit_reproduces_bytes_and_ships_only_verified_sources(self):
+        manifest = self.lock()
+        commit = self.commit()
+        self.write(ENTRY, b"unstaged change must not ship")
+        self.write("core/src/aura_core/untracked.py", b"untracked source must not ship")
+        self.write(".env.local", b"untracked fixture must not ship")
+        self.git("add", ".env.local")
+        first = self.root / "one.tar.gz"
+        second = self.root / "two.tar.gz"
+        report = self.pack(commit, first)
+        self.assertEqual(report, self.pack(commit, second))
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        self.assertEqual(report["archive_sha256"], hashlib.sha256(first.read_bytes()).hexdigest())
+        self.assertEqual(report["release_digest"], manifest["release_digest"])
+        self.assertEqual(report["file_count"], len(SOURCES))
+        with tarfile.open(first, "r:gz") as archive:
+            self.assertEqual(archive.getnames(), [METADATA, *sorted(SOURCES)])
+            metadata = json.load(archive.extractfile(METADATA))
+            self.assertEqual(metadata["commit"], commit)
+            self.assertEqual(metadata["release_digest"], report["release_digest"])
+            self.assertEqual(set(item["path"] for item in metadata["files"]), SOURCES)
+            for identity in metadata["files"]:
+                member = archive.getmember(identity["path"])
+                self.assertTrue(member.isfile())
+                self.assertEqual((member.uid, member.gid, member.mtime), (0, 0, 0))
+                payload = archive.extractfile(member).read()
+                self.assertEqual(hashlib.sha256(payload).hexdigest(), identity["sha256"])
+            archive.extractall(self.root / "source", filter="data")
+        self.assertEqual((self.root / "source" / ENTRY).read_bytes(), f"source fixture:{ENTRY}\n".encode())
+
+    def test_full_lock_payload_must_match_even_outside_packaged_paths(self):
+        self.lock()
+        self.write("aura-ui/test.js", b"drift in a lock entry not in the archive")
+        output = self.root / "mismatch.tar.gz"
+        report = self.pack(self.commit(), output, expected=1)
+        self.assertIn("aura-ui/test.js", report["reason"])
+        self.assertFalse(output.exists())
+
+    def test_every_runtime_path_must_be_locked(self):
+        self.lock(self.files - {ENTRY})
+        output = self.root / "missing.tar.gz"
+        self.assertIn("kilidinde", self.pack(self.commit(), output, expected=1)["reason"])
+        self.assertFalse(output.exists())
+
+    def test_aggregate_lock_digest_and_commit_must_be_pinned(self):
+        manifest = self.lock()
+        manifest["release_digest"] = "sha256:" + ("e" * 64)
+        self.write(LOCK, json.dumps(manifest).encode())
+        commit = self.commit()
+        output = self.root / "blocked.tar.gz"
+        self.assertIn("40", self.pack(commit[:12], output, expected=1)["reason"])
+        self.assertIn("birleşik özeti", self.pack(commit, output, expected=1)["reason"])
+        self.assertFalse(output.exists())
+
+    def test_destinations_including_dangling_links_are_never_overwritten(self):
+        self.lock()
+        commit = self.commit()
+        output = self.root / "existing.tar.gz"
+        output.write_bytes(b"keep")
+        self.assertIn("üzerine yazılmadı", self.pack(commit, output, expected=1)["reason"])
+        self.assertEqual(output.read_bytes(), b"keep")
+        if sys.platform != "win32":
+            link = self.root / "dangling.tar.gz"
+            link.symlink_to(self.root / "missing")
+            self.assertIn("üzerine yazılmadı", self.pack(commit, link, expected=1)["reason"])
+            self.assertTrue(link.is_symlink())
+            self.assertFalse(link.exists())
+
+    def test_private_asset_inside_runtime_directory_fails_closed(self):
+        self.write("core/src/aura_core/cache/state.json", b"dummy state")
+        self.lock(self.files | {"core/src/aura_core/cache/state.json"})
+        output = self.root / "forbidden.tar.gz"
+        self.assertIn("izin listesi", self.pack(self.commit(), output, expected=1)["reason"])
+        self.assertFalse(output.exists())
+
+    @unittest.skipIf(sys.platform == "win32", "fixture symlink requires POSIX")
+    def test_locked_source_link_is_rejected(self):
+        self.lock()
+        path = self.repo / ENTRY
+        path.unlink()
+        path.symlink_to("elsewhere.py")
+        output = self.root / "symlink.tar.gz"
+        self.assertIn("normal kilitli dosya", self.pack(self.commit(), output, expected=1)["reason"])
+        self.assertFalse(output.exists())
+
+    @unittest.skipIf(sys.platform == "win32", "POSIX mode assertions")
+    def test_output_is_private_and_retains_git_executable_bit(self):
+        self.lock()
+        installer = OCI + "aura-a1-install.sh"
+        path = self.repo / installer
+        path.chmod(0o755)
+        output = self.root / "private.tar.gz"
+        self.pack(self.commit(), output)
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
+        with tarfile.open(output, "r:gz") as archive:
+            self.assertEqual(archive.getmember(installer).mode, 0o755)
+
+
+if __name__ == "__main__":
+    unittest.main()

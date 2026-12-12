@@ -48,4 +48,4 @@ jobs:
           assert {0: "host_profile_ready", 1: "blocked"}.get(int(sys.argv[2])) == report["status"], report
           PY_CHECK
       - name: Test true Core launch against a loopback inference fixture
-        run: uv run --frozen pytest -q --tb=short tests/test_oci_a1_core_launch.py tests/test_oci_a1_state.py tests/test_oci_a1_host.py tests/test_oci_a1_verify_install.py tests/test_device_conversation.py
+        run: uv run --frozen pytest -q --tb=short tests/test_oci_a1_core_launch.py tests/test_oci_a1_state.py tests/test_oci_a1_host.py tests/test_oci_a1_verify_install.py tests/test_oci_a1_source_bundle.py tests/test_device_conversation.py

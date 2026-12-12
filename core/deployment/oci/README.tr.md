@@ -9,6 +9,47 @@ Bu profil **Ubuntu/Oracle Linux ARM64, 2 OCPU ve 12 GB RAM için başlangıç ad
 - `/opt/aura/JAS/core` altından `uv sync --frozen --no-dev --python 3.13` çalıştır. Kurulumda mevcut kilit dosyasını değiştirerek sorun gizleme. Bu kilit isteğe bağlı ses yollarının çok büyük bağımlılıklarını da içerir; baştan disk alanını kontrol et. ARM64 wheel bulunmazsa söz konusu paketi ve hatayı kaydet. Çapraz çözümleme native çalışma testi değildir. İlk profil metin ağırlıklıdır. Bu kurulumda güvenilmeyen ses/video yüklemelerini açma.
 - Kullanılacak Ollama örneğini ayrıca hazırla. İlk kapasite denemesinde küçük bir model kullan veya onaylı bir çıkarım hizmetine özel bağlantı kur. Sebepsiz model indirilmez; örnek ayar Ollama'yı veya modeli kurmaz. Ollama'nın kullandığı kaynaklar Core servis sınırına dahil değildir.
 
+### İsteğe bağlı: sabit sürümden kaynak paketi hazırla
+
+Onayladığın tam commit kimliğini kullanarak paketi, Git yüklü yerel
+Linux hazırlık makinesinde oluştur. Komut çalışma kopyasındaki değişiklikleri,
+indeks eklerini ve untracked dosyaları değil yalnızca o commit'in Git
+nesnelerini okur. Commit içindeki sürüm kilidinin birleşik özetini ve
+kilitli dosyaların tek tek özetlerini doğrular. Çıktı varsa üzerine yazmaz.
+
+```sh
+COMMIT='BURAYA_ONAYLANAN_TAM_40_HANELI_COMMIT'
+BUNDLE="$PWD/aura-a1-source.tar.gz"
+python3 core/deployment/oci/oci_a1_source_bundle.py --commit "$COMMIT" --output "$BUNDLE"
+```
+
+JSON çıktısındaki `archive_sha256` değerini sakla. Arşivi kendi ortamına
+taşıdıktan sonra, açmadan önce aynı değeri **güvendiğin ayrı bir kayıttan**
+karşılaştır. Paket özeti tek başına imza değildir; kaynağın güveni ayrıca
+doğrulanmalıdır. Aşağıdaki hedef, kurulum kullanıcısına ait hazırlanmış
+**boş** dizindir; mevcut bir sürümün üstüne açma.
+
+```sh
+EXPECTED_SHA256='BURAYA_GUVENILIR_KAYITTAKI_64_HANELI_PAKET_OZETI'
+(
+  set -e
+  printf '%s  %s\n' "$EXPECTED_SHA256" "$BUNDLE" | sha256sum --check --strict -
+  test -d /opt/aura/JAS
+  STAGED_FILES=$(ls -A /opt/aura/JAS)
+  test -z "$STAGED_FILES"
+  tar -xzf "$BUNDLE" -C /opt/aura/JAS --no-same-owner
+)
+```
+
+Özet kontrolü başarısız olursa **arşivi açma**. Pakette Core kaynakları,
+kilitli Python bağımlılık listesi, OCI kurulum dosyaları, örnek ayar ve terminal
+sohbet istemcisi bulunur. `AURA-OCI-BUNDLE.json` tam commit ve taşınan
+dosyaların özetlerini listeler. Model, bağımlılık wheel'leri, gerçek
+`.env`, kişisel veri, Git geçmişi, testler ve UI pakette yoktur. Bu bir
+çevrimdışı kurulum değil; reçetedeki `uv sync` ve gerçek ARM64 kabul
+adımlarının yerini tutmaz. Araç yükleme yapmaz, paket aktarmayı veya
+servis kurulumunu başlatmaz.
+
 ### Kaynak ön kontrolü (salt okunur)
 
 Onayladığın ARM64 sunucuda, servis kurulumundan önce sürümün bulunduğu

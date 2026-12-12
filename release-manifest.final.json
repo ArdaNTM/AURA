@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T18:37:43.040059+00:00",
-  "git_commit": "a53db564c26aed05b179d4e0ba6870e3745edf82",
+  "generated_at": "2026-12-12T20:10:49.560314+00:00",
+  "git_commit": "17461d6aa2a7dde1474edd9427c40ea732359781",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:9ce0500dac676631cb63bcc93701858b6887c357b52c7f759681e259a01efccc",
-  "file_count": 628,
+  "release_digest": "sha256:abd6ca01b22bca7d888a287a228b0d8e454d6b743f708e02825441ea78af3573",
+  "file_count": 630,
   "files": [
     {
       "path": ".gitattributes",
@@ -22,7 +22,7 @@
     },
     {
       "path": ".github/workflows/aura-oci-a1-smoke.yml",
-      "sha256": "807b1e5ff13a6c3e28f4c70bc9d81d32599d2e7d851aa87a20776efc4dcdd8d9"
+      "sha256": "a478fe44c346ff1c6d770b52c595cf64994d686046ef12ca4e2b81fc4949a196"
     },
     {
       "path": ".github/workflows/aura-osworld-secure-live.yml",
@@ -661,6 +661,10 @@
       "sha256": "de690e36928ecaf60ca1425a014c9d1fc4fee603d239ea40ac38e8ec9fe526ab"
     },
     {
+      "path": "core/deployment/oci/oci_a1_source_bundle.py",
+      "sha256": "e6c0563c5c42f0d385fb8e5bff545c946f432f1648ff5bc2b3251a492ebe5b58"
+    },
+    {
       "path": "core/deployment/oci/oci_a1_state.py",
       "sha256": "4fa0ce188779ca96bd18aa2d50846e62bf7923eb14109ce70cdb4c13a82cd575"
     },
@@ -674,7 +678,7 @@
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "86ca07e8cd0938c98098d7fdae5eb4533bb04f98357ef503229e9bf7f76577ab"
+      "sha256": "2c15d2c0cada5b198ec6c0ae7c9178b4e25ffdbfa57b8eafc8bc130bd7d319ba"
     },
     {
       "path": "core/frontend/package-lock.json",
@@ -718,7 +722,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "136d9560400c49670779d1c3fe8bbecb2e56c82491ccb5479cbdb98be267fe70"
+      "sha256": "a8f08b348168c60892d5796d12777e4f6e9b5f4b26c25486ae8a3d33a9846831"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2407,6 +2411,10 @@
     {
       "path": "core/tests/test_oci_a1_core_launch.py",
       "sha256": "1892309afab27ee66635a2e2426d5eae646afe6e76c3550214f9af7e9eb246d9"
+    },
+    {
+      "path": "core/tests/test_oci_a1_source_bundle.py",
+      "sha256": "3d894dc093139989d4a04e295c8aa72668b3796151b7f03532881c5b188c1948"
     },
     {
       "path": "core/tests/test_oci_a1_verify_install.py",
