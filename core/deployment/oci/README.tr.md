@@ -101,6 +101,28 @@ performansını doğrulamaz. Çalıştığı kabuğun cgroup sınırını ölçe
 servisinin sınırını değil. Core biriminin kendi 8 GiB bellek üst sınırı bu
 sonuçtan bağımsızdır; 3. bölümde Core ve Ollama'yı ayrı ölç.
 
+### Sanal ortamı doğrula (salt okunur)
+
+Hazırlık ağacını doğruladıktan ve `uv sync --frozen --no-dev --python 3.13`
+başarıyla bittikten sonra, servisi kurmadan önce **ayrıcalıksız** kurulum
+hesabıyla çalıştır. Daha önce doğruladığın kaynak kodun dışından bir
+doğrulayıcı çalıştırma. `-I -S -B` bu komutun kullanıcı ayarlarını,
+sanal ortamın giriş betiklerini ve önbellek yazımını devre dışı bırakır:
+
+```sh
+/opt/aura/JAS/core/.venv/bin/python -I -S -B \
+  /opt/aura/JAS/core/deployment/oci/oci_a1_verify_runtime.py \
+  --release-dir /opt/aura/JAS
+```
+
+`a1_runtime_metadata_verified` yalnızca Linux ARM64 üzerindeki bu Python
+3.13 ortamında zorunlu paketlerin kayıtlı sürümleri ve düzenlenebilir
+AURA Core kaynağı eşleştiğinde çıkar. Eksik/sürümü farklı paketler ayrı
+listelenir. İsteğe bağlı ve platforma özgü transitif paketlerin tamamını
+denetlemez; paket dosyalarının kurulu olması ya da içe aktarılabilmesi
+garantisi değildir. Hiçbir paketi yüklemez, modeli veya servisi başlatmaz,
+ağa çıkmaz. 3. bölümdeki gerçek çalışma testini ayrıca uygula.
+
 ## 2. Loopback servis kurulumu
 
 AURA'nın gerçek giriş noktası `python -m aura_core` ağ dinlemesini loopback ile sınırlar. Bu korumayı kaldırma; ilk erişim yönetim makinesinden SSH tüneli üzerinden olmalı.

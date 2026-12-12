@@ -45,7 +45,9 @@ REQUIRED = {
         "oci_a1_verify_install.py", "oci_core_probe.py",
     )),
 }
-OPTIONAL = {OCI_PREFIX + name for name in ("oci_a1_source_bundle.py", "oci_a1_verify_stage.py")}
+OPTIONAL = {OCI_PREFIX + name for name in (
+    "oci_a1_source_bundle.py", "oci_a1_verify_stage.py", "oci_a1_verify_runtime.py",
+)}
 
 
 class BundleError(ValueError):

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 
 import { AuraApiError, respondAsAssistant, synthesizeLocalSpeech } from "./api/client";
 import { OrderedAudioPlayback } from "./voice/orderedAudioPlayback";
+import type { ModelTurnOutcome } from "./voice/modelTextTiming";
 
 /** Speech text is presentation-only; untrusted research/tool evidence is untouched. */
 export function normalizeSpeechText(text: string): string {
@@ -44,6 +45,7 @@ type AuraJarvisBridgeProps = {
   directive?: string;
   researchOutput?: unknown;
   requestId?: number;
+  replyId?: string | null;
   onStatus?: (
     status: "processing" | "ready" | "speaking" | "error",
     errorMessage?: string,
@@ -53,33 +55,43 @@ type AuraJarvisBridgeProps = {
   sessionActive?: boolean;
   enableSpeech?: boolean;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
-  onDelta?: (delta: string) => void;
+  onDelta?: (delta: string, replyId: string | null) => void;
+  onTurnEnd?: (replyId: string, outcome: ModelTurnOutcome) => void;
 };
 
 export default function AuraJarvisBridge({
   directive,
   researchOutput,
   requestId = 0,
+  replyId = null,
   onStatus,
   speakThroughSession,
   sessionActive = false,
   enableSpeech = false,
   history = [],
   onDelta,
+  onTurnEnd,
 }: AuraJarvisBridgeProps) {
-  const latest = useRef({ directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta });
-  latest.current = { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta };
+  const latest = useRef({ directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta, replyId, onTurnEnd });
+  latest.current = { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta, replyId, onTurnEnd };
   useEffect(() => {
-    const { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta } = latest.current;
+    const { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta, replyId, onTurnEnd } = latest.current;
     if (requestId <= 0 || !directive?.trim()) return;
 
     const abort = new AbortController();
     let cancelled = false;
     const playback = new OrderedAudioPlayback();
+    let settled = false;
+    const settle = (outcome: ModelTurnOutcome) => {
+      if (settled) return;
+      settled = true;
+      if (replyId) onTurnEnd?.(replyId, outcome);
+    };
     const bargeIn = () => {
       cancelled = true;
       abort.abort();
       playback.cancel();
+      settle("cancelled");
       onStatus?.("ready");
     };
     const mute = () => playback.cancel();
@@ -88,6 +100,7 @@ export default function AuraJarvisBridge({
     const run = async () => {
       onStatus?.("processing");
       let inferred = false;
+      let completed = false;
       try {
         const result = await respondAsAssistant(directive.trim(), researchOutput, history, abort.signal);
         if (cancelled) return;
@@ -97,7 +110,7 @@ export default function AuraJarvisBridge({
         }
         if (!result.assistant_reply?.trim()) throw new Error("Yerel model boş yanıt üretti.");
         inferred = true;
-        onDelta?.(result.assistant_reply);
+        onDelta?.(result.assistant_reply, replyId);
         if (enableSpeech && latest.current.enableSpeech) {
           for (const segment of speechChunks(result.assistant_reply, 420)) {
             if (cancelled) return;
@@ -113,7 +126,10 @@ export default function AuraJarvisBridge({
             }
           }
         }
-        if (!cancelled) onStatus?.("ready");
+        if (!cancelled) {
+          completed = true;
+          onStatus?.("ready");
+        }
       } catch (error) {
         if (!cancelled) {
           const degraded = !inferred && error instanceof AuraApiError && error.status === 503;
@@ -122,6 +138,7 @@ export default function AuraJarvisBridge({
           onStatus?.("error", message, degraded);
         }
       } finally {
+        settle(cancelled ? "cancelled" : completed ? "complete" : "failed");
         await playback.close().catch(() => undefined);
       }
     };
@@ -132,6 +149,7 @@ export default function AuraJarvisBridge({
       cancelled = true;
       abort.abort();
       playback.cancel();
+      settle("cancelled");
       void playback.close().catch(() => undefined);
     };
   }, [requestId]);
