@@ -6,13 +6,17 @@ Core liveness and readiness endpoints, which are intentionally separate.
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
 import platform
+import time
+import warnings
 from collections.abc import Mapping
+from http.client import HTTPException
 from urllib.error import URLError
 from urllib.parse import urlsplit
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 
 def configuration_errors(env: Mapping[str, str], operating_system: str, machine: str) -> list[str]:
@@ -67,21 +71,104 @@ def _port(env: Mapping[str, str]) -> int | None:
     return port if 1 <= port <= 65535 else None
 
 
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def _loopback_opener():
+    # Ignore ambient proxy settings and never forward a bearer to a redirect.
+    return build_opener(ProxyHandler({}), NoRedirect())
+
+
 def health(port: int, stage: str, timeout: float = 4) -> bool:
     """Check exact HTTP and payload contract; do not use proxy configuration."""
     expected = {"live": "ok", "ready": "ready"}[stage]
-    opener = build_opener(ProxyHandler({}))
+    opener = _loopback_opener()
     try:
         with opener.open(f"http://127.0.0.1:{port}/api/health/{stage}", timeout=timeout) as response:
             payload = json.loads(response.read(8193))
             return response.status == 200 and isinstance(payload, dict) and payload.get("status") == expected
-    except (OSError, URLError, ValueError):
+    except (OSError, URLError, ValueError, HTTPException, RecursionError):
         return False
+
+
+_ACCEPTANCE_MESSAGE = "Türkçe ve tek kısa cümleyle yanıtla: AURA bağlantı kontrolü başarılı mı?"
+_LINE_LIMIT = 128 * 1024
+_STREAM_LIMIT = 512 * 1024
+_EVENT_LIMIT = 4096
+
+
+def accept(port: int, bearer: str, timeout: int) -> tuple[dict[str, object], bool]:
+    """Exercise the owner-approved, fixed Turkish prompt; never return its text."""
+    result: dict[str, object] = {"status": "failed", "stage": "live"}
+    if not health(port, "live"):
+        return result, False
+    result["stage"] = "ready"
+    if not health(port, "ready"):
+        return result, False
+    result["stage"] = "conversation"
+    request = Request(
+        f"http://127.0.0.1:{port}/api/assistant/respond/stream",
+        data=json.dumps({"message": _ACCEPTANCE_MESSAGE}).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/x-ndjson",
+            "Authorization": f"Bearer {bearer}",
+        },
+    )
+    started = time.monotonic()
+    first_text: float | None = None
+    size = 0
+    try:
+        with _loopback_opener().open(request, timeout=min(timeout, 20)) as response:
+            if response.status != 200 or response.headers.get_content_type() != "application/x-ndjson":
+                return result, False
+            for _ in range(_EVENT_LIMIT):
+                line = response.readline(_LINE_LIMIT + 1)
+                now = time.monotonic()
+                size += len(line)
+                if (not line or not line.endswith(b"\n") or len(line) > _LINE_LIMIT
+                        or size > _STREAM_LIMIT or now - started > timeout):
+                    return result, False
+                event = json.loads(line)
+                if not isinstance(event, dict) or "error" in event:
+                    return result, False
+                delta = event.get("delta")
+                if first_text is None and isinstance(delta, str) and delta.strip():
+                    first_text = now
+                if event.get("done") is True:
+                    if first_text is None or event.get("finish_reason") != "stop":
+                        return result, False
+                    return {
+                        "status": "passed",
+                        "stage": "conversation",
+                        "first_text_ms": round((first_text - started) * 1000),
+                        "total_ms": round((now - started) * 1000),
+                    }, True
+    except (OSError, URLError, ValueError, HTTPException, RecursionError):
+        pass
+    return result, False
+
+
+def _read_bearer() -> str | None:
+    try:
+        value = os.environ.get("AURA_API_BEARER_TOKEN")
+        if value is None:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", getpass.GetPassWarning)
+                value = getpass.getpass("AURA erişim anahtarı (gizli): ")
+    except (EOFError, OSError, getpass.GetPassWarning):
+        return None
+    # Keep header values printable ASCII without whitespace/control characters.
+    return value if len(value) >= 32 and all(33 <= ord(c) <= 126 for c in value) else None
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=["config", "live", "ready"])
+    parser.add_argument("check", choices=["config", "live", "ready", "accept"])
+    parser.add_argument("--timeout", type=int, default=120,
+                        help="Kabul konuşması için süre sınırı (1–300 saniye)")
     args = parser.parse_args()
     if args.check == "config":
         errors = configuration_errors(os.environ, platform.system(), platform.machine())
@@ -92,6 +179,20 @@ def main() -> int:
         return int(bool(errors))
 
     port = _port(os.environ)
+    if args.check == "accept":
+        if not 1 <= args.timeout <= 300:
+            parser.error("--timeout 1 ile 300 saniye arasında olmalı.")
+        if port is None:
+            print(json.dumps({"status": "failed", "stage": "configuration"}))
+            return 1
+        bearer = _read_bearer()
+        if bearer is None:
+            print(json.dumps({"status": "failed", "stage": "credential"}))
+            return 1
+        report, passed = accept(port, bearer, args.timeout)
+        print(json.dumps(report, sort_keys=True))
+        return 0 if passed else 1
+
     ok = port is not None and health(port, args.check)
     if args.check == "live":
         print("AURA süreci yanıt veriyor." if ok else "AURA sürecine yerel bağlantı kurulamadı.")
