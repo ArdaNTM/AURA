@@ -1,0 +1,32 @@
+name: AURA browser voice output measurement
+on:
+  pull_request:
+    paths:
+      - "aura-ui/src/voice/**"
+      - "aura-ui/tests/voice-*.test.mjs"
+      - "aura-ui/package.json"
+      - "aura-ui/package-lock.json"
+      - ".github/workflows/aura-voice-output-measurement.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  voice-contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: aura-ui
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Verify playback timing and review invariants
+        run: node --experimental-strip-types --test tests/voice-output-measurement.test.mjs tests/voice-readiness.test.mjs tests/voice-review.test.mjs
+      - name: Install locked web dependencies
+        run: npm ci --ignore-scripts
+      - name: Compile the browser application
+        run: npm run build
