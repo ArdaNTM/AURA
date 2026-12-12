@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   AuraApiError, getMemoryReflectionProposals,
   type MemoryReflectionKind, type MemoryReflectionProposal,
@@ -21,7 +21,7 @@ const descriptions = {
 
 type Filter = "all" | MemoryReflectionKind;
 type State =
-  | { kind: "loading" | "disabled" }
+  | { kind: "hidden" | "loading" | "disabled" }
   | { kind: "error"; message: string }
   | { kind: "ready"; items: MemoryReflectionProposal[] };
 
@@ -48,14 +48,32 @@ function validProposal(item: MemoryReflectionProposal): boolean {
 }
 
 export default function MemoryReflectionPanel() {
-  const [state, setState] = useState<State>({ kind: "loading" });
+  const [state, setState] = useState<State>({ kind: "hidden" });
   const [filter, setFilter] = useState<Filter>("all");
-  const [revision, setRevision] = useState(0);
+  const contentId = useId();
+  const activeRequest = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  useEffect(() => () => {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+  }, []);
+
+  function hide() {
+    activeRequest.current?.abort();
+    activeRequest.current = null;
+    setFilter("all");
+    setState({ kind: "hidden" });
+  }
+
+  async function load() {
+    activeRequest.current?.abort();
     const controller = new AbortController();
-    void getMemoryReflectionProposals(controller.signal).then(result => {
-      if (controller.signal.aborted) return;
+    activeRequest.current = controller;
+    setFilter("all");
+    setState({ kind: "loading" });
+    try {
+      const result = await getMemoryReflectionProposals(controller.signal);
+      if (activeRequest.current !== controller || controller.signal.aborted) return;
       if (result.mode === "disabled") {
         setState({ kind: "disabled" });
       } else if (result.mode === "reviewable_suggestions_only" && Array.isArray(result.items)) {
@@ -65,15 +83,16 @@ export default function MemoryReflectionPanel() {
       } else {
         setState({ kind: "error", message: "Beklenmeyen öneri biçimi; kayıtlar gösterilmedi." });
       }
-    }).catch((error: unknown) => {
-      if (controller.signal.aborted) return;
-      const forbidden = error instanceof AuraApiError && error.status === 403;
+    } catch (error: unknown) {
+      if (activeRequest.current !== controller || controller.signal.aborted) return;
+      const forbidden = error instanceof AuraApiError && (error.status === 401 || error.status === 403);
       setState({ kind: "error", message: forbidden
         ? "Oturumun bu hafıza kapsamına erişimi yok."
         : "Hafıza önerileri alınamadı. Yerel AURA bağlantısını kontrol edin." });
-    });
-    return () => controller.abort();
-  }, [revision]);
+    } finally {
+      if (activeRequest.current === controller) activeRequest.current = null;
+    }
+  }
 
   const items = state.kind === "ready" ? state.items : [];
   const visible = filter === "all" ? items : items.filter(item => item.kind === filter);
@@ -84,68 +103,80 @@ export default function MemoryReflectionPanel() {
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h3 className="font-semibold text-cyan-200">Hafıza önerileri</h3>
-          <p className="mt-1 text-slate-400">Yerel adaylar ve kaynak kayıt kimlikleri. Bu panel hafızaya yazmaz.</p>
+          <p className="mt-1 text-slate-400">
+            İnceleme bekleyen öneriler. Bunlar onaylı hafıza kayıtları değildir; buradan kaydedilmez veya paylaşılmaz.
+          </p>
         </div>
-        <button type="button" disabled={state.kind === "loading"}
-          className="rounded border border-cyan-800 px-3 py-2 text-cyan-200 disabled:opacity-50"
-          onClick={() => { setState({ kind: "loading" }); setRevision(value => value + 1); }}>
-          Yenile
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" aria-controls={contentId} aria-expanded={state.kind !== "hidden"}
+            className="rounded border border-cyan-800 px-3 py-2 text-cyan-200"
+            onClick={state.kind === "hidden" ? () => void load() : hide}>
+            {state.kind === "hidden" ? "Hafıza önerilerini göster"
+              : state.kind === "loading" ? "Yüklemeyi iptal et" : "Önerileri gizle"}
+          </button>
+          {(state.kind === "ready" || state.kind === "disabled" || state.kind === "error") &&
+            <button type="button" aria-controls={contentId}
+              className="rounded border border-cyan-800 px-3 py-2 text-cyan-200" onClick={() => void load()}>
+              Önerileri yenile
+            </button>}
+        </div>
       </header>
-      {state.kind === "loading" && <p role="status">Öneriler alınıyor…</p>}
-      {state.kind === "disabled" && <p role="status">Boşta hafıza incelemesi bu kurulumda kapalı.</p>}
-      {state.kind === "error" && <p role="alert" className="text-amber-300">{state.message}</p>}
-      {state.kind === "ready" && items.length === 0 && <p role="status">Henüz incelemeye hazır öneri yok.</p>}
-      {state.kind === "ready" && items.length > 0 && <>
-        <label className="flex flex-wrap items-center gap-2 text-slate-200">
-          Öneri türü
-          <select value={filter} onChange={(event) => {
-            const value = event.currentTarget.value;
-            if (value === "all" || Object.hasOwn(descriptions, value)) setFilter(value as Filter);
-          }} className="rounded border border-cyan-800 bg-slate-950 px-2 py-1">
-            <option value="all">Tümü ({items.length})</option>
-            {Object.entries(descriptions).map(([kind, description]) => (
-              <option key={kind} value={kind}>
-                {description.title} ({items.filter(item => item.kind === kind).length})
-              </option>
-            ))}
-          </select>
-        </label>
-        <p role="status" className="text-slate-400">
-          {visible.length ? `${visible.length} / ${items.length} öneri gösteriliyor.` : "Bu türde öneri yok."}
-        </p>
-        <ul className="space-y-2">
-          {visible.map(item => {
-            const description = descriptions[item.kind];
-            const concepts = Array.isArray(item.shared_concepts)
-              ? item.shared_concepts.slice(0, 8).map(text => safeText(text, 64)).filter(Boolean)
-              : [];
-            const score = item.confidence;
-            return (
-              <li key={item.proposal_id} className="rounded border border-cyan-950 p-3">
-                <h4 className="font-medium text-cyan-100">{description.title}</h4>
-                <p className="mt-1 text-slate-300">{description.detail}</p>
-                {typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1 && (
-                  <p className="mt-1 text-slate-400">
-                    Benzerlik puanı: {Math.round(score * 100)} / 100 · Doğruluk ölçümü değil
-                  </p>
-                )}
-                {concepts.length > 0 && (
-                  <p className="mt-1 break-words text-slate-400">Ortak kavramlar: {concepts.join(", ")}</p>
-                )}
-                <details className="mt-2">
-                  <summary className="cursor-pointer text-cyan-300">Kaynak kayıt kimlikleri</summary>
-                  <ul className="mt-1">
-                    {sourceIds(item).map(id => (
-                      <li key={id}><code className="break-all text-slate-300">{id}</code></li>
-                    ))}
-                  </ul>
-                </details>
-              </li>
-            );
-          })}
-        </ul>
-      </>}
+      <div id={contentId} hidden={state.kind === "hidden"} className="space-y-3">
+        {state.kind === "loading" && <p role="status">Öneriler alınıyor…</p>}
+        {state.kind === "disabled" && <p role="status">Boşta hafıza incelemesi bu kurulumda kapalı.</p>}
+        {state.kind === "error" && <p role="alert" className="text-amber-300">{state.message}</p>}
+        {state.kind === "ready" && items.length === 0 && <p role="status">Henüz incelemeye hazır öneri yok.</p>}
+        {state.kind === "ready" && items.length > 0 && <>
+          <label className="flex flex-wrap items-center gap-2 text-slate-200">
+            Öneri türü
+            <select value={filter} onChange={(event) => {
+              const value = event.currentTarget.value;
+              if (value === "all" || Object.hasOwn(descriptions, value)) setFilter(value as Filter);
+            }} className="rounded border border-cyan-800 bg-slate-950 px-2 py-1">
+              <option value="all">Tümü ({items.length})</option>
+              {Object.entries(descriptions).map(([kind, description]) => (
+                <option key={kind} value={kind}>
+                  {description.title} ({items.filter(item => item.kind === kind).length})
+                </option>
+              ))}
+            </select>
+          </label>
+          <p role="status" className="text-slate-400">
+            {visible.length ? `${visible.length} / ${items.length} öneri gösteriliyor.` : "Bu türde öneri yok."}
+          </p>
+          <ul className="space-y-2">
+            {visible.map(item => {
+              const description = descriptions[item.kind];
+              const concepts = Array.isArray(item.shared_concepts)
+                ? item.shared_concepts.slice(0, 8).map(text => safeText(text, 64)).filter(Boolean)
+                : [];
+              const score = item.confidence;
+              return (
+                <li key={item.proposal_id} className="rounded border border-cyan-950 p-3">
+                  <h4 className="font-medium text-cyan-100">{description.title}</h4>
+                  <p className="mt-1 text-slate-300">{description.detail}</p>
+                  {typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1 && (
+                    <p className="mt-1 text-slate-400">
+                      Benzerlik puanı: {Math.round(score * 100)} / 100 · Doğruluk ölçümü değil
+                    </p>
+                  )}
+                  {concepts.length > 0 && (
+                    <p className="mt-1 break-words text-slate-400">Ortak kavramlar: {concepts.join(", ")}</p>
+                  )}
+                  <details className="mt-2">
+                    <summary className="cursor-pointer text-cyan-300">Kaynak kayıt kimlikleri</summary>
+                    <ul className="mt-1">
+                      {sourceIds(item).map(id => (
+                        <li key={id}><code className="break-all text-slate-300">{id}</code></li>
+                      ))}
+                    </ul>
+                  </details>
+                </li>
+              );
+            })}
+          </ul>
+        </>}
+      </div>
     </section>
   );
 }
