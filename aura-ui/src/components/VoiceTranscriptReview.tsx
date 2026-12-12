@@ -13,10 +13,11 @@ const SHORTCUT_LABELS = {
   hud: "Ana ekrana dön",
 };
 
-export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onInsert, onDiscard, onShortcut }: {
+export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSend, onInsert, onDiscard, onShortcut }: {
   pending: ReviewedTranscript;
   hasDraft: boolean;
   blocked: boolean;
+  onSend: (reviewed: ReviewedTranscript) => void;
   onInsert: () => void;
   onDiscard: () => void;
   onShortcut: (shortcut: VoiceHudShortcut) => void;
@@ -26,9 +27,11 @@ export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onIn
     <section className="astral-card" aria-label="Ses metnini incele">
       <div role="status">{CAPTURE_LABELS[pending.source]} · Ses metni onay bekliyor</div>
       <p className="max-h-28 overflow-auto whitespace-pre-wrap break-words">{pending.text}</p>
-      <p>Bu metin gönderilmedi. {hasDraft ? "Yazdığın metin komut alanında duruyor." : "Komut alanına alıp düzenleyebilirsin."}</p>
+      <p>Bu metin gönderilmedi. {hasDraft ? "Yazdığın taslak korunuyor. Ses metnini önce komut alanına ekleyebilirsin." : "Komut alanına alıp düzenleyebilirsin."}</p>
       {pending.source !== "microphone" && <p><small>Yeni konuşmalar incelemekte olduğun metni değiştirmez.</small></p>}
       <div className="astral-chips">
+        {!hasDraft && <button type="button" className="astral-pill" disabled={blocked}
+          onClick={() => onSend(pending)}>Bu metni gönder</button>}
         <button type="button" className="astral-pill" disabled={blocked} onClick={onInsert}>
           {hasDraft ? "Komut alanına ekle" : "Komut alanına al"}
         </button>

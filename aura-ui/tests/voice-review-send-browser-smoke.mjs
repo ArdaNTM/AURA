@@ -1,0 +1,122 @@
+/** Optional actual AURA UI check using Chromium fake capture and endpoint fixtures. */
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+const { chromium } = createRequire(import.meta.url)("playwright");
+const origin = process.env.AURA_TEST_URL || "http://127.0.0.1:5198";
+const browser = await chromium.launch({
+  executablePath: process.env.AURA_TEST_CHROMIUM,
+  args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+});
+try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(7500);
+  const plans = [], replies = [], sessionSpeech = [];
+  let recognition = 0, duplex = 0;
+  await page.route(url => url.origin === origin && url.pathname.startsWith("/api/"), async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/api/speech/transcribe") {
+      recognition++;
+      return route.fulfill({ json: { text: "Mikrofon deneme cümlesi.", language: "tr" } });
+    }
+    if (path === "/api/speech/health") return route.fulfill({ json: {
+      full_duplex_available: true, sherpa_onnx: { enabled: false, available: false },
+      tts_readiness: { registered: false, turkish_config_validated: false },
+    } });
+    if (path === "/api/speech/sessions") {
+      const body = route.request().postDataJSON();
+      assert.equal(body.confirmed, true);
+      return route.fulfill({ json: { session_id: body.session_id, state: "listening" } });
+    }
+    if (path === "/api/speech/sessions/audio") {
+      duplex++;
+      assert.equal(route.request().postDataJSON().confirmed, true);
+      return route.fulfill({ json: { transcript: "Çift yönlü deneme cümlesi." } });
+    }
+    if (path === "/api/speech/sessions/speak") {
+      sessionSpeech.push(route.request().postDataJSON());
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (path === "/api/tasks/plan") {
+      plans.push(route.request().postDataJSON().directive);
+      return route.fulfill({ json: { resource_scope: "local-assistant", steps: [] } });
+    }
+    if (path === "/api/assistant/respond") {
+      replies.push(route.request().postDataJSON().message);
+      return route.fulfill({ json: { assistant_reply: "Onaylanan Türkçe yanıt.", model: "fixture", degraded: false } });
+    }
+    if (path === "/api/speech/synthesize") throw new Error("Unexpected fallback synthesis in this fixture");
+    return route.fulfill({ status: 503, json: { detail: "Not used by this fixture" } });
+  });
+  await page.addInitScript(() => {
+    window.EventSource = class {
+      constructor() { setTimeout(() => this.onopen?.(), 0); }
+      close() {}
+    };
+    let signalUntil = 0;
+    window.testSpeech = () => { signalUntil = performance.now() + 380; };
+    AnalyserNode.prototype.getFloatTimeDomainData = function (samples) {
+      samples.fill(this.fftSize === 1024 && performance.now() < signalUntil ? 0.06 : 0);
+    };
+  });
+
+  assert.equal((await page.goto(origin)).status(), 200);
+  const shortcuts = page.getByLabel("Kısayollar", { exact: true });
+  await shortcuts.click();
+  await page.getByRole("button", { name: "Sesli yanıtı kapat", exact: true }).click();
+  const review = page.getByRole("region", { name: "Ses metnini incele" });
+  const capture = async () => {
+    await page.getByRole("button", { name: "Konuş", exact: true }).click();
+    const stop = page.getByRole("button", { name: "Dinlemeyi durdur", exact: true });
+    await stop.waitFor();
+    await page.waitForTimeout(140);
+    await stop.click();
+    await review.getByText("Mikrofon deneme cümlesi.", { exact: true }).waitFor();
+  };
+  await capture();
+  assert.deepEqual(plans, []);
+  const composer = page.getByLabel("AURA komutu");
+  await page.getByText("Yazarak devam et", { exact: true }).click();
+  await composer.fill("Mevcut yazılı taslak");
+  assert.equal(await review.getByRole("button", { name: "Bu metni gönder", exact: true }).count(), 0);
+  await review.getByRole("button", { name: "Ses metnini bırak", exact: true }).click();
+  assert.equal(await composer.inputValue(), "Mevcut yazılı taslak");
+  assert.deepEqual(plans, []);
+  await composer.fill("");
+  await capture();
+  assert.deepEqual(plans, []);
+  await review.getByRole("button", { name: "Bu metni gönder", exact: true }).click();
+  await review.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.body.textContent.includes("Son sohbet yanıtı zamanlaması"));
+  assert.deepEqual(plans, ["Mikrofon deneme cümlesi."]);
+  assert.deepEqual(replies, plans);
+
+  const enableSpeech = page.getByRole("button", { name: "Sesli yanıtı aç", exact: true });
+  if (!await enableSpeech.isVisible()) await shortcuts.click();
+  await enableSpeech.click();
+  const voiceOptions = page.getByRole("button", { name: "Sohbet ve ses", exact: true });
+  if (!await voiceOptions.isVisible()) await shortcuts.click();
+  await voiceOptions.click();
+  await page.getByRole("button", { name: "MİKROFON + SESİ BAŞLAT" }).click();
+  await page.getByText("MİKROFON DİNLİYOR", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.testSpeech());
+  await review.getByText("Çift yönlü deneme cümlesi.", { exact: true }).waitFor();
+  assert.equal(plans.length, 1);
+  assert.equal(sessionSpeech.length, 0);
+  await review.getByRole("button", { name: "Bu metni gönder", exact: true }).click();
+  await review.waitFor({ state: "hidden" });
+  await page.getByText("Son ses metni zamanlaması", { exact: true }).click();
+  await page.getByText("Ses metni → inceleme seçimin", { exact: true }).waitFor();
+  await page.waitForFunction(() => document.body.textContent.includes("Son sohbet yanıtı zamanlaması"));
+  assert.deepEqual(plans, ["Mikrofon deneme cümlesi.", "Çift yönlü deneme cümlesi."]);
+  assert.deepEqual(replies, plans);
+  assert.equal(sessionSpeech.length, 1);
+  assert.equal(sessionSpeech[0].confirmed, true);
+  assert.equal(sessionSpeech[0].text, "Onaylanan Türkçe yanıt.");
+  assert.equal(recognition, 2);
+  assert.equal(duplex, 1);
+  console.log(JSON.stringify({ kind: "synthetic_voice_review_send", recorded: recognition + duplex,
+    approvedPlanRequests: plans.length, activeSessionSpeech: sessionSpeech.length, draftPreserved: true }));
+} finally {
+  await browser.close();
+}
