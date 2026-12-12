@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T22:11:04.620867+00:00",
-  "git_commit": "c29b2656e7428afe85ea19ab28ceac375cc46a4d",
+  "generated_at": "2026-12-12T22:39:03.889824+00:00",
+  "git_commit": "a8848d917bbf774f116beff1cb11923a3c5fd279",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:d2a7215b66b99e56c57eff05f004be483dc93618e7f275aff382df64c28558ff",
-  "file_count": 655,
+  "release_digest": "sha256:61080a9315b1dbdb88dbcf43dbed3bb098153930dfbbc2d0938a9fe6712295b3",
+  "file_count": 658,
   "files": [
     {
       "path": ".gitattributes",
@@ -134,7 +134,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "cc1d901f179765848560bad42feebf804c220cf41eb58fb09b1d5d3b64d69061"
+      "sha256": "07d6bd6705f2a464b2a2edef4d5b8f74c97e6d6c409db013576072180c3124ec"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -207,6 +207,10 @@
     {
       "path": "aura-ui/src/components/AstralCore.tsx",
       "sha256": "81874eaaa8f722720b3a59143cceef7daf161281eae770476f83d4a79edee8fc"
+    },
+    {
+      "path": "aura-ui/src/components/BrowserConnectionNotice.tsx",
+      "sha256": "551f344cfacaf2416f8f5e02bbfb7e758a2550b9e0ba1c5880d57e534cdd62eb"
     },
     {
       "path": "aura-ui/src/components/CanvasHologramRenderer.ts",
@@ -334,7 +338,7 @@
     },
     {
       "path": "aura-ui/src/components/MemoryReflectionPanel.tsx",
-      "sha256": "4e2892951a6fc23381651861d6aa244544d9c5c0dc3ad0b93c1d9bc301947243"
+      "sha256": "e671bb9849a191558693712b6c33ec3dc58c02b0d4c7b2fcfab45ebebcf95606"
     },
     {
       "path": "aura-ui/src/components/OfflineImageExamplePanel.tsx",
@@ -378,7 +382,7 @@
     },
     {
       "path": "aura-ui/src/components/VoiceTranscriptReview.tsx",
-      "sha256": "8403fe36c3349f2ae1c3e36421a77d5ef9fe9ccd7bf3d7a965d8055f1aa1e0da"
+      "sha256": "e298547ae1e2b91d7deeb2d97f742220f0ace600cc42b2e934205a984ace9d24"
     },
     {
       "path": "aura-ui/src/developer/localPatchReview.ts",
@@ -641,12 +645,20 @@
       "sha256": "9cbff3709257947b6e2fa035368048a9c4638ee79b404f560c10c627e216c23f"
     },
     {
+      "path": "aura-ui/tests/browser-connection-smoke.mjs",
+      "sha256": "5a584261f694f65ed45623f73a47d35e5c9fb135fe6bd6b49028a8b879b446cb"
+    },
+    {
       "path": "aura-ui/tests/installable-web.test.mjs",
       "sha256": "3d1b43d095f8ac257213b8ad6c96e56bec23bb1073d23bed8255ad0b504bbcc1"
     },
     {
       "path": "aura-ui/tests/local-product-camera-browser.mjs",
       "sha256": "44906cc1fa7769a7ca58ec65a8e167b0a8ba2691cc213bc2ae8f2c354c972c93"
+    },
+    {
+      "path": "aura-ui/tests/memory-reflection-browser.mjs",
+      "sha256": "790532cdfba2ce38c677588e9681c791f7c5fce92ba8a749d29bad2be3ed0928"
     },
     {
       "path": "aura-ui/tests/product-frame.test.mjs",
@@ -690,7 +702,7 @@
     },
     {
       "path": "aura-ui/tests/voice-review-send-browser-smoke.mjs",
-      "sha256": "187a440d33196313a98a33a724f028eb378a4672f8eea785226b283cca3d8c6c"
+      "sha256": "90e140aebd63992583bda0b77e8f2d3ce1c760f2c8c3e9385505c02875e09115"
     },
     {
       "path": "aura-ui/tests/voice-review.test.mjs",
@@ -794,7 +806,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "1976c2fb06de2bfa2a6b8ee0d7b4cf8784c99e44d3518f289b046fae26af8bb8"
+      "sha256": "c92e3417e0fdf2da6a6f72aed5b080040c00f98e205addbe268801698f313d07"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",

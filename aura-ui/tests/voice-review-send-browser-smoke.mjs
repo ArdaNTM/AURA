@@ -1,7 +1,7 @@
 /** Optional actual AURA UI check using Chromium fake capture and endpoint fixtures. */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-const { chromium } = createRequire(import.meta.url)("playwright");
+const { chromium } = createRequire(import.meta.url)(process.env.AURA_TEST_PLAYWRIGHT ?? "playwright");
 const origin = process.env.AURA_TEST_URL || "http://127.0.0.1:5198";
 const browser = await chromium.launch({
   executablePath: process.env.AURA_TEST_CHROMIUM,
@@ -12,11 +12,13 @@ try {
   page.setDefaultTimeout(7500);
   const plans = [], replies = [], sessionSpeech = [];
   let recognition = 0, duplex = 0;
+  const shortTranscript = "Mikrofon deneme cümlesi.";
+  const longTranscript = Array.from({ length: 28 }, (_, i) => `Deneme satırı ${i + 1}.`).join("\n");
   await page.route(url => url.origin === origin && url.pathname.startsWith("/api/"), async route => {
     const path = new URL(route.request().url()).pathname;
     if (path === "/api/speech/transcribe") {
       recognition++;
-      return route.fulfill({ json: { text: "Mikrofon deneme cümlesi.", language: "tr" } });
+      return route.fulfill({ json: { text: recognition === 1 ? longTranscript : shortTranscript, language: "tr" } });
     }
     if (path === "/api/speech/health") return route.fulfill({ json: {
       full_duplex_available: true, sherpa_onnx: { enabled: false, available: false },
@@ -64,15 +66,23 @@ try {
   await shortcuts.click();
   await page.getByRole("button", { name: "Sesli yanıtı kapat", exact: true }).click();
   const review = page.getByRole("region", { name: "Ses metnini incele" });
-  const capture = async () => {
+  const transcript = review.getByRole("region", { name: "Algılanan ses metni", exact: true });
+  const capture = async expected => {
     await page.getByRole("button", { name: "Konuş", exact: true }).click();
     const stop = page.getByRole("button", { name: "Dinlemeyi durdur", exact: true });
     await stop.waitFor();
     await page.waitForTimeout(140);
     await stop.click();
-    await review.getByText("Mikrofon deneme cümlesi.", { exact: true }).waitFor();
+    await transcript.waitFor();
+    assert.equal(await transcript.textContent(), expected);
   };
-  await capture();
+  await capture(longTranscript);
+  assert.deepEqual(plans, []);
+  await transcript.focus();
+  assert.equal(await transcript.evaluate(el => el.scrollHeight > el.clientHeight), true);
+  await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(() => document.activeElement?.scrollTop > 0);
+  await page.keyboard.press("Enter");
   assert.deepEqual(plans, []);
   const composer = page.getByLabel("AURA komutu");
   await page.getByText("Yazarak devam et", { exact: true }).click();
@@ -82,9 +92,13 @@ try {
   assert.equal(await composer.inputValue(), "Mevcut yazılı taslak");
   assert.deepEqual(plans, []);
   await composer.fill("");
-  await capture();
+  await capture(shortTranscript);
   assert.deepEqual(plans, []);
-  await review.getByRole("button", { name: "Bu metni gönder", exact: true }).click();
+  await transcript.focus();
+  await page.keyboard.press("Tab");
+  const send = review.getByRole("button", { name: "Bu metni gönder", exact: true });
+  assert.equal(await send.evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press("Space");
   await review.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.body.textContent.includes("Son sohbet yanıtı zamanlaması"));
   assert.deepEqual(plans, ["Mikrofon deneme cümlesi."]);
