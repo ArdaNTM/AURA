@@ -40,6 +40,30 @@ class SpanMaskUnitTests(unittest.TestCase):
 HAS_TOKENIZER = bool(importlib.util.find_spec("tokenizers") and importlib.util.find_spec("jinja2"))
 
 
+def create_byte_tokenizer(path, *, boundaries_special=True, lowercase=False, pad=None):
+    from tokenizers import Tokenizer
+    from tokenizers.decoders import ByteLevel as ByteLevelDecoder
+    from tokenizers.models import BPE
+    from tokenizers.normalizers import Lowercase
+    from tokenizers.pre_tokenizers import ByteLevel
+
+    words = sorted(ByteLevel.alphabet())
+    tokenizer = Tokenizer(BPE(vocab={word: i for i, word in enumerate(words)}, merges=[]))
+    tokenizer.pre_tokenizer = ByteLevel(add_prefix_space=False)
+    tokenizer.decoder = ByteLevelDecoder()
+    if lowercase:
+        tokenizer.normalizer = Lowercase()
+    register = tokenizer.add_special_tokens if boundaries_special else tokenizer.add_tokens
+    register([smoke.START, smoke.END])
+    if pad:
+        register_pad = tokenizer.add_special_tokens if pad == "special" else tokenizer.add_tokens
+        register_pad(["<|endoftext|>"])
+    # These asset defaults must not silently truncate or pad the verification.
+    tokenizer.enable_truncation(4)
+    tokenizer.enable_padding(length=250)
+    tokenizer.save(str(path))
+
+
 @unittest.skipUnless(HAS_TOKENIZER, "isolated tokenizer/Jinja dependencies unavailable")
 class TokenizerCliTests(unittest.TestCase):
     def setUp(self):
@@ -52,24 +76,7 @@ class TokenizerCliTests(unittest.TestCase):
         self.write_config(TEMPLATE)
 
     def create_tokenizer(self, *, boundaries_special=True, lowercase=False):
-        from tokenizers import Tokenizer
-        from tokenizers.decoders import ByteLevel as ByteLevelDecoder
-        from tokenizers.models import BPE
-        from tokenizers.normalizers import Lowercase
-        from tokenizers.pre_tokenizers import ByteLevel
-
-        words = sorted(ByteLevel.alphabet())
-        tokenizer = Tokenizer(BPE(vocab={word: i for i, word in enumerate(words)}, merges=[]))
-        tokenizer.pre_tokenizer = ByteLevel(add_prefix_space=False)
-        tokenizer.decoder = ByteLevelDecoder()
-        if lowercase:
-            tokenizer.normalizer = Lowercase()
-        register = tokenizer.add_special_tokens if boundaries_special else tokenizer.add_tokens
-        register([smoke.START, smoke.END])
-        # These asset defaults must not silently truncate or pad the verification.
-        tokenizer.enable_truncation(4)
-        tokenizer.enable_padding(length=250)
-        tokenizer.save(str(self.tokenizer))
+        create_byte_tokenizer(self.tokenizer, boundaries_special=boundaries_special, lowercase=lowercase)
 
     def write_config(self, template):
         self.config.write_text(json.dumps({"bos_token": None, "eos_token": smoke.END, "chat_template": template}),

@@ -118,7 +118,7 @@ def derive_labels(rendered, token_ids, offsets, spans, special_ids):
     return labels, span_token_counts
 
 
-def inspect(args, tokenizer_factory, env_factory):
+def load_fixture_inputs(args, tokenizer_factory, env_factory):
     token_json = pinned_text(args.tokenizer, args.tokenizer_sha256, MAX_TOKENIZER_BYTES)
     config_json = pinned_text(args.tokenizer_config, args.config_sha256, MAX_CONFIG_BYTES)
     config = json.loads(config_json, object_pairs_hook=gate.unique_object)
@@ -139,7 +139,7 @@ def inspect(args, tokenizer_factory, env_factory):
     environment.globals.clear()
     environment.filters = {key: value for key, value in environment.filters.items() if key == "tojson"}
     compiled = environment.from_string(source)
-    cases = {}
+    fixtures = {}
     for name, messages in CASES.items():
         expected, spans = expected_chat(messages)
         rendered = render_plain(compiled, messages, config)
@@ -152,8 +152,15 @@ def inspect(args, tokenizer_factory, env_factory):
         if tokenizer.decode(encoded.ids, skip_special_tokens=False) != rendered:
             raise gate.ValidationError(f"{name}: tokenizer metni kayıpsız geri döndürmedi.")
         labels, counts = derive_labels(rendered, encoded.ids, encoded.offsets, spans, special_ids)
-        cases[name] = {"tokens": size, "assistant_label_tokens": sum(counts),
-                       "ignored_tokens": labels.count(IGNORE_LABEL), "assistant_turns": len(counts)}
+        fixtures[name] = (encoded.ids, labels, counts)
+    return tokenizer, config, special_ids, fixtures
+
+
+def inspect(args, tokenizer_factory, env_factory):
+    _, _, _, fixtures = load_fixture_inputs(args, tokenizer_factory, env_factory)
+    cases = {name: {"tokens": len(ids), "assistant_label_tokens": sum(counts),
+                    "ignored_tokens": labels.count(IGNORE_LABEL), "assistant_turns": len(counts)}
+             for name, (ids, labels, counts) in fixtures.items()}
     return {"status": "synthetic_template_and_labels_verified", "scope": "fixed_turkish_fixtures_only",
             "model_id": MODEL_ID, "model_revision_label": args.model_revision,
             "tokenizer_sha256": args.tokenizer_sha256, "tokenizer_config_sha256": args.config_sha256,
@@ -162,14 +169,18 @@ def inspect(args, tokenizer_factory, env_factory):
             "unverified": ["model_asset_origin", "dataset_tokenization", "trainer_collator_parity", "training"]}
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Model Factory: yerel Qwen şablonu ve etiket denetimi")
+def add_asset_arguments(parser):
     parser.add_argument("--tokenizer", type=Path, required=True)
     parser.add_argument("--tokenizer-sha256", required=True)
     parser.add_argument("--tokenizer-config", type=Path, required=True)
     parser.add_argument("--config-sha256", required=True)
     parser.add_argument("--model-revision", required=True, type=pinned_revision)
     parser.add_argument("--max-sequence-tokens", required=True, type=int, choices=(256, 512, 1024, 2048))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Model Factory: yerel Qwen şablonu ve etiket denetimi")
+    add_asset_arguments(parser)
     args = parser.parse_args()
     try:
         from jinja2.sandbox import ImmutableSandboxedEnvironment

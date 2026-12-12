@@ -184,3 +184,37 @@ içerir; metin, token kimlikleri veya dosya yolu içermez. Test, gerçek eğitim
 verisinin sınırlarını, trainer/collator eşdeğerliğini, GPU'yu veya eğitim
 başarısını kanıtlamaz. Eğitimden önce gerçek yerel collator maskesi, EOS
 politikası ve güvenli taşma kuralı ayrı bir kabul testiyle doğrulanmalı.
+
+### Collator: üç Türkçe örnekle parti ve padding sözleşmesi
+
+Yukarıdaki tokenizer denetimiyle aynı dosyaları, onaylı SHA-256 değerlerini
+ve aynı bağlam sınırını kullan. Bu ek komut yalnızca üç sabit sentetik
+konuşmayı bir partiye alıp yerel referans sözleşmesini sınar:
+
+```bash
+python -B scripts/model_factory/verify_collator.py \
+  --tokenizer "$AURA_MF_ROOT/tokenizer/tokenizer.json" \
+  --tokenizer-sha256 ONAYLANAN_TOKENIZER_SHA256 \
+  --tokenizer-config "$AURA_MF_ROOT/tokenizer/tokenizer_config.json" \
+  --config-sha256 ONAYLANAN_CONFIG_SHA256 \
+  --model-revision ONAYLANAN_QWEN_40_HANELI_COMMIT_SHA \
+  --max-sequence-tokens 512 --pad-alignment 8
+```
+
+- Sağdaki boşluklar gerçek Qwen PAD tokenı ile doldurulur. Gerçek tokenların
+  dikkat maskesi `1`, PAD maskesi `0`; PAD, kullanıcı/sistem metni, rol
+  işaretleri ve EOS için etiket `-100` kalır. Yalnız asistanın içerik
+  hedefleri etiketlenir ve bir konumlu nedensel kaydırma sonrası sayıları
+  değişmemelidir. Boş, etiketlenebilir hedefi olmayan veya hizalama sonrası
+  sınırı geçen örnek reddedilir; metin kesilmez, örnek atılmaz.
+- Sonuçta satır başına gerçek/PAD token ve asistan hedefi sayıları ile üç
+  referans dizisinin `synthetic_batch_sha256` özeti bulunur; diziler ve
+  metinler terminale yazılmaz. Aynı varlık, örnek sırası ve hizalama aynı
+  özeti üretmelidir. Gerekirse sonraki CPU tabanlı trainer kabul testi,
+  aynı sentetik girdilerle kendi normalleştirilmiş tamsayı dizilerini
+  `assert_candidate_parity` ile referans `input_ids`,
+  `attention_mask` ve `labels` dizilerine bire bir karşılaştırabilir.
+- Bu komut PyTorch/TRL başlatmaz, eğitim verisi veya model ağırlığı okumaz,
+  dosya yazmaz. Geçen sonuç referans sözleşmesini doğrular; harici trainer
+  eşdeğerliği, gerçek veri, eğitimin sonucu ve CUDA/VRAM hâlâ ayrı kabul
+  adımlarıdır.
