@@ -1,5 +1,5 @@
 /* AURA calm JARVIS interface — layered over utility classes without changing behavior. */
-@import url("https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap");
+/* Use local system fonts so the static UI and desktop shell do not contact a font CDN. */
 
 :root {
   font-family: "DM Sans", "Segoe UI", sans-serif;
@@ -40,7 +40,7 @@ button:disabled { cursor: not-allowed; }
 #root { min-height: 100vh; }
 #root main { max-width: 1440px; margin-inline: auto; }
 #root header { border-color: var(--aura-border) !important; }
-#root h1, #root h2, #root h3 { font-family: "Space Grotesk", "DM Sans", sans-serif; letter-spacing: -.025em; }
+#root h1, #root h2, #root h3 { font-family: "Space Grotesk", "DM Sans", "Segoe UI", sans-serif; letter-spacing: -.025em; }
 #root button {
   border-radius: 10px;
   min-height: 36px;

@@ -94,7 +94,31 @@ kotalarının daha dar olanı), işletim sistemi payı sonrası en az 10 GiB
 kullanılabilir toplam RAM ve her belirtilen dosya sisteminde varsayılan 15 GiB
 boş alan arar. Disk alt sınırı `--min-free-gib` ile değiştirilebilir; model ve
 yedek boyutuna göre ayrıca planla. 2 GiB altındaki anlık bellek payı uyarıdır.
-İki dizin aynı dosya sistemindeyse boş alanları toplama.
+İki dizin aynı dosya sistemindeyse boş alanları toplama. Rapor bunu
+`release_and_state_share_filesystem` alanında gösterir. Salt okunur bir
+dosya sistemi ön kontrolden geçmez; bu kontrol yazma izni veya kullanıcı
+kotasını doğrulamaz.
+
+Sürüm ve veri için **ayrı ayrı** alan ayırmayı planlıyorsan, örneğin
+hazırlık/bağımlılıklar için 20 GiB ve veri için 30 GiB, iki bütçeyi birlikte
+ver:
+
+```sh
+python3 /opt/aura/JAS/core/deployment/oci/oci_a1_host.py \
+  --release-dir /opt/aura/JAS --state-dir /var/lib \
+  --release-budget-gib 20 --state-budget-gib 30
+```
+
+Aynı dosya sisteminde bu örnek 50 GiB boş alan ister
+(`shared_filesystem_low_free` yetersiz alanı bildirir); farklı dosya
+sistemlerindeyse her biri yalnız kendi bütçesiyle karşılaştırılır.
+Bu iki seçenek `--min-free-gib` ile birlikte kullanılmaz. Veriyi farklı
+bir dosya sisteminde tutmayı planlıyorsan ek olarak
+`--require-separate-state-filesystem` ver. Hedef dizin oluşmuş ama veri
+dosya sistemi henüz bağlanmamışsa araç aynı dosya sistemine sessizce
+devam etmez (`state_filesystem_not_separate`). Bu seçenek belirli bir OCI
+diskinin kimliğini doğrulamaz; doğru diskin doğru yere bağlandığını ayrıca
+kontrol et. Model, yedek ve büyüme için kendi bütçeni kullan.
 
 Bu kontrol Oracle hesabının Always Free kotasını, gerçek kurulum veya Ollama
 performansını doğrulamaz. Çalıştığı kabuğun cgroup sınırını ölçer, bir systemd
@@ -278,3 +302,33 @@ işlem durur; başka bir sağlam SQLite yedeği de bu kontrolden geçmez.
 aynı seçeneği kabul eder. Bu kontrol canlı dizine yazma izni vermez.
 
 Kaynak: [Oracle Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm).
+
+### Ayrı statik web paketi (yayın veya eşleşme değil)
+
+Oracle Core kaynak paketinin yanında, **aynı Git commit'inden** tarayıcı arayüzü ZIP'i
+üretilebilir. Bu paket sadece mevcut Türkçe Vite arayüzünü, kurulum bildirimini,
+simgeleri ve statik varlıkları içerir. Birleşik ürünün arayüz bileşenidir; Core
+kurucusu bunu yayınlamaz ve bu aşamada hesaba, mikrofona, kameraya veya Core'a bağlamaz.
+
+Derleme makinesinde Git, Python 3.13 ve Node.js 24 gerekir. npm, depodaki
+`package-lock.json` ile kurulum yapar; Electron kurulum betikleri çalıştırılmaz.
+Tekrarlanabilirlik aynı commit, Node/npm sürümleri ve derleme platformu içindir.
+Yerel düzenlemeler, ortam dosyaları ve Owner anahtarı derlemeye alınmaz.
+
+```bash
+commit="$(git rev-parse HEAD)"
+python3.13 core/deployment/oci/oci_a1_web_bundle.py build \
+  --repo . --commit "$commit" --output /tmp/aura-web.zip
+python3.13 core/deployment/oci/oci_a1_web_bundle.py verify \
+  --bundle /tmp/aura-web.zip
+python3.13 core/deployment/oci/oci_a1_web_bundle.py preview \
+  --bundle /tmp/aura-web.zip --port 5280
+```
+
+Makinedeki tarayıcıda `http://127.0.0.1:5280/` adresini açın. Önizleme sadece
+ZIP'in doğrulanmış statik dosyalarını sunar, önbelleğe aldırmaz ve hiçbir API'yi
+aktarmadan çalışır. Telefon görünümü tarayıcının cihaz görünümüyle sınanabilir;
+bu gerçek telefon eşleşmesi veya TLS doğrulaması değildir. Uzak cihaz erişimi için
+Vite'ın geliştirme/önizleme proxy'sini veya Core'un Owner API'sini internete açmayın.
+Kaynağı doğrulanmış ZIP için derlemenin verdiği dış SHA-256 değerini kullanın;
+ZIP içi dosya özeti tek başına yayıncı kimliğini doğrulamaz.

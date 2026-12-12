@@ -7,7 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
-import shutil
+from typing import NamedTuple
 
 GIB = 1024**3
 MIN_CPU_MILLICORES = 2000
@@ -105,10 +105,27 @@ def _min_defined(*values: int | None) -> int | None:
     return min(defined, default=None)
 
 
-def _disk_free(path: Path) -> int | None:
+class Filesystem(NamedTuple):
+    device: int
+    free: int
+    readonly: bool
+
+
+def _filesystem(path: Path) -> Filesystem | None:
     try:
-        return shutil.disk_usage(path).free if path.is_dir() else None
-    except OSError:
+        # Query identity and capacity on the same open directory, even if a mount
+        # changes while this snapshot is collected. No files are created.
+        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            stats = os.fstatvfs(fd)
+            return Filesystem(
+                os.fstat(fd).st_dev,
+                stats.f_bavail * stats.f_frsize,
+                bool(stats.f_flag & os.ST_RDONLY),
+            )
+        finally:
+            os.close(fd)
+    except (OSError, AttributeError):
         return None
 
 
@@ -122,6 +139,8 @@ def inspect(
     logical_affinity: int | None,
     proc: Path = Path("/proc"),
     cgroup_mount: Path = Path("/sys/fs/cgroup"),
+    disk_budgets: tuple[int, int] | None = None,
+    require_separate_state: bool = False,
 ) -> dict[str, object]:
     blockers: list[str] = []
     notices: list[str] = []
@@ -151,13 +170,28 @@ def inspect(
         blockers.append("effective_memory_below_profile")
     if headroom is not None and headroom < MIN_IDLE_HEADROOM:
         notices.append("current_memory_headroom_low")
-    free_release = _disk_free(release_dir)
-    free_state = _disk_free(state_dir)
-    for name, space in (("release", free_release), ("state", free_state)):
-        if space is None:
+    release, state = _filesystem(release_dir), _filesystem(state_dir)
+    release_budget, state_budget = disk_budgets or (minimum_disk, minimum_disk)
+    shared = release.device == state.device if release is not None and state is not None else None
+    for name, fs, budget in (
+        ("release", release, release_budget), ("state", state, state_budget)
+    ):
+        if fs is None:
             blockers.append(f"{name}_filesystem_unverified")
-        elif space < minimum_disk:
+            continue
+        if fs.free < budget:
             blockers.append(f"{name}_filesystem_low_free")
+        if fs.readonly:
+            blockers.append(f"{name}_filesystem_read_only")
+    shared_budget = sum(disk_budgets) if shared and disk_budgets is not None else None
+    if shared:
+        if require_separate_state:
+            blockers.append("state_filesystem_not_separate")
+        else:
+            notices.append("release_and_state_share_filesystem")
+        assert release is not None and state is not None
+        if shared_budget is not None and min(release.free, state.free) < shared_budget:
+            blockers.append("shared_filesystem_low_free")
     return {
         "status": "blocked" if blockers else "host_profile_ready",
         "scope": "current_linux_shell_not_oracle_or_systemd_acceptance",
@@ -166,9 +200,14 @@ def inspect(
         "effective_cpu_millicores": effective_cpu,
         "effective_ram_bytes": effective_ram,
         "current_ram_headroom_bytes": headroom,
-        "release_filesystem_free_bytes": free_release,
-        "state_filesystem_free_bytes": free_state,
-        "minimum_free_bytes_per_filesystem": minimum_disk,
+        "release_filesystem_free_bytes": None if release is None else release.free,
+        "state_filesystem_free_bytes": None if state is None else state.free,
+        "minimum_free_bytes_per_filesystem": minimum_disk if disk_budgets is None else None,
+        "release_minimum_free_bytes": release_budget,
+        "state_minimum_free_bytes": state_budget,
+        "release_and_state_share_filesystem": shared,
+        "shared_minimum_free_bytes": shared_budget,
+        "state_requires_separate_filesystem": require_separate_state,
         "cgroup": limits,
     }
 
@@ -184,14 +223,31 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Salt okunur AURA A1 sunucu kaynak ön kontrolü")
     parser.add_argument("--release-dir", type=Path, default=Path("/opt/aura/JAS"))
     parser.add_argument("--state-dir", type=Path, default=Path("/var/lib"))
-    parser.add_argument("--min-free-gib", type=int, default=15)
+    parser.add_argument("--min-free-gib", type=int, help="Her dosya sistemi için boş alan eşiği (varsayılan: 15)")
+    parser.add_argument("--release-budget-gib", type=int, help="Sürüm dizini için ayrı boş alan bütçesi")
+    parser.add_argument("--state-budget-gib", type=int, help="Veri dizini için ayrı boş alan bütçesi")
+    parser.add_argument("--require-separate-state-filesystem", action="store_true",
+                        help="Veri dizini, sürümden farklı bir dosya sisteminde olmalı")
     args = parser.parse_args()
-    if not 1 <= args.min_free_gib <= 200:
-        parser.error("--min-free-gib 1 ile 200 arasında olmalı.")
+    for flag, value in (
+        ("--min-free-gib", args.min_free_gib),
+        ("--release-budget-gib", args.release_budget_gib),
+        ("--state-budget-gib", args.state_budget_gib),
+    ):
+        if value is not None and not 1 <= value <= 200:
+            parser.error(f"{flag} 1 ile 200 arasında olmalı.")
+    if (args.release_budget_gib is None) != (args.state_budget_gib is None):
+        parser.error("--release-budget-gib ve --state-budget-gib birlikte verilmeli.")
+    disk_budgets = None
+    if args.release_budget_gib is not None:
+        if args.min_free_gib is not None:
+            parser.error("Ayrı bütçeler --min-free-gib ile birlikte kullanılamaz.")
+        disk_budgets = (args.release_budget_gib * GIB, args.state_budget_gib * GIB)
     report = inspect(
-        args.release_dir, args.state_dir, args.min_free_gib * GIB,
+        args.release_dir, args.state_dir, (args.min_free_gib if args.min_free_gib is not None else 15) * GIB,
         operating_system=platform.system(), machine=platform.machine(),
-        logical_affinity=_affinity_count(),
+        logical_affinity=_affinity_count(), disk_budgets=disk_budgets,
+        require_separate_state=args.require_separate_state_filesystem,
     )
     print(json.dumps(report, sort_keys=True))
     return 0 if report["status"] == "host_profile_ready" else 1
