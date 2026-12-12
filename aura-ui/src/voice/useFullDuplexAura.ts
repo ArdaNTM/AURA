@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getVoiceReadiness, respondAsAssistant } from "../api/client";
 import { normalizeSpeechText } from "../AuraJarvisBridge";
 import { OrderedAudioPlayback } from "./orderedAudioPlayback";
+import { speechEventMatchesSession, browserOutputDelay } from "./voiceOutputMeasurement";
 import { parseOperationalNotice, type OperationalNotice } from "./eventAnnouncements";
 
 type UIEvent = {
@@ -92,6 +93,7 @@ export function useFullDuplexAura(
   const speakingRef = useRef(false);
   const playerRef = useRef<HTMLAudioElement | null>(null);
   const orderedPlaybackRef = useRef<OrderedAudioPlayback | null>(null);
+  const playbackEpochRef = useRef(0);
   const onTranscriptRef = useRef(onTranscript);
   const onSpeechStateRef = useRef(onSpeechState);
 
@@ -99,6 +101,7 @@ export function useFullDuplexAura(
   onSpeechStateRef.current = onSpeechState;
 
   const stopPlayer = useCallback(() => {
+    playbackEpochRef.current += 1;
     orderedPlaybackRef.current?.cancel();
     const player = playerRef.current;
     if (player) {
@@ -162,28 +165,40 @@ export function useFullDuplexAura(
       }
       const data = event.data ?? {};
       if (event.event === "SpeechAudioReady") {
+        const playbackSession = sessionIdRef.current;
+        if (!speechEventMatchesSession(playbackSession, data.session_id)) return;
+        const playbackEpoch = playbackEpochRef.current;
         const encoded = data.audio_base64;
         if (typeof encoded !== "string") return;
         const mimeType = typeof data.mime_type === "string" ? data.mime_type : "audio/wav";
         const playback = orderedPlaybackRef.current ?? new OrderedAudioPlayback();
         orderedPlaybackRef.current = playback;
         const receivedAt = performance.now();
+        const isCurrentPlayback = () => playbackEpochRef.current === playbackEpoch
+          && sessionIdRef.current === playbackSession;
         void playback.enqueue(new Blob([decodeBase64(encoded)], { type: mimeType }), () => {
+          if (!isCurrentPlayback()) return;
           speakingRef.current = true;
           setSpeaking(true);
           onSpeechStateRef.current?.("speaking");
-          const id = sessionIdRef.current;
-          if (id) void postJson("/api/speech/sessions/latency", { session_id: id, confirmed: true, stage: "browser_first_audio", milliseconds: performance.now() - receivedAt }).catch(() => undefined);
+        }, 1, () => {
+          if (!isCurrentPlayback()) return;
+          const milliseconds = browserOutputDelay(receivedAt, performance.now());
+          if (milliseconds !== null) void postJson("/api/speech/sessions/latency", {
+            session_id: playbackSession, confirmed: true, stage: "browser_first_audio", milliseconds,
+          }).catch(() => undefined);
         }).then(() => {
+          if (!isCurrentPlayback()) return;
           speakingRef.current = false;
           setSpeaking(false);
           onSpeechStateRef.current?.("listening");
         }).catch((error: unknown) => {
+          if (!isCurrentPlayback()) return;
           setMessage(error instanceof Error ? `SES OYNATMA İZNİ: ${error.message}` : "SES OYNATMA ENGELLENDİ");
           onSpeechStateRef.current?.("error");
         });
       } else if (event.event === "SpeechAudioStop") {
-        stopPlayer();
+        if (speechEventMatchesSession(sessionIdRef.current, data.session_id)) stopPlayer();
       } else if (event.event === "AURAOperationalWarning") {
         const warning = parseOperationalNotice(data.code, event.timestamp);
         if (warning) setOperationalNotice(warning);
@@ -445,16 +460,17 @@ export function useFullDuplexAura(
     streamRef.current = null;
     analyserRef.current = null;
     amplitudeRef.current = 0;
-    await audioContextRef.current?.close().catch(() => undefined);
-    audioContextRef.current = null;
     const id = sessionIdRef.current;
     sessionIdRef.current = null;
+    stopPlayer();
+    const captureContext = audioContextRef.current;
+    audioContextRef.current = null;
     setSessionId(null);
     setActive(false);
     setBusy(false);
     processingRef.current = false;
     speechStartedAtRef.current = null;
-    stopPlayer();
+    await captureContext?.close().catch(() => undefined);
     if (id) {
       try {
         await fetch(`${API_BASE}/api/speech/sessions/${encodeURIComponent(id)}`, {
