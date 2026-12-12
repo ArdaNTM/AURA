@@ -2,15 +2,19 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T18:09:08.757337+00:00",
-  "git_commit": "e8e61b799eb80336068ad0ac315678efa9e75a91",
+  "generated_at": "2026-12-12T18:37:43.040059+00:00",
+  "git_commit": "a53db564c26aed05b179d4e0ba6870e3745edf82",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:1b5255a1b414d5b3c7863e1e6be50a7243544858061bbe7cc39c0b85e8a7627c",
-  "file_count": 622,
+  "release_digest": "sha256:9ce0500dac676631cb63bcc93701858b6887c357b52c7f759681e259a01efccc",
+  "file_count": 628,
   "files": [
     {
       "path": ".gitattributes",
       "sha256": "d421543a7b3804f2280ace00a5b3fa3a150d8c741d583d440627a43f44e7da4d"
+    },
+    {
+      "path": ".github/workflows/aura-device-chat.yml",
+      "sha256": "765df23aa4f46f0addf140133d0320df6c64ecac8eb1fcdc4f0e0287b5015de8"
     },
     {
       "path": ".github/workflows/aura-f27-offline.yml",
@@ -18,7 +22,7 @@
     },
     {
       "path": ".github/workflows/aura-oci-a1-smoke.yml",
-      "sha256": "9318b5e6df3b58aea67bb5b4efcc36003c37f39ad325357ef3e61f334e21d6da"
+      "sha256": "807b1e5ff13a6c3e28f4c70bc9d81d32599d2e7d851aa87a20776efc4dcdd8d9"
     },
     {
       "path": ".github/workflows/aura-osworld-secure-live.yml",
@@ -661,12 +665,16 @@
       "sha256": "4fa0ce188779ca96bd18aa2d50846e62bf7923eb14109ce70cdb4c13a82cd575"
     },
     {
+      "path": "core/deployment/oci/oci_a1_verify_install.py",
+      "sha256": "0e690b22dc850c7d407f14889084582717bfe8d8e01970f7859ce146e4bfe3be"
+    },
+    {
       "path": "core/deployment/oci/oci_core_probe.py",
       "sha256": "9b89b2f6d80f719d114aa2b239d3f07d83ad50167080d6eb38b5618700b382af"
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "1b3562c2002c0da7dde006a20e4775964b644293ca27e28814f3b2aed9b18eb0"
+      "sha256": "86ca07e8cd0938c98098d7fdae5eb4533bb04f98357ef503229e9bf7f76577ab"
     },
     {
       "path": "core/frontend/package-lock.json",
@@ -710,7 +718,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "6b00883b26da5964f702b6c07d1bee9c1a99f9ae5024dc6021b256f6da9052be"
+      "sha256": "136d9560400c49670779d1c3fe8bbecb2e56c82491ccb5479cbdb98be267fe70"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2357,6 +2365,10 @@
       "sha256": "d92079ad752c6b8be34b4362db4621a627fb1083ba0340ae652c391bf9ce220d"
     },
     {
+      "path": "core/tests/test_device_conversation.py",
+      "sha256": "a120c716d1ef5560b9acf467da692d3b1d32f3bb070147df6f4c73553efc6095"
+    },
+    {
       "path": "core/tests/test_evolution_multi_provider_stability.py",
       "sha256": "d0622dd0081acb72331ee9a5b44790fe77ae9c2de41c6a68410830716e50b872"
     },
@@ -2395,6 +2407,10 @@
     {
       "path": "core/tests/test_oci_a1_core_launch.py",
       "sha256": "1892309afab27ee66635a2e2426d5eae646afe6e76c3550214f9af7e9eb246d9"
+    },
+    {
+      "path": "core/tests/test_oci_a1_verify_install.py",
+      "sha256": "deed59fda83e13af03e61846a1a02952be688e921c36be9229c80842c10d704d"
     },
     {
       "path": "core/tests/test_osworld_secure_live.py",
@@ -2449,6 +2465,10 @@
       "sha256": "35c43cb734ed0505b72a50dcb8c8d2b0c7aebddb73b6af8916cc41f61767151f"
     },
     {
+      "path": "scripts/aura_device_chat.py",
+      "sha256": "8adbcacc167601becd2a53e421aef0515641811a3f1ee0ed8b4310efda2aacf1"
+    },
+    {
       "path": "scripts/check_local_hand_assets.py",
       "sha256": "5a145786989907617c45796490e1d99c25fed1db40ceaf7017f3d4b053781f1e"
     },
@@ -2495,6 +2515,10 @@
     {
       "path": "scripts/verify_f27_runtime_imports.py",
       "sha256": "ed6fa7cccf2ee2c59f95b8f1370fccf1daf5b0d4512638a995191482cc6cd427"
+    },
+    {
+      "path": "tests/device/test_aura_device_chat.py",
+      "sha256": "c08cc4da645dca34980d7ecdd67791ed9b32007867e3815bbcadb97a33709eca"
     }
   ],
   "governance": "JAS-Framework"

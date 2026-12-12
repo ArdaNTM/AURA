@@ -69,10 +69,10 @@ Varsayılan durumda `POST /api/device/conversation` kayıtlı değildir. Yalnız
 izole doğrulama adayında `AURA_DEVICE_CONVERSATION_ENABLED=1` ve
 `AURA_DEVICE_CONVERSATION_TOKEN` ile açılabilir. İkinci değer, Core'un mevcut
 `AURA_API_BEARER_TOKEN` değerinden farklı olmalıdır. Yeni anahtarı
-`python -c 'from secrets import token_urlsafe; print(token_urlsafe(32))'`
-ile özel olarak oluştur. Bunu tarayıcıya/cihaza, depoya, terminal geçmişine veya
-URL'ye koyma. Bu, ileride sunucu tarafındaki geçide verilecek ayrı bir servis
-anahtarıdır; cihaz oturumu değildir.
+`python -c 'from secrets import token_urlsafe; print("aura-chat-" + token_urlsafe(32))'`
+ile özel olarak oluştur. Bunu tarayıcıya, uygulama ayarlarına, depoya, komut
+satırına veya URL'ye koyma. Bu, operatörün yerel testte girdiği ve ileride sunucu
+tarafındaki geçide verilecek ayrı bir servis anahtarıdır; cihaz oturumu değildir.
 
 Core ve Ollama yalnızca loopback dinlemeye devam eder. Core adayını
 `AURA_RUNTIME=ollama` ve portu belirtilmiş yerel `AURA_BACKEND_ENDPOINT`
@@ -87,3 +87,28 @@ seçilemez. Yanıt `{"assistant_reply":"…"}` biçiminde, önbelleksiz metindir
 
 Bu uç noktayı internete veya doğrudan cihazlara açma. Ayrı HTTPS geçidi,
 süreli cihaz oturumları, iptal ve gerçek cihaz kabulü henüz tamamlanmadı.
+
+### Yerel terminalden deneme
+
+Operatör, paketi test etmek için tarayıcı veya ek Python paketi olmadan
+terminalden aşağıdaki komutu çalıştırabilir. Portun kendi AURA adayına ait
+olduğunu anahtarı girmeden önce kontrol et.
+
+```sh
+python scripts/aura_device_chat.py --port 8000
+```
+
+Yerel Core farklı bir port kullanıyorsa onu yaz. Tamamen yerel
+`127.0.0.1` adresine bağlanan, **önceden doğrulanmış özel bir tünelin**
+varsa aynı şekilde onun yerel portunu yaz (örneğin `--port 18000`).
+İstemci tünel açmaz, uzak sunucu/URL veya proxy kabul etmez ve HTTP
+yönlendirmelerini izlemez. Yalnızca `aura-chat-` önekli yeni sohbet anahtarını
+gizli terminal istemine gir; eski etiketsiz anahtarı kullanmak yerine bu
+izole doğrulama adayında yeni bir anahtar üret. Core Owner anahtarını
+kullanma. Anahtar gizli olarak yazılamıyorsa istemci isteği göndermeden durur.
+
+Her satır ayrı bir metin isteğidir. Önceki konuşmalar yeni isteğe eklenmez,
+dosyaya kayıt yapılmaz ve araç çağrısı desteklenmez. Terminalin kendi ekran
+geçmişi görünür mesajları tutabilir. `/çık` veya `Ctrl+C` oturumu kapatır.
+Bu operatör aracı güvenli çoklu cihaz oturumu veya HTTPS geçidi değildir;
+telefon, tablet ve saat desteğinin tamamlandığı anlamına gelmez.

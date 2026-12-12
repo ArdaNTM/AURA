@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
+import runpy
 import socket
 import subprocess
 import sys
@@ -9,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import threading
 from urllib.error import URLError
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import ProxyHandler, build_opener
 
 from fastapi.testclient import TestClient
 import pytest
@@ -20,7 +22,7 @@ from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
 
 OWNER = "O" * 43
-DEVICE = "D" * 43
+DEVICE = "aura-chat-" + "D" * 43
 DEVICE_AUTH = {"X-AURA-Conversation-Token": DEVICE}
 
 
@@ -230,13 +232,9 @@ def test_real_core_entrypoint_serves_device_conversation(local_model, tmp_path):
                     time.sleep(0.1)
             else:
                 pytest.fail(log.read_text(errors="replace")[-6000:])
-            request = Request(
-                core + PATH,
-                data=json.dumps({"message": "Merhaba"}).encode(),
-                headers={"Content-Type": "application/json", **DEVICE_AUTH},
-            )
-            with opener.open(request, timeout=5) as response:
-                assert json.load(response) == {"assistant_reply": "Yerel Türkçe yanıt."}
+            client = Path(__file__).resolve().parents[2] / "scripts" / "aura_device_chat.py"
+            ask = runpy.run_path(str(client))["ask"]
+            assert ask(port, DEVICE, "Merhaba") == "Yerel Türkçe yanıt."
             assert [path for path, _ in calls] == ["/api/show", "/api/chat"]
         finally:
             process.terminate()

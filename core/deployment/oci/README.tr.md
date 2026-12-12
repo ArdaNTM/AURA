@@ -63,6 +63,22 @@ tarayıcı koduna koyma. Model adını ve iki Ollama URL'sini doğrula. Betik
 servisi başlatmaz; aşağıdaki adım ayrı ve bilinçli bir karardır. Altyapı
 paketlerinin kurulumu ve OCI hesabında kaynak açma hâlâ ayrı adımlardır.
 
+Model ayarını tamamladıktan sonra, servisi açmadan kurulu dosya ve yüklenen
+systemd birimini karşılaştır:
+
+```sh
+sudo python3 /opt/aura/JAS/core/deployment/oci/oci_a1_verify_install.py
+```
+
+`installation_verified` çıktısı, kurulu birimin hazırlanan dosyayla aynı
+olduğunu, ayar dosyasının root sahipli ve 0600 izinli kaldığını, yüklenen
+birimde ek override olmadığını ve beklenen systemd korumaları ile bellek
+sınırlarının geçerli olduğunu gösterir. Ayar dosyasının içeriği veya erişim
+anahtarı okunmaz. Araç hiçbir dosyayı değiştirmez ve servisi başlatmaz.
+`blocked` durumunda `blockers` nedenlerini incele; isteyerek eklediğin bir
+systemd override da bu değişikliksiz profil kontrolünde reddedilir. Bu sonuç
+model ayarlarının doğruluğunu veya çalışan Core'u tek başına kanıtlamaz.
+
 ```sh
 sudo systemctl enable --now aura-core-a1.service
 systemctl is-active aura-core-a1.service
@@ -80,6 +96,8 @@ ssh -N -L 18000:127.0.0.1:8000 OWNER@OCI_HOST
 curl --fail http://127.0.0.1:18000/api/health/live
 curl --fail http://127.0.0.1:18000/api/health/ready
 ```
+
+Yönetim anahtarı kullanmadan yerel metin sohbetini denemek için [ayrı sohbet istemcisi kılavuzuna](../../../docs/22_IMPLEMENTATION/AURA_CIHAZ_ERISIMI.md#yerel-terminalden-deneme) bak. Bu, fiziksel cihaz oturumu değildir.
 
 ## 3. A1 üzerinde gerçek kabul
 
