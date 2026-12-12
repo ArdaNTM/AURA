@@ -85,8 +85,9 @@ metin nesnesi kabul eder. Yetki, araç, model, ağ hedefi ve hafıza istemciden
 seçilemez. Yanıt `{"assistant_reply":"…"}` biçiminde, önbelleksiz metindir.
 İlk adayda hafıza okuma/yazma veya komut yürütme yoktur.
 
-Bu uç noktayı internete veya doğrudan cihazlara açma. Ayrı HTTPS geçidi,
-süreli cihaz oturumları, iptal ve gerçek cihaz kabulü henüz tamamlanmadı.
+Bu uç noktayı internete veya doğrudan cihazlara açma. Aşağıdaki yerel
+oturum kayıtları henüz HTTPS geçidine veya cihazlara bağlanmadı; gerçek
+cihaz kabulü yapılmadı.
 
 ### Yerel terminalden deneme
 
@@ -112,3 +113,40 @@ dosyaya kayıt yapılmaz ve araç çağrısı desteklenmez. Terminalin kendi ekr
 geçmişi görünür mesajları tutabilir. `/çık` veya `Ctrl+C` oturumu kapatır.
 Bu operatör aracı güvenli çoklu cihaz oturumu veya HTTPS geçidi değildir;
 telefon, tablet ve saat desteğinin tamamlandığı anlamına gelmez.
+
+### İkinci yerel adım: sunucu tarafı oturum kayıtları
+
+`ConversationDeviceSessions`, ilerideki ayrı sohbet geçidinde kullanılmak
+üzere yalnızca süreç belleğinde çalışan ve varsayılan kapalı bir kayıt
+bileşenidir. Onaylı sunucu kodu, ancak hesap ve cihazı kendi doğruladıktan
+sonra kapalı bileşenin yerine açık bir örnek oluşturup oturum verebilir.
+Kayıt, istemci beyanından yetki çıkarmaz ve yalnız `conversation` kapsamı
+taşır. Mevcut loopback yolu bu bileşene bağlanmamıştır; tarayıcıya Core
+anahtarı ya da ayrı sohbet servis anahtarı verilmez.
+
+Her hesap/cihaz çifti bir etkin oturum tutabilir. Bir cihazı iptal etmek
+aynı hesabın diğer cihazını etkilemez. Yeni kayıt otomatik olarak başka
+bir cihazı atmaz; aynı cihazın yeniden anahtarlanması yalnız açık yenileme
+kararıyla olur. Süresi geçmiş oturumun iptali başarılı sayılmaz; aynı cihaz
+için yeni, bağımsız oturum verilebilir. Varsayılan ömür 15 dakika,
+mutlak üst sınır 1 saattir;
+kullanım sürenin sonunu ileri taşımaz. Varsayılan kapasite 32, kesin üst
+sınır 128 kayıt. Son kullanma süresi dolan kayıtlar yeni işlem sırasında
+temizlenir. Süreç yeniden başlarsa eski kimlikler geçersizdir.
+
+Tek sefer verilen sır 32 rastgele bayt içerir. Bellekte sır yerine,
+her sürece özel anahtarlı özeti saklanır. Dönüş nesnesinin yazı gösterimi
+sırrı gizler; otomatik JSON/pickle serileştirmeyi kabul etmez. Sırrı
+log'a, URL'ye, tarayıcı JavaScript alanına veya yerel depolamaya yazma. Gelecekteki HTTPS geçidi,
+her istekte geçerli oturumu yeniden denetlemelidir; önceki bir denetimin
+döndürdüğü anlık kayıt iptalden sonra yeni işlem yetkisi değildir.
+
+Sentetik iki istemcili ömür/iptal yalıtımı, depo kökünden:
+
+```bash
+PYTHONPATH=core/src python -B -m unittest discover -s core/tests -p test_device_sessions.py -v
+```
+
+Bu adım giriş, tarayıcı çerezi, CSRF, paylaşılan hafıza, birden fazla
+sunucu süreci veya sağlayıcı bağlantısı eklemez. Gerçek cihaz ve Oracle
+kabulü yapılmamıştır.

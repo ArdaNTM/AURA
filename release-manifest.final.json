@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T21:10:19.254017+00:00",
-  "git_commit": "899c746c9a9d12824d63cca54b1eae09ffabe33a",
+  "generated_at": "2026-12-12T21:40:56.521488+00:00",
+  "git_commit": "ef270ba08c2169ff973a00716ad9975628746d0f",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:dfbc551a3937f8959b6314bf7ab2f6f090a049a19cdd4d30e83fdd21b7b65aac",
-  "file_count": 646,
+  "release_digest": "sha256:fa4a3eeb7f5fb77e85c3e7b5e76a4c2098fccc1bafbff3abb0d867ab1073932d",
+  "file_count": 648,
   "files": [
     {
       "path": ".gitattributes",
@@ -774,7 +774,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "d8563f95ff629d6288c94fc5e69f11904bab7a09082745aeeecc940cfc553a40"
+      "sha256": "cc3649484a2ab3ecb4999d7b7a9ed6fc44a5403d42c3d45c538ab275d5b660ea"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -987,6 +987,10 @@
     {
       "path": "core/src/aura_core/application/device_conversation.py",
       "sha256": "64a69dede310688729ccf62647b07e5e77b552a08beb175409501b575beedde6"
+    },
+    {
+      "path": "core/src/aura_core/application/device_sessions.py",
+      "sha256": "67ca68dc8697e085b0ebc2f65071f2b74e71ff1141eaa06a557d329ffe837b5a"
     },
     {
       "path": "core/src/aura_core/application/diagnostics_api.py",
@@ -2427,6 +2431,10 @@
     {
       "path": "core/tests/test_device_conversation.py",
       "sha256": "a120c716d1ef5560b9acf467da692d3b1d32f3bb070147df6f4c73553efc6095"
+    },
+    {
+      "path": "core/tests/test_device_sessions.py",
+      "sha256": "6aebc06e8685cc13b8da4961eb7acf900959ff59cc5d33103125bf50ceb26791"
     },
     {
       "path": "core/tests/test_evolution_multi_provider_stability.py",
