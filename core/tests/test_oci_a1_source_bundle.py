@@ -192,6 +192,90 @@ class A1SourceBundleTest(unittest.TestCase):
         with tarfile.open(output, "r:gz") as archive:
             self.assertEqual(archive.getmember(installer).mode, 0o755)
 
+    def extracted_fixture(self):
+        self.lock()
+        commit = self.commit()
+        output = self.root / "stage.tar.gz"
+        report = self.pack(commit, output)
+        stage = self.root / "staging"
+        stage.mkdir(mode=0o700)
+        with tarfile.open(output, "r:gz") as archive:
+            metadata = archive.extractfile(METADATA).read()
+            self.assertEqual(report["bundle_manifest_sha256"], hashlib.sha256(metadata).hexdigest())
+            archive.extractall(stage, filter="data")
+        return stage, commit, report["bundle_manifest_sha256"]
+
+    def verify_stage(self, stage, commit, digest, expected=0):
+        script = SCRIPT.with_name("oci_a1_verify_stage.py")
+        report = subprocess.run(
+            [sys.executable, "-B", str(script), "--stage-dir", str(stage), "--commit", commit,
+             "--bundle-manifest-sha256", digest],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(report.returncode, expected, report.stdout + report.stderr)
+        return json.loads(report.stdout)
+
+    @unittest.skipUnless(sys.platform == "linux", "stage verification is Linux-only")
+    def test_verified_archive_can_be_staged_and_checked_without_writes(self):
+        stage, commit, digest = self.extracted_fixture()
+        before = {p.relative_to(stage): p.lstat().st_mtime_ns for p in stage.rglob("*")}
+        verified = self.verify_stage(stage, commit, digest)
+        self.assertEqual(verified["status"], "a1_source_stage_verified")
+        self.assertEqual(verified["commit"], commit)
+        self.assertEqual(verified["file_count"], len(SOURCES))
+        self.assertGreater(verified["source_bytes"], 0)
+        self.assertEqual(before, {p.relative_to(stage): p.lstat().st_mtime_ns for p in stage.rglob("*")})
+
+    @unittest.skipUnless(sys.platform == "linux", "stage verification is Linux-only")
+    def test_staged_file_mutation_missing_and_mode_change_are_blocked(self):
+        stage, commit, digest = self.extracted_fixture()
+        path = stage / ENTRY
+        original = path.read_bytes()
+        path.write_bytes(b"modified source")
+        self.assertIn("özeti", self.verify_stage(stage, commit, digest, 1)["reason"])
+        path.write_bytes(original)
+        path.chmod(0o666)
+        self.assertIn("kipi", self.verify_stage(stage, commit, digest, 1)["reason"])
+        path.unlink()
+        self.assertIn("eksik", self.verify_stage(stage, commit, digest, 1)["reason"])
+
+    @unittest.skipUnless(sys.platform == "linux", "stage verification is Linux-only")
+    def test_trusted_commit_and_manifest_pins_reject_modified_inventory(self):
+        stage, commit, digest = self.extracted_fixture()
+        self.assertIn("commit kimliği", self.verify_stage(stage, "0" * 40, digest, 1)["reason"])
+        metadata = stage / METADATA
+        manifest = json.loads(metadata.read_bytes())
+        changed = stage / ENTRY
+        changed.write_bytes(b"modified source")
+        for record in manifest["files"]:
+            if record["path"] == ENTRY:
+                record["sha256"] = hashlib.sha256(changed.read_bytes()).hexdigest()
+        metadata.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertIn("güvenilen kayıt", self.verify_stage(stage, commit, digest, 1)["reason"])
+
+    @unittest.skipUnless(sys.platform == "linux", "stage verification is Linux-only")
+    def test_links_and_unexpected_provider_data_are_never_accepted(self):
+        stage, commit, digest = self.extracted_fixture()
+        path = stage / ENTRY
+        outside = self.root / "outside.py"
+        outside.write_bytes(path.read_bytes())
+        path.unlink()
+        path.symlink_to(outside)
+        self.assertEqual(self.verify_stage(stage, commit, digest, 1)["status"], "blocked")
+        path.unlink()
+        import os
+        os.link(outside, path)
+        self.assertEqual(self.verify_stage(stage, commit, digest, 1)["status"], "blocked")
+        path.unlink()
+        path.write_bytes(outside.read_bytes())
+        unexpected = stage / "test-data" / "ignored.txt"
+        unexpected.write_bytes(b"fixture")
+        self.assertIn("paket dışı", self.verify_stage(stage, commit, digest, 1)["reason"])
+        unexpected.unlink()
+        link = self.root / "linked-stage"
+        link.symlink_to(stage, target_is_directory=True)
+        self.assertEqual(self.verify_stage(link, commit, digest, 1)["status"], "blocked")
+
 
 if __name__ == "__main__":
     unittest.main()

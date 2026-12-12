@@ -23,7 +23,7 @@ BUNDLE="$PWD/aura-a1-source.tar.gz"
 python3 core/deployment/oci/oci_a1_source_bundle.py --commit "$COMMIT" --output "$BUNDLE"
 ```
 
-JSON çıktısındaki `archive_sha256` değerini sakla. Arşivi kendi ortamına
+JSON çıktısındaki `archive_sha256` ve `bundle_manifest_sha256` değerlerini sakla. Arşivi kendi ortamına
 taşıdıktan sonra, açmadan önce aynı değeri **güvendiğin ayrı bir kayıttan**
 karşılaştır. Paket özeti tek başına imza değildir; kaynağın güveni ayrıca
 doğrulanmalıdır. Aşağıdaki hedef, kurulum kullanıcısına ait hazırlanmış
@@ -37,7 +37,7 @@ EXPECTED_SHA256='BURAYA_GUVENILIR_KAYITTAKI_64_HANELI_PAKET_OZETI'
   test -d /opt/aura/JAS
   STAGED_FILES=$(ls -A /opt/aura/JAS)
   test -z "$STAGED_FILES"
-  tar -xzf "$BUNDLE" -C /opt/aura/JAS --no-same-owner
+  tar -xzf "$BUNDLE" -C /opt/aura/JAS --no-same-owner --same-permissions
 )
 ```
 
@@ -50,6 +50,27 @@ dosyaların özetlerini listeler. Model, bağımlılık wheel'leri, gerçek
 çevrimdışı kurulum değil; reçetedeki `uv sync` ve gerçek ARM64 kabul
 adımlarının yerini tutmaz. Araç yükleme yapmaz, paket aktarmayı veya
 servis kurulumunu başlatmaz.
+
+### Açılan kaynak ağacını kontrol et (salt okunur)
+
+`uv sync` veya root komutlarından **önce**, doğrulayıcıyı ve aynı dizindeki
+paketleme modülünü **güvenilen ayrı kopyadan** çalıştır; henüz doğrulamadığın
+`/opt/aura/JAS` içinden kod çalıştırma. Beklenen belge özeti ile tam commit
+kimliğini arşivi hazırlarken kaydettiğin bağımsız kaynaktan al:
+
+```sh
+python3 -B /YOL/GUVENILIR/oci_a1_verify_stage.py \
+  --stage-dir /opt/aura/JAS --commit "$COMMIT" \
+  --bundle-manifest-sha256 "$EXPECTED_BUNDLE_MANIFEST_SHA256"
+```
+
+`a1_source_stage_verified` yalnızca açılan kaynak ağacının doğrulandığı
+anlamına gelir. Komut dosya içeriklerini, izinlerini ve boş çalışma dizinini
+kontrol eder; fazla dosyayı veya bağlantıyı kabul etmez. Bağımlılık kurmaz,
+ağa çıkmaz, servisi değiştirmez ve ARM64/systemd kurulumunu doğrulamaz.
+Kontrol sırasında başka süreçlerin bu dizine yazmadığından emin ol;
+doğrulamadan sonra içeriği değiştirme. `.venv` oluşturduktan sonra bu
+kaynak-kontrol komutunu aynı dizinde yeniden çalıştırma.
 
 ### Kaynak ön kontrolü (salt okunur)
 
