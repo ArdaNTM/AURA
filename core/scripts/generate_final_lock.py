@@ -161,6 +161,7 @@ def files_to_hash() -> list[Path]:
         ROOT / "core" / "tests" / "test_oci_a1_verify_runtime.py",
         ROOT / "core" / "tests" / "test_oci_a1_source_bundle.py",
         ROOT / "core" / "tests" / "test_device_conversation.py",
+        ROOT / "core" / "tests" / "test_device_sessions.py",
         ROOT / "scripts" / "aura_device_chat.py",
         ROOT / "tests" / "device" / "test_aura_device_chat.py",
         ROOT / ".github" / "workflows" / "aura-device-chat.yml",
