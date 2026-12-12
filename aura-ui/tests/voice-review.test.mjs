@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { stageVoiceReview, voiceHudShortcut } from "../src/voice/reviewTranscript.ts";
+import { correctedVoiceReview, MAX_VOICE_REVIEW_EDIT_LENGTH, stageVoiceReview, voiceHudShortcut } from "../src/voice/reviewTranscript.ts";
 
 test("local voice shortcuts match whole Turkish phrases only", () => {
   assert.equal(voiceHudShortcut(" AURA, SİSTEM DURUMUNU GÖSTER! "), "status");
@@ -18,6 +18,20 @@ test("capture cannot replace a transcript already shown for review", () => {
   const first = stageVoiceReview(null, "  Bugün hava durumu nasıl? ", "continuous");
   assert.deepEqual(first, { text: "Bugün hava durumu nasıl?", source: "continuous" });
   assert.equal(stageVoiceReview(first, "Sonradan algılanan metin", "full-duplex"), first);
+});
+
+test("local correction validates text while preserving the original capture source and timing", () => {
+  const timing = { lastVoiceAt: 6, vadAt: 12, finalAsrAt: 24 };
+  const pending = { text: "Tane", source: "full-duplex", timing };
+  assert.equal(correctedVoiceReview(pending, "  \n "), null);
+  assert.equal(correctedVoiceReview(pending, "a".repeat(MAX_VOICE_REVIEW_EDIT_LENGTH + 1)), null);
+  assert.equal(correctedVoiceReview(pending, " Tane "), pending);
+  const updated = correctedVoiceReview(pending, "  Türkçe metin.\nİkinci satır. ");
+  assert.equal(updated.text, "Türkçe metin.\nİkinci satır.");
+  assert.equal(updated.source, pending.source);
+  assert.equal(updated.timing, timing);
+  assert.equal(pending.text, "Tane");
+  assert.equal(stageVoiceReview(updated, "Geç gelen kayıt", "continuous"), updated);
 });
 
 test("each capture source stages a review and shortcuts stay on the HUD", () => {

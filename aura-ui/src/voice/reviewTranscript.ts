@@ -9,6 +9,15 @@ export interface ReviewedTranscript {
   timing?: CaptureStageTiming;
 }
 
+export const MAX_VOICE_REVIEW_EDIT_LENGTH = 4000;
+
+/** Validate a local correction without submitting it or changing capture timing. */
+export function correctedVoiceReview(pending: ReviewedTranscript, input: string): ReviewedTranscript | null {
+  const text = input.trim();
+  if (!text || text.length > MAX_VOICE_REVIEW_EDIT_LENGTH) return null;
+  return text === pending.text ? pending : { ...pending, text };
+}
+
 const HUD_SHORTCUTS: ReadonlyMap<string, VoiceHudShortcut> = new Map([
   ["sistem durumunu göster", "status"],
   ["yetenek merkezini aç", "capabilities"],

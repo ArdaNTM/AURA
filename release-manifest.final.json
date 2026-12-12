@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T23:08:55.981879+00:00",
-  "git_commit": "91132c283e58700fc4085ecf5c26c4b4b6ad3d30",
+  "generated_at": "2026-12-12T23:38:55.196894+00:00",
+  "git_commit": "957b7da808c8b5a27d975097a81ef93680a42055",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:b31a9faadd4714770a2a6fd669a592722d68eb9f44a6629144dd6af4d534be35",
+  "release_digest": "sha256:286ab2fd7e7c15a2ff9363bcb1080519e50f94c5820d4f85328d92eef0607c4d",
   "file_count": 658,
   "files": [
     {
@@ -134,7 +134,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "07d6bd6705f2a464b2a2edef4d5b8f74c97e6d6c409db013576072180c3124ec"
+      "sha256": "1279e31d32bef8607996f66441261ffebdcdd54de007d9c5cc62953b92945af3"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -382,7 +382,7 @@
     },
     {
       "path": "aura-ui/src/components/VoiceTranscriptReview.tsx",
-      "sha256": "e298547ae1e2b91d7deeb2d97f742220f0ace600cc42b2e934205a984ace9d24"
+      "sha256": "3d674f07596d2cb3111cfed1a40ecd8d4a3958741d13d5eb22fc53e18ed6ef59"
     },
     {
       "path": "aura-ui/src/developer/localPatchReview.ts",
@@ -606,7 +606,7 @@
     },
     {
       "path": "aura-ui/src/voice/reviewTranscript.ts",
-      "sha256": "6bc5ff29f9a4a197853840f1c40fb459ecfe83b5bdb77ae3022186a1200b29f0"
+      "sha256": "2cc51859962b87318f244e4052f48d16e184dea2dab9b178c7b36401bdbc0c78"
     },
     {
       "path": "aura-ui/src/voice/sessionState.ts",
@@ -702,11 +702,11 @@
     },
     {
       "path": "aura-ui/tests/voice-review-send-browser-smoke.mjs",
-      "sha256": "90e140aebd63992583bda0b77e8f2d3ce1c760f2c8c3e9385505c02875e09115"
+      "sha256": "6983da85f147ba40a529c4ef1b2fc7167f233e9ae4695f2a4304f888df62c12b"
     },
     {
       "path": "aura-ui/tests/voice-review.test.mjs",
-      "sha256": "e12f925650f417e621c2c20b5b499a40a085c07e332782629b3fb161ac069475"
+      "sha256": "0088e37933308be89cc7c27d8e57a15d1921a840cb8a802726a35b4e93de38ac"
     },
     {
       "path": "aura-ui/tests/voice-stage-timing.test.mjs",
