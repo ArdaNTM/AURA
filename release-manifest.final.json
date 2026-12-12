@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T14:32:31.153996+00:00",
-  "git_commit": "499c0d77188c8b8688c3fa8ebb075e18fb09e677",
+  "generated_at": "2026-12-12T16:15:05.180059+00:00",
+  "git_commit": "70ebb63837baf3d039c09f421e67750e8bb3aa84",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:52ae8028b6d59b25e76180b5438482d7d6ff30f40980c3259f8d7460c4cd46a0",
-  "file_count": 618,
+  "release_digest": "sha256:0aab54f7bbe4e56597ba4c820f8ae0fce6ec5f2f2e853f81f097f1ec2c3c3eab",
+  "file_count": 620,
   "files": [
     {
       "path": ".gitattributes",
@@ -18,7 +18,7 @@
     },
     {
       "path": ".github/workflows/aura-oci-a1-smoke.yml",
-      "sha256": "d78e65bb19c1878732c740197235eb3341f6859cb7bef9cc5fe9bbebafb2b36b"
+      "sha256": "10fffbf37d26d5f99a35fb8edf0c88e0cfc306469d362f678e98afc46b67977f"
     },
     {
       "path": ".github/workflows/aura-osworld-secure-live.yml",
@@ -641,6 +641,10 @@
       "sha256": "58976a117c467e54dd2b088b27782399595b0437f6b3e2babc0570b9ca2f4ce6"
     },
     {
+      "path": "core/deployment/oci/aura-a1-install.sh",
+      "sha256": "fd5af4e385ac5ddf53ddf1a4ed2b938c41745201b53b9d49533a24500dd3ffbc"
+    },
+    {
       "path": "core/deployment/oci/aura-core-a1.service",
       "sha256": "56f9897e44a97d772ffd7b59512b404e7a4c24cf59b75c05bd837f4711959457"
     },
@@ -649,12 +653,16 @@
       "sha256": "c58717242a1fc12787bc077eb69e7b3eb49e36c58a6d8c2099e7e3103b8a9cbe"
     },
     {
+      "path": "core/deployment/oci/oci_a1_state.py",
+      "sha256": "4fa0ce188779ca96bd18aa2d50846e62bf7923eb14109ce70cdb4c13a82cd575"
+    },
+    {
       "path": "core/deployment/oci/oci_core_probe.py",
       "sha256": "937ca3d718469858f8fcc6b68a363e7704d41e3c31f6d06063261d6756c53603"
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "3dc5bd99468d4cd4260c3ba2abc51c57b73c87426f7dfeb2e74217c3f2a17c7c"
+      "sha256": "45a1373cb63b19447876ef4d2b6319f142184f0091ac6fecbbc44497e63826c9"
     },
     {
       "path": "core/frontend/package-lock.json",
@@ -834,7 +842,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "b7cc6d525b49b090ac2bd6bbd5d70df7dcc00538e3367209394209a9895c86a4"
+      "sha256": "df143af9ba7fa93a233da8e83d9919935e9f4c3e0773951caca063ebda33d34c"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -2358,7 +2366,7 @@
     },
     {
       "path": "core/tests/test_first_party_chat_memory.py",
-      "sha256": "f8101103472d9451f597de7ca03f3f993856af1d9f572acf455e40ced5cfc2a0"
+      "sha256": "4a9502c000a86b8a06229e0777e1a291d4a19b15bcec321022959f0113720e4d"
     },
     {
       "path": "core/tests/test_full_duplex_session.py",

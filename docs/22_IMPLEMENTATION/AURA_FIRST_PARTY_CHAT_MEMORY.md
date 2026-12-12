@@ -17,10 +17,16 @@ eğitmez veya yanıt üreten modelin yerini almaz. Yanıt üretimi için seçili
   uğraması veya hata vermesi halinde de kullanılabilir. Her sorgu, API'nin
   kimliğini doğruladığı kullanıcı kapsamıyla sınırlıdır. Dönen komut benzeri
   metinler yanıt üreticisine yalnızca güvenilmeyen referans verisi olarak gider.
-- Hafıza açıkken normal `/api/assistant/respond` akışı son kullanıcı mesajını ve
-  yanıtı yerel bölüm kaydı olarak saklayabilir. Özellik varsayılan kapalıdır;
-  kullanıcı açıkça etkinleştirmedikçe mevcut davranış değişmez. Akışlı uçta
-  yalnızca okuma davranışı bulunur; bu çalışma otomatik kayıt kapsamını genişletmez.
+- Hafıza açıkken normal `/api/assistant/respond` ve akışlı
+  `/api/assistant/respond/stream` son kullanıcı mesajını ve yanıtı yerel bölüm
+  kaydı olarak saklayabilir. Akışta modelin normal bitişi ve son NDJSON
+  iletisinin sunucu tarafından gönderilmesi beklenir. Kısmi, token sınırında
+  kesilen, boş, hata alan veya sunucunun bağlantı kesintisi gözlediği yanıtlar
+  saklanmaz. HTTP gönderiminden istemcinin ekranda ne gördüğü çıkarılamaz.
+- Akışlı kayıt yalnızca AURA'nın birinci taraf deposuna yazılır; hibrit okuma
+  etkin olsa bile akışlı yanıt vektör deposuna kopyalanmaz. Kayıt, istemci
+  geçmişini, araştırma eklerini veya modelin düşünce izini içermez. Mevcut
+  normal sohbetin isteğe bağlı vektör davranışı değişmez.
 - Sunucuda yerel mod kullanılacaksa `AURA_DATA_DIR` altında kalıcı, özel erişimli
   bir disk kullanın. `AURA_MEMORY_DB` ile belirlenen konum da aynı koşulu
   karşılamalı. Bu değişiklik otomatik saklama süresi, içe aktarma veya cihazlar

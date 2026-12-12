@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import json
+
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -14,6 +17,15 @@ from aura_core.memory import conversation_context
 class RecordingInference:
     def __init__(self) -> None:
         self.messages: list[dict] = []
+        self.stream_events = [
+            {"message": {"content": "Ya", "thinking": "private trace"}, "done": False},
+            {"message": {"content": "nıt"}, "done": False},
+            {"done": True, "done_reason": "stop"},
+        ]
+
+    def post_stream_json(self, endpoint: str, payload: dict, timeout: float):
+        self.messages = payload["messages"]
+        yield from self.stream_events
 
     def post_json(self, endpoint: str, payload: dict, timeout: float) -> dict:
         self.messages = payload["messages"]
@@ -153,3 +165,149 @@ def test_episode_and_vector_records_have_separate_bounds_and_no_duplicate():
         episodic_read=local, vector_read=vector, request_id="test",
     ))
     assert result == ("Kahve tercihim.", "x" * 800, "d", "e", "çay tercihim.")
+
+def test_completed_stream_persists_only_the_turn_in_authenticated_scope(tmp_path, monkeypatch):
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "1")
+    monkeypatch.setenv("AURA_CHAT_MEMORY_VECTOR_ENABLED", "0")
+    path = tmp_path / "memory.sqlite3"
+    monkeypatch.setenv("AURA_MEMORY_DB", str(path))
+    store = EpisodicMemoryStore(path)
+    store.remember(principal_id="local_owner", kind="preference", content="Kahve tercihim sade.")
+    store.remember(principal_id="other_owner", kind="preference", content="Kahve tercihim gizli.")
+    client, inference, vector = api_client()
+    request = {
+        "message": "Kahve tercihim ne?",
+        "history": [{"role": "user", "content": "Retain neither history nor context."}],
+        "research_output": {"text": "Exclude research from saved episode."},
+    }
+
+    response = client.post("/api/assistant/respond/stream", json=request)
+    assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+    chunks = [json.loads(line) for line in response.text.splitlines()]
+    assert chunks == [
+        {"delta": "Ya"}, {"delta": "nıt"},
+        {"done": True, "finish_reason": "stop", "model": "qwen3-test"},
+    ]
+    assert "Kahve tercihim sade." in inference.messages[-1]["content"]
+    assert "Kahve tercihim gizli." not in inference.messages[-1]["content"]
+    assert not vector.reads and not vector.writes
+    reopened = EpisodicMemoryStore(path)
+    assert reopened.count(principal_id="other_owner") == 1
+    assert reopened.count(principal_id="local_owner") == 2
+    records = reopened.recall_related(principal_id="local_owner", query="Kahve tercihim ne?")
+    assert [r["content"] for r in records if r["kind"] == "episode"] == [
+        "User: Kahve tercihim ne?\nAssistant: Yanıt"
+    ]
+
+
+@pytest.mark.parametrize("final_events", [
+    [],
+    [{"error": "failed"}],
+    [{"done": True, "done_reason": "length"}],
+    [{"done": True, "done_reason": "unrecognized"}],
+])
+def test_incomplete_stream_never_persists(final_events, tmp_path, monkeypatch):
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "1")
+    monkeypatch.setenv("AURA_CHAT_MEMORY_VECTOR_ENABLED", "0")
+    path = tmp_path / "memory.sqlite3"
+    monkeypatch.setenv("AURA_MEMORY_DB", str(path))
+    client, inference, _ = api_client()
+    inference.stream_events = [
+        {"message": {"content": "Yanıtın yalnızca başlangıcı"}, "done": False},
+        *final_events,
+    ]
+    response = client.post("/api/assistant/respond/stream", json={"message": "Kahve?"})
+    assert response.status_code == 200 and "Yanıtın yalnızca başlangıcı" in response.text
+    assert EpisodicMemoryStore(path).count(principal_id="local_owner") == 0
+
+
+@pytest.mark.parametrize("storage_mode,memory_enabled", [("remote", "1"), ("local", "0")])
+def test_stream_does_not_open_sqlite_if_disabled_or_remote(
+    tmp_path, monkeypatch, storage_mode, memory_enabled,
+):
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", memory_enabled)
+    monkeypatch.setenv("AURA_CHAT_MEMORY_VECTOR_ENABLED", "0")
+    path = tmp_path / "memory.sqlite3"
+    monkeypatch.setenv("AURA_MEMORY_DB", str(path))
+    client, _, vector = api_client(storage_mode=storage_mode)
+    response = client.post("/api/assistant/respond/stream", json={"message": "Kahve?"})
+    assert response.status_code == 200 and '"done": true' in response.text
+    assert not path.exists()
+    assert vector.writes == 0
+
+
+def test_stream_without_text_never_persists(tmp_path, monkeypatch):
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "1")
+    monkeypatch.setenv("AURA_CHAT_MEMORY_VECTOR_ENABLED", "0")
+    path = tmp_path / "memory.sqlite3"
+    monkeypatch.setenv("AURA_MEMORY_DB", str(path))
+    client, inference, _ = api_client()
+    inference.stream_events = [{"done": True, "done_reason": "stop"}]
+    response = client.post("/api/assistant/respond/stream", json={"message": "Kahve?"})
+    assert response.status_code == 200 and '"done": true' in response.text
+    assert EpisodicMemoryStore(path).count(principal_id="local_owner") == 0
+
+
+def test_stream_in_hybrid_read_mode_does_not_copy_turn_to_vector_backend(tmp_path, monkeypatch):
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "1")
+    monkeypatch.setenv("AURA_CHAT_MEMORY_VECTOR_ENABLED", "1")
+    path = tmp_path / "memory.sqlite3"
+    monkeypatch.setenv("AURA_MEMORY_DB", str(path))
+    client, _, vector = api_client()
+    response = client.post("/api/assistant/respond/stream", json={"message": "Kahve?"})
+    assert response.status_code == 200 and '"done": true' in response.text
+    assert vector.reads == 1 and vector.writes == 0
+    assert EpisodicMemoryStore(path).count(principal_id="local_owner") == 1
+
+
+@pytest.mark.parametrize("disconnect_after", ["delta", "done"])
+def test_disconnected_stream_is_not_retained(tmp_path, monkeypatch, disconnect_after):
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "1")
+    monkeypatch.setenv("AURA_CHAT_MEMORY_VECTOR_ENABLED", "0")
+    path = tmp_path / "memory.sqlite3"
+    monkeypatch.setenv("AURA_MEMORY_DB", str(path))
+    client, _, _ = api_client()
+
+    async def simulate_connection():
+        handled, disconnected, observed = False, asyncio.Event(), []
+
+        async def receive():
+            nonlocal handled
+            if not handled:
+                handled = True
+                return {"type": "http.request", "body": b'{"message":"Kahve?"}', "more_body": False}
+            await disconnected.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.body" and message.get("body"):
+                event = json.loads(message["body"])
+                observed.append(event)
+                if disconnect_after in event:
+                    if disconnect_after == "delta":
+                        # ASGI 2.4 transports are allowed to raise on a write
+                        # to a connection the client already closed.
+                        raise OSError("client disconnected mid-stream")
+                    disconnected.set()
+
+        scope = {
+            "type": "http", "asgi": {"version": "3.0", "spec_version": "2.4"},
+            "http_version": "1.1", "method": "POST", "scheme": "http",
+            "path": "/api/assistant/respond/stream",
+            "raw_path": b"/api/assistant/respond/stream", "query_string": b"",
+            "root_path": "", "client": ("127.0.0.1", 32100),
+            "server": ("testserver", 80),
+            "headers": [
+                (b"host", b"testserver"), (b"content-type", b"application/json"),
+                (b"authorization", b"Bearer " + b"t" * 40),
+            ],
+        }
+        try:
+            await client.app(scope, receive, send)
+        except Exception as exc:
+            if disconnect_after != "delta" or type(exc).__name__ not in {"OSError", "ClientDisconnect"}:
+                raise
+        assert disconnect_after in observed[-1]
+
+    asyncio.run(simulate_connection())
+    assert EpisodicMemoryStore(path).count(principal_id="local_owner") == 0

@@ -35,3 +35,30 @@ ve görüntü işlemlerinin gerçek gecikmesini ayrı ayrı ölçmeden yeterli i
 
 Kaynaklar: [Apple iPhone ana ekran web uygulaması](https://support.apple.com/en-az/guide/iphone/iphea86e5236/26/ios/26)
 ve [bağımsız watchOS uygulamaları](https://developer.apple.com/documentation/watchos-apps/creating-independent-watchos-apps).
+
+## Çok cihazlı aday için geçiş sınırı
+
+Bu akış henüz uygulanmadı. En küçük doğrulanabilir aday, yalnızca sohbet
+isteklerini kabul eden HTTPS istemci geçidi ve iki ayrı tarayıcı oturumudur.
+
+- Geçit sahibi sunucuda doğrular; her cihaza ayrı, süreli ve iptal edilebilir
+  bir oturum verir. İstemciden gelen kullanıcı kimliği, yetki ve yerel ağ
+  başlıkları güven kaynağı değildir. Sunucu aynı hesap kimliğini doğrulanmış
+  oturumdan çıkarır. Tarayıcı oturum anahtarı JavaScript'e veya bir URL'ye
+  konmaz; durum değiştiren istekler aynı kaynak ve CSRF denetiminden geçer.
+- Core loopback'te kalır. Geçit tüm Core yollarının vekili değildir ve
+  `local_owner` yetkili genel bir anahtarı uzaktaki istemciye vermez. Kamera,
+  mikrofon, komut yürütme, Owner Security ve masaüstü denetimi Core'a
+  uzaktan açılmaz. Adayın kabul listesinde yalnızca işleve özel erişim olur.
+- İlk kabulde iki oturumla aynı onaylı sohbet hafızasını geri çağır. Birinin
+  oturumunu iptal ettikten sonra diğerinin çalışmaya devam ettiğini doğrula.
+  Oturumsuz, süresi dolmuş ve farklı kaynaktan yapılan istekleri; ayrıca
+  yerel yetki gerektiren yolların erişilemez kaldığını test et. Başarılı HTTP
+  testi tek başına gerçek fiziksel cihaz veya Oracle kabulü değildir.
+
+Mevcut `/api/assistant/respond` ve `/api/assistant/respond/stream` uçlarını
+doğrudan geçide bağlamayın: ikisi de yerel sahibin Evolution kontrol
+cümlelerini yorumlayan bir yol içerir. Loopback'ten bağlanan vekil, istemciyi
+yerel gösterir. Uzak sohbet, bu kontrol yoluna girmeyen ayrı bir giriş
+noktasını ve sunucunun doğruladığı oturum kapsamını kullanmalı. Entegrasyon
+testi uzaktaki sohbet yolunun bir yönetim işlemi başlatmadığını doğrulamalı.

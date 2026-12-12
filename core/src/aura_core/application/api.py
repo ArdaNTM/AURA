@@ -755,6 +755,23 @@ def create_api(
             },
         )
 
+        if (request.method == "POST"
+                and request.url.path == "/api/assistant/respond/stream"
+                and response.headers.get("content-type", "").startswith("application/x-ndjson")):
+            # BaseHTTPMiddleware otherwise queues the terminal chunk to an
+            # internal channel, which is not the same as sending it to the
+            # HTTP transport. Drain the outer iterator before retaining a turn.
+            body_iterator = response.body_iterator
+
+            async def after_stream_delivery():
+                async for chunk in body_iterator:
+                    yield chunk
+                remember = getattr(request.state, "delivered_chat_episode", None)
+                if remember is not None and not await request.is_disconnected():
+                    await remember()
+
+            response.body_iterator = after_stream_delivery()
+
         return response
     @app.exception_handler(RequestValidationError)
     async def ui_validation_error_handler(
@@ -1378,6 +1395,36 @@ def create_api(
 
         return inference_request, memory_enabled, request_id
 
+    async def _remember_chat_episode(
+        principal_id: str, message: str, reply: str, request_id: str,
+    ) -> str:
+        episode = ("User: " + message + "\nAssistant: " + reply)[:8000]
+
+        def remember_episode() -> None:
+            require_local_storage()
+            store = getattr(app.state, "episodic_memory", None)
+            if store is None:
+                store = local_episodic_store()
+                app.state.episodic_memory = store
+            store.remember(
+                principal_id=principal_id,
+                kind="episode",
+                content=episode,
+                tags=("conversation",),
+                source_task_id=request_id,
+                importance=2,
+            )
+
+        try:
+            await app.state.async_work.run(remember_episode)
+        except Exception as exc:
+            logger.warning(
+                "Episodic chat memory write unavailable (%s)",
+                type(exc).__name__,
+                extra={"request_id": request_id},
+            )
+        return episode
+
     async def _continuous_control_reply(
         request: AssistantRespondRequest, http_request: Request, principal_id: str,
     ) -> str | None:
@@ -1451,30 +1498,9 @@ def create_api(
         )
 
         if memory_enabled:
-            episode = ("User: " + request.message + "\nAssistant: " + assistant_reply)[:8000]
-
-            def remember_episode() -> None:
-                store = getattr(app.state, "episodic_memory", None)
-                if store is None:
-                    store = local_episodic_store()
-                    app.state.episodic_memory = store
-                store.remember(
-                    principal_id=principal_id,
-                    kind="episode",
-                    content=episode,
-                    tags=("conversation",),
-                    source_task_id=request_id,
-                    importance=2,
-                )
-
-            try:
-                await app.state.async_work.run(remember_episode)
-            except Exception as exc:
-                logger.warning(
-                    "Episodic chat memory write unavailable (%s)",
-                    type(exc).__name__,
-                    extra={"request_id": request_id},
-                )
+            episode = await _remember_chat_episode(
+                principal_id, request.message, assistant_reply, request_id,
+            )
 
             if _chat_vector_memory_enabled():
                 try:
@@ -1986,7 +2012,7 @@ def create_api(
                 control_stream(), media_type="application/x-ndjson",
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
-        prepared, _, request_id = await _prepare_assistant_inference(
+        prepared, memory_enabled, request_id = await _prepare_assistant_inference(
             request, http_request, principal_id
         )
         gate = getattr(app.state, "assistant_stream_gate", None)
@@ -2001,6 +2027,7 @@ def create_api(
             iterator = None
             total = 0
             completed = False
+            fragments: list[str] | None = [] if memory_enabled else None
             try:
                 async with gate:
                     iterator = application.infer_stream(prepared)
@@ -2022,17 +2049,30 @@ def create_api(
                             total += len(fragment)
                             if total > 24000:
                                 raise ValueError("Inference response exceeded stream budget")
+                            if fragments is not None:
+                                fragments.append(fragment)
                             yield json.dumps({"delta": fragment}, ensure_ascii=False) + "\n"
                         if item.get("done") is True:
                             completed = True
+                            finish_reason = item.get("finish_reason", "stop")
                             yield json.dumps({
                                 "done": True,
-                                "finish_reason": item.get("finish_reason", "stop"),
+                                "finish_reason": finish_reason,
                                 "model": prepared.model,
                             }) + "\n"
                             break
                     if not completed:
                         raise ValueError("Inference stream did not complete")
+
+                # Stage a normal, non-empty turn only. The outer HTTP
+                # iterator commits it after the terminal chunk is delivered.
+                if fragments and finish_reason == "stop" and (reply := "".join(fragments).strip()):
+                    async def remember_delivered_turn():
+                        await _remember_chat_episode(
+                            principal_id, request.message, reply, request_id,
+                        )
+
+                    http_request.state.delivered_chat_episode = remember_delivered_turn
             except (asyncio.CancelledError, GeneratorExit):
                 raise
             except BackendUnavailableError as exc:

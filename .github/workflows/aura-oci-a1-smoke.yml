@@ -3,7 +3,7 @@ on:
   pull_request:
     paths:
       - "core/deployment/oci/**"
-      - "core/tests/test_oci_a1_core_launch.py"
+      - "core/tests/test_oci_a1_*.py"
       - "core/src/**"
       - "core/uv.lock"
       - "core/pyproject.toml"
@@ -32,4 +32,4 @@ jobs:
           test "$(uname -s):$(uname -m)" = Linux:aarch64
           uv sync --frozen --group dev
       - name: Test true Core launch against a loopback inference fixture
-        run: uv run --frozen pytest -q --tb=short tests/test_oci_a1_core_launch.py
+        run: uv run --frozen pytest -q --tb=short tests/test_oci_a1_core_launch.py tests/test_oci_a1_state.py
