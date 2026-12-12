@@ -85,3 +85,26 @@ Playwright ve Chromium bulunan bir geliştirme ortamında, ayrı terminalde
 gerçek AURA arayüzünü yapay planlama/model yanıtlarıyla sınar. Gerekirse
 `AURA_TEST_CHROMIUM` ile kurulu Chromium yolunu ver. Ölçüm gerçek model
 performansı değildir.
+
+## Oturum dışı sesli sohbette bölümler arası bekleme
+
+Normal sohbette ilk ses bölümü önceden olduğu gibi tek başına hazırlanır.
+Tarayıcı ilk bölümü oynatmaya başlayınca, mevcut yerel ses API'sinde yalnızca
+bir sonraki bölüm hazırlanır. Oynatma sırası değişmez, sesler üst üste
+binmez ve üçüncü bölüm erkenden istenmez. Amaç uzun yanıtlardaki bölüm
+geçişlerini kısaltmaktır; ilk yanıt metni veya ilk ses için yeni bir hız
+iddiası değildir. Açık çift yönlü oturum kendi ses sırasını korur.
+
+Susturma ve araya girme bekleyen tarayıcı sentez isteğini iptal eder ve
+oynatmayı durdurur. Aynı tur içinde sesi açmak susturulan sırayı yeniden
+başlatmaz. Sonraki parçanın sentezi başarısız olursa o anda çalan parça
+tamamlanır; sonraki parça atlanmaz, hata normal biçimde gösterilir ve
+başarısız tur gecikme örneği sayılmaz.
+
+İsteğe bağlı Chromium karşılaştırmasında aynı Türkçe metin ve aynı sentetik
+WAV sabit tutulur; sahte sentez beklemesi 90 ve 170 ms olarak ayrı denenir.
+Playwright ve Chromium bulunan ortamda Vite'ı
+`AURA_UI_PORT=5198 npm run dev` ile başlatıp
+`node tests/voice-prefetch-browser-smoke.mjs` çalıştır. Eski dallarda
+aynı test `AURA_EXPECT_LOOKAHEAD=0` ile uygulanır. Bu test fiziksel
+hoparlörü veya gerçek Piper/model gecikmesini ölçmez.
