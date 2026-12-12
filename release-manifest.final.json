@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T21:10:19.254017+00:00",
-  "git_commit": "899c746c9a9d12824d63cca54b1eae09ffabe33a",
+  "generated_at": "2026-12-12T21:41:12.022090+00:00",
+  "git_commit": "18a6430b22aa4f1a93c6c5fd9287cc85941a3623",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:dfbc551a3937f8959b6314bf7ab2f6f090a049a19cdd4d30e83fdd21b7b65aac",
-  "file_count": 646,
+  "release_digest": "sha256:9792318927b166dd5bb55ce7db05af53a5e309eed5144ac4f712483ab295c344",
+  "file_count": 647,
   "files": [
     {
       "path": ".gitattributes",
@@ -706,7 +706,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_state.py",
-      "sha256": "4fa0ce188779ca96bd18aa2d50846e62bf7923eb14109ce70cdb4c13a82cd575"
+      "sha256": "6bb8f8eebccef805c716f9ea3eb0e8ca39b9b02c95e36bb3433fb54d3c6a2430"
     },
     {
       "path": "core/deployment/oci/oci_a1_verify_install.py",
@@ -726,7 +726,7 @@
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "7ab3007915c46220107a24d8e6450bfe35d721cb9e95fd9802b9bad4d5412b27"
+      "sha256": "50aeb85265c914d041022a9d5cf95a7ed7118c4ce0690fa144c5ca69a19d4634"
     },
     {
       "path": "core/frontend/package-lock.json",
@@ -774,7 +774,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "d8563f95ff629d6288c94fc5e69f11904bab7a09082745aeeecc940cfc553a40"
+      "sha256": "15da130001dda366f701523fce6ec5e53b15eaef0e6f83208a984676b311f1cd"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2471,6 +2471,10 @@
     {
       "path": "core/tests/test_oci_a1_source_bundle.py",
       "sha256": "94b17ea6d000377da28125bc0b89e991e2364daa8cc436ac5bc064bc5feb5acd"
+    },
+    {
+      "path": "core/tests/test_oci_a1_state.py",
+      "sha256": "8c088198f1f2eb72ee30268a9e01bd778bd488708105a319a12887b066419bce"
     },
     {
       "path": "core/tests/test_oci_a1_verify_install.py",

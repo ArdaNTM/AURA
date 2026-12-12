@@ -157,6 +157,7 @@ def files_to_hash() -> list[Path]:
         ROOT / "docs" / "22_IMPLEMENTATION" / "AURA_SES_CIKIS_OLCUMU.md",
         ROOT / "core" / "tests" / "test_first_party_chat_memory.py",
         ROOT / "core" / "tests" / "test_oci_a1_core_launch.py",
+        ROOT / "core" / "tests" / "test_oci_a1_state.py",
         ROOT / "core" / "tests" / "test_oci_a1_verify_install.py",
         ROOT / "core" / "tests" / "test_oci_a1_verify_runtime.py",
         ROOT / "core" / "tests" / "test_oci_a1_source_bundle.py",
