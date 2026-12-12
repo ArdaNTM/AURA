@@ -174,6 +174,19 @@ journalctl -u aura-core-a1.service -n 40 --no-pager
 
 Port ilk ayardan farklıysa probe için de `AURA_CORE_PORT` kullan. `live` Core'un HTTP yanıtını, `ready` mevcut Core'un Ollama hazır olma denetimini gösterir. İkisi de gerçek bir uçtan uca Türkçe yanıtın yerine geçmez.
 
+Soğuk açılışta Core ve Ollama'nın hazır olmasını elle tekrar sorgulamak
+yerine şu komutla bekle:
+
+```sh
+python3 core/deployment/oci/oci_core_probe.py wait-ready --timeout 60
+```
+
+Araç yalnızca yerel sağlık uçlarını sorgular, anahtar istemez ve sohbet
+başlatmaz. Çıktıda son aşama (`live` veya `ready`), tur sayısı ve geçen süre
+yer alır. Hazırsa çıkış kodu 0; süre dolarsa 1 döner. Bekleme süresi,
+her ağ okumasının kendi bağlantı süresinden ayrı bir kontrol hedefidir.
+Başarı, aşağıdaki kimlik doğrulamalı sohbet kabulünün yerine geçmez.
+
 OCI ve işletim sistemi güvenlik kurallarında 8000, 11434 veya depolama portlarını internete açma. İstemciden bağlantı örneği (SSH hesabı ve sunucu adını değiştir):
 
 ```sh

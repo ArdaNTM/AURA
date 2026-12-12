@@ -93,6 +93,34 @@ def health(port: int, stage: str, timeout: float = 4) -> bool:
         return False
 
 
+def wait_ready(port: int, timeout: int) -> tuple[dict[str, object], bool]:
+    """Observe cold start using the two existing health endpoints only."""
+    start = time.monotonic()
+    deadline = start + timeout
+    stage = "live"
+    attempts = 0
+
+    def report(status: str) -> dict[str, object]:
+        return {
+            "status": status, "stage": stage, "attempts": attempts,
+            "elapsed_ms": round((time.monotonic() - start) * 1000),
+        }
+
+    while (remaining := deadline - time.monotonic()) > 0:
+        stage = "live"
+        attempts += 1
+        if health(port, "live", timeout=min(remaining, 2)):
+            stage = "ready"
+            remaining = deadline - time.monotonic()
+            if (remaining > 0 and health(port, "ready", timeout=min(remaining, 2))
+                    and time.monotonic() <= deadline):
+                return report("ready"), True
+        remaining = deadline - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(remaining, 0.5))
+    return report("timed_out"), False
+
+
 _ACCEPTANCE_MESSAGE = "Türkçe ve tek kısa cümleyle yanıtla: AURA bağlantı kontrolü başarılı mı?"
 _LINE_LIMIT = 128 * 1024
 _STREAM_LIMIT = 512 * 1024
@@ -166,9 +194,9 @@ def _read_bearer() -> str | None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=["config", "live", "ready", "accept"])
+    parser.add_argument("check", choices=["config", "live", "ready", "wait-ready", "accept"])
     parser.add_argument("--timeout", type=int, default=120,
-                        help="Kabul konuşması için süre sınırı (1–300 saniye)")
+                        help="Hazır olmayı bekleme veya kabul konuşması için süre (1–300 saniye)")
     args = parser.parse_args()
     if args.check == "config":
         errors = configuration_errors(os.environ, platform.system(), platform.machine())
@@ -179,12 +207,16 @@ def main() -> int:
         return int(bool(errors))
 
     port = _port(os.environ)
-    if args.check == "accept":
+    if args.check in {"accept", "wait-ready"}:
         if not 1 <= args.timeout <= 300:
             parser.error("--timeout 1 ile 300 saniye arasında olmalı.")
         if port is None:
             print(json.dumps({"status": "failed", "stage": "configuration"}))
             return 1
+        if args.check == "wait-ready":
+            report, passed = wait_ready(port, args.timeout)
+            print(json.dumps(report, sort_keys=True))
+            return 0 if passed else 1
         bearer = _read_bearer()
         if bearer is None:
             print(json.dumps({"status": "failed", "stage": "credential"}))
