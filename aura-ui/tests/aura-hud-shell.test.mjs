@@ -32,9 +32,10 @@ for (const fragment of ["screen.getAllDisplays()", "display-added", "display-rem
   "aura-hud-set-regions", "aura-hud-publish-panel"]) {
   assert.ok(main.includes(fragment), "Multi-display HUD invariant missing: " + fragment);
 }
-for (const fragment of ["useContinuousAuraVoice", "hud-canvas", "model_estimate", "confirmed: true", "hud-region"]) {
+for (const fragment of ["useAuraVoice", "hud-canvas", "model_estimate", "confirmed: true", "hud-region"]) {
   assert.ok(hud.includes(fragment), "Spatial HUD contract missing: " + fragment);
 }
+assert.doesNotMatch(hud, /useContinuousAuraVoice|wakeRequired/);
 assert.ok(css.includes("100vw") && css.includes("100vh"), "Spatial canvas must use full viewport");
 console.log("PASS: spatial panel and consented wake-word presentation invariants");
 

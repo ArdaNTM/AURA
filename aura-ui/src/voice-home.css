@@ -1,0 +1,117 @@
+/* Conversation home. Technical panels retain the existing Astral styles. */
+.aura-home-header {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  min-height: 44px;
+  position: relative;
+  z-index: 5;
+}
+.aura-home-brand { color: #b6d0dc; font-size: .82rem; font-weight: 650; letter-spacing: .24em; margin: 0; }
+.aura-home-actions { margin-inline-start: auto; position: relative; }
+.aura-home-actions summary {
+  align-items: center;
+  border: 1px solid #6facc145;
+  border-radius: 999px;
+  color: #d3eef7;
+  cursor: pointer;
+  display: flex;
+  font: 700 1.4rem/1 system-ui, sans-serif;
+  justify-content: center;
+  letter-spacing: .08em;
+  list-style: none;
+  min-height: 44px;
+  min-width: 44px;
+  position: relative;
+}
+.aura-home-actions summary::-webkit-details-marker { display: none; }
+.aura-home-actions[open] summary, .aura-home-actions summary:hover { background: #193748; }
+.aura-home-actions summary:focus-visible, .aura-home-text summary:focus-visible, .aura-home-replay summary:focus-visible,
+.aura-home-action-list a:focus-visible { outline: 2px solid #98f6ff; outline-offset: 3px; }
+.aura-home-badge {
+  background: #f0c77e;
+  color: #1a1204;
+  border-radius: 999px;
+  font: 700 .66rem/1 system-ui, sans-serif;
+  min-width: 17px;
+  padding: .2rem .25rem;
+  position: absolute;
+  inset: -.12rem -.25rem auto auto;
+  text-align: center;
+}
+.aura-home-action-list {
+  background: #0e222f;
+  border: 1px solid #527b8b;
+  border-radius: .9rem;
+  box-shadow: 0 .7rem 2rem #0008;
+  display: grid;
+  gap: .1rem;
+  inset: calc(100% + .55rem) 0 auto auto;
+  min-width: min(17rem, 85vw);
+  padding: .35rem;
+  position: absolute;
+  text-align: start;
+}
+.aura-home-action-list :is(button, a) {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-radius: .45rem;
+  color: #e6f4fa;
+  cursor: pointer;
+  display: flex;
+  font-size: .88rem;
+  gap: .65rem;
+  justify-content: space-between;
+  min-height: 40px;
+  padding: .45rem .65rem;
+  text-align: start;
+  text-decoration: none;
+}
+.aura-home-action-list :is(button, a):hover { background: #1b3847; }
+.aura-home-action-list kbd { color: #adc4ce; font-size: .68rem; white-space: nowrap; }
+.aura-home-conversation { display: grid; justify-items: center; text-align: center; }
+.aura-home-conversation h1 {
+  font-size: clamp(1.7rem, 5vw, 2.7rem);
+  font-weight: 450;
+  letter-spacing: -.025em;
+  line-height: 1.14;
+  margin: 0;
+  text-wrap: balance;
+}
+.aura-home-reply { align-self: start; color: #e0f0f7; margin: 0; max-height: 19vh; max-width: 65ch; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aura-home-session { color: #b5cdd7; font-size: .9rem; }
+.aura-home-session:not(:empty) { margin-top: .5rem; }
+.aura-home-controls { display: grid; justify-items: center; gap: .45rem; }
+#root .astral-dashboard .aura-home-mic {
+  align-items: center;
+  background: #baf7f1;
+  border: 1px solid #baf7f1;
+  border-radius: 99px;
+  color: #08242e;
+  display: inline-flex;
+  font-size: 1rem;
+  font-weight: 680;
+  gap: .55rem;
+  justify-content: center;
+  min-height: 49px;
+  padding: .6rem 1.12rem;
+}
+#root .astral-dashboard .aura-home-mic[aria-pressed=true] {
+  background: #ffc9b7;
+  border-color: #ffc9b7;
+  color: #492518;
+}
+.aura-home-mic svg { height: 1.1rem; width: 1.1rem; }
+.aura-home-text, .aura-home-replay { color: #bdd3dc; text-align: center; width: min(100%, 42rem); margin-inline: auto; }
+.aura-home-text summary, .aura-home-replay summary { border-radius: .3rem; cursor: pointer; display: inline-block; font-size: .86rem; padding: .55rem .65rem; }
+.aura-home-text summary:hover, .aura-home-replay summary:hover { color: #fff; text-decoration: underline; }
+.aura-home-text .astral-command { margin-top: .3rem; }
+.aura-home-replay .astral-chips { justify-content: center; }
+#root .astral-dashboard .aura-home-text .astral-command input { min-width: 0 !important; }
+@media (max-width: 600px) {
+  .astral-dashboard .astral-stage:not(.astral-stage-projection) { min-height: clamp(220px, 42vh, 360px); }
+  .aura-home-action-list { max-height: min(65vh, 30rem); overflow-y: auto; }
+}
+.astral-stage:not(.astral-stage-projection) .astral-nucleus { visibility: hidden; }
+.aura-home-reply:focus-visible { outline: 2px solid #98f6ff; outline-offset: 3px; }

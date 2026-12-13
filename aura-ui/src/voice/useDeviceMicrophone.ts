@@ -1,0 +1,179 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+
+const RATE = 16000;
+const PER_PACKET = 1600;
+const PACKETS = 150;
+const MAX_MS = 15000;
+const WORKLET = "/aura-pcm-worklet.js";
+
+type Session = {
+  gate: AbortController;
+  context: AudioContext;
+  stream?: MediaStream;
+  source?: MediaStreamAudioSourceNode;
+  node?: AudioWorkletNode;
+  silent?: GainNode;
+  timer?: ReturnType<typeof setTimeout>;
+  frames: Float32Array[];
+  complete: (file: File) => void;
+};
+
+function release(state: Session) {
+  state.gate.abort();
+  if (state.timer !== undefined) clearTimeout(state.timer);
+  state.stream?.getTracks().forEach(track => track.stop());
+  if (state.node) {
+    state.node.port.onmessage = null;
+    state.node.port.close();
+  }
+  state.source?.disconnect();
+  state.node?.disconnect();
+  state.silent?.disconnect();
+  void state.context.close().catch(() => undefined);
+}
+
+function wav(packets: ReadonlyArray<Float32Array>) {
+  const size = packets.length * PER_PACKET * 2;
+  const bytes = new ArrayBuffer(44 + size);
+  const view = new DataView(bytes);
+  view.setUint32(0, 0x52494646); // RIFF
+  view.setUint32(4, 36 + size, true);
+  view.setUint32(8, 0x57415645); // WAVE
+  view.setUint32(12, 0x666d7420); // fmt
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // linear PCM
+  view.setUint16(22, 1, true);
+  view.setUint32(24, RATE, true);
+  view.setUint32(28, RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(36, 0x64617461); // data
+  view.setUint32(40, size, true);
+  let at = 44;
+  for (const packet of packets) {
+    for (const sample of packet) {
+      const clipped = Number.isFinite(sample) ? Math.max(-1, Math.min(1, sample)) : 0;
+      view.setInt16(at, Math.round(clipped * (clipped < 0 ? 32768 : 32767)), true);
+      at += 2;
+    }
+  }
+  return new File([bytes], "aura-mikrofon.wav", { type: "audio/wav" });
+}
+
+export function deviceMicrophoneSupported() {
+  return typeof window !== "undefined" && window.isSecureContext &&
+    window.top === window.self && window.location.pathname === "/cihaz" &&
+    !!navigator.mediaDevices?.getUserMedia && typeof AudioContext === "function" &&
+    typeof AudioWorkletNode === "function";
+}
+
+export function useDeviceMicrophone() {
+  const current = useRef<Session | null>(null);
+  const [phase, setPhase] = useState<"idle" | "starting" | "recording">("idle");
+  const [notice, setNotice] = useState("");
+
+  const detach = useCallback(() => {
+    const state = current.current;
+    current.current = null;
+    if (state) release(state);
+    return state;
+  }, []);
+  const cancel = useCallback(() => {
+    const state = detach();
+    if (state) state.frames.length = 0;
+    setPhase("idle");
+    setNotice("");
+  }, [detach]);
+  const stop = useCallback(() => {
+    const state = detach();
+    setPhase("idle");
+    if (state && state.frames.length && !document.hidden) {
+      const file = wav(state.frames);
+      state.frames.length = 0;
+      state.complete(file);
+      setNotice("Kayıt bu cihazda hazır. Yazıya çevir demeden yüklenmez.");
+    } else {
+      if (state) state.frames.length = 0;
+      setNotice("Kayıt çok kısa veya kullanılamıyor. Ses gönderilmedi.");
+    }
+  }, [detach]);
+
+  useEffect(() => {
+    const onVisibility = () => { if (document.hidden && current.current) cancel(); };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", cancel);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", cancel);
+      const state = detach();
+      if (state) state.frames.length = 0;
+    };
+  }, [cancel, detach]);
+
+  async function start(ready: (signal: AbortSignal) => Promise<boolean>, complete: Session["complete"]) {
+    if (current.current || !deviceMicrophoneSupported() || document.hidden) return;
+    let context: AudioContext;
+    try {
+      // Resume within the explicit click so browsers with autoplay policy
+      // don't suspend a recording while waiting for device authorization.
+      context = new AudioContext();
+    } catch {
+      setNotice("Tarayıcı ses işlemcisini açamadı.");
+      return;
+    }
+    const state: Session = { gate: new AbortController(), context, frames: [], complete };
+    const active = () => current.current === state && !state.gate.signal.aborted && !document.hidden;
+    current.current = state;
+    setPhase("starting");
+    setNotice("");
+    state.timer = setTimeout(() => {
+      if (current.current !== state) return;
+      cancel();
+      setNotice("Mikrofon izni zamanında alınamadı. Ses gönderilmedi.");
+    }, 12000);
+    // An event-triggered resume rejection is safe even if a simultaneous
+    // permission check fails first.
+    const running = context.resume().then(() => true, () => false);
+    try {
+      if (!Number.isInteger(context.sampleRate) || context.sampleRate < RATE ||
+          context.sampleRate > 192000 || !context.audioWorklet) throw new Error("context");
+      if (!await ready(state.gate.signal) || !active()) throw new Error("gate");
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: false, audio: { channelCount: { ideal: 1 }, echoCancellation: true },
+      });
+      if (!active()) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      state.stream = stream;
+      for (const track of stream.getTracks()) {
+        track.addEventListener("ended", () => { if (current.current === state) cancel(); }, { once: true });
+      }
+      state.source = context.createMediaStreamSource(stream);
+      await context.audioWorklet.addModule(WORKLET);
+      if (!await running || !active()) throw new Error("worklet");
+      state.node = new AudioWorkletNode(context, "aura-pcm-processor");
+      state.silent = context.createGain();
+      state.silent.gain.value = 0;
+      state.node.onprocessorerror = () => { if (current.current === state) cancel(); };
+      state.node.port.onmessage = (event: MessageEvent<unknown>) => {
+        if (!active() || !(event.data instanceof ArrayBuffer) ||
+            event.data.byteLength !== PER_PACKET * 4 || state.frames.length >= PACKETS) return;
+        state.frames.push(new Float32Array(event.data));
+        if (state.frames.length === PACKETS) stop();
+      };
+      state.source.connect(state.node);
+      state.node.connect(state.silent);
+      state.silent.connect(context.destination);
+      clearTimeout(state.timer);
+      state.timer = setTimeout(stop, MAX_MS);
+      setPhase("recording");
+    } catch {
+      if (current.current === state) {
+        cancel();
+        setNotice("Mikrofon açılamadı. İzni ve cihaz oturumunu kontrol et.");
+      }
+    }
+  }
+  return { phase, notice, start, stop, cancel };
+}
