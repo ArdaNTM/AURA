@@ -31,8 +31,9 @@ AURA_SHERPA_JOINER_PATH=D:\AURA\voices\sherpa\joiner.onnx
 AURA_SHERPA_KEYWORDS_PATH=D:\AURA\voices\sherpa\keywords.txt
 ```
 
-The keywords file must contain the owner-selected wake phrase (for example,
-`AURA`) in the model's expected keyword format. AURA reports unavailable rather
+The keyword file must contain the model-specific BPE tokens for `HEY AURA`
+with the single-token result label `@HEY_AURA`. Rerun the existing installer
+to migrate an older `@AURA` keyword file; the old label cannot arm the ASR. AURA reports unavailable rather
 than silently switching provider if the package, explicit license acknowledgement,
 or any model file is absent. Check `GET /api/speech/health` before enabling a
 microphone session.
@@ -97,3 +98,81 @@ short English command; this is not yet validated on the owner's microphone.
 
 The Work 913ms figure was one *warm* local Ollama time-to-first-token,
 not complete wake/ASR/TTS playback latency or a guaranteed target.
+
+## İsteğe bağlı Türkçe konuşma çözümleme
+
+Mevcut İngilizce uyandırma modeli ve `@HEY_AURA` etiketi değişmez.
+Sadece komut çözümlemesini Türkçeye almak için, lisansını ve kaynağını
+doğruladığınız çok dilli bir **CTranslate2 Faster Whisper** modelini önceden
+yerel diske hazırlayın. İngilizceye özel `.en` modeli uygun değildir.
+Model dizini en az `config.json`, `model.bin` ve `tokenizer.json` içermelidir.
+`AURA_NIRVANA_VOICE_ENABLED=1` ve mevcut KWS değişkenlerine ek olarak:
+
+```ini
+AURA_NIRVANA_ASR=whisper-tr
+AURA_NIRVANA_WHISPER_MODEL_PATH=D:\aura-voice-models\whisper-multilingual
+```
+
+Core'u yeniden başlatıp `/api/speech/health` altında `asr_profile=whisper-tr`,
+`asr_language=tr`, `asr_mode=utterance_final` ve `available=true` değerlerini
+kontrol edin. Bunlar dosya/paket hazırlığıdır, akustik kabul değildir.
+Bu modda İngilizce Sherpa **ASR** dosyaları gerekmez; KWS dosyaları gerekir.
+Model indirilmeye çalışılmaz; eksik veya çalışmayan model İngilizceye
+geçmez. Türkçe komut çözümlemesi için uyandırma bildirimi geldikten sonra
+konuşmaya başlayın. Uyandırma karesi ve önceki ses komut modeline iletilmez.
+Komut sanal bellekte en çok 10 saniye tutulur ve sonunda çözümlenir.
+Ara metin akışı yoktur; sonuç, mevcut gönderim onayını bekler.
+Mikrofon oturumu açıkken KWS, tarayıcıdan gelen PCM'yi yalnızca yerel Core'da
+işler. Bu ayar uzak istemci erişimi sağlamaz. Önceki profili geri almak
+için iki yeni ayarı kaldırıp Core'u yeniden başlatın.
+
+## Açık ses oturumunda yanıtı dinleme
+
+Gönderdiğiniz metne gelen akıştaki cümleler, yetki denetimli TTS üzerinden
+sentezlenir. Güncel Web tam çift yönlü oturumda sesi yalnızca kendi
+kimlik doğrulamalı yerel HTTP yanıtından alır ve sonraki cümleye tarayıcı
+oynatmayı bitirince geçer. Eski SSE ses yayınları bu oturuma ek ses çalmaz.
+Araya girmek veya oturumu kapatmak kuyruk ve bekleyen yanıtı iptal eder.
+Sekme arka plana geçerse mikrofon oturumu kapanır; tekrar açmak için yeniden
+başlatın. Ses metnini onaylamadan model veya araç çalışmaz.
+
+Ses hazırlığında `tts_browser_first_signal`, sentez isteğinin gönderilmesinden
+Web Audio analizörünün ilk ses sinyalini görmesine kadar ölçülür. Bu; LLM
+beklemesi, hoparlörün fiziksel çıkışı veya kullanıcı tarafından duyulan toplam
+gecikme değildir. `browser_first_audio` yalnızca ses yanıtının tarayıcıya
+varışından ilk analizör sinyaline kadar olan süreyi gösterir. Web ve Core'u aynı
+sürümden kullanın; eski Core'da sesli oturumun doğrudan yanıtı bulunmaz.
+
+Türkçe profilde KWS, Whisper ve konuşma/sessizlik modeli, ilk **onaylı**
+ses oturumu açılırken hazırlanır. Hazırlıkta ses alınmaz veya üretilmez.
+Tarayıcı mikrofonu ancak sunucu hazır dediğinde açar; model açılamazsa
+işlem durur. Hazırlanan ağırlıklar Core çalıştığı sürece sonraki oturumlarda
+yeniden kullanılır. `stt_prepare` ilk hazırlık süresini ve sonraki hazır
+başlatmaları gösterir. `stt_complete` yalnızca son PCM çağrısındaki çözümleme
+süresidir; uyandırma veya boş PCM kapanışları, tarayıcı VAD beklemesi, model
+yanıtı ve ses oynatımı bu sayıya dahil değildir.
+
+### Türkçe profil için tek yapılandırma komutu
+
+AURA'nın mevcut Core Python ortamında Faster Whisper ile birlikte `piper-tts`,
+`sentencepiece` ve Sherpa'yı hazır edin. Sherpa Python paketi ve aynı sürümdeki
+native companion paketi birlikte kurulmalıdır. Örneğin Sherpa 2.x kullanıyorsanız
+`sherpa-onnx==2.0.4` ile `sherpa-onnx-core==2.0.4` birlikte çözülmeli; yalnızca
+Python wheel'ini kopyalamak yeterli değildir. Başka bir ONNX Runtime'ın
+`libonnxruntime` dosyasını elle bu pakete bağlamayın.
+
+Lisanslarını kontrol ettiğiniz mevcut çok dilli Whisper klasörünüzü ve Türkçe
+Piper modelinizi bir aday kurulumda şu komuta verin:
+
+```powershell
+.\.venv\Scripts\python.exe .\scripts\install_nirvana_voice_models.py --profile turkish --accept-model-licenses --destination D:\aura-voice-models --env-file .\.env.local --whisper-model D:\aura-voice-models\whisper --piper-model D:\aura-voice-models\tr_TR-dfki-medium.onnx
+```
+
+Piper JSON'u başka bir konumdaysa `--piper-config` ile verin. Bu komut yalnızca
+eksikse resmî Sherpa uyandırma modelini indirir; İngilizce transducer ve Kokoro
+dosyalarını indirmez veya var olanlarını silmez. Python ve native model,
+açıkça belirtilen dosyalar, Türkçe Piper kimliği ve gerçek KWS yüklemesi
+doğrulanmadan verilen ortam dosyası değiştirilmez. Bir dosya bulunmadan veya
+model belleğe yüklenmeden gerçek mikrofon kabulü sayılmaz; çalışan Core'da
+ayrı onayla ses oturumu açın. İngilizce profil için önceki komutun varsayılanı
+değişmedi.
