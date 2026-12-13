@@ -85,7 +85,9 @@ class PostgresTaskAcceptance(unittest.TestCase):
                                                       database="postgres", timeout=.5, ssl=False,
                                                       password=ADMIN_PASSWORD)
                         break
-                    except OSError:
+                    except (OSError, asyncpg.CannotConnectNowError):
+                        # PostgreSQL may already accept TCP while recovering.
+                        # Retry only temporary startup/not-yet-listening errors.
                         if time.monotonic() >= deadline:
                             raise
                         await asyncio.sleep(.05)
