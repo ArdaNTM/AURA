@@ -1,0 +1,96 @@
+"""Explicitly launch the fixed same-host gateway from a trusted source stage."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import stat
+import sys
+
+
+# Trust only this operator tool directory for local sibling imports in -I mode.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from oci_a1_source_bundle import HTTPS_CHAT
+from oci_a1_verify_stage import StageBlocked, verify
+
+
+def port(text: str) -> int:
+    if not text.isascii() or not text.isdecimal() or len(text) > 5 or not 1 <= int(text) <= 65535:
+        raise argparse.ArgumentTypeError("Port 1–65535 arasında olmalı.")
+    return int(text)
+
+
+def regular_input(path: Path, stage: Path, *, private: bool) -> Path:
+    path = path.absolute()
+    if path.resolve(strict=True) != path or path.is_relative_to(stage):
+        raise StageBlocked("HTTPS girdileri paket dışında, bağlantısız normal dosyalar olmalı.")
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise StageBlocked("HTTPS girdisi normal dosya değil.")
+    if private and (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600):
+        raise StageBlocked("Özel HTTPS girdileri bu hesaba ait ve 0600 kipli olmalı.")
+    return path
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Doğrulanmış A1 ağacından yalnız 127.0.0.1 HTTPS sohbetini aç.")
+    parser.add_argument("--stage-dir", required=True, type=Path)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--bundle-manifest-sha256", required=True)
+    for name in ("cert", "tls-key", "core-key-file", "devices"):
+        parser.add_argument("--" + name, required=True, type=Path)
+    parser.add_argument("--port", type=port, default=8443)
+    parser.add_argument("--core-port", type=port, default=8000)
+    parser.add_argument("--stock-web-bundle", type=Path)
+    parser.add_argument("--stock-web-sha256")
+    parser.add_argument("--saved-chat-dir", type=Path)
+    parser.add_argument("--tasks-dir", type=Path)
+    args = parser.parse_args()
+    stage = args.stage_dir.absolute()
+    try:
+        verify(stage, args.commit, args.bundle_manifest_sha256)
+        info = stage.lstat()
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise StageBlocked("HTTPS kaynak ağacının kökü bu hesaba ait ve 0700 kipli olmalı.")
+        if not all((stage / name).is_file() for name in HTTPS_CHAT):
+            raise StageBlocked("Bu eski pakette yerel HTTPS sohbeti yok.")
+        launch = [sys.executable, "-IB", str(stage / "scripts/https_chat/gateway.py"), "serve"]
+        for flag, name in (("--cert", "cert"), ("--tls-key", "tls_key"),
+                           ("--core-key-file", "core_key_file"), ("--devices", "devices")):
+            launch.extend((flag, str(regular_input(getattr(args, name), stage, private=name != "cert"))))
+        launch.extend(("--port", str(args.port), "--core-port", str(args.core_port)))
+        if args.stock_web_bundle is not None or args.stock_web_sha256 is not None:
+            if args.stock_web_bundle is None or args.stock_web_sha256 is None:
+                raise StageBlocked("Web ZIP ve bağımsız SHA-256 birlikte gerekli.")
+            bundle = regular_input(args.stock_web_bundle, stage, private=False)
+            launch.extend(("--stock-web-bundle", str(bundle), "--stock-web-sha256",
+                           args.stock_web_sha256, "--stock-web-commit", args.commit))
+        for flag, path in (("--saved-chat-dir", args.saved_chat_dir), ("--tasks-dir", args.tasks_dir)):
+            if path is None:
+                continue
+            saved = path.absolute()
+            if (saved.resolve(strict=True) != saved or saved.is_relative_to(stage)
+                    or stage.is_relative_to(saved)):
+                raise StageBlocked("Kayıt dizini, doğrulanmış kaynak ağacından ayrı olmalı.")
+            info = saved.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o700):
+                raise StageBlocked("Kayıt dizini bu hesaba ait ve 0700 kipli olmalı.")
+            launch.extend((flag, str(saved)))
+        # -I also discards ambient Python imports. The gateway needs only the
+        # standard library and adds its own verified sibling client path.
+        os.chdir(stage)
+        os.execve(sys.executable, launch, {"PATH": os.defpath, "LANG": "C.UTF-8"})
+    except StageBlocked as exc:
+        print(str(exc), file=sys.stderr)
+    except OSError:
+        print("Yerel HTTPS girdisi veya çalıştırma yolu doğrulanamadı.", file=sys.stderr)
+    except KeyboardInterrupt:
+        return 130
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

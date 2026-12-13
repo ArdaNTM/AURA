@@ -90,7 +90,9 @@ def whisper_cpu_threads() -> int:
 class FasterWhisperRecognizer:
     """Shared local STT runtime: one decode, serialized inference, sticky CPU retry."""
 
-    def __init__(self, *, model_size: str | None = None, device: str = "auto", compute_type: str = "auto") -> None:
+    def __init__(self, *, model_size: str | None = None, device: str = "auto", compute_type: str = "auto",
+                 require_multilingual: bool = False) -> None:
+        self._require_multilingual = require_multilingual
         self._model_size = model_size
         self._device = device
         self._compute_type = compute_type
@@ -151,18 +153,23 @@ class FasterWhisperRecognizer:
         model = configured_whisper_model(device, self._model_size)
         extras = {}
         if local_files_only:
-            from faster_whisper.utils import download_model
-
             if not os.path.isdir(model):
+                if self._require_multilingual:
+                    raise ValueError("Offline Turkish STT model directory is missing")
+                from faster_whisper.utils import download_model
+
                 model = download_model(model, local_files_only=True)
             # Even a locally cached model must have its tokenizer to avoid an
             # independent upstream fallback in the tokenizer constructor.
             if not os.path.isfile(os.path.join(model, "tokenizer.json")):
                 raise ValueError("Offline STT tokenizer is missing")
             extras["local_files_only"] = True
-        return WhisperModel(
+        loaded = WhisperModel(
             model, device=device, compute_type=precision, cpu_threads=whisper_cpu_threads(), **extras,
         )
+        if self._require_multilingual and not loaded.model.is_multilingual:
+            raise ValueError("A multilingual STT model is required for Turkish")
+        return loaded
 
     def _load(self, device: str, precision: str, *, local_files_only: bool = False) -> None:
         try:
@@ -292,6 +299,24 @@ def shared_whisper_recognizer() -> FasterWhisperRecognizer:
         return _shared_whisper
 
 
+def _audio_response(audio: Any) -> dict[str, str]:
+    payload = getattr(audio, "structured_content", None)
+    if payload is None:
+        payload = getattr(audio, "structuredContent", None)
+    if not isinstance(payload, Mapping):
+        payload = audio if isinstance(audio, Mapping) else None
+    if not isinstance(payload, Mapping) or not isinstance(payload.get("audio_base64"), str):
+        raise RuntimeError("TTS provider returned no structured audio payload")
+    encoded = payload["audio_base64"]
+    if not encoded or len(encoded) > 16_000_000:
+        raise ValueError("Synthesized audio is empty or exceeds configured delivery limit")
+    base64.b64decode(encoded, validate=True)
+    mime = payload.get("mime_type", "audio/wav")
+    if mime not in ("audio/wav", "audio/mpeg", "audio/ogg", "audio/webm", "audio/flac"):
+        raise ValueError("TTS provider returned an unsupported audio type")
+    return {"mime_type": mime, "audio_base64": encoded}
+
+
 class EventBusAudioPlayer:
     """Deliver TTS audio to the authorized local UI over the existing event bridge."""
 
@@ -299,23 +324,10 @@ class EventBusAudioPlayer:
         self._events = event_bus
 
     async def play(self, audio: Any, *, session_id: str) -> None:
-        payload = getattr(audio, "structured_content", None)
-        if payload is None:
-            payload = getattr(audio, "structuredContent", None)
-        if not isinstance(payload, Mapping):
-            payload = audio if isinstance(audio, Mapping) else None
-        if not isinstance(payload, Mapping) or not isinstance(payload.get("audio_base64"), str):
-            raise RuntimeError("TTS provider returned no structured audio payload")
-        encoded = payload["audio_base64"]
-        if len(encoded) > 16_000_000:
-            raise ValueError("Synthesized audio exceeds configured delivery limit")
-        # Validate before emitting; the browser remains responsible for playback.
-        base64.b64decode(encoded, validate=True)
         self._events.publish(KernelEvent(
             event_type="SpeechAudioReady", source_component="aura.audio_player",
             correlation_id=session_id,
-            payload={"session_id": session_id, "mime_type": payload.get("mime_type", "audio/wav"),
-                     "audio_base64": encoded},
+            payload={"session_id": session_id, **_audio_response(audio)},
         ))
 
     async def stop(self, *, session_id: str) -> None:
@@ -494,7 +506,7 @@ class FullDuplexSessionManager:
                 "transcript": transcript if end else "",
                 "listening": bool(result.get("listening")), "complete": end}
 
-    async def speak(self, text: str) -> None:
+    async def speak(self, text: str, *, return_audio: bool = False) -> dict[str, str] | None:
         session_id = self._require_session()
         async with self._lock:
             self._generation += 1
@@ -508,14 +520,20 @@ class FullDuplexSessionManager:
         if previous is not None and not previous.done():
             await asyncio.gather(previous, return_exceptions=True)
 
-        async def playback() -> None:
+        async def playback() -> dict[str, str] | None:
             started = clock.perf_counter()
             audio = await self._synthesizer.synthesize(text, session_id=session_id)
             self._latency_metrics.record("tts_first_audio", (clock.perf_counter() - started) * 1000)
             async with self._lock:
                 if generation != self._generation or self._state != "speaking":
-                    return
+                    if return_audio:
+                        raise RuntimeError("Speech playback was superseded")
+                    return None
+            if return_audio:
+                # The initiating browser is the only recipient of this WAV.
+                return _audio_response(audio)
             await self._player.play(audio, session_id=session_id)
+            return None
 
         async with self._lock:
             # Install the task under the same lock used by interrupt()/close().
@@ -528,9 +546,7 @@ class FullDuplexSessionManager:
             task = asyncio.create_task(playback())
             self._playback = task
         try:
-            await task
-        except asyncio.CancelledError:
-            raise
+            return await task
         finally:
             async with self._lock:
                 if self._playback is task:
@@ -579,7 +595,7 @@ class FullDuplexSessionManager:
         return self._latency_metrics.snapshot()
 
     def record_client_latency(self, stage: str, milliseconds: float) -> None:
-        if stage in {"llm_first_token", "browser_first_audio", "end_to_end"}:
+        if stage in {"llm_first_token", "browser_first_audio", "tts_browser_first_signal", "end_to_end"}:
             self._latency_metrics.record(stage, milliseconds)
 
     def _require_session(self) -> str:

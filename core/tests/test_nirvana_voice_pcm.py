@@ -1,6 +1,5 @@
 """Provider isolation and bounded stream regressions."""
 import asyncio
-from types import SimpleNamespace
 import numpy as np
 import pytest
 from aura_core.voice.sherpa_onnx import SherpaOnnxConfig, SherpaOnnxRecognizer
@@ -41,12 +40,14 @@ class Stream:
 
 
 class KWS:
+    label = "HEY_AURA"
+
     def create_stream(self):
         return Stream()
     def is_ready(self, stream):
         return False
     def get_result(self, stream):
-        return SimpleNamespace(keyword="AURA" if stream.parts else "")
+        return self.label if stream.parts else ""
 
 
 class ASR:
@@ -55,7 +56,7 @@ class ASR:
     def is_ready(self, stream):
         return False
     def get_result(self, stream):
-        return SimpleNamespace(text="open calendar" if stream.parts else "")
+        return "takvimi aç" if stream.parts else ""
 
 
 def test_wake_audio_is_not_replayed_to_asr_and_pcm_is_validated():
@@ -70,10 +71,130 @@ def test_wake_audio_is_not_replayed_to_asr_and_pcm_is_validated():
         assert first["wake_detected"]
         assert r._sessions["test"]["asr_stream"].parts == []
         result = await r.consume_pcm(data, session_id="test", end=True)
-        assert result["transcript"] == "open calendar"
+        assert result["transcript"] == "takvimi aç"
         assert "test" not in r._sessions
         with pytest.raises(ValueError):
             await r.consume_pcm(b"bad", session_id="test")
         with pytest.raises(ValueError):
             await r.consume_pcm(np.full(1600, np.nan, dtype="<f4").tobytes(), session_id="test")
     asyncio.run(run())
+
+@pytest.mark.parametrize("label", ["", "AURA", "HEY_AURA_PLEASE", "OTHER"])
+def test_other_keyword_labels_do_not_arm_asr(label):
+    async def run():
+        r = object.__new__(SherpaOnnxRecognizer)
+        r._lock = asyncio.Lock()
+        r._kws = KWS()
+        r._kws.label = label
+        r._asr = ASR()
+        r._sessions = {}
+        data = np.zeros(1600, dtype="<f4").tobytes()
+        first = await r.consume_pcm(data, session_id="test")
+        assert not first["wake_detected"]
+        assert not first["listening"]
+        assert r._sessions["test"]["asr_stream"] is None
+        final = await r.consume_pcm(b"", session_id="test", end=True)
+        assert not final["wake_detected"]
+        assert final["transcript"] == ""
+        assert "test" not in r._sessions
+    asyncio.run(run())
+
+
+@pytest.fixture
+def turkish_config(tmp_path, monkeypatch):
+    for suffix in ("TOKENS", "ENCODER", "DECODER", "JOINER", "KEYWORDS"):
+        path = tmp_path / suffix
+        path.touch()
+        monkeypatch.setenv(f"AURA_SHERPA_KWS_{suffix}_PATH", str(path))
+    model = tmp_path / "whisper"
+    model.mkdir()
+    for name in ("config.json", "model.bin", "tokenizer.json"):
+        (model / name).touch()
+    monkeypatch.setenv("AURA_NIRVANA_VOICE_ENABLED", "1")
+    monkeypatch.setenv("AURA_SHERPA_MODEL_LICENSE_ACCEPTED", "1")
+    monkeypatch.setenv("AURA_NIRVANA_ASR", "whisper-tr")
+    monkeypatch.setenv("AURA_NIRVANA_WHISPER_MODEL_PATH", str(model))
+    monkeypatch.setattr("aura_core.voice.sherpa_onnx.importlib.util.find_spec", lambda name: object())
+    return SherpaOnnxConfig.from_env()
+
+
+def test_turkish_config_uses_local_multilingual_model_not_english_transducer(
+    turkish_config, monkeypatch
+):
+    cfg = turkish_config
+    health = cfg.health()
+    assert health["available"] and health["asr_language"] == "tr"
+    assert health["asr_mode"] == "utterance_final"
+    assert "asr_encoder" not in health["missing"]
+    assert str(cfg.whisper_model_path) not in str(health)
+    (cfg.whisper_model_path / "tokenizer.json").unlink()
+    assert cfg.health()["missing"] == ["whisper_local_model"]
+    assert not cfg.health()["available"]
+    monkeypatch.setenv("AURA_NIRVANA_WHISPER_MODEL_PATH", "relative-model")
+    assert not SherpaOnnxConfig.from_env().health()["available"]
+
+
+def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkeypatch):
+    import base64
+    import sys
+    from types import SimpleNamespace
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from aura_core.application.full_duplex_session import FullDuplexSessionManager
+    from aura_core.application.speech_api import router, authenticated_principal
+
+    kws = KWS()
+    kws.label = "AURA"
+    monkeypatch.setitem(sys.modules, "sherpa_onnx",
+                        SimpleNamespace(KeywordSpotter=lambda **kwargs: kws))
+    frames = []
+
+    class FakeWhisperModel:
+        def __init__(self, path, *, device, compute_type, cpu_threads, local_files_only):
+            assert path == str(turkish_config.whisper_model_path)
+            assert device == "cpu" and local_files_only
+            self.model = SimpleNamespace(is_multilingual=True)
+
+        def transcribe(self, samples, *, language, vad_filter, **kwargs):
+            assert language == "tr" and vad_filter
+            frames.append(samples)
+            return [SimpleNamespace(text="Bugün hava nasıl?")], SimpleNamespace(language="tr")
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeWhisperModel))
+    monkeypatch.setenv("AURA_STT_DEVICE", "cpu")
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[authenticated_principal] = lambda: "test-local"
+    app.state.sherpa_onnx_config = turkish_config
+    app.state.speech_session_manager = FullDuplexSessionManager(
+        recognizer=SherpaOnnxRecognizer(turkish_config), synthesizer=None, player=None,
+    )
+    sid = {"session_id": "consented"}
+    with TestClient(app) as client:
+        assert client.post("/api/speech/sessions", json=sid).status_code == 409
+        assert client.post("/api/speech/sessions", json={**sid, "confirmed": True}).status_code == 200
+
+        def send(value=None, end=False):
+            pcm = b"" if value is None else np.full(1600, value, dtype="<f4").tobytes()
+            response = client.post("/api/speech/sessions/pcm", json={
+                **sid, "pcm_base64": base64.b64encode(pcm).decode(), "end": end,
+            })
+            assert response.status_code == 200
+            return response.json()
+
+        assert not send(0.1)["wake_detected"]
+        assert not send(end=True)["listening"]
+        kws.label = "HEY_AURA"
+        assert send(0.2)["wake_detected"]
+        assert send(end=True)["listening"]
+        assert send(0.5)["transcript"] == "" and frames == []
+        final = send(end=True)
+        assert final["transcript"] == "Bugün hava nasıl?"
+        assert not final["listening"]
+        assert len(frames) == 1 and len(frames[0]) == 1600
+        assert np.allclose(frames[0], 0.5)
+        assert send(end=True)["transcript"] == ""
+        assert len(frames) == 1
+
+        (turkish_config.whisper_model_path / "tokenizer.json").unlink()
+        assert client.post("/api/speech/sessions", json={**sid, "confirmed": True}).status_code == 503
