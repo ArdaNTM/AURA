@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T23:39:38.077354+00:00",
-  "git_commit": "83bff8a3c35d071f26f731b6c8b3f4ca322308dd",
+  "generated_at": "2026-12-13T00:09:45.892281+00:00",
+  "git_commit": "456a9a43d42ae792d1f9cf69ed25cde78c89911f",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6764b57b19665f75797746dd02de637784259a681b380b2f4b4e321b2ae53ec3",
-  "file_count": 660,
+  "release_digest": "sha256:f84b2af8c4375e35d0a10a528e84f6e6aa6b34ccf84ecf421ad85c8a4be46c59",
+  "file_count": 663,
   "files": [
     {
       "path": ".gitattributes",
@@ -725,8 +725,16 @@
       "sha256": "56f9897e44a97d772ffd7b59512b404e7a4c24cf59b75c05bd837f4711959457"
     },
     {
+      "path": "core/deployment/oci/CANDIDATE.tr.md",
+      "sha256": "58d7effd82321df3b4356e20ca3fbecdb3b5426bad3628f8b5a5fd0f243a5ac4"
+    },
+    {
       "path": "core/deployment/oci/core-a1.env.example",
       "sha256": "c58717242a1fc12787bc077eb69e7b3eb49e36c58a6d8c2099e7e3103b8a9cbe"
+    },
+    {
+      "path": "core/deployment/oci/oci_a1_candidate.py",
+      "sha256": "f5206ce5313044a5f504088e160e526ea3ca5227a2c62628d9bc8faf3437aa85"
     },
     {
       "path": "core/deployment/oci/oci_a1_host.py",
@@ -754,7 +762,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_web_bundle.py",
-      "sha256": "557fd47b98155d86a1d34288960e04d05d973ad529042f506e68edc9f4a733ed"
+      "sha256": "ad9d3f88b3da15e098390e55d8c704ca6dc9e641df3bfc1f7bac922ec3ea27b6"
     },
     {
       "path": "core/deployment/oci/oci_core_probe.py",
@@ -810,7 +818,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "9696121723530e51a01987a55d5b26c05fdd2dd2c2ddd36d97364a12e976964a"
+      "sha256": "d0c4ac711f24929153270fba9d6dfef8ce19868b7798eaff60c1c6afbab5aefb"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2507,6 +2515,10 @@
     {
       "path": "core/tests/test_mcp_timeout_real_sdk.py",
       "sha256": "9b33c373659b5b20580414b9193045d40b68f4d5380bf370698b20d0d07102bd"
+    },
+    {
+      "path": "core/tests/test_oci_a1_candidate.py",
+      "sha256": "dbfaa94042df2b2ca2385f8c0ce34fa93388cb6627ead34434ce8fdeba120106"
     },
     {
       "path": "core/tests/test_oci_a1_core_launch.py",
