@@ -145,12 +145,12 @@ def main() -> None:
         raise RuntimeError("Install sentencepiece in the Core virtual environment") from exc
     bpe = unique(kws, "*.model")
     sp = sentencepiece.SentencePieceProcessor(model_file=str(bpe))
-    pieces = sp.encode("AURA", out_type=str)
+    pieces = sp.encode("HEY AURA", out_type=str)
     known = {x.split()[0] for x in unique(kws, "tokens.txt").read_text(encoding="utf-8").splitlines() if x.strip()}
     if not pieces or not set(pieces).issubset(known):
-        raise RuntimeError("AURA wake phrase cannot be encoded by selected KWS BPE model")
+        raise RuntimeError("Hey AURA wake phrase cannot be encoded by selected KWS BPE model")
     keyword_file = kws / "keywords.txt"
-    keyword_file.write_text(" ".join(pieces) + " @AURA\n", encoding="utf-8")
+    keyword_file.write_text(" ".join(pieces) + " @HEY_AURA\n", encoding="utf-8")
     env = {
         "AURA_NIRVANA_VOICE_ENABLED": "1",
         "AURA_SHERPA_MODEL_LICENSE_ACCEPTED": "1",

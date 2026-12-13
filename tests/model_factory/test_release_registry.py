@@ -1,0 +1,106 @@
+"""Exercise the actual local operator command with tiny GGUF metadata fixtures."""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from test_inspect_gguf import candidate
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts" / "model_factory"
+sys.path.insert(0, str(SCRIPTS))
+import produce_gguf as produce
+sys.path.remove(str(SCRIPTS))
+
+
+@unittest.skipUnless(sys.platform == "linux", "Release selection requires Linux private state")
+class ReleaseRegistry(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.registry = self.root / "releases"
+        self.call("init")
+
+    def invoke(self, op, *args, registry=None):
+        return subprocess.run(
+            [sys.executable, "-B", str(SCRIPTS / "release_registry.py"), op,
+             "--registry", str(registry if registry is not None else self.registry), *map(str, args)],
+            capture_output=True, text=True, timeout=5)
+
+    def call(self, op, *args, expected=0, registry=None):
+        result = self.invoke(op, *args, registry=registry)
+        self.assertEqual(result.returncode, expected, result.stderr)
+        if expected:
+            self.assertEqual(result.stdout, "")
+            self.assertNotIn(str(self.root), result.stderr)
+            return None
+        return json.loads(result.stdout)
+
+    def transfer(self, suffix, *, unsafe=False):
+        directory = self.root / suffix
+        directory.mkdir(mode=0o700)
+        for label, code in (("Q4_K_M", 15), ("Q5_K_M", 17)):
+            name = f"aura-qwen3-4b-{label}.gguf"
+            (directory / name).write_bytes(candidate(quant=code))
+            config = produce.modelfile(name, 2048)
+            if unsafe:
+                config = config.replace(f"./{name}", "remote:latest")
+            (directory / f"Modelfile.{label}").write_text(config)
+        (directory / produce.CHANGES).write_text("Local release " + suffix)
+        (directory / "LICENSE").write_text("fixture license")
+        manifest = directory / produce.MANIFEST
+        produce.write_json(manifest, {"schema": 1, "model": produce.MODEL_ID, "revision": "a" * 40,
+                                     "llama_commit": produce.LLAMA_COMMIT, "files": {
+                                         name: produce.file_summary(directory / name) for name in produce.RELEASE_NAMES
+                                     }})
+        return directory, hashlib.sha256(manifest.read_bytes()).hexdigest()
+
+    def register(self, transfer, **kwargs):
+        path, digest = transfer
+        return self.call("register", "--directory", path, "--manifest-sha256", digest, **kwargs)
+
+    def select(self, digest, quant, active="none", **kwargs):
+        return self.call("select", "--manifest-sha256", digest, "--quantization", quant,
+                         "--expect-active", active, **kwargs)
+
+    def test_select_and_rollback_do_not_touch_model_artifacts(self):
+        a, b = self.transfer("first"), self.transfer("second")
+        self.assertEqual(self.call("show"), {"status": "unselected"})
+        self.register(a)
+        self.register(b)
+        self.register(a, expected=2)
+        first = self.select(a[1], "Q4_K_M")
+        self.assertEqual(first["active"]["ollama_tag"], f"aura-local:{a[1]}-q4_k_m")
+        first_id = a[1] + ":Q4_K_M"
+        self.select(b[1], "Q5_K_M", first_id)
+        self.call("rollback", "--expect-active", first_id, expected=2)
+        second_id = b[1] + ":Q5_K_M"
+        self.assertEqual(self.call("rollback", "--expect-active", second_id)["active"], first["active"])
+        self.assertEqual(self.call("show")["previous"]["manifest_sha256"], b[1])
+        self.assertTrue(all(path.stat().st_mode & 0o777 == 0o600 for path in self.registry.iterdir()))
+        self.assertTrue((a[0] / produce.MANIFEST).is_file())
+
+    def test_failed_rollback_keeps_previous_selection(self):
+        a, b = self.transfer("first"), self.transfer("second")
+        self.register(a)
+        self.register(b)
+        self.select(a[1], "Q4_K_M")
+        self.select(b[1], "Q5_K_M", a[1] + ":Q4_K_M")
+        state = self.registry / "selection.json"
+        before = state.read_bytes()
+        (a[0] / "aura-qwen3-4b-Q4_K_M.gguf").write_bytes(b"tampered")
+        self.call("rollback", "--expect-active", b[1] + ":Q5_K_M", expected=2)
+        self.assertEqual(state.read_bytes(), before)
+
+    def test_refuses_untrusted_modelfile_registry_symlink_or_unknown_hash(self):
+        self.register(self.transfer("unknown-from", unsafe=True), expected=2)
+        self.select("0" * 64, "Q4_K_M", expected=2)
+        alias = self.root / "alias"
+        alias.symlink_to(self.registry)
+        self.call("show", expected=2, registry=alias)
+        self.call("init", expected=2)
