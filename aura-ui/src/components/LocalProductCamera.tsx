@@ -72,6 +72,12 @@ export default function LocalProductCamera() {
     };
   }, [available]);
 
+  function openCamera() {
+    if (!session.current || document.visibilityState !== "visible") return;
+    discardFrame();
+    void session.current.start(facing);
+  }
+
   function freezeFrame() {
     const video = videoRef.current;
     if (camera !== "live" || !video?.srcObject || !ready || document.visibilityState !== "visible") return;
@@ -109,6 +115,8 @@ export default function LocalProductCamera() {
   }
 
   const completed = !!result && result.kind !== "request_error";
+  const retryWithNewFrame = camera === "off" && !!frame
+    && (result?.kind === "no_product" || result?.kind === "uncertain");
 
   return <section className="astral-card space-y-3" aria-label="Kameradan nesne tanıma">
     <h3>Kameradan nesne tanıma</h3>
@@ -130,10 +138,9 @@ export default function LocalProductCamera() {
         </select>
       </label>
       <p className="text-sm">Tercih, kamerayı bir sonraki açışında ve cihaz destekliyorsa uygulanır.</p>
-      {camera === "off" || camera === "unavailable" ? <button className="astral-pill" type="button" onClick={() => {
-        discardFrame();
-        void session.current?.start(facing);
-      }}>Kamerayı aç</button> : <button className="astral-pill" type="button" onClick={() => session.current?.stop()}>
+      {camera === "off" || camera === "unavailable" ? !retryWithNewFrame &&
+        <button className="astral-pill" type="button" onClick={openCamera}>Kamerayı aç</button>
+        : <button className="astral-pill" type="button" onClick={() => session.current?.stop()}>
         Kamerayı durdur
       </button>}
       <video ref={videoRef} autoPlay muted playsInline disablePictureInPicture
@@ -162,6 +169,9 @@ export default function LocalProductCamera() {
           && <p>Yeniden denemek için nesneyi tek başına, iyi ışıkta ve kadrajın ortasında tut.</p>}
         {completed && <p>Sonuç katalog doğrulaması değildir; marka ve modeli ayrıca kontrol et.</p>}
       </div>}
+      {retryWithNewFrame && <button className="astral-pill" type="button" onClick={openCamera}>
+        Yeni kareyle dene
+      </button>}
     </>}
   </section>;
 }
