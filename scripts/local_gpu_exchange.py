@@ -535,6 +535,65 @@ def batch_profile(plan, parent, filename):
     return jobs
 
 
+def collect_batch(args):
+    """Copy only explicitly approved controller replies to a private typed report."""
+    parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    output = args.output.absolute()
+    reserved = {args.plan.name}
+    for row in jobs:
+        reserved.update((row.directory.name, row.channel_key_file.name, row.trust_ca.name))
+    require(output.parent == parent and output.name.endswith(".json")
+            and batch_name(output.name) not in reserved,
+            "Yeni rapor planın özel dizininde ayrı bir JSON dosyası olmalı.")
+    selected = {}
+    approved = {row.request_sha256 for row in jobs}
+    require(len(args.include_result) <= len(jobs), "Onaylanan iş sayısından fazla sonuç seçilemez.")
+    for item in args.include_result:
+        request, sep, result = item.partition(":")
+        require(sep and batch_pin(request) in approved and request not in selected,
+                "Her sonuç plan içindeki farklı bir iş için seçilmeli.")
+        selected[request] = batch_pin(result)
+    items = []
+    for row in jobs:
+        request = row.request_sha256
+        entry = {"request_sha256": request}
+        with directory(row.directory) as fd:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                entry["status"] = "busy"
+            else:
+                approved_input(fd, request)
+                claimed = present(fd, CLAIM)
+                if claimed:
+                    require(read_at(fd, CLAIM, CLAIM_LIMIT) == encode(claim_record(row)),
+                            "Koordinatör iş makbuzu onaylanan planla eşleşmedi.")
+                if not present(fd, RESULT):
+                    entry["status"] = "awaiting_result" if claimed else "not_claimed"
+                else:
+                    require(claimed, "Koordinatör sonucu için onaylı iş makbuzu yok.")
+                    if request not in selected:
+                        entry["status"] = "result_not_selected"
+                    else:
+                        raw = read_at(fd, RESULT, LIMIT)
+                        result = selected[request]
+                        require(hmac.compare_digest(digest(raw), result),
+                                "Seçilen sonuç onaylanan özetle eşleşmedi.")
+                        reply = check_result(raw, row)["reply"]
+                        entry.update(status="collected", result_sha256=result, reply=reply)
+        items.append(entry)
+    report = {"schema": "aura.local-gpu-collected-batch.v1", "plan_sha256": args.plan_sha256,
+              "model": jobs[0].model, "model_sha256": jobs[0].model_sha256, "jobs": items}
+    with directory(parent) as fd:
+        require(not present(fd, output.name), "Rapor dosyası zaten var; yeni bir dosya adı gerekli.")
+        report_sha = write_once(fd, output.name, report)
+    counts = {}
+    for entry in items:
+        status = entry["status"]
+        counts[status] = counts.get(status, 0) + 1
+    return {"status": "private_batch_report_written", "report_sha256": report_sha, "counts": counts}
+
+
 def prepare_batch(args):
     """Materialize plans and canonical requests, without credentials or network."""
     source = args.spec.absolute()
@@ -815,6 +874,11 @@ def main():
             batch.add_argument("--result-sha256", type=pin, required=True)
             batch.add_argument("--recovery-key-name", required=True,
                                help="Planın yanında ayrı, yeni tek kullanımlık kanal anahtarının dosya adı.")
+    collect = sub.add_parser("collect-batch", help="Yalnız özetleri onaylanan koordinatör yanıtlarını özel rapora yaz.")
+    collect.add_argument("--plan", type=Path, required=True)
+    collect.add_argument("--plan-sha256", type=pin, required=True)
+    collect.add_argument("--include-result", action="append", default=[], metavar="REQUEST_SHA:RESULT_SHA")
+    collect.add_argument("--output", type=Path, required=True)
     for name in ("offer", "pull", "inspect"):
         p = sub.add_parser(name)
         p.add_argument("--directory", type=Path, required=True)
@@ -864,6 +928,9 @@ def main():
         return status
     if args.action == "recover-batch-result":
         sys.stdout.write(encode(recover_batch_result(args)).decode("utf-8"))
+        return 0
+    if args.action == "collect-batch":
+        sys.stdout.write(encode(collect_batch(args)).decode("utf-8"))
         return 0
     require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model),
             "Sabit yerel model etiketi gerekli.")

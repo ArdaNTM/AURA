@@ -178,3 +178,17 @@ zorla yarıda kesilirse, yeni dosya bulunması tek başına etkin
 olduğunu kanıtlamaz. Geçidi değiştirmez veya bir cihazla bağlantı
 kurmaz. `--key-file` olmadan, anahtar yalnız etkileşimli terminalde
 gösterilir.
+
+### Seçtiğin uygulama penceresinde görsel yardım
+
+Görsel sağlayıcı etkinse `/cihaz` sayfasında **Ürün fotoğrafını incele** bölümünü aç.
+Tek kare iznini işaretle ve **Pencereyi seç ve tek kare al** düğmesiyle tarayıcının
+seçicisini aç. Yalnızca gerek duyduğun bilgileri içeren tek bir uygulama penceresini
+seç. Tüm ekran, tarayıcı sekmesi, sesli paylaşım veya türü doğrulanamayan yüzeyler
+kabul edilmez. İlk kare alınır alınmaz paylaşım durdurulur.
+
+Kare cihazda önizlenir; **Fotoğrafı incele** düğmesine basmadan gönderilmez.
+Sonradan vazgeçersen kareyi kaldırabilirsin. Pencere seçicisi desteklenmiyorsa
+kaydettiğin JPG veya PNG ekran görüntüsünü dosya olarak seçebilirsin. Bu akış
+görüntüyü mevcut ürün algılayıcısı ile inceler; metin okuma, pencere kontrolü,
+sürekli ekran izleme veya otomatik görev çalıştırma sağlamaz.

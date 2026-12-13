@@ -524,7 +524,8 @@ export default function DeviceChat() {
     const controller = new AbortController();
     pending.current = controller;
     const usedClip = clipIds.length > 0;
-    const request = clipIds.length > 1 ? { message: text, saved_clip_ids: clipIds }
+    const request = direct ? { message: text, reply_style: "voice_short" }
+      : clipIds.length > 1 ? { message: text, saved_clip_ids: clipIds }
       : usedClip ? { message: text, saved_clip_id: clipIds[0] } : { message: text };
     setSelectedClips([]); // Apply only to this request, never retry silently.
     setBusy(true);
@@ -575,7 +576,7 @@ export default function DeviceChat() {
             return;
           } else if (part.error === "response_truncated") {
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer, truncated: true, usedClip }]);
-            setStatus("Yanıt modelin çıktı sınırında kesildi.");
+            setStatus(direct ? "Kısa sesli yanıt tamamlanmadı ve seslendirilmedi." : "Yanıt modelin çıktı sınırında kesildi.");
             return;
           } else if (part.error === "authorization_revoked") {
             revokeVoiceAccess();
@@ -587,7 +588,8 @@ export default function DeviceChat() {
       if (pending.current === controller) {
         const reason = error instanceof Error ? error.message : "";
         setStatus(reason.startsWith("Cihaz anahtarı") || reason.startsWith("Seçilen kayıtla") ? reason :
-          answer ? "Yanıt tamamlanmadı." : "Yanıt alınamadı. Cihaz anahtarını ve yerel Core’u kontrol et.");
+          answer ? (direct ? "Kısa sesli yanıt tamamlanmadı ve seslendirilmedi." : "Yanıt tamamlanmadı.")
+          : "Yanıt alınamadı. Cihaz anahtarını ve yerel Core’u kontrol et.");
       }
     } finally {
       clearTimeout(timer);

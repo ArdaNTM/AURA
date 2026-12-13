@@ -191,6 +191,12 @@ class LocalHttpsWorker(unittest.TestCase):
             run(*prep, source_pin, code=2)  # Existing reviewed outputs are untouched.
             self.assertEqual(hashlib.sha256(plan.read_bytes()).hexdigest(), data["plan_sha256"])
 
+            collect = ["collect-batch", "--plan", controller / plan.name, "--plan-sha256", data["plan_sha256"]]
+            waiting = controller / "waiting.json"
+            run(*collect, "--output", waiting)
+            self.assertEqual([x["status"] for x in json.loads(waiting.read_bytes())["jobs"]],
+                             ["not_claimed", "not_claimed"])
+
             daemons = []
             for i, (row, port) in enumerate(zip(data["jobs"], ports, strict=True)):
                 job_name = row["directory"]
@@ -224,6 +230,27 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual(daemon.returncode, 0, err)
                 self.assertEqual((controller / f"task-{i}" / "result.json").read_bytes(),
                                  (worker / f"task-{i}" / "result.json").read_bytes())
+            approvals = []
+            for row in data["jobs"]:
+                raw = (controller / row["directory"] / "result.json").read_bytes()
+                approvals.append(f'{row["request_sha256"]}:{hashlib.sha256(raw).hexdigest()}')
+            report = controller / "report.json"
+            rejected = approvals[1].split(":")[0] + ":" + "f" * 64
+            run(*collect, "--output", report, "--include-result", approvals[0], "--include-result", rejected, code=2)
+            self.assertFalse(report.exists())
+            result = run(*collect, "--output", report, "--include-result", approvals[0])
+            self.assertNotIn(ANSWER, result.stdout + result.stderr)
+            self.assertNotIn("Kısa Türkçe", result.stdout + result.stderr)
+            summary = json.loads(result.stdout)
+            self.assertEqual(summary["counts"], {"collected": 1, "result_not_selected": 1})
+            raw = report.read_bytes()
+            self.assertEqual(report.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(summary["report_sha256"], hashlib.sha256(raw).hexdigest())
+            entries = json.loads(raw)["jobs"]
+            self.assertEqual(entries[0]["reply"], json.loads((worker / "task-0" / "result.json").read_bytes())["reply"])
+            self.assertEqual(set(entries[1]), {"request_sha256", "status"})
+            run(*collect, "--output", report, "--include-result", approvals[1], code=2)
+            self.assertEqual(report.read_bytes(), raw)
             self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
 
     def test_batch_runs_two_independent_tls_approvals_and_does_not_repeat(self):

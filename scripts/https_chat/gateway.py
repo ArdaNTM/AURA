@@ -895,7 +895,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write((json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
         self.wfile.flush()
 
-    def stream(self, key, message, *, account=None, clips=None):
+    def stream(self, key, message, *, account=None, clips=None, voice_short=False):
         opened = False
         held = ""
         secrets_ = (key, self.server.core_key)
@@ -926,6 +926,8 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             payload = {"message": message}
+            if voice_short:
+                payload["reply_style"] = "voice_short"
             if clips:
                 if len(clips) == 1:
                     payload["saved_clip"] = clips[0]
@@ -1544,11 +1546,17 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
                 if (len(raw) != int(length[0]) or not isinstance(data, dict)
-                        or set(data) not in ({"message"}, {"message", "saved_clip_id"}, {"message", "saved_clip_ids"})
+                        or set(data) not in ({"message"}, {"message", "saved_clip_id"}, {"message", "saved_clip_ids"}, {"message", "reply_style"})
                         or not isinstance(data["message"], str)
                         or not 1 <= len(data["message"].strip()) <= 4000):
                     raise ValueError("Invalid message")
                 data["message"].encode("utf-8")
+                voice_short = "reply_style" in data
+                if voice_short and (
+                    data["reply_style"] != "voice_short" or not self.server.device_microphone
+                    or self.headers.get_all("Accept") != ["application/x-ndjson"]
+                ):
+                    raise ValueError("Invalid voice reply profile")
                 ids = None
                 if "saved_clip_id" in data:
                     ids = [data["saved_clip_id"]]
@@ -1581,7 +1589,7 @@ class Handler(BaseHTTPRequestHandler):
                     if status != 200:
                         self.fail(status)
                         return
-                self.stream(key, data["message"], account=account, clips=clips)
+                self.stream(key, data["message"], account=account, clips=clips, voice_short=voice_short)
                 return
             try:
                 reply = ask(self.server.core_port, self.server.core_key, data["message"])

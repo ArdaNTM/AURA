@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { captureWindowPreview } from "./vision/localWindowPreview";
 
 const MAX_LOCAL_BYTES = 12 * 1024 * 1024;
 const MAX_SEND_BYTES = 2 * 1024 * 1024;
@@ -42,17 +43,25 @@ async function draftPng(file: File): Promise<ImageDraft> {
     throw new Error("Fotoğrafın çözünürlüğü çok yüksek; daha küçük bir kopya seç.");
   }
   const bitmap = await createImageBitmap(file);
+  try {
+    return await encodePng(bitmap, bitmap.width, bitmap.height);
+  } finally {
+    bitmap.close();
+  }
+}
+
+async function encodePng(source: CanvasImageSource, width: number, height: number): Promise<ImageDraft> {
   const canvas = document.createElement("canvas");
   try {
     const context = canvas.getContext("2d", { alpha: false });
     if (!context) throw new Error("Bu tarayıcı fotoğrafı hazırlayamadı.");
     for (const limit of [1024, 800, 640, 512]) {
-      const ratio = Math.min(1, limit / Math.max(bitmap.width, bitmap.height));
-      canvas.width = Math.max(1, Math.round(bitmap.width * ratio));
-      canvas.height = Math.max(1, Math.round(bitmap.height * ratio));
+      const ratio = Math.min(1, limit / Math.max(width, height));
+      canvas.width = Math.max(1, Math.round(width * ratio));
+      canvas.height = Math.max(1, Math.round(height * ratio));
       context.fillStyle = "#fff";
       context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      context.drawImage(source, 0, 0, canvas.width, canvas.height);
       // A fresh raster copy, not the original file, is the only uploadable object.
       const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
       if (png?.type === "image/png" && png.size > 0 && png.size <= MAX_SEND_BYTES) {
@@ -61,7 +70,20 @@ async function draftPng(file: File): Promise<ImageDraft> {
     }
     throw new Error("Fotoğraf gönderim sınırına sığmadı.");
   } finally {
-    bitmap.close();
+    canvas.width = canvas.height = 0;
+  }
+}
+
+async function draftWindowFrame(frame: ImageData): Promise<ImageDraft> {
+  const canvas = document.createElement("canvas");
+  try {
+    canvas.width = frame.width;
+    canvas.height = frame.height;
+    const context = canvas.getContext("2d", { alpha: false });
+    if (!context) throw new Error("Yerel önizleme tuvali açılamadı.");
+    context.putImageData(frame, 0, 0);
+    return await encodePng(canvas, frame.width, frame.height);
+  } finally {
     canvas.width = canvas.height = 0;
   }
 }
@@ -110,17 +132,22 @@ export default function DeviceVision({ available, getKey }: { available: boolean
   const [ready, setReady] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [working, setWorking] = useState(false);
+  const [windowConsent, setWindowConsent] = useState(false);
+  const [choosingWindow, setChoosingWindow] = useState(false);
   const [draft, setDraft] = useState<ImageDraft | null>(null);
   const [notice, setNotice] = useState("");
   const [description, setDescription] = useState("");
   const current = useRef<AbortController | null>(null);
   const image = useRef<ImageDraft | null>(null);
+  const windowChoice = useRef<AbortController | null>(null);
+  const mounted = useRef(false);
   const preview = useRef<HTMLCanvasElement>(null);
   const serial = useRef(0);
 
   const invalidate = useCallback(() => {
     serial.current++;
     current.current?.abort();
+    windowChoice.current?.abort();
     current.current = null;
     image.current = null;
   }, []);
@@ -131,18 +158,21 @@ export default function DeviceVision({ available, getKey }: { available: boolean
     setDraft(null);
     setDescription("");
     setNotice("");
+    setWindowConsent(false);
   }, [invalidate]);
 
   useEffect(() => {
+    mounted.current = true;
     const pageHide = () => { clear(); setReady(false); };
     window.addEventListener("pagehide", pageHide);
     const onVisibilityChange = () => {
-      if (document.hidden && current.current) { clear(); setReady(false); }
+      if (document.hidden) { clear(); setReady(false); }
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
       window.removeEventListener("pagehide", pageHide);
       document.removeEventListener("visibilitychange", onVisibilityChange);
+      mounted.current = false;
       invalidate();
     };
   }, [invalidate, clear]);
@@ -208,10 +238,50 @@ export default function DeviceVision({ available, getKey }: { available: boolean
     }
   }
 
+  const supportsWindow = window.isSecureContext && window.top === window && location.pathname === "/cihaz"
+    && typeof navigator.mediaDevices?.getDisplayMedia === "function";
+
+  async function pickWindow() {
+    const key = getKey();
+    if (!supportsWindow || !windowConsent || !ready || windowChoice.current || current.current
+        || !KEY.test(key) || document.hidden) return;
+    clear();
+    const controller = new AbortController();
+    windowChoice.current = controller;
+    setChoosingWindow(true);
+    setPreparing(true);
+    const selection = serial.current;
+    try {
+      // The chooser is invoked inside this click. Its verified window stream
+      // ends inside captureWindowPreview before encoding or displaying the frame.
+      const frame = await captureWindowPreview(
+        options => navigator.mediaDevices.getDisplayMedia(options), controller.signal,
+      );
+      if (controller.signal.aborted || serial.current !== selection || getKey() !== key || document.hidden) return;
+      const prepared = await draftWindowFrame(frame);
+      if (controller.signal.aborted || serial.current !== selection || getKey() !== key || document.hidden) return;
+      image.current = prepared;
+      setDraft(prepared);
+      setNotice("Tek kare hazır. Pencere paylaşımı kapatıldı; henüz gönderilmedi.");
+    } catch (error) {
+      if (!controller.signal.aborted && serial.current === selection && getKey() === key) {
+        setNotice(error instanceof DOMException
+          ? "Pencere seçimi iptal edildi veya engellendi. İstersen bir ekran görüntüsü dosyası seç."
+          : error instanceof Error ? error.message : "Pencere görüntüsü alınamadı.");
+      }
+    } finally {
+      if (windowChoice.current === controller) {
+        windowChoice.current = null;
+        if (mounted.current) setChoosingWindow(false);
+      }
+      if (mounted.current && serial.current === selection) setPreparing(false);
+    }
+  }
+
   async function analyze() {
     const key = getKey();
     const picked = image.current;
-    if (!ready || !picked || current.current || !KEY.test(key) || document.hidden) return;
+    if (!ready || !picked || current.current || windowChoice.current || !KEY.test(key) || document.hidden) return;
     setDescription("");
     setNotice("");
     setWorking(true);
@@ -250,21 +320,33 @@ export default function DeviceVision({ available, getKey }: { available: boolean
   }}>
     <summary className="cursor-pointer font-semibold">Ürün fotoğrafını incele</summary>
     <p className="text-sm text-cyan-200/80">
-      Bir ürün fotoğrafı seç veya cihazının kamera ekranından tek kare çek. Önizleme bu cihazda kalır.
+      Bir ürün fotoğrafı veya ekran görüntüsü dosyası seç, kamera ile çek ya da bir uygulama penceresinden tek kare al. Önizleme bu cihazda kalır.
       Fotoğraf yalnızca Fotoğrafı incele düğmesine bastığında yerel AURA’ya gönderilir; sohbete eklenmez.
     </p>
     {!ready && !working && <button type="button" className="astral-pill" onClick={() => void check()}>Görsel hizmeti kontrol et</button>}
     {ready && <div className="grid gap-3">
       <label className="grid gap-1">JPG veya PNG seç
-        <input type="file" accept="image/jpeg,image/png" disabled={working} onChange={event => {
+        <input type="file" accept="image/jpeg,image/png" disabled={working || choosingWindow} onChange={event => {
           void select(event.currentTarget.files?.[0]); event.currentTarget.value = "";
         }} />
       </label>
       <label className="grid gap-1">Kamerayla fotoğraf çek
-        <input type="file" accept="image/jpeg,image/png" capture="environment" disabled={working} onChange={event => {
+        <input type="file" accept="image/jpeg,image/png" capture="environment" disabled={working || choosingWindow} onChange={event => {
           void select(event.currentTarget.files?.[0]); event.currentTarget.value = "";
         }} />
       </label>
+      {supportsWindow ? <div className="space-y-2 rounded border border-cyan-900/70 p-3">
+        <p className="text-sm text-cyan-200/80">Yalnız paylaşmak istediğin ürünü içeren bir uygulama penceresi seç.
+          Özel bilgi içeren pencereleri seçme. Tüm ekran, tarayıcı sekmesi ve ses kabul edilmez.</p>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" checked={windowConsent} disabled={working || preparing || choosingWindow}
+            onChange={event => setWindowConsent(event.currentTarget.checked)} />
+          Seçeceğim uygulama penceresinden tek kare alınmasına izin veriyorum.
+        </label>
+        <button type="button" className="astral-pill" disabled={!windowConsent || working || preparing || choosingWindow}
+          onClick={() => void pickWindow()}>Pencereyi seç ve tek kare al</button>
+        {choosingWindow && <p className="text-sm">Pencere seçimi tamamlanana kadar ikinci bir seçim açılamaz.</p>}
+      </div> : <p className="text-sm text-cyan-200/80">Pencere seçimi desteklenmiyor. Kaydettiğin JPG veya PNG ekran görüntüsünü yukarıdan açabilirsin.</p>}
       {draft && <figure className="space-y-2">
         <canvas ref={preview} width={draft.width} height={draft.height} role="img"
           aria-label="Seçilen ürün fotoğrafının yerel önizlemesi"
@@ -274,9 +356,10 @@ export default function DeviceVision({ available, getKey }: { available: boolean
       <div className="flex flex-wrap gap-2">
         {working
           ? <button type="button" className="astral-pill" onClick={clear}>İncelemeyi durdur</button>
-          : <button type="button" className="astral-pill" disabled={!draft || preparing}
+          : <button type="button" className="astral-pill" disabled={!draft || preparing || choosingWindow}
               onClick={() => void analyze()}>Fotoğrafı incele</button>}
-        {(draft || preparing) && <button type="button" className="astral-pill" onClick={clear}>Fotoğrafı kaldır</button>}
+        {(draft || preparing || choosingWindow) && <button type="button" className="astral-pill" onClick={clear}>
+          {choosingWindow ? "Pencere önizlemesini iptal et" : "Fotoğrafı kaldır"}</button>}
       </div>
     </div>}
     {description && <section aria-label="Yerel görsel açıklama" aria-live="polite">

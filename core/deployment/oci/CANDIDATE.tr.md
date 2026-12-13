@@ -860,6 +860,12 @@ istek başladıktan sonra **Yanıtı durdur** beklemeyi bitirir, gönderilmiş
 isteği geri alamaz. Anahtar değişince veya sayfa gizlenince doğrudan kip
 kapanır. Konuşma otomatik kaydedilmez. Sesli yanıt için aşağıdaki ayrı
 okuma seçeneğini etkinleştir; tarayıcı gerekiyorsa yeniden dokunmanı ister.
+Bu sesli gönderimde modelden kısa, doğal Türkçe bir cümle istenir. Yetkili
+mikrofonlu geçit yalnız bu istekte kapalı `voice_short` seçeneğini kabul eder;
+Ollama'ya düşünme kapalı ve en fazla 48 çıktı belirteci iletilir. Mevcut
+zaman sınırı değişmez. Model açık bir tamamlanma bildirmezse kısmi yanıt
+seslendirilmez ve sohbet taslağı yeniden incelenebilir. Yazılı sohbetin
+yanıt biçimi ve sınırları değişmez.
 Bu kip sürekli dinleme ya da uyandırma kelimesi değildir.
 
 
@@ -925,6 +931,15 @@ açıklaması otomatik sohbet, görev veya hafıza kaydı oluşturmaz. Model
 marka/model, kişi veya belge incelemesi için kullanılmaz. Sonuç tahmindir.
 İlk incelemenin süresi seçilen kip ve CPU kapasitesine bağlıdır;
 istek tek fotoğrafla ve zaman sınırıyla yönetilir.
+Desteklenen masaüstü tarayıcısında aynı panelden bir uygulama penceresi
+de seçilebilir. Onay kutusu tek kullanımlıktır; işletim sistemi seçicisinde
+yalnız bir pencere, görüntü akışında yalnız bir video izi kabul edilir.
+Tüm ekran, tarayıcı sekmesi, ses veya doğrulanamayan yüzey reddedilir. Alınan
+tek kare için paylaşım hemen kapanır. Kare yalnız **Fotoğrafı incele** ile
+mevcut yerel ürün tanımaya gider; otomatik gönderim, kayıt ve bilgisayar
+kontrolü yoktur. Özel bilgi içeren pencereyi paylaşma. Seçici yoksa yerel
+bir JPG veya PNG ekran görüntüsü seçebilirsin.
+
 İşletim sistemi kamera seçicisi ve fiziksel cihaz davranışı ayrı kabul
 gerektirir. Geri alma: seçeneği kaldırarak önceki doğrulanmış üniteyi kullan;
 anahtar, hafıza ve model deposu yerinde kalır.

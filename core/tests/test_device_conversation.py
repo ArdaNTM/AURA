@@ -174,7 +174,8 @@ def test_multi_clip_context_is_bounded_and_host_stream_only(monkeypatch):
     endpoint = "http://127.0.0.1:11434"
     calls = []
 
-    async def capture(base, model, max_tokens, message, timeout, clip):
+    async def capture(base, model, max_tokens, message, timeout, clip, *, voice_short=False):
+        assert not voice_short
         calls.append(device_conversation._model_request(model, max_tokens, message, stream=True, clip=clip))
         yield {"delta": "Yerel Türkçe yanıt."}
 
@@ -404,3 +405,45 @@ def test_session_registry_injection_never_overrides_opt_in_or_enables_remote(loc
     enabled = build(monkeypatch, endpoint, token="", trusted_sessions=sessions)
     assert TestClient(enabled, client=("192.0.2.31", 50000)).post(PATH, json=body, headers=headers).status_code == 403
     assert calls == []
+
+
+@pytest.mark.parametrize(("reason", "terminal"), [
+    ("stop", {"done": True}),
+    ("length", {"error": "response_truncated"}),
+    (None, {"error": "conversation_model_unavailable"}),
+])
+def test_voice_reply_budget_and_explicit_provider_completion(monkeypatch, local_model, reason, terminal):
+    endpoint, requests, replies = local_model
+    replies["/api/chat"] = {
+        "done": True, "done_reason": reason, "message": {"content": "Bugün hava güzel."},
+    }
+    client = TestClient(build(monkeypatch, endpoint), client=("127.0.0.1", 50000))
+    response = client.post(
+        PATH, json={"message": "Hava nasıl?", "reply_style": "voice_short"},
+        headers={"Accept": "application/x-ndjson", **DEVICE_AUTH},
+    )
+    assert [json.loads(line) for line in response.text.splitlines()] == [
+        {"delta": "Bugün hava güzel."}, terminal,
+    ]
+    assert [path for path, _ in requests] == ["/api/show", "/api/chat"]
+    payload = requests[-1][1]
+    assert payload["stream"] is True and payload["think"] is False
+    assert payload["options"]["num_predict"] == 48
+    assert "Türkçe" in payload["messages"][0]["content"]
+    assert payload["messages"][-1] == {"role": "user", "content": "Hava nasıl?"}
+
+
+def test_voice_reply_style_cannot_escape_host_stream_scope(monkeypatch, local_model):
+    endpoint, requests, _ = local_model
+    host = TestClient(build(monkeypatch, endpoint), client=("127.0.0.1", 50000))
+    stream = {"Accept": "application/x-ndjson", **DEVICE_AUTH}
+    body = {"message": "Deneme", "reply_style": "voice_short"}
+    assert host.post(PATH, json=body, headers=DEVICE_AUTH).status_code == 422
+    assert host.post(PATH, json={**body, "reply_style": "long"}, headers=stream).status_code == 422
+    assert host.post(PATH, json={**body, "saved_clip": {"message": "a", "answer": "b"}}, headers=stream).status_code == 422
+    sessions = ConversationDeviceSessions(enabled=True, capacity=2)
+    session = sessions.issue("yerel", "masaustu")
+    device = TestClient(build(monkeypatch, endpoint, trusted_sessions=sessions), client=("127.0.0.1", 50001))
+    assert device.post(PATH, json=body, headers={**session_headers(session.bearer),
+                                                "Accept": "application/x-ndjson"}).status_code == 422
+    assert requests == []

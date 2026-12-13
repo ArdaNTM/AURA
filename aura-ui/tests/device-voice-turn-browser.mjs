@@ -47,7 +47,7 @@ try {
   const key = "aura-web-" + "x".repeat(43), secondKey = "aura-web-" + "y".repeat(43);
   const phrase = "Merhaba, bugün nasılsın?", answer = "İyiyim, teşekkür ederim.";
   const events = [], messages = [];
-  let halt = null, entered = null, sttError = false, transcript = phrase;
+  let halt = null, entered = null, sttError = false, transcript = phrase, truncated = false;
   await page.route(url => url.origin === origin && url.pathname.startsWith("/chat/"), async route => {
     const headers = route.request().headers();
     const path = new URL(route.request().url()).pathname;
@@ -78,7 +78,7 @@ try {
       events.push("chat");
       messages.push(route.request().postDataJSON());
       return route.fulfill({ contentType: "application/x-ndjson", body: JSON.stringify({ delta: answer })
-        + "\n" + JSON.stringify({ done: true }) + "\n" });
+        + "\n" + JSON.stringify(truncated ? { error: "response_truncated" } : { done: true }) + "\n" });
     }
     if (path === "/chat/voice/synthesize") {
       events.push("tts");
@@ -157,10 +157,16 @@ try {
   assert.equal(await review.count(), 0);
   assert.deepEqual(events, ["stt", "stt", "stt", "chat", "tts"]);
   assert.ok(transcript.length > 4);
-  assert.deepEqual(messages, [{ message: transcript }]);
+  assert.deepEqual(messages, [{ message: transcript, reply_style: "voice_short" }]);
   assert.equal(await draft.inputValue(), "");
   assert.equal(await page.evaluate(() => window.testTracks.every(track => track.readyState === "ended")), true);
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
+  truncated = true;
+  await record(process.env.AURA_TEST_NATIVE_WHISPER_COMMAND ? 4500 : 350);
+  await direct.click();
+  await page.getByText("Kısa sesli yanıt tamamlanmadı ve seslendirilmedi.", { exact: true }).waitFor();
+  assert.deepEqual(events.slice(-2), ["stt", "chat"]);
+  assert.equal(events.filter(event => event === "tts").length, 1);
   console.log("PASS: explicit microphone STT → one chat turn → audible result; failure and key rotation stop the chain.");
 } finally {
   await browser.close();
