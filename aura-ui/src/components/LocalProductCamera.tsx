@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { canDescribeLocalProductFrame, describeLocalProductFrame } from "../api/client";
+import type { ProductFrameObservation } from "../spatial/productFrame";
 import { readSceneCameraFrame } from "../spatial/sceneCameraOcr";
 import {
   cameraIssueMessage, createSceneCameraSession, type CameraFacingPreference, type CameraIssue, type CameraPreviewState,
@@ -7,7 +8,13 @@ import {
 
 const PNG_PREFIX = "data:image/png;base64,";
 
-type Result = { text: string; ok: boolean };
+type Result = ProductFrameObservation | { kind: "request_error"; text: string };
+
+function observationLabel(kind: "observed" | "uncertain" | "legacy"): string {
+  if (kind === "uncertain") return "Nesne belirsiz";
+  if (kind === "legacy") return "Model tahmini (belirsizlik bildirilmedi)";
+  return "Modelin görsel gözlemi";
+}
 
 export default function LocalProductCamera() {
   const [camera, setCamera] = useState<CameraPreviewState>("off");
@@ -75,7 +82,7 @@ export default function LocalProductCamera() {
       setFrame(image);
       setResult(null);
     } catch (error) {
-      setResult({ text: error instanceof Error ? error.message : "Kamera karesi alınamadı.", ok: false });
+      setResult({ text: error instanceof Error ? error.message : "Kamera karesi alınamadı.", kind: "request_error" });
     }
   }
 
@@ -87,12 +94,12 @@ export default function LocalProductCamera() {
     setWaiting(true);
     setResult(null);
     try {
-      const description = await describeLocalProductFrame(frame, job.signal);
+      const observation = await describeLocalProductFrame(frame, job.signal);
       if (pending.current !== job || job.signal.aborted) return;
-      setResult({ text: description, ok: true });
+      setResult(observation);
     } catch {
       if (pending.current !== job || job.signal.aborted) return;
-      setResult({ text: "Yerel model nesneyi açıklayamadı. Görüntü modelinin Core üzerinde çalıştığını kontrol et.", ok: false });
+      setResult({ text: "Yerel model nesneyi açıklayamadı. Görüntü modelinin Core üzerinde çalıştığını kontrol et.", kind: "request_error" });
     } finally {
       if (pending.current === job) {
         pending.current = null;
@@ -100,6 +107,8 @@ export default function LocalProductCamera() {
       }
     }
   }
+
+  const completed = !!result && result.kind !== "request_error";
 
   return <section className="astral-card space-y-3" aria-label="Kameradan nesne tanıma">
     <h3>Kameradan nesne tanıma</h3>
@@ -134,18 +143,25 @@ export default function LocalProductCamera() {
         Tek kare al
       </button>}
       {frame && <>
-        <p>{waiting ? "Onayladığın tek kare yerel modele gönderildi." : result?.ok ? "Yerel modelin incelediği kare."
+        <p>{waiting ? "Onayladığın tek kare yerel modele gönderildi." : completed ? "Yerel modelin incelediği kare."
           : result ? "İstek tamamlanamadı. Bu kareyi silebilir veya yeniden deneyebilirsin."
           : "Bu kare henüz gönderilmedi. Yalnızca yerel AURA görüntü modeline göndermek için onayla."}</p>
         <img src={PNG_PREFIX + frame} alt="Gönderilmek üzere seçilen kamera karesi" className="max-h-60 max-w-full" />
-        <button className="astral-pill" type="button" disabled={waiting || !!result?.ok} onClick={() => void sendFrame()}>
-          {waiting ? "Yerel model inceliyor…" : result?.ok ? "Kare incelendi" : "Bu kareyi yerel modele gönder"}
+        <button className="astral-pill" type="button" disabled={waiting || completed} onClick={() => void sendFrame()}>
+          {waiting ? "Yerel model inceliyor…" : completed ? "Kare incelendi" : "Bu kareyi yerel modele gönder"}
         </button>
         <button className="astral-pill" type="button" onClick={discardFrame}>
           {waiting ? "İsteği iptal et ve kareyi sil" : "Kareyi sil"}
         </button>
       </>}
-      {result && <p role="status" className="break-words">{result.ok ? "Model tahmini: " : ""}{result.text}</p>}
+      {result && <div role="status" aria-atomic="true" className="break-words">
+        {result.kind === "request_error" ? <p>{result.text}</p>
+          : result.kind === "no_product" ? <p>Model bu karede tanımlanabilir bir ürün belirleyemedi.</p>
+          : <p>{observationLabel(result.kind)}: {result.description}</p>}
+        {(result.kind === "no_product" || result.kind === "uncertain")
+          && <p>Yeniden denemek için nesneyi tek başına, iyi ışıkta ve kadrajın ortasında tut.</p>}
+        {completed && <p>Sonuç katalog doğrulaması değildir; marka ve modeli ayrıca kontrol et.</p>}
+      </div>}
     </>}
   </section>;
 }
