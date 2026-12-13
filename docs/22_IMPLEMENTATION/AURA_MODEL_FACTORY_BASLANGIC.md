@@ -271,3 +271,43 @@ referanstır. Başarı, tensör verilerinin eksiksiz/doğru olduğunu, tam olara
 4B/Instruct ağırlıklarını, lisansı, imatrix kullanımını, kaliteyi veya
 sistem uyumunu doğrulamaz. Bunları üretim kaydı, gerçek yükleyici/kaynak
 ölçümü ve sonrasında Türkçe eşli değerlendirme ile ayrı ayrı doğrula.
+
+### İnceleme sonucunu aynı GGUF ve çalışma profiline bağla
+
+`compare_evaluation.py` yalnız verilen iki hüküm listesini karşılaştırır.
+Model devri öncesinde Linux/WSL'de daha sıkı denetimi kullan: İnceleyen kişi
+iki çalıştırmanın aynı değerlendirme profiline göre yapıldığını ve kayıtların
+doğru adaylara ait olduğunu kontrol ettikten sonra ayrı bir bağlama kaydı
+hazırlar. İki JSON nesnesi içerik ya da kişisel veri değil, şu alanları taşır:
+
+- **Profil**: `schema: "aura.model-evaluation-profile.v1"`,
+  `runner_sha256`, `prompt_template_sha256`; tamsayı olarak `seed`,
+  `context_tokens`, `max_output_tokens`, `temperature_milli`, `top_p_milli`
+  ve `top_k`. Örnek ayarlar: 42, 4096, 512, 0, 1000 ve 40. Sıcaklık ve
+  top-p değerleri binde ölçeğindedir. Runner kimliği, kullanılan diğer
+  varsayılanları değiştirmeden yeniden oluşturabilmelidir.
+- **Bağlama kaydı**: `schema: "aura.reviewed-model-evaluation.v1"`,
+  `reviewed: true`, `quantization: "Q4_K_M"` veya `"Q5_K_M"`,
+  `profile_sha256`, `cases_sha256`, `baseline_verdict_sha256`,
+  `candidate_verdict_sha256`, `baseline_artifact_sha256` ve
+  `candidate_gguf_sha256`. Özetler ilgili dosyaların tam baytlarından
+  hesaplanır; `baseline_artifact_sha256` ise inceleyenin doğruladığı temel
+  model dosyasının özetidir. Bağlama kaydının SHA-256 değerini aday dizininden
+  değil, ayrı güvenilir inceleme kaydından al.
+
+```bash
+python3 -B scripts/model_factory/verify_evaluation_candidate.py \
+  --binding evaluated.binding.json --binding-sha256 "$REVIEWED_BINDING_SHA256" \
+  --profile evaluation.profile.json --gguf candidate.gguf \
+  --cases cases.ndjson --baseline baseline.verdicts.ndjson \
+  --candidate candidate.verdicts.ndjson
+```
+
+Çıkış 0: verilen hükümler, aday baytları ve profil eşleşti; verilen testlerde
+gerileme görülmedi. Çıkış 3: gerileme veya başarısız kritik vaka var; toplam
+puan artsa bile incelemeden ilerleme. Çıkış 2: dosya/pin/profil/şema geçersiz.
+Özet çıktı vaka kimliği, dosya yolu, istem veya yanıt içermez. Bu komut yürütme
+kaydı ya da imza değildir: Temel model dosyasını, runner'ı veya istem şablonunu
+açmaz; profildeki ayarların gerçekten kullanıldığını doğrulamaz. Gerçek
+yükleme, performans, lisans, model kalitesi ve dağıtım onayı için ayrı
+doğrulamalar gerekir.
