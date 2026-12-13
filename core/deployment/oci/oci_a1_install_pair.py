@@ -20,7 +20,7 @@ from oci_a1_device_state import checked_dir, private_directory, publish
 from oci_a1_source_bundle import COMMIT, SHA256
 from oci_a1_verify_stage import verify
 import oci_a1_launch_pair as launch
-from gateway import _unique_pairs, load_stock, session_registry, verify_private_certificate
+from gateway import _unique_pairs, load_stock, postgres_task_config, session_registry, verify_private_certificate
 
 ACTIVE = "active.json"
 RELEASES = "releases"
@@ -160,12 +160,14 @@ def rendered_unit(args, stage, prefix):
     # symlink to a system Python that does not contain the locked dependencies.
     argv = [str(interpreter), "-IB", str(launcher), "start",
             "--prefix", str(prefix), "--index-sha256", args.index_sha256]
-    for name in ("cert", "tls-key", "devices", "trust-ca"):
+    for name in ("cert", "tls-key", "devices", "trust-ca", "tasks-postgres-config"):
         path = getattr(args, name.replace("-", "_"))
         if path is not None:
-            checked = launch.regular_input(path, stage, private=name in {"tls-key", "devices"})
+            checked = launch.regular_input(path, stage, private=name in {"tls-key", "devices", "tasks-postgres-config"})
             if checked.is_relative_to(prefix):
                 raise launch.LaunchBlocked("TLS ve cihaz girdileri kurulum dizini dışında olmalı.")
+            if name == "tasks-postgres-config":
+                postgres_task_config(checked)  # No database connection or schema write while staging.
             argv.extend(("--" + name, str(checked)))
     # New staging only accepts the revocable per-device registry format;
     # there is no need to have issued a key before preparing the unit.
@@ -294,7 +296,7 @@ def manage(args):
             if args.action == "stage-unit":
                 stage_unit(args, stage, prefix)
                 return summarize("user_service_staged_not_installed_or_started", previous)
-    for name in ("cert", "tls_key", "devices", "trust_ca", "saved_chat_dir", "tasks_dir", "accept_device_key_file"):
+    for name in ("cert", "tls_key", "devices", "trust_ca", "saved_chat_dir", "tasks_dir", "tasks_postgres_config", "accept_device_key_file"):
         value = getattr(args, name)
         if value is not None and value.resolve(strict=True).is_relative_to(prefix):
             raise launch.LaunchBlocked("TLS, oturum ve veri dosyaları kurulum dizini dışında olmalı.")

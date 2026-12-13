@@ -151,3 +151,28 @@ Bu aşamada nihai adapter oluşmaz. Duraklatma adımı, kaydetme aralığının 
 toplamdan küçük ve devam adımından büyük olmalı. İkinci eğitim çağrısında
 `--resume-step` için ilk çıktının `resume_step` değerini kullan ve diğer tüm
 ayarları aynı bırak. Önceki uyarı geçerlidir: gerçek GPU kabulü ayrı yapılır.
+
+### BF16 ve Importance Matrix'i bir kez hazırlayıp tekrar kullanma
+
+Uzun bir GGUF üretimi iki ayrı iş olarak yürütülebilir. İlk komut mevcut
+birleşik model ve onaylı Parquet ile gerçek BF16 GGUF ve Importance Matrix
+üretir. Bunlar yerel, özel (0700) bir dizine saklanır. Ham kalibrasyon metni
+saklanmaz. Bu dizini Oracle'a aktarma veya paylaşma.
+
+```bash
+./model-factory.sh gguf prepare \
+  --llama-src "$LLAMA_KAYNAK" --build-dir "$LLAMA_DERLEME" \
+  --merged "$BF16_BIRLESIM" --dataset "$PARQUET" \
+  --dataset-sha256 "$PARQUET_SHA" --allow-license "$ONAYLI_LISANS" \
+  --output "$YENI_OZEL_HAZIRLIK"
+# İkinci komut için ilk komutun çıktısındaki preparation_sha256 değerini kullan.
+./model-factory.sh gguf quantize-prepared \
+  --prepared "$YENI_OZEL_HAZIRLIK" --preparation-sha256 "$HAZIRLIK_SHA" \
+  --build-dir "$LLAMA_DERLEME" --output "$YENI_AKTARIM"
+```
+
+İkinci komut Parquet'i veya birleşik modeli yeniden açmadan Q4_K_M ve Q5_K_M
+üretir ve mevcut SHA-256 aktarım manifestini yazar. Başarısız bir nicemlemeden
+sonra özel hazırlığa dokunmadan yeni bir aktarım dizinine tekrar deneyebilir veya
+`--runtime-context` değerini değiştirebilirsin. Aktarım için yalnız ikinci
+komutun yayımladığı dizini kullan. Tek seferlik `gguf quantize` akışı da çalışır.

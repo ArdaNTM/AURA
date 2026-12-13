@@ -179,6 +179,37 @@ class A1SourceBundleTest(unittest.TestCase):
         with tarfile.open(output, "r:gz") as archive:
             self.assertEqual(set(archive.getnames()), SOURCES | HTTPS_CHAT | {METADATA, "test-data"})
 
+    @unittest.skipUnless(sys.platform == "linux", "stage verification is Linux-only")
+    def test_locked_gpu_tool_group_is_exact_and_runs_isolated_help(self):
+        gpu = {"scripts/local_gpu_exchange.py", "scripts/local_gpu_handoff.py", "scripts/local_gpu_worker.py"}
+        for path in gpu:
+            self.write(path, (ROOT / path).read_bytes())
+        self.write("scripts/local_gpu_private.key", b"unshippable fixture")
+        self.lock()
+        legacy = self.root / "legacy-gpu.tar.gz"
+        self.pack(self.commit(), legacy)
+        with tarfile.open(legacy, "r:gz") as archive:
+            self.assertFalse(gpu.intersection(archive.getnames()))
+        self.lock(self.files | {"scripts/local_gpu_exchange.py"})
+        partial = self.root / "partial-gpu.tar.gz"
+        self.assertIn("dosya grubu eksik", self.pack(self.commit(), partial, expected=1)["reason"])
+        self.assertFalse(partial.exists())
+        self.lock(self.files | gpu)
+        complete = self.root / "gpu.tar.gz"
+        commit = self.commit()
+        report = self.pack(commit, complete)
+        stage = self.root / "gpu-stage"
+        stage.mkdir(mode=0o700)
+        with tarfile.open(complete, "r:gz") as archive:
+            self.assertEqual(set(archive.getnames()), SOURCES | gpu | {METADATA, "test-data"})
+            archive.extractall(stage, filter="data")
+        self.assertEqual(self.verify_stage(stage, commit, report["bundle_manifest_sha256"])["file_count"],
+                         len(SOURCES | gpu))
+        help_run = subprocess.run([sys.executable, "-IB", str(stage / "scripts/local_gpu_exchange.py"), "--help"],
+                                  capture_output=True, timeout=5)
+        self.assertEqual(help_run.returncode, 0, help_run.stderr)
+        self.assertIn(b"{offer,pull}", help_run.stdout)
+
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux/openssl")
     def test_trusted_launcher_verifies_and_starts_extracted_loopback_https_gateway(self):
         for name in HTTPS_CHAT | {"scripts/aura_device_chat.py"}:

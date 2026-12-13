@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 from contextlib import closing
 import http.client
 import io
@@ -376,6 +377,132 @@ def verify_private_certificate(server_context, cert, address, *, ca=None):
     raise ValueError("Seçili özel IPv4 için çevrimdışı TLS sertifika denetimi tamamlanamadı.")
 
 
+PG_NAME = re.compile(r"[a-z][a-z0-9_]{0,62}")
+
+
+def postgres_task_config(path):
+    info = path.lstat()
+    if stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+        raise ValueError("Görev veritabanı girdisi tek bağlantılı 0600 kipli dosya olmalı.")
+    config = json.loads(private_bytes(path), object_pairs_hook=_unique_pairs)
+    if (not isinstance(config, dict) or set(config) != {"version", "port", "database", "user", "password"}
+            or type(config["version"]) is not int or config["version"] != 1
+            or type(config["port"]) is not int or not 1 <= config["port"] <= 65535
+            or any(not isinstance(config[name], str) or not PG_NAME.fullmatch(config[name])
+                   for name in ("database", "user"))
+            or not isinstance(config["password"], str) or not 24 <= len(config["password"]) <= 256
+            or not config["password"].isascii() or not config["password"].isprintable()):
+        raise ValueError("Görev veritabanı girdisi geçersiz.")
+    return {key: value for key, value in config.items() if key != "version"}
+
+
+class TaskSessionRevoked(Exception):
+    """Raise inside a write transaction to roll back before commit."""
+
+
+class PostgresTasks:
+    """Optional real PostgreSQL persistence for only the v1-account task list."""
+    def __init__(self, path):
+        import asyncpg  # Uses the existing pinned Core dependency only in this profile.
+        self.driver = asyncpg
+        self.config = postgres_task_config(path)
+        # Read-only startup proof. Administrators manage schema and passwords.
+        asyncio.run(self.ready())
+
+    async def connect(self):
+        return await self.driver.connect(
+            host="127.0.0.1", ssl=False, timeout=3, command_timeout=4,
+            server_settings={"application_name": "aura_device_tasks", "statement_timeout": "3500",
+                             "lock_timeout": "1500", "idle_in_transaction_session_timeout": "4000"},
+            **self.config,
+        )
+
+    async def ready(self):
+        try:
+            connection = await self.connect()
+            try:
+                # The fixed role may use the table, not create schema objects.
+                if not await connection.fetchval(
+                    "SELECT bool_and(has_table_privilege('aura_device.tasks_v1', permission)) "
+                    "FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS permission"
+                ):
+                    raise ValueError("Görev veritabanında gerekli tablo izinleri yok.")
+                await connection.execute("SELECT id, title, completed FROM aura_device.tasks_v1 LIMIT 0")
+            finally:
+                await connection.close(timeout=2)
+        except (self.driver.PostgresError, self.driver.InterfaceError, OSError, TimeoutError):
+            raise ValueError("Yerel görev veritabanına bağlanılamadı veya tablo hazır değil.") from None
+
+    async def snapshot(self, connection, account):
+        items = await connection.fetch(
+            "SELECT id, title, completed FROM aura_device.tasks_v1 "
+            "WHERE account = $1 ORDER BY created_at, id LIMIT 65", account,
+        )
+        rows = [dict(item) for item in items]
+        if len(rows) > TASK_LIMIT or any(
+            not isinstance(row["id"], str) or not SNIPPET_ID.fullmatch(row["id"])
+            or not task_title(row["title"]) or DEVICE_KEY.search(row["title"]) or _SERVICE_KEY.search(row["title"])
+            or type(row["completed"]) is not bool for row in rows
+        ):
+            raise ValueError("Görev kayıtları sınır veya şema dışında.")
+        return rows
+
+    async def apply(self, account, operation, data, authorized):
+        try:
+            connection = await self.connect()
+            try:
+                async with connection.transaction():
+                    if operation != "list":
+                        # Only one writer may check the per-account count and
+                        # mutate. Unrelated accounts do not share this lock.
+                        await connection.execute(
+                            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                            "aura-device-tasks-v1:" + account,
+                        )
+                    if not authorized():
+                        return 401, None
+                    rows = await self.snapshot(connection, account)
+                    if not authorized():
+                        return 401, None
+                    if operation == "list":
+                        return 200, rows
+                    if operation == "create":
+                        if len(rows) >= TASK_LIMIT:
+                            return 409, None
+                        entry = {"id": secrets.token_hex(16), "title": data["title"], "completed": False}
+                        await connection.execute(
+                            "INSERT INTO aura_device.tasks_v1 (account, id, title) VALUES ($1, $2, $3)",
+                            account, entry["id"], entry["title"],
+                        )
+                        if not authorized():
+                            raise TaskSessionRevoked
+                        return 200, [*rows, entry]
+                    item = next((row for row in rows if row["id"] == data["id"]), None)
+                    if item is None:
+                        return 404, None
+                    if operation == "complete":
+                        await connection.execute(
+                            "UPDATE aura_device.tasks_v1 SET completed = TRUE WHERE account = $1 AND id = $2",
+                            account, data["id"],
+                        )
+                        item["completed"] = True
+                    elif operation == "delete":
+                        await connection.execute(
+                            "DELETE FROM aura_device.tasks_v1 WHERE account = $1 AND id = $2",
+                            account, data["id"],
+                        )
+                        rows.remove(item)
+                    if not authorized():
+                        raise TaskSessionRevoked
+                    return 200, rows
+            finally:
+                await connection.close(timeout=2)
+        except TaskSessionRevoked:
+            return 401, None
+        except (self.driver.PostgresError, self.driver.InterfaceError, OSError, TimeoutError, ValueError):
+            return 503, None
+
+
 def select_stock_scope(stock, private_origin=None):
     if private_origin is not None:
         # The origin only comes from the fixed, parsed RFC1918 IPv4 and
@@ -581,7 +708,8 @@ class Handler(BaseHTTPRequestHandler):
     def saved(self, key, raw):
         tasks = self.path in TASK_ROUTES
         directory = self.server.tasks_directory if tasks else self.server.saved_directory
-        if directory is None:
+        pg_tasks = self.server.pg_tasks if tasks else None
+        if directory is None and pg_tasks is None:
             self.fail(404)
             return
         account = active_account(self.server.devices, key)
@@ -611,6 +739,17 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
         except (ValueError, RecursionError):
             self.fail(422)
+            return
+        if pg_tasks is not None:
+            def authorized():
+                return active_account(self.server.devices, key) == account
+            status, records = asyncio.run(pg_tasks.apply(account, operation, data, authorized))
+            if not authorized():
+                self.fail(401)
+            elif status != 200:
+                self.fail(status)
+            else:
+                self.reply(200, {"tasks": records})
             return
         # The operator opts into a dedicated private directory; serialize
         # writes even if two independent gateway processes use that directory.
@@ -818,7 +957,9 @@ def main():
     serve.add_argument("--stock-web-sha256")
     serve.add_argument("--stock-web-commit")
     serve.add_argument("--saved-chat-dir", type=Path)
-    serve.add_argument("--tasks-dir", type=Path)
+    task_store = serve.add_mutually_exclusive_group()
+    task_store.add_argument("--tasks-dir", type=Path)
+    task_store.add_argument("--tasks-postgres-config", type=Path)
     serve.add_argument("--private-ip")
     serve.add_argument("--private-network")
     args = parser.parse_args()
@@ -834,7 +975,7 @@ def main():
         print("Cihaz anahtarı:", key)
         print("Cihaz izin listesine eklenecek SHA-256:", sha256(key.encode("ascii")).hexdigest())
         return 0
-    directory = tasks_directory = None
+    directory = tasks_directory = pg_tasks = None
     try:
         if args.saved_chat_dir is not None:
             directory = open_saved_dir(args.saved_chat_dir)
@@ -862,10 +1003,14 @@ def main():
         stock = load_stock(*identities) if all(identities) else {}
         canonical = bind if args.port == 443 else f"{bind}:{args.port}"
         select_stock_scope(stock, "https://" + canonical if peers is not None else None)
+        if args.tasks_postgres_config is not None:
+            session_registry(args.devices)
+            pg_tasks = PostgresTasks(args.tasks_postgres_config)
         with Gateway((bind, args.port), context, peer_network=peers) as gateway:
             gateway.saved_directory = directory
             gateway.saved_lock = threading.Lock()
             gateway.tasks_directory = tasks_directory
+            gateway.pg_tasks = pg_tasks
             gateway.tasks_lock = threading.Lock()
             gateway.stock_assets = stock
             gateway.host = canonical

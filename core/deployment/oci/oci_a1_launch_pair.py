@@ -254,6 +254,8 @@ def run(args, *, staged_pair=None):
         for option, path in (("--saved-chat-dir", args.saved_chat_dir), ("--tasks-dir", args.tasks_dir)):
             if path is not None:
                 launcher.extend((option, str(path.absolute())))
+        if args.tasks_postgres_config is not None:
+            launcher.extend(("--tasks-postgres-config", str(regular_input(args.tasks_postgres_config, stage, private=True))))
         core = [sys.executable, "-IB", "-c", LAUNCH_CORE, str(stage / "core" / "src")]
         with child(core, work=runtime, env=env) as core_process:
             wait_core(core_process, args.core_port, args.timeout)
@@ -276,8 +278,11 @@ def runtime_options(parser, *, probes=True):
     for name in ("cert", "tls-key", "devices"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--model", required=True)
-    for name in ("trust-ca", "saved-chat-dir", "tasks-dir"):
+    for name in ("trust-ca", "saved-chat-dir"):
         parser.add_argument("--" + name, type=Path)
+    task_store = parser.add_mutually_exclusive_group()
+    task_store.add_argument("--tasks-dir", type=Path)
+    task_store.add_argument("--tasks-postgres-config", type=Path)
     if probes:
         parser.add_argument("--accept-device-key-file", type=Path)
     for name, default in (("port", 8443), ("core-port", 8000), ("ollama-port", 11434), ("timeout", 30)):

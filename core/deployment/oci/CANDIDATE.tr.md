@@ -345,3 +345,56 @@ VCN adresine telefondan doğrudan erişim varsayılmaz: istemcinin o
 onaylı özel ağa güvenli bir yolu olmalıdır. Bu ayar yalnız güvenilen
 özel ağ içindir; internete yayımlamak veya paketleri ters vekile
 çevirmek için kullanma. Cihazdan gerçek TLS ve sohbet kabulü ayrıca gerekir.
+
+### İsteğe bağlı: kişisel görevleri yerel PostgreSQL'de sakla
+
+Görev deposu varsayılan olarak kapalıdır; yerel dosya seçeneği `--tasks-dir`
+ile açılır. Aynı hesaba bağlı cihaz
+oturumlarının kişisel görevlerini ayrı PostgreSQL veritabanında tutmak
+için (aynı anda dosya deposu seçmeden) `start` veya `stage-unit` komutuna
+`--tasks-postgres-config /guvenli/aura-tasks-pg.json` ekle. Gateway bu
+profille yalnız **127.0.0.1** üzerindeki PostgreSQL'e bağlanır. Bu seçenek
+Core'un PostgreSQL profilini, sohbet hafızasını veya cihaz anahtar deposunu
+taşımaz ya da değiştirmez. Oturum iptali yine v1 cihaz kayıt dosyasından
+yapılır. Core'un mevcut kilitli `asyncpg` bağımlılığı gereklidir.
+
+Yetkili PostgreSQL yöneticisi ayrı veritabanı ve dar bir giriş rolü
+hazırlamalıdır. Örnekte adı `aura_device_tasks` olan role `CONNECT` yetkisi
+ver, loopback `pg_hba.conf` kuralında `scram-sha-256` kullan ve parolayı
+komut satırı geçmişine yazma. Uygulama rolüne tablo sahipliği, şema oluşturma,
+Owner veritabanı erişimi veya yönetim yetkisi verme. Uygulamayı başlatmadan
+önce yalnız o veritabanında aşağıdakini veritabanı yöneticisi olarak uygula:
+
+```sql
+CREATE SCHEMA aura_device;
+REVOKE ALL ON SCHEMA aura_device FROM PUBLIC;
+CREATE TABLE aura_device.tasks_v1 (
+    account text NOT NULL CHECK (account ~ '^[a-z0-9][a-z0-9_-]{0,47}$'),
+    id text NOT NULL CHECK (id ~ '^[0-9a-f]{32}$'),
+    title text NOT NULL CHECK (char_length(title) BETWEEN 1 AND 160 AND octet_length(title) <= 640),
+    completed boolean NOT NULL DEFAULT false,
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (account, id)
+);
+REVOKE ALL ON TABLE aura_device.tasks_v1 FROM PUBLIC;
+GRANT USAGE ON SCHEMA aura_device TO aura_device_tasks;
+GRANT SELECT, INSERT, UPDATE, DELETE ON aura_device.tasks_v1 TO aura_device_tasks;
+```
+
+Kurulum dizininin dışında hizmet hesabına ait **0600** izinli, bağlantısız
+normal JSON dosyasında `version: 1`, `port` (örneğin 5432),
+`database`, `user` ve `password` alanlarını sakla. Yerel PostgreSQL
+girişinin `database` ve `user` adları küçük ASCII harfle başlamalı;
+küçük harf, sayı ve alt çizgi içerebilir. Parola için en az 24
+karakterli güçlü ASCII değer kullan. Dosyaya adres ya da DSN yazılmaz.
+Servis dosyası parolayı içermez. `stage-unit` şemaya bağlanmaz ve
+kurulum yapmaz; normal başlangıç tabloyu ve izinleri salt okunur sınar.
+
+Görevler geçit/istemci yeniden başladığında veritabanında kalır.
+Görev işlemleri canlı cihaz anahtarından türetilen hesaba bağlıdır;
+hesap başına 64 kayıt sınırı vardır. Yazmalar işlem onayından hemen
+önce cihaz anahtarını yeniden denetler; farklı dosya ve veritabanı
+sistemleri arasında mutlak atomik iptal garanti edilmez. Mevcut dosya deposundan otomatik
+geçiş yapılmaz. Cihaz JSON yedekleme komutu PostgreSQL görevlerini
+içermez; veritabanını kendi onaylı `pg_dump` ve geri yükleme sürecinle
+ayrı koru. Uygulama paketi geri alındığında veritabanına dokunulmaz.

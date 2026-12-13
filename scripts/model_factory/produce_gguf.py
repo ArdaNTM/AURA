@@ -24,6 +24,10 @@ LLAMA_COMMIT = "2d6c00a9b8bb4d72f4f43c6521ff1061088e2c2c"  # upstream b7580
 QUANTS = tuple(inspect_gguf.QUANTS)
 TOOLS = ("llama-imatrix", "llama-quantize")
 MANIFEST = "AURA-GGUF-TRANSFER.json"
+PREPARATION = "AURA-GGUF-PREPARATION.json"
+PREPARED_BF16 = "merged-bf16.gguf"
+PREPARED_MATRIX = "calibration-imatrix.gguf"
+MATRIX_LIMIT = 512 * 1024**2
 LICENSE_NAMES = ("LICENSE", "NOTICE")
 CHANGES = "AURA-MODEL-CHANGES.txt"
 MAX_CORPUS = 64 * 1024**2
@@ -101,7 +105,7 @@ def publish_dir(target: Path):
             stage = Path(tmp)
             yield stage
             # The directory was exclusively created. Publish manifest last.
-            for path in sorted(stage.iterdir(), key=lambda p: p.name in {MANIFEST, ".aura-merge.json"}):
+            for path in sorted(stage.iterdir(), key=lambda p: p.name in {MANIFEST, PREPARATION, ".aura-merge.json"}):
                 if path.name.startswith(".private-"):
                     continue
                 out = target / path.name
@@ -282,7 +286,7 @@ def write_calibration(args, path: Path) -> int:
 
 
 def imatrix_chunks(path: Path) -> int:
-    with open_regular(path, 512 * 1024**2) as stream:
+    with open_regular(path, MATRIX_LIMIT) as stream:
         header = inspect_gguf.Prefix(stream, os.fstat(stream.fileno()).st_size)
         if header.take(4) != b"GGUF" or header.uint(4) != 3:
             raise Invalid("Importance Matrix GGUF v3 üretilemedi.")
@@ -318,57 +322,139 @@ def modelfile(gguf_name: str, runtime_context: int) -> str:
     )
 
 
-def quantize(args) -> dict:
-    source = llama_source(args.llama_src)
-    build_dir = trusted_dir(args.build_dir)
-    args.merged = trusted_dir(args.merged)
-    receipt = read_json(args.merged / ".aura-merge.json")
+def build_tools(directory: Path):
+    build_dir = trusted_dir(directory)
+    receipt = read_json(build_dir / "aura-build.json")
+    if (receipt.get("schema") != 1 or receipt.get("llama_commit") != LLAMA_COMMIT
+            or receipt.get("tools") != {name: file_summary(build_dir / "bin" / name) for name in TOOLS}):
+        raise Invalid("llama.cpp derleme kaydı veya araç özetleri eşleşmiyor.")
+    return tuple(str(build_dir / "bin" / name) for name in TOOLS)
+
+
+def checked_revision(receipt: dict) -> str:
     revision = receipt.get("revision")
-    if (receipt.get("model") != MODEL_ID or receipt.get("schema") != 1 or receipt.get("dtype") != "BF16"
+    if (receipt.get("model") != MODEL_ID or type(receipt.get("schema")) is not int
+            or receipt["schema"] != 1 or receipt.get("dtype") != "BF16"
             or not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision)
             or revision == "0" * 40):
         raise Invalid("BF16 birleşim kaydı eksik veya geçersiz.")
-    build_info = read_json(build_dir / "aura-build.json")
-    if (build_info.get("schema") != 1 or build_info.get("llama_commit") != LLAMA_COMMIT
-            or build_info.get("tools") != {name: file_summary(build_dir / "bin" / name) for name in TOOLS}):
-        raise Invalid("llama.cpp derleme kaydı veya araç özetleri eşleşmiyor.")
-    license_files = model_license(args.merged)
-    imatrix, quant = (str(build_dir / "bin" / name) for name in TOOLS)
+    return revision
+
+
+def conversion(args, source, imatrix, stage, *, bf16_name, matrix_name):
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+    calibration = stage / ".private-calibration.txt"
+    rows = write_calibration(args, calibration)
+    invoke("BF16 GGUF dönüşümü", [sys.executable, "-B", str(source / "convert_hf_to_gguf.py"),
+           str(args.merged), "--outfile", bf16_name, "--outtype", "bf16",
+           "--model-name", "AURA Qwen3 4B Instruct 2507"], stage)
+    invoke("Importance Matrix", [imatrix, "-m", bf16_name, "-f", calibration.name, "-o", matrix_name,
+           "--output-format", "gguf", "--parse-special", "--no-ppl", "--output-frequency", "10000",
+           "-ngl", "0", "-c", str(args.context), "--chunks", str(args.chunks),
+           "-t", str(args.threads)], stage)
+    chunks = imatrix_chunks(stage / matrix_name)
+    calibration.unlink()
+    return rows, chunks
+
+
+def produce_pair(args, stage, *, bf16, matrix, quant, revision, license_files):
+    for label in QUANTS:
+        name = f"aura-qwen3-4b-{label}.gguf"
+        output = stage / name
+        invoke(label + " nicemlemesi", [quant, "--imatrix", str(matrix), str(bf16), output.name,
+               label, str(args.threads)], stage)
+        summary = file_summary(output)
+        inspect_gguf.inspect(output, summary["sha256"], label, MAX_FILE // 1024**2)
+        (stage / f"Modelfile.{label}").write_text(modelfile(name, args.runtime_context), encoding="ascii")
+    copy_license(license_files, stage)
+    (stage / CHANGES).write_text(
+        f"Base model: {MODEL_ID} ({revision})\n"
+        "Changes: merged a local LoRA adapter into BF16 weights, converted the result "
+        "to GGUF, then produced Q4_K_M and Q5_K_M using a calibration importance matrix.\n"
+        f"llama.cpp revision: {LLAMA_COMMIT}\n"
+        "Model quality and production deployment are not accepted by this transfer.\n",
+        encoding="ascii",
+    )
+    manifest = {"schema": 1, "model": MODEL_ID, "revision": revision, "llama_commit": LLAMA_COMMIT,
+                "files": {name: file_summary(stage / name) for name in sorted(RELEASE_NAMES | set(license_files))}}
+    write_json(stage / MANIFEST, manifest)
+    return manifest
+
+
+def quantize(args) -> dict:
+    source = llama_source(args.llama_src)
+    imatrix, quant = build_tools(args.build_dir)
+    args.merged = trusted_dir(args.merged)
+    revision = checked_revision(read_json(args.merged / ".aura-merge.json"))
+    license_files = model_license(args.merged)
     with publish_dir(args.output) as stage:
-        bf16 = stage / ".private-base.gguf"
-        calibration = stage / ".private-calibration.txt"
-        matrix = stage / ".private-imatrix.gguf"
-        rows = write_calibration(args, calibration)
-        invoke("BF16 GGUF dönüşümü", [sys.executable, "-B", str(source / "convert_hf_to_gguf.py"),
-               str(args.merged), "--outfile", bf16.name, "--outtype", "bf16",
-               "--model-name", "AURA Qwen3 4B Instruct 2507"], stage)
-        invoke("Importance Matrix", [imatrix, "-m", bf16.name, "-f", calibration.name, "-o", matrix.name,
-               "--output-format", "gguf", "--parse-special", "--no-ppl", "--output-frequency", "10000",
-               "-ngl", "0", "-c", str(args.context), "--chunks", str(args.chunks),
-               "-t", str(args.threads)], stage)
-        chunks = imatrix_chunks(matrix)
-        for label in QUANTS:
-            name = f"aura-qwen3-4b-{label}.gguf"
-            output = stage / name
-            invoke(label + " nicemlemesi", [quant, "--imatrix", matrix.name, bf16.name, output.name,
-                   label, str(args.threads)], stage)
-            summary = file_summary(output)
-            inspect_gguf.inspect(output, summary["sha256"], label, MAX_FILE // 1024**2)
-            (stage / f"Modelfile.{label}").write_text(modelfile(name, args.runtime_context), encoding="ascii")
+        bf16, matrix = ".private-base.gguf", ".private-imatrix.gguf"
+        rows, chunks = conversion(args, source, imatrix, stage, bf16_name=bf16, matrix_name=matrix)
+        manifest = produce_pair(args, stage, bf16=bf16, matrix=matrix, quant=quant, revision=revision,
+                                license_files=license_files)
+    return {"status": "generated_not_model_accepted", "calibration_rows": rows, "calibration_chunks": chunks,
+            "manifest_sha256": file_summary(args.output / MANIFEST)["sha256"], **manifest}
+
+
+def prepare(args) -> dict:
+    source = llama_source(args.llama_src)
+    imatrix, _ = build_tools(args.build_dir)
+    args.merged = trusted_dir(args.merged)
+    revision = checked_revision(read_json(args.merged / ".aura-merge.json"))
+    license_files = model_license(args.merged)
+    with publish_dir(args.output) as stage:
+        rows, chunks = conversion(args, source, imatrix, stage,
+                                  bf16_name=PREPARED_BF16, matrix_name=PREPARED_MATRIX)
         copy_license(license_files, stage)
-        (stage / CHANGES).write_text(
-            f"Base model: {MODEL_ID} ({revision})\n"
-            "Changes: merged a local LoRA adapter into BF16 weights, converted the result "
-            "to GGUF, then produced Q4_K_M and Q5_K_M using a calibration importance matrix.\n"
-            f"llama.cpp revision: {LLAMA_COMMIT}\n"
-            "Model quality and production deployment are not accepted by this transfer.\n",
-            encoding="ascii",
-        )
-        manifest = {"schema": 1, "model": MODEL_ID, "revision": revision,
-                    "llama_commit": LLAMA_COMMIT,
-                    "files": {name: file_summary(stage / name) for name in sorted(RELEASE_NAMES | set(license_files))}}
-        write_json(stage / MANIFEST, manifest)
+        receipt = {"schema": 1, "model": MODEL_ID, "revision": revision, "dtype": "BF16",
+                   "llama_commit": LLAMA_COMMIT, "calibration_rows": rows, "calibration_chunks": chunks,
+                   "files": {name: file_summary(stage / name, limit) for name, limit in
+                             preparation_files(license_files).items()}}
+        write_json(stage / PREPARATION, receipt)
+    return {"status": "local_preparation_saved_not_transferable", "calibration_rows": rows,
+            "calibration_chunks": chunks, "preparation_sha256": file_summary(args.output / PREPARATION)["sha256"]}
+
+
+def preparation_files(license_files):
+    return {PREPARED_BF16: MAX_FILE, PREPARED_MATRIX: MATRIX_LIMIT,
+            **{name: 64 * 1024 for name in license_files}}
+
+
+def quantize_prepared(args) -> dict:
+    directory = trusted_dir(args.prepared)
+    dest = trusted_dir(args.output.parent) / args.output.name
+    info = directory.lstat()
+    if (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700
+            or dest.is_relative_to(directory) or directory.is_relative_to(dest)
+            or not re.fullmatch(r"[0-9a-f]{64}", args.preparation_sha256)):
+        raise Invalid("Özel hazırlık dizini, ayrı çıktı ve bağımsız SHA-256 gerekli.")
+    receipt = read_json(directory / PREPARATION, 64 * 1024, digest=args.preparation_sha256)
+    revision = checked_revision(receipt)
+    license_files = model_license(directory)
+    # Verify the same license bytes passed into the transfer, and strictly
+    # separate the private BF16/imatrix stage from the transferable release.
+    files = preparation_files(license_files)
+    hashes = {name: file_summary(directory / name, limit) for name, limit in files.items()
+              if name not in license_files}
+    hashes.update({name: {"bytes": len(blob), "sha256": hashlib.sha256(blob).hexdigest()}
+                   for name, blob in license_files.items()})
+    rows, chunks = receipt.get("calibration_rows"), receipt.get("calibration_chunks")
+    if (receipt.get("llama_commit") != LLAMA_COMMIT or type(rows) is not int or rows < 8
+            or type(chunks) is not int or not 4 <= chunks <= 256
+            or receipt.get("files") != hashes
+            or {p.name for p in directory.iterdir()} != set(files) | {PREPARATION}
+            or imatrix_chunks(directory / PREPARED_MATRIX) != chunks):
+        raise Invalid("BF16 hazırlık dosyaları veya özetleri eşleşmiyor.")
+    _, quant = build_tools(args.build_dir)
+    with publish_dir(args.output) as stage:
+        # llama-quantize embeds its imatrix argument in model metadata.
+        # Fixed, non-published local aliases prevent host path disclosure and
+        # keep the model inputs identical to the one-shot production route.
+        bf16, matrix = ".private-base.gguf", ".private-imatrix.gguf"
+        (stage / bf16).symlink_to(directory / PREPARED_BF16)
+        (stage / matrix).symlink_to(directory / PREPARED_MATRIX)
+        manifest = produce_pair(args, stage, bf16=bf16, matrix=matrix, quant=quant, revision=revision,
+                                license_files=license_files)
     return {"status": "generated_not_model_accepted", "calibration_rows": rows, "calibration_chunks": chunks,
             "manifest_sha256": file_summary(args.output / MANIFEST)["sha256"], **manifest}
 
@@ -406,14 +492,22 @@ def parser() -> argparse.ArgumentParser:
     for flag in ("base", "adapter", "output"):
         m.add_argument("--" + flag, required=True, type=Path)
     q = commands.add_parser("quantize", help="BF16 GGUF, imatrix, Q4_K_M/Q5_K_M ve aktarım adayını üret")
-    for flag in ("llama-src", "build-dir", "merged", "dataset", "output"):
-        q.add_argument("--" + flag, required=True, type=Path)
-    q.add_argument("--dataset-sha256", required=True)
-    q.add_argument("--allow-license", required=True, action="append")
-    q.add_argument("--context", type=bounded_int(256, 4096), default=512)
-    q.add_argument("--runtime-context", type=bounded_int(256, 32768), default=4096)
-    q.add_argument("--chunks", type=bounded_int(4, 256), default=32)
-    q.add_argument("--threads", type=bounded_int(1, 32), default=4)
+    prep = commands.add_parser("prepare", help="BF16 GGUF ve imatrix'i tekrar kullanım için özel dizine yaz")
+    for item in (q, prep):
+        for flag in ("llama-src", "build-dir", "merged", "dataset", "output"):
+            item.add_argument("--" + flag, required=True, type=Path)
+        item.add_argument("--dataset-sha256", required=True)
+        item.add_argument("--allow-license", required=True, action="append")
+        item.add_argument("--context", type=bounded_int(256, 4096), default=512)
+        item.add_argument("--chunks", type=bounded_int(4, 256), default=32)
+        item.add_argument("--threads", type=bounded_int(1, 32), default=4)
+    reuse = commands.add_parser("quantize-prepared", help="SHA-256 sabitli özel hazırlıktan iki GGUF üret")
+    for flag in ("prepared", "build-dir", "output"):
+        reuse.add_argument("--" + flag, required=True, type=Path)
+    reuse.add_argument("--preparation-sha256", required=True)
+    reuse.add_argument("--threads", type=bounded_int(1, 32), default=4)
+    for item in (q, reuse):
+        item.add_argument("--runtime-context", type=bounded_int(256, 32768), default=4096)
     v = commands.add_parser("verify-transfer", help="Oracle hazırlık dosyalarını çevrimdışı doğrula")
     v.add_argument("--directory", required=True, type=Path)
     v.add_argument("--manifest-sha256", required=True)
@@ -426,8 +520,8 @@ def main() -> int:
     if sys.platform != "linux":
         p.exit(2, "Ayrı Linux veya WSL2 Model Factory ortamı gerekli.\n")
     try:
-        report = {"build": build, "merge": merge, "quantize": quantize,
-                  "verify-transfer": verify_transfer}[args.step](args)
+        report = {"build": build, "merge": merge, "quantize": quantize, "prepare": prepare,
+                  "quantize-prepared": quantize_prepared, "verify-transfer": verify_transfer}[args.step](args)
     except (Invalid, gate.ValidationError, inspect_gguf.Invalid) as exc:
         p.exit(2, f"{exc}\n")
     except (ImportError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):

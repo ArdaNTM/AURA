@@ -46,7 +46,9 @@ def main() -> int:
     parser.add_argument("--stock-web-bundle", type=Path)
     parser.add_argument("--stock-web-sha256")
     parser.add_argument("--saved-chat-dir", type=Path)
-    parser.add_argument("--tasks-dir", type=Path)
+    task_store = parser.add_mutually_exclusive_group()
+    task_store.add_argument("--tasks-dir", type=Path)
+    task_store.add_argument("--tasks-postgres-config", type=Path)
     parser.add_argument("--private-ip")
     parser.add_argument("--private-network")
     args = parser.parse_args()
@@ -87,8 +89,11 @@ def main() -> int:
             if args.private_ip is None or args.private_network is None:
                 raise StageBlocked("Özel IP ve alt ağ birlikte gerekli.")
             launch.extend(("--private-ip", args.private_ip, "--private-network", args.private_network))
-        # -I also discards ambient Python imports. The gateway needs only the
-        # standard library and adds its own verified sibling client path.
+        if args.tasks_postgres_config is not None:
+            launch.extend(("--tasks-postgres-config", str(regular_input(args.tasks_postgres_config, stage, private=True))))
+        # -I ignores ambient Python imports. The default gateway uses only
+        # stdlib and its verified sibling; opt-in PostgreSQL uses asyncpg from
+        # this launcher's already locked Core interpreter.
         os.chdir(stage)
         os.execve(sys.executable, launch, {"PATH": os.defpath, "LANG": "C.UTF-8"})
     except StageBlocked as exc:

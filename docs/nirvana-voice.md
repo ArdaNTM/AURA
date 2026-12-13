@@ -184,3 +184,9 @@ göndermez veya daha sonra yeniden oynatmak için biriktirmez. “Konuşma yerel
 olarak çözümleniyor” bitince tekrar konuşulabilir; metni gönderme onayı
 değişmez. Gerçek ağ duraklamasında yarım sesle devam etmek yerine mevcut
 mikrofon oturumu kapatılır.
+
+İlk uzun, biçimlendirmesiz Türkçe cümlede açık bir virgül veya noktalı virgül
+durağı ve ardından başlayan sözcükler geldiğinde, ses için cümlenin tamamı
+beklenmez. Yalnızca ilk bölüm bu şekilde erken okunur; kalan metin sıradan
+okunur. Kısa, bağlantılı veya biçimlendirilmiş metin önceki cümle sınırı
+kuralını kullanmaya devam eder. Bu, uyandırma veya tanıma hızını değiştirmez.

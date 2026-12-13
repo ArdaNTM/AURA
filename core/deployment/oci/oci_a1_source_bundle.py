@@ -63,6 +63,12 @@ HTTPS_CHAT = {"scripts/https_chat/" + name for name in (
 )}
 
 
+# Explicit operator tools, not installed or started as part of A1 startup.
+GPU_EXCHANGE = {"scripts/" + name for name in (
+    "local_gpu_exchange.py", "local_gpu_handoff.py", "local_gpu_worker.py",
+)}
+
+
 class BundleError(ValueError):
     """Report a safe packaging error without exposing file contents."""
 
@@ -184,7 +190,12 @@ def _selected_paths(entries: dict[str, GitEntry], locked: dict[str, str]) -> lis
         if not HTTPS_CHAT.issubset(entries) or not HTTPS_CHAT.issubset(locked):
             raise BundleError("Yerel HTTPS sohbetinin dosya grubu eksik.")
         gateway = HTTPS_CHAT
-    paths = REQUIRED | OPTIONAL.intersection(entries) | preview | gateway
+    gpu_exchange = set()
+    if GPU_EXCHANGE.intersection(locked):
+        if not GPU_EXCHANGE.issubset(entries) or not GPU_EXCHANGE.issubset(locked):
+            raise BundleError("Yerel GPU iş kanalının dosya grubu eksik.")
+        gpu_exchange = GPU_EXCHANGE
+    paths = REQUIRED | OPTIONAL.intersection(entries) | preview | gateway | gpu_exchange
     if gateway and "aura-ui/src/DeviceChat.tsx" in locked:
         paths.add(OCI_PREFIX + "oci_a1_web_bundle.py")
     runtime = {path for path in entries if path.startswith(CORE_PREFIX)}

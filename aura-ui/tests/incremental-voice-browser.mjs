@@ -1,5 +1,6 @@
 /** Real AURA browser path, controlled NDJSON and audible PCM fixtures. */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)(process.env.AURA_TEST_PLAYWRIGHT ?? "playwright");
 const origin = process.env.AURA_TEST_URL ?? "http://127.0.0.1:5205";
@@ -14,8 +15,14 @@ for (let i = 0; i < frames; i++) audio.writeInt16LE(Math.round(4000 * Math.sin(i
 const browser = await chromium.launch({ executablePath: process.env.AURA_TEST_CHROMIUM,
   args: ["--no-sandbox", "--autoplay-policy=no-user-gesture-required"],
 });
+const lead = "Kısa bir yanıt vermek için önce en önemli ayrıntıyı ele alalım,";
+const tail = "sonra kalan seçenekleri birlikte değerlendirebiliriz.";
+const audioPaths = process.env.AURA_TEST_CLAUSE_AUDIO_DIR;
+const baseline = process.env.AURA_TEST_CLAUSE_BASELINE === "1";
+const cases = process.env.AURA_TEST_CLAUSE_ONLY === "1" ? ["lead-clause"]
+  : ["success", "barge", "partial-error", "lead-clause"];
 try {
-  for (const mode of ["success", "barge", "partial-error"]) {
+  for (const mode of cases) {
     const page = await browser.newPage({ viewport: mode === "success" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
     const requested = [];
     let legacy = 0;
@@ -27,17 +34,22 @@ try {
         return route.fulfill({ status: 500 });
       }
       if (path === "/api/speech/synthesize") {
-        requested.push(route.request().postDataJSON().text);
-        return route.fulfill({ json: { audio_base64: audio.toString("base64"), mime_type: "audio/wav" } });
+        const text = route.request().postDataJSON().text;
+        requested.push(text);
+        const clip = mode === "lead-clause" && audioPaths
+          ? readFileSync(`${audioPaths}/${text === lead ? "lead" : text === tail ? "tail" : "full"}.wav`)
+          : audio;
+        return route.fulfill({ json: { audio_base64: clip.toString("base64"), mime_type: "audio/wav" } });
       }
       return route.fulfill({ status: 503 });
     });
-    await page.addInitScript(() => {
+    await page.addInitScript(({ mode, lead, tail }) => {
       const nativeFetch = window.fetch.bind(window);
       const nativeStart = AudioBufferSourceNode.prototype.start;
       const state = window.incrementalVoice = { starts: 0, posts: 0, aborted: false, finished: false };
       AudioBufferSourceNode.prototype.start = function (...args) {
         state.starts++;
+        state.firstAudioAt ??= performance.now();
         return nativeStart.apply(this, args);
       };
       window.fetch = (input, options) => {
@@ -49,7 +61,17 @@ try {
           start(controller) {
             const send = value => controller.enqueue(encoder.encode(JSON.stringify(value) + "\n"));
             send({ status: "waiting" });
-            send({ delta: "İlk cümle tamam. İkinci" });
+            if (mode === "lead-clause") {
+              state.leadAt = performance.now();
+              send({ delta: lead + " so" });
+              setTimeout(() => {
+                if (state.aborted) return;
+                state.finished = true;
+                send({ delta: tail.slice(2) });
+                send({ done: true, model: "fixture", finish_reason: "stop" });
+                controller.close();
+              }, 1200);
+            } else send({ delta: "İlk cümle tamam. İkinci" });
             window.finishIncrementalVoice = failure => {
               if (state.aborted) return;
               state.finished = true;
@@ -68,12 +90,25 @@ try {
         });
         return Promise.resolve(new Response(body, { headers: { "Content-Type": "application/x-ndjson" } }));
       };
-    });
+    }, { mode, lead, tail });
     assert.equal((await page.goto(origin)).status(), 200);
     await page.getByText("Yazarak devam et", { exact: true }).click();
     await page.getByLabel("AURA komutu").fill("İki cümleyle Türkçe yanıt ver");
     await page.getByRole("button", { name: "Gönder", exact: true }).click();
     await page.waitForFunction(() => window.incrementalVoice.starts === 1);
+    if (mode === "lead-clause") {
+      const timing = await page.evaluate(() => ({
+        firstBufferMs: Math.round(window.incrementalVoice.firstAudioAt - window.incrementalVoice.leadAt),
+        modelFinishedAtSample: window.incrementalVoice.finished,
+      }));
+      assert.equal(timing.modelFinishedAtSample, baseline);
+      await page.waitForFunction(count => window.incrementalVoice.starts === count, baseline ? 1 : 2);
+      assert.deepEqual(requested, baseline ? [lead + " " + tail] : [lead, tail]);
+      assert.equal(legacy, 0);
+      console.log(JSON.stringify({ baseline, piperPcm: Boolean(audioPaths), ...timing }));
+      await page.close();
+      continue;
+    }
     assert.deepEqual(requested, ["İlk cümle tamam."]);
     assert.equal(await page.evaluate(() => window.incrementalVoice.finished), false,
       "the first real browser WAV must start while the model stream remains open");

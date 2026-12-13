@@ -143,12 +143,37 @@ class ProduceGgufTest(unittest.TestCase):
                 filename = argv[-3]
             (cwd / filename).write_bytes(b"synthetic artifact")
 
+        def calibration(_args, path):
+            path.write_bytes(b"synthetic calibration text")
+            return 8
+
         with patch.object(produce, "llama_source", return_value=source), \
-             patch.object(produce, "write_calibration", return_value=8), \
+             patch.object(produce, "write_calibration", side_effect=calibration), \
              patch.object(produce, "imatrix_chunks", return_value=4), \
              patch.object(produce, "invoke", side_effect=fake_process), \
              patch.object(produce.inspect_gguf, "inspect") as inspect:
             report = produce.quantize(args)
+            prepared = self.root / "private-prepare"
+            args.output = prepared
+            prep = produce.prepare(args)
+            self.assertEqual({p.name for p in prepared.iterdir()},
+                             {produce.PREPARED_BF16, produce.PREPARED_MATRIX, produce.PREPARATION, "LICENSE", "NOTICE"})
+            self.assertEqual(prepared.stat().st_mode & 0o777, 0o700)
+            args.output = self.root / "repeat-transfer"
+            args.prepared = prepared
+            args.preparation_sha256 = prep["preparation_sha256"]
+            calls.clear()
+            inspect.reset_mock()
+            again = produce.quantize_prepared(args)
+            self.assertEqual(again, report)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(self.verify_cli(args.output, again["manifest_sha256"]).returncode, 0)
+            self.assertNotIn(str(prepared), json.dumps(again))
+            (prepared / produce.PREPARED_MATRIX).write_bytes(b"changed")
+            args.output = self.root / "bad-transfer"
+            with self.assertRaises(produce.Invalid):
+                produce.quantize_prepared(args)
+            self.assertFalse(args.output.exists())
         self.assertEqual([call[-2] for call in calls[-2:]], ["Q4_K_M", "Q5_K_M"])
         self.assertEqual(inspect.call_count, 2)
         self.assertEqual({p.name for p in output.iterdir()}, produce.RELEASE_NAMES | {produce.MANIFEST, "NOTICE"})

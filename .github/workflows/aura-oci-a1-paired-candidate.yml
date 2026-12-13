@@ -14,6 +14,8 @@ on:
       - "core/uv.lock"
       - "release-manifest.final.json"
       - "scripts/aura_device_chat.py"
+      - "scripts/local_gpu_*.py"
+      - "tests/local_gpu_worker/**"
       - "scripts/https_chat/**"
       - "tests/https_chat/test_private_ingress.py"
       - "scripts/check_offline_hand_wasm.mjs"
@@ -47,6 +49,7 @@ jobs:
           set -euo pipefail
           python -B -m unittest discover -s core/tests -p test_oci_a1_candidate.py
           python -B -m unittest discover -s tests/https_chat -p test_private_ingress.py
+          python -B -m unittest discover -s tests/local_gpu_worker -q
       - name: Build, verify and compare both candidate sets
         shell: bash
         run: |

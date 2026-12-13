@@ -4,6 +4,7 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
   private items: string[] = [];
   private wake: (() => void) | null = null;
   private closed = false;
+  private emitted = false;
 
   private readonly split: (raw: string) => string[];
 
@@ -12,7 +13,10 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
   }
 
   private add(fragment: string) {
-    this.items.push(...this.split(fragment));
+    const parts = this.split(fragment);
+    if (!parts.length) return;
+    this.emitted = true;
+    this.items.push(...parts);
     this.wake?.();
   }
 
@@ -23,7 +27,20 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
     // will go through the same speech sanitizer as non-streamed replies.
     while (true) {
       const match = /[.!?]+[”’"')\]]*\s+(?=[\p{Lu}\p{N}“‘"«])/u.exec(this.raw);
-      if (!match) return;
+      if (!match) {
+        // A long plain leading clause can be read on a natural pause even
+        // while the first sentence is still being generated. Require actual
+        // following words (not a decimal/list separator or partial URL),
+        // and allow at most one such cut per reply. Later portions retain
+        // the normal sentence / terminal-tail behavior.
+        const clause = !this.emitted
+          ? /^[\p{L}\p{M}\p{N} '’–-]{56,}[,;]\s+(?=\p{L}{2})/u.exec(this.raw)
+          : null;
+        if (!clause || clause[0].trim().split(/\s+/u).length < 8) return;
+        this.add(clause[0]);
+        this.raw = this.raw.slice(clause[0].length);
+        continue;
+      }
       const end = match.index + match[0].length;
       const candidate = this.raw.slice(0, end);
       if (/[`[\]<>*~_]|\b(?:https?:\/\/|www\.)/i.test(candidate)) return;
