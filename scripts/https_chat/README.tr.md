@@ -192,3 +192,17 @@ Sonradan vazgeçersen kareyi kaldırabilirsin. Pencere seçicisi desteklenmiyors
 kaydettiğin JPG veya PNG ekran görüntüsünü dosya olarak seçebilirsin. Bu akış
 görüntüyü mevcut ürün algılayıcısı ile inceler; metin okuma, pencere kontrolü,
 sürekli ekran izleme veya otomatik görev çalıştırma sağlamaz.
+
+### Kişisel görevlerini ve kayıtlı konuşmalarını indir
+
+Kurulu Web istemcisinde `/cihaz` sayfasındaki **Hesap verilerini dışa aktar**
+bölümünü aç. Kayıtlı konuşmaları, kişisel görevleri veya ikisini seç.
+**Dışa aktarımı hazırla** ile yalnızca seçilen listeleri mevcut cihaz
+oturumu üzerinden oku. Sayıları kontrol edip **JSON dosyasını indir** ile
+dosyayı tarayıcının indirme yöneticisine ver; bu adım sunucuya yeni istek
+göndermez. Anahtar değişince hazırlanmış indirme iptal edilir.
+
+Dosya şifrelenmemiştir; yalnızca açıkça kaydedilmiş soru ve yanıt metni,
+görev başlıkları ve tamamlanma durumlarını içerir. Oturum anahtarları,
+hesap/kayıt kimlikleri ve kaydedilmemiş sohbet dahil değildir. Bu kişisel
+kopya, şifrelenmiş operatör yedeği veya geri yükleme paketi değildir.

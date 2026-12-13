@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { deviceReplyCanBeSpoken, useDeviceReplyAudio } from "./voice/useDeviceReplyAudio";
 import { useDeviceFileTranscription } from "./voice/useDeviceFileTranscription";
 import DeviceVision from "./DeviceVision";
+import DeviceDataExport from "./DeviceDataExport";
 
 type Turn = { message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
@@ -276,6 +277,7 @@ export default function DeviceChat() {
   const [selectedClips, setSelectedClips] = useState<Snippet[]>([]);
   const [taskSession, setTaskSession] = useState(0);
   const [visionSession, setVisionSession] = useState(0);
+  const [exportSession, setExportSession] = useState(0);
   const [saving, setSaving] = useState(false);
   const savedRequest = useRef<AbortController | null>(null);
   const credential = useRef<HTMLInputElement>(null);
@@ -341,6 +343,7 @@ export default function DeviceChat() {
     setSelectedClips([]);
     setSnippets(null);
     setClipQuery("");
+    setExportSession(previous => previous + 1);
     setVisionSession(previous => previous + 1);
     voice.forget();
     transcription.reset();
@@ -369,6 +372,7 @@ export default function DeviceChat() {
       setTurns([]);
       resetSaved();
       setTaskSession(previous => previous + 1);
+      setExportSession(previous => previous + 1);
       credential.current?.focus();
     }
     setStatus(clear ? "Bu sayfadaki sohbet ve anahtar temizlendi." : beforeVoiceSubmission
@@ -399,6 +403,7 @@ export default function DeviceChat() {
     setStatus("");
     resetSaved();
     setTaskSession(previous => previous + 1);
+    setExportSession(previous => previous + 1);
   }
 
   async function saved(action: "save" | "list" | "delete", payload: Record<string, string>) {
@@ -795,6 +800,10 @@ export default function DeviceChat() {
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""}
         onInvalidKey={revokeVoiceAccess} onAsk={draftTaskHelp}
         allowAsk={!busy && !saving && !voiceTurnBusy && !message.trim() && selectedClips.length === 0} />
+      <DeviceDataExport key={exportSession + "-export"} available={available}
+        getKey={() => credential.current?.value ?? ""} onInvalidKey={() => {
+          revokeVoiceAccess(); setStatus("Etkin bir hesap cihaz anahtarı gerekli.");
+        }} />
       <DeviceSessions key={"sessions-" + taskSession} available={available} getKey={() => credential.current?.value ?? ""}
         beforeLogout={revokeVoiceAccess} onInvalidKey={revokeVoiceAccess}
         onLogout={() => { stop(true); setStatus("Bu cihazın oturumu sunucuda kapatıldı. Diğer cihazlar etkilenmedi."); }} />

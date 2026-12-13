@@ -253,6 +253,76 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(report.read_bytes(), raw)
             self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
 
+            # Follow-up is a separate, provenance-pinned private request, not
+            # a hidden second model call or implicit disclosure.
+            output = controller / "comparison"
+            follow = ["prepare-follow-up", "--plan", controller / plan.name,
+                      "--plan-sha256", data["plan_sha256"], "--output", output,
+                      "--operation", "compare-tr", "--include-result", approvals[1]]
+            run(*follow, code=2)  # Comparison requires >=2 distinct complete sources.
+            run(*follow, "--include-result", approvals[1], code=2)
+            run(*follow, "--include-result", approvals[0].split(":")[0] + ":" + "f" * 64, code=2)
+            self.assertFalse(output.exists())
+            truncated = controller / "task-0" / "result.json"
+            original = truncated.read_bytes()
+            short = original.replace(b'"finish_reason":"stop"', b'"finish_reason":"length"')
+            self.assertNotEqual(original, short)
+            truncated.write_bytes(short)
+            run(*follow, "--include-result", approvals[0].split(":")[0] + ":" +
+                hashlib.sha256(short).hexdigest(), code=2)
+            self.assertFalse(output.exists())
+            truncated.write_bytes(original)
+
+            fixture = run(*follow, "--include-result", approvals[0])
+            self.assertNotIn(ANSWER, fixture.stdout + fixture.stderr)
+            prepared_follow = json.loads(fixture.stdout)
+            self.assertEqual(prepared_follow["status"], "private_follow_up_prepared_not_started")
+            self.assertEqual(prepared_follow["source_count"], 2)
+            request_new = output / "request.json"
+            review = output / "follow-up.json"
+            self.assertEqual(output.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(request_new.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(review.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(hashlib.sha256(request_new.read_bytes()).hexdigest(), prepared_follow["request_sha256"])
+            self.assertEqual(hashlib.sha256(review.read_bytes()).hexdigest(), prepared_follow["review_sha256"])
+            self.assertEqual([entry["result_sha256"] for entry in json.loads(review.read_bytes())["sources"]],
+                             [entry.split(":")[1] for entry in reversed(approvals)])
+            message_new = json.loads(request_new.read_bytes())["message"]
+            self.assertEqual(json.loads(message_new.split("\n", 1)[1]), [ANSWER, ANSWER])
+            self.assertNotIn("Kısa Türkçe özeti hazırla", message_new)
+            run(*follow, "--include-result", approvals[0], code=2)
+            self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
+            self.assertEqual(set(x.name for x in output.iterdir()), {"request.json", "follow-up.json"})
+
+            # Only a new explicit offer and pull with the NEW request digest
+            # may send this text to the worker. Use a distinct test credential.
+            fresh_key = root / "follow-up.key"
+            fresh_key.write_text("aura-gpu-" + "z" * 43 + "\n")
+            fresh_key.chmod(0o600)
+            fresh_dir = root / "follow-up-worker"
+            fresh_dir.mkdir(mode=0o700)
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                fresh_port = str(sock.getsockname()[1])
+            scoped = ["--model", TAG, "--model-sha256", DIGEST, "--channel-port", fresh_port,
+                      "--channel-key-file", fresh_key, "--request-sha256", prepared_follow["request_sha256"]]
+            daemon = subprocess.Popen([sys.executable, "-IB", SCRIPT, "offer", "--directory", output,
+                                       "--cert", cert, "--tls-key", key, *scoped],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(self.close_server, daemon)
+            with selectors.DefaultSelector() as selector:
+                selector.register(daemon.stdout, selectors.EVENT_READ)
+                self.assertTrue(selector.select(timeout=5))
+            self.assertEqual(json.loads(daemon.stdout.readline())["status"], "local_https_offer_ready")
+            run("pull", "--directory", fresh_dir, "--trust-ca", cert, "--server-cert-sha256", cert_sha,
+                "--gpu-lease-dir", lease, "--port", str(model_port), "--timeout", "8", *scoped)
+            _, err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, err)
+            conversations = [data for path, data in requests if path == "/api/chat"]
+            self.assertEqual(len(conversations), 3)
+            self.assertEqual(conversations[-1]["messages"], [{"role": "user", "content": message_new}])
+            self.assertEqual((output / "result.json").read_bytes(), (fresh_dir / "result.json").read_bytes())
+
     def test_batch_runs_two_independent_tls_approvals_and_does_not_repeat(self):
         with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
             workers, lease, _, peers, run, inspect = self.batch_fixture(

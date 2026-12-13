@@ -485,3 +485,28 @@ yanıt demektir. Özeti uyuşmayan bir dosya için rapor yazılmaz. Dosya özel
 (0600) ve tek seferliktir; komut satırında yalnız rapor özeti ve durum
 sayıları görünür. İş başlatmaz, ağa bağlanmaz ve yanıtı eylem olarak
 çalıştırmaz. Model metnini sadece veri olarak değerlendir.
+
+### Onaylı sonuçlardan yeni bir özet veya karşılaştırma işi hazırlama
+
+İlk sonuçları yerelde incele ve yalnızca yeni işte bulunmasına izin verdiğin
+metinleri seç. Komut her kaynak için onaylı planı, ilk isteği, koordinatör
+makbuzunu ve sonuç özetini yeniden doğrular. Bir özet 1–3, bir karşılaştırma
+2–3 sonuç alır. Yarım bitmiş ve mevcut iş boyut sınırını aşan metinler kesilip
+gönderilmez; hazırlık reddedilir. Seçim sırası yeni istekte korunur.
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py prepare-follow-up \
+  --plan "$COORDINATOR/approved.json" --plan-sha256 "$PLAN_SHA" \
+  --include-result "$FIRST_REQUEST_SHA:$FIRST_RESULT_SHA" \
+  --include-result "$SECOND_REQUEST_SHA:$SECOND_RESULT_SHA" \
+  --operation compare-tr --output "$COORDINATOR/comparison"
+```
+
+Bu komut Ollama çağırmaz, ağa bağlanmaz ve anahtar üretmez. Yeni 0700
+dizininde 0600 kipli `request.json` ile seçenekleri ve kaynak özetlerini
+birbirine bağlayan `follow-up.json` oluşturur. Komut çıktısında yalnızca
+yeni dosya özetleri ve kaynak sayısı bulunur; kaynak metin basılmaz.
+Çalıştırmak istersen yeni isteğin metnini incele, verilen **yeni istek
+özetini** onayla ve mevcut tek iş `offer` / `pull` akışını yeni bir kanal
+anahtarı ve kendi iş bütçesiyle kullan. Sonuç metni güvenilmez veridir;
+hiçbir model yanıtı araç çağrısı, komut veya onay olarak işlenmez.

@@ -82,3 +82,28 @@ test("preview analysis requires a separate click and drops any cleared result", 
   assert.match(src, /reading.current === job && !job.signal.aborted/);
   assert.match(src, /window.top === window/);
 });
+
+test("owner OCR crop copies only exact selected rows, without adjacent pixels", async () => {
+  const { copyWindowOcrRegion } = await import("../src/vision/encodeWindowOcr.ts");
+  const frame = {
+    width: 4, height: 3,
+    data: new Uint8ClampedArray(Array.from({ length: 48 }, (_, index) => index)),
+  };
+  const selection = { x: 1, y: 1, width: 2, height: 2 };
+  const crop = copyWindowOcrRegion(frame, selection);
+  assert.deepEqual([...crop], [20, 21, 22, 23, 24, 25, 26, 27, 36, 37, 38, 39, 40, 41, 42, 43]);
+  crop.fill(0);
+  assert.equal(frame.data[20], 20);
+  for (const invalid of [{ x: -1 }, { y: 1.2 }, { width: 0 }, { width: 4 }, { height: Infinity }]) {
+    assert.throws(() => copyWindowOcrRegion(frame, { ...selection, ...invalid }), /geçerli bir bölge/);
+  }
+  assert.throws(() => copyWindowOcrRegion({ ...frame, width: 5 }, selection), /geçerli bir bölge/);
+});
+
+test("only the encoded preview tied to the current frame and region is sent", () => {
+  const src = readFileSync(new URL("../src/components/LocalWindowPreview.tsx", import.meta.url), "utf8");
+  assert.match(src, /selection\.crop\.frame !== frame \|\| selection\.crop !== approved\.current \|\| selection\.crop\.region !== region/);
+  assert.match(src, /context\.putImageData\(crop\.pixels, 0, 0\)[\s\S]*png: encodeWindowOcr\(target\)/);
+  assert.match(src, /image_base64: selection\.png/);
+  assert.doesNotMatch(src, /encodeWindowOcr\(source\)/);
+});
