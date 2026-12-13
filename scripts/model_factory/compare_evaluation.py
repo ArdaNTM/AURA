@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import os
 from pathlib import Path
 import stat
 import sys
@@ -22,11 +23,17 @@ FIELDS = {
 def pinned_rows(path: Path, expected: str, kind: str) -> dict[str, bool]:
     if not gate.exact(expected, gate.SHA):
         raise gate.ValidationError("Girdi özeti 64 küçük onaltılık basamak olmalı.")
-    if not stat.S_ISREG(path.lstat().st_mode):
+    initial = path.lstat()
+    if not stat.S_ISREG(initial.st_mode):
         raise gate.ValidationError("Girdi normal bir dosya olmalı.")
     digest = hashlib.sha256()
     rows: dict[str, bool] = {}
-    with path.open("rb") as stream:
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+                 | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    with os.fdopen(fd, "rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(initial, opened):
+            raise gate.ValidationError("Değerlendirme dosyası açılırken değişti.")
         while raw := stream.readline(MAX_LINE + 1):
             if len(raw) > MAX_LINE or len(rows) == MAX_ROWS:
                 raise gate.ValidationError("Değerlendirme girdi sınırı aşıldı.")

@@ -8,13 +8,21 @@ import struct
 import httpx
 import pytest
 
-from aura_core.application.product_frame import PRODUCT_FRAME_PROMPT, decode_product_frame
+from aura_core.application.product_frame import PRODUCT_FRAME_OBSERVATION_PROMPT, PRODUCT_FRAME_PROMPT, decode_product_frame
 from aura_core.providers.local_vision import LocalOllamaVisionProvider
 
 
 # An actual single-pixel PNG, no photo or private test material.
 PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAasAAAAASUVORK5CYII="
 
+
+
+def test_product_prompt_distinguishes_visual_evidence_from_product_identity():
+    for value in ("observed", "uncertain", "no_product"):
+        assert f'"status":"{value}"' in PRODUCT_FRAME_OBSERVATION_PROMPT
+    assert "Marka ya da model adı verme" in PRODUCT_FRAME_OBSERVATION_PROMPT
+    assert "fiyat, stok ve kullanım güvenliği hakkında çıkarım yapma" in PRODUCT_FRAME_OBSERVATION_PROMPT
+    assert "Kadraj insan veya belge içeriyorsa" in PRODUCT_FRAME_OBSERVATION_PROMPT
 
 def test_product_frame_requires_png_and_preview_dimensions():
     image = decode_product_frame(PNG)
@@ -98,6 +106,12 @@ def test_product_frame_route_requires_explicit_confirmation_and_fixed_prompt(mon
         assert api.post(route, json={"image_base64": "x" * 32, "confirmed": True}).status_code == 422
         assert received == []
         response = api.post(route, json={"image_base64": PNG, "confirmed": True})
-    assert response.status_code == 200
-    assert response.json()["cloud_used"] is False
-    assert received == [(decode_product_frame(PNG), PRODUCT_FRAME_PROMPT, True)]
+        header = {"X-AURA-Product-Frame-Format": "observation-v1"}
+        assert api.post(route, headers=header, json={"image_base64": PNG, "confirmed": False}).status_code == 422
+        observation = api.post(route, headers=header, json={"image_base64": PNG, "confirmed": True})
+        unknown = api.post(route, headers={"X-AURA-Product-Frame-Format": "unknown"}, json={"image_base64": PNG, "confirmed": True})
+    for reply in (response, observation, unknown):
+        assert reply.status_code == 200
+        assert reply.json()["cloud_used"] is False
+    assert received == [(decode_product_frame(PNG), prompt, True)
+                        for prompt in (PRODUCT_FRAME_PROMPT, PRODUCT_FRAME_OBSERVATION_PROMPT, PRODUCT_FRAME_PROMPT)]
