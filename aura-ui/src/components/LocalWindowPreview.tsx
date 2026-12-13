@@ -3,6 +3,8 @@ import { readSelectedLocalPng } from "../api/client";
 import { allowSceneCameraOcr } from "../spatial/sceneCameraOcr";
 import { copyWindowOcrRegion, encodeWindowOcr, type WindowOcrRegion } from "../vision/encodeWindowOcr";
 import { parseOcrPreviewLines, type OcrPreviewLine } from "../vision/localOcrLines";
+import { verifyLocalOcrCrop, type LocalOcrSource } from "../vision/localOcrEvidence";
+import LocalOcrEvidenceExport from "./LocalOcrEvidenceExport";
 import { captureWindowPreview } from "../vision/localWindowPreview";
 
 const REGION_LABELS = {
@@ -26,6 +28,7 @@ export default function LocalWindowPreview() {
   const [result, setResult] = useState("");
   const [locateLines, setLocateLines] = useState(false);
   const [lines, setLines] = useState<OcrPreviewLine[]>([]);
+  const [evidenceSource, setEvidenceSource] = useState<LocalOcrSource | null>(null);
   const [selectedLine, setSelectedLine] = useState<number | null>(null);
   const highlighted = selectedLine === null ? null : lines[selectedLine];
   const [language, setLanguage] = useState<"eng" | "tur" | "eng+tur">("tur");
@@ -48,6 +51,7 @@ export default function LocalWindowPreview() {
       setFrame(null);
       setResult("");
       setLines([]);
+      setEvidenceSource(null);
       setSelectedLine(null);
       setProblem("");
       setConsent(false);
@@ -97,6 +101,7 @@ export default function LocalWindowPreview() {
     setReadingText(false);
     setResult("");
     setLines([]);
+    setEvidenceSource(null);
     setSelectedLine(null);
     setProblem("");
   }
@@ -176,6 +181,7 @@ export default function LocalWindowPreview() {
     setProblem("");
     setResult("");
     setLines([]);
+    setEvidenceSource(null);
     setSelectedLine(null);
     try {
       const ocr = await readSelectedLocalPng({
@@ -187,7 +193,16 @@ export default function LocalWindowPreview() {
             || ocr.cloud_used !== false || ocr.text.length > 32000) {
           throw new Error("Yerel metin okuma beklenmeyen bir yanıt verdi.");
         }
-        if (locateLines) setLines(parseOcrPreviewLines(ocr.lines, selection.crop.region, ocr.text));
+        if (locateLines) {
+          const { width, height } = selection.crop.region;
+          const reviewedLines = parseOcrPreviewLines(ocr.lines, { width, height }, ocr.text);
+          const digest = ("image_sha256" in ocr) ? ocr.image_sha256 : null;
+          const sha256 = await verifyLocalOcrCrop(selection.png, digest);
+          if (reading.current !== job || job.signal.aborted || encoded.current !== selection
+              || document.visibilityState !== "visible") return;
+          setLines(reviewedLines);
+          setEvidenceSource({ language, sha256, width, height });
+        }
         setResult(ocr.text || "Metin bulunamadı.");
       }
     } catch (error) {
@@ -286,6 +301,7 @@ export default function LocalWindowPreview() {
             if (next === "tur" || next === "eng" || next === "eng+tur") {
               setResult("");
               setLines([]);
+              setEvidenceSource(null);
               setSelectedLine(null);
               setProblem("");
               setLanguage(next);
@@ -299,6 +315,7 @@ export default function LocalWindowPreview() {
             setLocateLines(event.currentTarget.checked);
             setResult("");
             setLines([]);
+            setEvidenceSource(null);
             setSelectedLine(null);
             setProblem("");
           }} />
@@ -309,15 +326,8 @@ export default function LocalWindowPreview() {
         </button>
       </>}
       {result && <div><p role="status" className="text-xs">Yerel OCR sonucu. Metin komut olarak çalıştırılmaz.</p>
-        {lines.length > 0 ? <ol aria-label="Önizlemede bulunan satırlar" className="max-h-60 space-y-1 overflow-y-auto">
-          {lines.map((line, index) => <li key={index}>
-            <button type="button" aria-pressed={selectedLine === index}
-              className="astral-pill max-w-full whitespace-normal break-words text-start"
-              onClick={() => setSelectedLine(current => current === index ? null : index)}>
-              {index + 1}. {line.text}
-            </button>
-          </li>)}
-        </ol> : <p className="whitespace-pre-wrap break-words">{result}</p>}</div>}
+        {lines.length > 0 ? <LocalOcrEvidenceExport key={evidenceSource?.sha256 ?? "no-export"}
+          source={evidenceSource} lines={lines} highlighted={selectedLine} onHighlight={setSelectedLine} /> : <p className="whitespace-pre-wrap break-words">{result}</p>}</div>}
     </>}
   </section>;
 }

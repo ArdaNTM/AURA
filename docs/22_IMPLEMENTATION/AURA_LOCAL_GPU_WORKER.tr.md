@@ -548,3 +548,26 @@ Koordinatörde özgün istekler ve tek kullanımlık teklifler korunur.
 İşçiye yalnız kendi alt planını ve ilgili ayrı kanal malzemesini ver;
 `pull-batch --plan-sha256` için o alt planın özetini kullan. Başladıktan sonra
 işi yeniden dağıtmak için bu araç kullanılmaz; mevcut kurtarma akışı geçerlidir.
+
+### Bölümlerin sonucunu yerelde uzlaştır
+
+`reconcile-partition`, koordinatörün özgün `approved.json` planı ve ayrı
+işçilerin yerel kanıt dizinleriyle, çalışma girdisi ve sonuç metni
+göstermeden bir durum özeti çıkarır. Bir işçinin dizini bu makinede
+yoksa bu, o işçinin çalışmadığı anlamına gelmez.
+
+```sh
+python3 -IB scripts/local_gpu_exchange.py reconcile-partition \
+  --controller-plan /ozel/paket/controller/approved.json --plan-sha256 "$PLAN_SHA" \
+  --partition /ozel/isci-planlari/partition.json --partition-sha256 "$BOLUM_SHA"
+```
+
+Her görevde koordinatör ve işçi durumlarını, varsa iki SHA-256 sonuç
+özetini ve operatörün inceleyeceği sonraki adımı gösterir. `matching_result`
+iki sonucu karşılaştırır; `controller_result` yalnız koordinatörde görülen
+sonucu belirtir. `worker_result_only` için kurtarma ancak ayrı onayla ve
+mevcut sonuç-kurtarma akışıyla yapılır. `conflict`, `delivery_uncertain`
+ve `busy` yeniden gönderme izni değildir. Komut dosya değiştirmez,
+anahtar okumaz, ağ bağlantısı kurmaz veya görev başlatmaz. Rapor yalnız
+verilen yerel kanıtları gözlemler; uzaktaki makinenin canlı durumunu
+belgelemez ve bütün işler için tek bir atomik anlık görüntü değildir.

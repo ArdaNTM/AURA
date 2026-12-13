@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
-type Task = { title: string; completed: boolean };
-type Clip = { message: string; answer: string };
-type Snapshot = { version: 1; tasks?: Task[]; clips?: Clip[] };
+import DeviceArchiveViewer from "./DeviceArchiveViewer.tsx";
+import { sealAccountArchive, validArchivePassphrase, type AccountSnapshot as Snapshot } from "./devices/accountArchive.ts";
 const routes = { tasks: "/chat/tasks/list", clips: "/chat/saved/list" } as const;
 const deviceKey = /^aura-web-[A-Za-z0-9_-]{43}$/;
 const protectedText = /(?:aura-web-|aura-chat-)[A-Za-z0-9_-]{32,}/;
@@ -43,6 +42,8 @@ export default function DeviceDataExport({ available, getKey, onInvalidKey }: {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [phrase, setPhrase] = useState("");
+  const [confirmPhrase, setConfirmPhrase] = useState("");
   const request = useRef<AbortController | null>(null);
   const reviewed = useRef<{ data: Snapshot; key: string } | null>(null);
   const links = useRef(new Map<string, ReturnType<typeof setTimeout>>());
@@ -62,6 +63,7 @@ export default function DeviceDataExport({ available, getKey, onInvalidKey }: {
     request.current = null;
     reviewed.current = null;
     setSnapshot(null);
+    setPhrase(""); setConfirmPhrase("");
     setBusy(false);
     setNotice("");
   }
@@ -114,14 +116,12 @@ export default function DeviceDataExport({ available, getKey, onInvalidKey }: {
     }
   }
 
-  function download() {
-    const ready = reviewed.current;
-    if (!available || !ready || request.current || getKey() !== ready.key) return;
-    const blob = new Blob([JSON.stringify(ready.data, null, 2) + "\n"], { type: "application/json" });
+  function save(raw: string, filename: string) {
+    const blob = new Blob([raw], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = "aura-hesap-kayitlari.json";
+    link.download = filename;
     document.body.append(link);
     try { link.click(); }
     finally {
@@ -135,10 +135,35 @@ export default function DeviceDataExport({ available, getKey, onInvalidKey }: {
     setNotice("İndirme tarayıcıya iletildi.");
   }
 
-  return <details className="mt-5 space-y-3" aria-label="Hesap verilerini dışa aktar">
+  function download() {
+    const ready = reviewed.current;
+    if (!available || !ready || request.current || getKey() !== ready.key) return;
+    save(JSON.stringify(ready.data, null, 2) + "\n", "aura-hesap-kayitlari.json");
+  }
+
+  async function downloadEncrypted() {
+    const ready = reviewed.current;
+    if (!available || !ready || request.current || getKey() !== ready.key
+        || !validArchivePassphrase(phrase) || phrase !== confirmPhrase) return;
+    const token = new AbortController();
+    request.current = token;
+    setBusy(true); setNotice(""); setPhrase(""); setConfirmPhrase("");
+    try {
+      const raw = await sealAccountArchive(ready.data, phrase);
+      if (request.current !== token || reviewed.current !== ready || getKey() !== ready.key) return;
+      save(raw, "aura-hesap-kayitlari.aura-archive");
+    } catch {
+      if (request.current === token) setNotice("Şifreli arşiv hazırlanamadı. Bu tarayıcıda HTTPS bağlantısını ve parolanı denetle.");
+    } finally {
+      if (request.current === token) { request.current = null; setBusy(false); }
+    }
+  }
+
+  return <><details className="mt-5 space-y-3" aria-label="Hesap verilerini dışa aktar"
+    onToggle={event => { if (!event.currentTarget.open) clear(); }}>
     <summary className="cursor-pointer">Hesap verilerini dışa aktar</summary>
     <p className="text-sm text-cyan-200/80">
-      Bu cihazda okunabilir, şifrelenmemiş bir JSON dosyası oluşturulur. Geçici sohbet, cihaz anahtarları ve oturumlar eklenmez.
+      Seçilen kayıtlar bu cihazda indirilir. Geçici sohbet, cihaz anahtarları ve oturumlar eklenmez.
     </p>
     <div className="flex flex-wrap gap-3">
       {(["clips", "tasks"] as const).map(kind => <label key={kind}>
@@ -153,9 +178,17 @@ export default function DeviceDataExport({ available, getKey, onInvalidKey }: {
     {snapshot && <div className="space-y-2" role="group" aria-label="Hazırlanan dışa aktarım">
       {snapshot.clips && <p>Kayıtlı konuşma: {snapshot.clips.length}</p>}
       {snapshot.tasks && <p>Kişisel görev: {snapshot.tasks.length}</p>}
-      <button className="astral-pill" type="button" onClick={download}>JSON dosyasını indir</button>{" "}
+      <p className="text-sm">Arşiv için başka bir yerde kullanmadığın, en az 16 karakterli güçlü bir parola seç. AURA parolayı saklamaz.</p>
+      <label className="block">Yeni arşiv parolası <input type="password" autoComplete="new-password" maxLength={256}
+        value={phrase} onChange={event => setPhrase(event.currentTarget.value)} /></label>
+      <label className="block">Arşiv parolasını doğrula <input type="password" autoComplete="new-password" maxLength={256}
+        value={confirmPhrase} onChange={event => setConfirmPhrase(event.currentTarget.value)} /></label>
+      <button className="astral-pill" type="button" disabled={busy || !validArchivePassphrase(phrase) || phrase !== confirmPhrase}
+        onClick={() => void downloadEncrypted()}>Şifreli arşivi indir</button>{" "}
+      <button className="astral-pill" type="button" disabled={busy} onClick={download}>JSON dosyasını indir</button>{" "}
+      <small>(şifrelenmemiş)</small>{" "}
       <button className="astral-pill" type="button" onClick={clear}>Dışa aktarımdan vazgeç</button>
     </div>}
     <p aria-live="polite" className="text-sm text-cyan-200">{notice}</p>
-  </details>;
+  </details><DeviceArchiveViewer /></>;
 }

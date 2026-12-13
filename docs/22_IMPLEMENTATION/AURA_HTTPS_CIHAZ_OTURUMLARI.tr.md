@@ -34,3 +34,27 @@ python3 -B scripts/https_chat/gateway.py revoke-session --registry "$REG" --devi
 Geçit yeniden başlatılmadan izinler bir sonraki istekte ve akışın sonraki
 parçasında yeniden değerlendirilir. Kesilmeden önce görülen metin geri alınmaz.
 Canlı Oracle, gerçek uzak iPad/PC veya Owner kimlik eşleme testi değildir.
+
+### Seçili kayıtların taşınabilir şifreli kopyası
+
+`/cihaz` altında kaydedilmiş konuşmaları ve/veya kişisel görevleri seç, listeyi hazırla
+ve sayımları kontrol et. **Şifreli arşivi indir** seçeneği en az 16 karakterli ayrı
+bir parola ve doğrulama ister. Tarayıcı AES-256-GCM ile dosyayı kendi içinde şifreler;
+parola ya da arşiv sunucuya yüklenmez. JSON indirme seçeneği ayrıca şifrelenmemiş olarak işaretlidir.
+Sürüm 1 formatı SHA-256 ile 600.000 PBKDF2 adımı, her dosya için 16 baytlık rastgele
+tuz ve 12 baytlık rastgele nonce kullanır. Kaybolan parola AURA tarafından kurtarılamaz.
+
+Başka bir cihazda **Şifreli arşivi bu cihazda aç** üzerinden aynı dosyayı ve parolayı
+seç; içerik yalnızca tarayıcıda gösterilir, hesaba aktarılmaz. Bozuk dosya veya yanlış
+parola içerik göstermez. Geçici sohbet, cihaz/Owner anahtarları, oturumlar ve iç sistem
+kimlikleri bu formatta yer almaz. Kayıt metnine kendin eklediğin özel bilgileri ayrıca kontrol et. Bu bireysel bir kopyadır; sunucu yedekleme ve geri
+yükleme işleminin yerine geçmez.
+
+### Yanlış çevrilen ses bölümünü yeniden dene
+
+Elle yazıya çevrilen kaydın incelemesi açıkken bu sekmede ilk WAV'ı dinle,
+başlangıç ve bitişi seç ve yalnız bu bölümü yeniden yazıya çevir. AURA en çok
+üç farklı bölümü işler. Bir deneme başarısız olursa düzenlediğin metin kalır.
+Başarılı çeviri ayrı görünür; mevcut metnin yerini alması için ayrıca seçmen
+gerekir. Bu adım konuşma başlatmaz veya mesajı göndermez. İncelemeyi kapatınca
+ya da sekmeyi değiştirince incelemeye ait ses bırakılır; dosya kalıcı saklanmaz.

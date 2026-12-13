@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { deviceReplyCanBeSpoken, useDeviceReplyAudio } from "./voice/useDeviceReplyAudio";
+import { DeviceTranscriptRetry } from "./voice/DeviceTranscriptRetry";
 import { useDeviceFileTranscription } from "./voice/useDeviceFileTranscription";
 import DeviceVision from "./DeviceVision";
 import DeviceDataExport from "./DeviceDataExport";
@@ -670,6 +671,7 @@ export default function DeviceChat() {
           if (event.currentTarget.open) return;
           if (voiceTurn.current) stop(false);
           else if (transcription.microphone.phase !== "idle") transcription.microphone.cancel();
+          else transcription.closePanel();
         }}>
         <summary className="cursor-pointer font-semibold">WAV kaydını yazıya çevir</summary>
         <p className="text-sm text-cyan-200/80">
@@ -745,6 +747,11 @@ export default function DeviceChat() {
             <textarea value={transcription.review} onChange={event => transcription.setReview(event.target.value)}
               maxLength={4000} rows={3} className="rounded border border-cyan-900 bg-slate-950 p-2" />
           </label>
+          {transcription.reviewAudio && <DeviceTranscriptRetry recording={transcription.reviewAudio}
+            alternative={transcription.alternative} working={transcription.working} retryCount={transcription.retryCount}
+            onRetry={(start, end) => transcription.retrySelection(credential.current?.value ?? "", start, end)}
+            onAccept={transcription.acceptAlternative} onDismiss={transcription.dismissAlternative}
+            onDiscard={transcription.clearAudio} />}
           {message.length + transcription.review.trim().length + (message.length ? 1 : 0) > 4000 &&
             <p className="text-sm text-cyan-200">Birleşik taslak fazla uzun. Eklemeden önce metni kısalt.</p>}
           <div className="flex flex-wrap gap-2">

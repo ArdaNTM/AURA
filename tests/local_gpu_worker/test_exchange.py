@@ -223,6 +223,27 @@ class LocalHttpsWorker(unittest.TestCase):
             partition(caps, code=2)
             self.assertEqual(placed["partition_sha256"], hashlib.sha256(index.read_bytes()).hexdigest())
 
+            def reconcile(*, pin=None, code=0):
+                result = run("reconcile-partition", "--controller-plan", controller / plan.name,
+                             "--plan-sha256", data["plan_sha256"], "--partition", index,
+                             "--partition-sha256", pin or placed["partition_sha256"], code=code)
+                for private in (ANSWER, "Kısa Türkçe", "aura-gpu-", str(root), "peer.crt"):
+                    self.assertNotIn(private, result.stdout + result.stderr)
+                return json.loads(result.stdout) if code == 0 else None
+
+            reconcile(pin="e" * 64, code=2)
+            self.assertEqual(reconcile()["counts"], {"not_started": 2})
+            first = shards / "worker-0"
+            first.rename(root / "removed-worker")
+            self.assertEqual(reconcile()["counts"], {"incomplete_evidence": 1, "not_started": 1})
+            (root / "removed-worker").rename(first)
+            first_plan = first / plan.name
+            saved_plan = first_plan.read_bytes()
+            first_plan.write_bytes(saved_plan + b" ")
+            self.assertEqual(reconcile()["counts"], {"conflict": 1, "not_started": 1})
+            first_plan.write_bytes(saved_plan)
+            self.assertEqual(requests, [], "Reconciliation must never run inference")
+
             collect = ["collect-batch", "--plan", controller / plan.name, "--plan-sha256", data["plan_sha256"]]
             waiting = controller / "waiting.json"
             run(*collect, "--output", waiting)
@@ -259,6 +280,7 @@ class LocalHttpsWorker(unittest.TestCase):
                     self.assertTrue(selector.select(timeout=5))
                 self.assertEqual(json.loads(daemon.stdout.readline())["status"], "local_https_offer_ready")
                 daemons.append(daemon)
+            self.assertEqual(reconcile()["counts"], {"busy": 2})
             for i, shard in enumerate(placed["workers"]):
                 assigned = shards / shard["worker"]
                 shutil.copyfile(cert, assigned / "peer.crt")
@@ -272,6 +294,30 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual(daemon.returncode, 0, err)
                 self.assertEqual((controller / f"task-{i}" / "result.json").read_bytes(),
                                  (shards / f"worker-{i}" / f"task-{i}" / "result.json").read_bytes())
+            settled = reconcile()
+            self.assertEqual(settled["counts"], {"matching_result": 2})
+            for row in settled["jobs"]:
+                self.assertEqual(row["worker_result_sha256"], row["controller_result_sha256"])
+                self.assertEqual(row["operator_review"], "review_result_digest")
+            first_job = first / "task-0"
+            first_result = first_job / "result.json"
+            original = first_result.read_bytes()
+            receipt = first_job / "batch-receipt.json"
+            saved_receipt = receipt.read_bytes()
+            # Simulate collected evidence before worker's delivery acknowledgement.
+            receipt.unlink()
+            cresult = controller / "task-0" / "result.json"
+            cresult.unlink()
+            self.assertEqual(reconcile()["counts"], {"worker_result_only": 1, "matching_result": 1})
+            cresult.write_bytes(original)
+            cresult.chmod(0o600)
+            receipt.write_bytes(saved_receipt)
+            receipt.chmod(0o600)
+            first_result.write_bytes(original + b" ")
+            self.assertEqual(reconcile()["counts"], {"conflict": 1, "matching_result": 1})
+            first_result.write_bytes(original)
+            self.assertEqual(reconcile(), settled)
+            self.assertEqual([url for url, _ in requests].count("/api/chat"), 2)
             approvals = []
             for row in data["jobs"]:
                 raw = (controller / row["directory"] / "result.json").read_bytes()

@@ -68,6 +68,38 @@ try {
 
   await prepare();
   await pending.getByText("Kayıtlı konuşma: 1", { exact: true }).waitFor();
+  const afterLists = observed.length;
+  const phrase = "açık mavi yolu izleyen yağmur";
+  await tab.getByLabel("Yeni arşiv parolası", { exact: true }).fill(phrase);
+  await tab.getByLabel("Arşiv parolasını doğrula", { exact: true }).fill(phrase);
+  const [file] = await Promise.all([
+    tab.waitForEvent("download"), button(tab, "Şifreli arşivi indir").click(),
+  ]);
+  assert.equal(file.suggestedFilename(), "aura-hesap-kayitlari.aura-archive");
+  const encrypted = await readFile(await file.path());
+  assert.doesNotMatch(encrypted.toString(), /İzmir|toplantı|yağmur/);
+  assert.equal(observed.length, afterLists, "sealing must not send requests");
+  const openLabel = "Şifreli arşivi bu cihazda aç";
+  await desk.getByText(openLabel, { exact: true }).click();
+  const localRequests = [];
+  desk.on("request", r => localRequests.push(r.url()));
+  await desk.getByLabel("Şifreli AURA dosyası").setInputFiles({
+    name: file.suggestedFilename(), mimeType: "application/json", buffer: encrypted,
+  });
+  const passInput = desk.getByLabel("Arşiv açma parolası", { exact: true });
+  await passInput.fill(phrase + "!");
+  await button(desk, "Arşivi aç").click();
+  await desk.getByText("Arşiv açılamadı. Dosyayı ve parolayı kontrol et.", { exact: true }).waitFor();
+  await passInput.fill(phrase);
+  await button(desk, "Arşivi aç").click();
+  const local = desk.getByRole("group", { name: "Yerel arşiv içeriği" });
+  await local.getByText(question, { exact: true }).waitFor();
+  await local.getByText("Açık: " + task, { exact: true }).waitFor();
+  assert.equal(localRequests.length, 0, "offline reader must not use the network");
+  await desk.getByText(openLabel, { exact: true }).click();
+  await local.waitFor({ state: "detached" });
+  await prepare();
+  await pending.getByText("Kayıtlı konuşma: 1", { exact: true }).waitFor();
   await keyOf(tab).fill(rejectedKey);
   assert.equal(await button(tab, "JSON dosyasını indir").count(), 0, "key change must remove ready download");
   await open();
@@ -76,7 +108,7 @@ try {
   await tab.getByText("Etkin bir hesap cihaz anahtarı gerekli.", { exact: true }).waitFor();
   assert.equal(await button(tab, "JSON dosyasını indir").count(), 0);
   assert.deepEqual(await tab.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
-  console.log("PASS: one account, separate authenticated devices; subset and combined JSON downloads, changed/invalid key fails closed, no implicit writes.");
+  console.log("PASS: one account, separate authenticated devices; plaintext subset, protected offline download/read, changed/invalid key fails closed, no implicit writes.");
 } finally {
   await browser.close();
 }

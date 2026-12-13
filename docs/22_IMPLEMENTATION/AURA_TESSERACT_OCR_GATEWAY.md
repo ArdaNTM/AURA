@@ -45,3 +45,14 @@ işlenmez. Doğrulanamayan satır biçimi veya bölge dışı koordinat sonuç
 olarak gösterilmez. Bölge, dil veya mod değiştiğinde eski sonuç silinir.
 Seçenek kapalıyken önceki düz metin davranışı korunur; iki mod da aynı
 Owner, açık onay ve OCR Gateway iznini gerektirir.
+
+### Seçili satırlardan yerel not
+
+Konumu görünen satırlardan yalnızca nota girmesi gerekenleri işaretle.
+**Seçili satırları önizle**, indirilecek dosyanın içeriğini gösterir;
+**OCR notunu JSON olarak indir** ayrı bir seçimdir. Not, seçilen metni,
+önizlemeye göre piksel konumunu, dili ve kırpımın doğrulanmış SHA-256
+özetini içerir. Önizleme görseli, pencere başlığı ve seçilmeyen satırlar
+dosyaya eklenmez. Kırpım, dil veya satır seçimi değiştiğinde önceki
+indirme önizlemesi geçersiz olur. Dosya şifrelenmemiş yerel JSON’dur;
+AURA notu otomatik olarak saklamaz, yüklemez ya da yürütmez.

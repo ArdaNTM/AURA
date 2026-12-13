@@ -1,27 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceMicrophoneSupported, useDeviceMicrophone } from "./useDeviceMicrophone";
+import { MAX_WAV, trimWav, validSelection, validWav, WAV_HEADER } from "./deviceWavSelection";
 
 const DEVICE_KEY = /^aura-web-[A-Za-z0-9_-]{43}$/;
-const WAV_HEADER = 44;
-const MAX_WAV = WAV_HEADER + 16000 * 2 * 15;
 const MAX_DRAFT = 4000;
 
 function sameOriginHeaders(key: string, type: string) {
   return { Authorization: "Bearer " + key, "Content-Type": type, Accept: "application/json" };
 }
 
-async function validWav(file: File) {
-  if (file.size <= WAV_HEADER || file.size > MAX_WAV || (file.size - WAV_HEADER) % 2 !== 0) return false;
-  const header = new DataView(await file.slice(0, WAV_HEADER).arrayBuffer());
-  return header.byteLength === WAV_HEADER &&
-    header.getUint32(0) === 0x52494646 && header.getUint32(4, true) === file.size - 8 &&
-    header.getUint32(8) === 0x57415645 && header.getUint32(12) === 0x666d7420 &&
-    header.getUint32(16, true) === 16 && header.getUint16(20, true) === 1 &&
-    header.getUint16(22, true) === 1 && header.getUint32(24, true) === 16000 &&
-    header.getUint32(28, true) === 32000 && header.getUint16(32, true) === 2 &&
-    header.getUint16(34, true) === 16 && header.getUint32(36) === 0x64617461 &&
-    header.getUint32(40, true) === file.size - WAV_HEADER;
-}
 
 function record(result: unknown): result is Record<string, unknown> {
   return !!result && typeof result === "object" && !Array.isArray(result);
@@ -47,6 +34,11 @@ export function useDeviceFileTranscription() {
   const [revision, setRevision] = useState(0);
   const [review, setReview] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
+  const [reviewAudio, setReviewAudio] = useState<File | null>(null);
+  const [alternative, setAlternative] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
+  const attempt = useRef(new Set<string>());
+  const retrying = useRef(false);
   const [notice, setNotice] = useState("");
   const probe = useRef<AbortController | null>(null);
   const conversion = useRef<AbortController | null>(null);
@@ -65,10 +57,22 @@ export function useDeviceFileTranscription() {
     setFile(null);
     setRevision(value => value + 1);
   }, []);
+  const clearAudio = useCallback(() => {
+    if (retrying.current) {
+      release();
+      retrying.current = false;
+      setWorking(false);
+    }
+    attempt.current.clear();
+    setRetryCount(0);
+    setReviewAudio(null);
+    setAlternative(null);
+  }, [release]);
   const clearReview = useCallback(() => {
+    clearAudio();
     setReview(null);
     setNotice("");
-  }, []);
+  }, [clearAudio]);
   const stop = useCallback(() => {
     cancelMicrophone();
     release();
@@ -76,6 +80,10 @@ export function useDeviceFileTranscription() {
     clearFile();
     clearReview();
   }, [cancelMicrophone, clearFile, clearReview, release]);
+  const closePanel = useCallback(() => {
+    if (conversion.current && !retrying.current) stop();
+    else clearAudio();
+  }, [clearAudio, stop]);
   const reset = useCallback(() => {
     stop();
     releaseProbe();
@@ -85,7 +93,8 @@ export function useDeviceFileTranscription() {
 
   useEffect(() => {
     function visibility() {
-      if (document.hidden && conversion.current) stop();
+      if (!document.hidden) return;
+      closePanel();
     }
     document.addEventListener("visibilitychange", visibility);
     window.addEventListener("pagehide", reset);
@@ -95,7 +104,7 @@ export function useDeviceFileTranscription() {
       release();
       releaseProbe();
     };
-  }, [release, releaseProbe, reset, stop]);
+  }, [closePanel, release, releaseProbe, reset]);
 
   async function check(key: string) {
     reset();
@@ -153,14 +162,38 @@ export function useDeviceFileTranscription() {
     });
   }
 
-  async function convertFile(key: string, file: File, handoff?: (text: string) => boolean) {
+  function retrySelection(key: string, start: number, end: number) {
+    const range = start + ":" + end;
+    if (!available || !reviewAudio || review === null || conversion.current || alternative !== null ||
+        document.hidden || !DEVICE_KEY.test(key) || !validSelection(reviewAudio, start, end) ||
+        attempt.current.size >= 3) return;
+    if (attempt.current.has(range)) {
+      setNotice("Bu aralık zaten denendi. Başka bir bölüm seç.");
+      return;
+    }
+    attempt.current.add(range);
+    setRetryCount(attempt.current.size);
+    void convertFile(key, reviewAudio, undefined, { start, end });
+  }
+
+  function acceptAlternative() {
+    if (alternative === null || conversion.current) return;
+    setReview(alternative);
+    setAlternative(null);
+    setNotice("Yeni metin incelemeye alındı. Sohbete gönderilmedi.");
+  }
+
+  async function convertFile(key: string, file: File, handoff?: (text: string) => boolean,
+                             range?: { start: number; end: number }) {
     const controller = new AbortController();
     conversion.current = controller;
+    retrying.current = !!range;
     setWorking(true);
-    setNotice("Kayıt yazıya çevriliyor.");
+    setNotice(range ? "Seçili bölüm yeniden yazıya çevriliyor." : "Kayıt yazıya çevriliyor.");
     const timer = setTimeout(() => controller.abort(), 25000);
     try {
-      const canonical = await validWav(file);
+      const payload = range ? await trimWav(file, range.start, range.end) : file;
+      const canonical = range || await validWav(payload);
       if (conversion.current !== controller) return;
       if (!canonical) {
         clearFile();
@@ -170,7 +203,7 @@ export function useDeviceFileTranscription() {
       if (controller.signal.aborted || document.hidden) throw new Error("cancel");
       const response = await fetch("/chat/voice/transcribe", {
         method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal,
-        headers: sameOriginHeaders(key, "audio/wav"), body: file,
+        headers: sameOriginHeaders(key, "audio/wav"), body: payload,
       });
       if (conversion.current !== controller) return;
       if (response.status === 401) {
@@ -185,24 +218,36 @@ export function useDeviceFileTranscription() {
       if (!record(result) || Object.keys(result).length !== 1 || typeof result.text !== "string"
           || !result.text.trim() || result.text.length > MAX_DRAFT || result.text.includes(key)
           || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(result.text)) throw new Error("response");
+      if (range) {
+        setAlternative(result.text);
+        setNotice("Yeni metni incele. Mevcut metin değiştirilmedi.");
+        return;
+      }
       clearFile();
       if (handoff?.(result.text.trim())) {
         setNotice("Yazıya çevrilen kayıt sohbet isteği olarak gönderildi.");
       } else {
+        if (!handoff) setReviewAudio(file);
         setReview(result.text);
         setNotice("Yazıya çevrildi. İstersen düzenleyip mesaj taslağına ekle.");
       }
     } catch {
-      if (conversion.current === controller) setNotice("Kayıt yazıya çevrilemedi. Henüz hiçbir mesaj gönderilmedi.");
+      if (conversion.current === controller) setNotice(range
+        ? "Seçili bölüm çevrilemedi. Düzenlediğin metin korundu."
+        : "Kayıt yazıya çevrilemedi. Henüz hiçbir mesaj gönderilmedi.");
     } finally {
       clearTimeout(timer);
       if (conversion.current === controller) {
         conversion.current = null;
+        retrying.current = false;
         setWorking(false);
       }
     }
   }
 
   return { available, file, revision, review, working, notice, choose, convert, check, setReview, stop, reset,
-    clearReview, microphoneAllowed, microphone, startMicrophone, stopAndConvert };
+    clearReview, microphoneAllowed, microphone, startMicrophone, stopAndConvert,
+    reviewAudio, closePanel, retryCount, retrySelection, alternative, acceptAlternative,
+    clearAudio: () => { clearAudio(); setNotice("Yerel ses kaldırıldı. İnceleme metni korundu."); },
+    dismissAlternative: () => { setAlternative(null); setNotice("Mevcut metin korundu."); } };
 }

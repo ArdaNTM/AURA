@@ -621,6 +621,155 @@ def partition_batch(args):
             "workers": summary}
 
 
+def reconcile_partition(args):
+    """Observe explicitly supplied local controller and worker trees, without dispatch."""
+    _, source, controllers = read_batch(args.controller_plan, args.plan_sha256)
+    index_path = args.partition.absolute()
+    require(index_path == index_path.resolve() and index_path.name == "partition.json",
+            "Onaylı bölüm dizininden partition.json gerekli.")
+    with directory(index_path.parent) as fd:
+        raw = read_at(fd, index_path.name, BATCH_LIMIT)
+    require(hmac.compare_digest(digest(raw), args.partition_sha256),
+            "Onaylanan bölüm özeti eşleşmedi.")
+    index = json.loads(raw, object_pairs_hook=unique_pairs)
+    fields = {"schema", "source_plan_sha256", "assignment_sha256", "workers"}
+    require(isinstance(index, dict) and set(index) == fields and raw == encode(index)
+            and index["schema"] == "aura.local-gpu-partition.v1"
+            and index["source_plan_sha256"] == args.plan_sha256 and isinstance(index["workers"], list)
+            and 2 <= len(index["workers"]) <= len(controllers),
+            "Bölüm özeti onaylı kaynak planla eşleşmedi.")
+    batch_pin(index["assignment_sha256"])
+    keyed = {j.request_sha256: (j, row) for j, row in zip(controllers, source["jobs"], strict=True)}
+    names, seen, partitions = set(), set(), []
+    fields = {"worker", "declared_capacity_vram_mib", "plan_sha256", "requests"}
+    for shard in index["workers"]:
+        require(isinstance(shard, dict) and set(shard) == fields, "Bölüm işçisi kayıt biçimi geçersiz.")
+        name = batch_name(shard["worker"])
+        require(name.casefold() not in names, "Bölüm işçisi adı tekrar ediyor.")
+        names.add(name.casefold())
+        limit = source["budget"]["max_vram_mib"]
+        capacity = batch_int(shard["declared_capacity_vram_mib"], MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB)
+        require(limit != UNBOUNDED_VRAM_MIB and limit <= capacity, "Bölümün kaynak sınırı geçersiz.")
+        pins = shard["requests"]
+        require(isinstance(pins, list) and 1 <= len(pins) <= len(controllers),
+                "Bölüm istek listesi geçersiz.")
+        selected = []
+        for value in pins:
+            key = batch_pin(value)
+            require(key in keyed and key not in seen, "Bölümde bilinmeyen veya çift iş var.")
+            seen.add(key)
+            selected.append(keyed[key])
+        expected = {**source, "jobs": [row for _, row in selected]}
+        shard_sha = batch_pin(shard["plan_sha256"])
+        require(hmac.compare_digest(digest(encode(expected)), shard_sha),
+                "Bölüm işçisi planı onaylanan işlerle eşleşmedi.")
+        worker_dir = index_path.parent / name
+        paths = batch_profile(expected, worker_dir, "approved.json")
+        try:
+            with directory(worker_dir) as fd:
+                try:
+                    valid_plan = read_at(fd, "approved.json", BATCH_LIMIT) == encode(expected)
+                except FileNotFoundError:
+                    valid_plan = False
+                require(valid_plan, "Yerel işçi planı onaylanan bölümle eşleşmedi.")
+        except FileNotFoundError:
+            shard_status = "not_observed"
+        except (OSError, WorkerError):
+            shard_status = "conflict"
+        else:
+            shard_status = "verified"
+        partitions.append((name, shard_sha, shard_status, list(zip(
+            [j for j, _ in selected], paths, strict=True))))
+    require(seen == set(keyed), "Bölüm onaylı bütün işleri kapsamıyor.")
+
+    results = []
+    for name, shard_sha, shard_status, jobs in partitions:
+        for controller, worker in jobs:
+            # Hold both available shared locks until the row is read. An
+            # active writer makes evidence busy rather than fabricating a
+            # cross-read mismatch between moments during a delivery.
+            with ExitStack() as stack:
+                ctl = read_reconciliation_job(stack, controller.directory,
+                                              lambda fd: controller_evidence(fd, controller))
+                work = (read_reconciliation_job(stack, worker.directory, lambda fd: batch_state(shard_sha, worker, fd))
+                        if shard_status == "verified" else {"status": shard_status})
+            state, action = reconciliation_status(ctl, work)
+            item = {"worker": name, "request_sha256": worker.request_sha256,
+                    "controller_status": ctl["status"], "worker_status": work["status"],
+                    "status": state, "operator_review": action}
+            for role, evidence in (("controller", ctl), ("worker", work)):
+                if "result_sha256" in evidence:
+                    item[role + "_result_sha256"] = evidence["result_sha256"]
+            results.append(item)
+    counts = {}
+    for result in results:
+        state = result["status"]
+        counts[state] = counts.get(state, 0) + 1
+    return {"schema": "aura.local-gpu-partition-status.v1", "plan_sha256": args.plan_sha256,
+            "partition_sha256": args.partition_sha256, "counts": counts, "jobs": results}
+
+
+def read_reconciliation_job(stack, path, read):
+    try:
+        fd = stack.enter_context(directory(path))
+    except FileNotFoundError:
+        return {"status": "not_observed"}
+    except (OSError, WorkerError):
+        return {"status": "conflict"}
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return {"status": "busy"}
+    try:
+        return read(fd)
+    except (OSError, WorkerError, ValueError, RecursionError):
+        # Required files missing inside an observed directory are conflicts.
+        return {"status": "conflict"}
+
+
+def controller_evidence(fd, row):
+    approved_input(fd, row.request_sha256)
+    has_claim = present(fd, CLAIM)
+    if has_claim:
+        require(read_at(fd, CLAIM, CLAIM_LIMIT) == encode(claim_record(row)),
+                "Koordinatör iş makbuzu onaylanan planla eşleşmedi.")
+    if not present(fd, RESULT):
+        return {"status": "claimed" if has_claim else "not_claimed"}
+    require(has_claim, "Koordinatörde sonuç için onaylı iş makbuzu yok.")
+    raw = read_at(fd, RESULT, LIMIT)
+    check_result(raw, row)
+    return {"status": "result", "result_sha256": digest(raw)}
+
+
+def reconciliation_status(controller, worker):
+    c, w = controller["status"], worker["status"]
+    if "conflict" in (c, w) or (w == "cancelled" and c in {"claimed", "result"}):
+        return "conflict", "review_evidence_do_not_dispatch"
+    if c == "result":
+        if w in {"delivered", "local_result_not_confirmed"}:
+            if controller["result_sha256"] != worker["result_sha256"]:
+                return "conflict", "review_evidence_do_not_dispatch"
+            return "matching_result", "review_result_digest"
+        if w == "ready":
+            return "conflict", "review_evidence_do_not_dispatch"
+        return "controller_result", "review_result_digest"
+    if w == "delivered" and c in {"not_claimed", "claimed"}:
+        return "conflict", "review_evidence_do_not_dispatch"
+    if w == "local_result_not_confirmed" and c == "claimed":
+        return "worker_result_only", "review_result_only_recovery"
+    if w == "local_result_not_confirmed" and c == "not_claimed":
+        return "conflict", "review_evidence_do_not_dispatch"
+    if "busy" in (c, w):
+        return "busy", "recheck_local_evidence"
+    if w == "cancelled" and c == "not_claimed":
+        return "cancelled", "none"
+    if w == "attempted_no_result" or c == "claimed" or w == "delivered":
+        return "delivery_uncertain", "review_evidence_do_not_dispatch"
+    if w == "ready" and c == "not_claimed":
+        return "not_started", "review_initial_dispatch"
+    return "incomplete_evidence", "recheck_local_evidence"
+
+
 def collect_batch(args):
     """Copy only explicitly approved controller replies to a private typed report."""
     parent, jobs = decode_batch(args.plan, args.plan_sha256)
@@ -1014,6 +1163,11 @@ def main():
     partition.add_argument("--assignment", type=Path, required=True)
     partition.add_argument("--assignment-sha256", type=pin, required=True)
     partition.add_argument("--output", type=Path, required=True)
+    reconcile = sub.add_parser("reconcile-partition", help="Onaylı bölümlerdeki yerel iş ve sonuç izlerini uzlaştır.")
+    reconcile.add_argument("--controller-plan", type=Path, required=True)
+    reconcile.add_argument("--plan-sha256", type=pin, required=True)
+    reconcile.add_argument("--partition", type=Path, required=True)
+    reconcile.add_argument("--partition-sha256", type=pin, required=True)
     for name in ("pull-batch", "inspect-batch", "recover-batch-result"):
         batch = sub.add_parser(name)
         batch.add_argument("--plan", type=Path, required=True)
@@ -1087,6 +1241,9 @@ def main():
         return 0
     if args.action == "partition-batch":
         sys.stdout.write(encode(partition_batch(args)).decode("utf-8"))
+        return 0
+    if args.action == "reconcile-partition":
+        sys.stdout.write(encode(reconcile_partition(args)).decode("utf-8"))
         return 0
     if args.action in {"pull-batch", "inspect-batch"}:
         report, status = process_batch(args)
