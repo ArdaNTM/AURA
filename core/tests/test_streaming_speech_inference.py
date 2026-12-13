@@ -162,3 +162,74 @@ def test_missing_ollama_model_error_is_classified_without_exposing_backend_body(
             list(HttpJsonTransport().post_stream_json(
                 "http://127.0.0.1:11434/api/chat", {"stream": True}, 30
             ))
+
+
+def test_disconnecting_assistant_stream_closes_blocked_native_model_socket(monkeypatch):
+    """Real Core ASGI disconnect while its configured HTTP model has sent no tokens."""
+    for name in ("ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
+    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "0")
+
+    async def scenario():
+        started, closed, disconnect = (asyncio.Event() for _ in range(3))
+        backend_requests = []
+
+        async def backend(reader, writer):
+            try:
+                head = await reader.readuntil(b"\r\n\r\n")
+                assert head.startswith(b"POST /api/chat ")
+                nbytes = next(int(line.split(b":", 1)[1]) for line in head.split(b"\r\n")
+                              if line.lower().startswith(b"content-length:"))
+                backend_requests.append(json.loads(await reader.readexactly(nbytes)))
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\n"
+                             b"Connection: close\r\n\r\n")
+                await writer.drain()
+                started.set()
+                assert await reader.read(1) == b""
+                closed.set()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        async with await asyncio.start_server(backend, "127.0.0.1", 0) as listener:
+            port = listener.sockets[0].getsockname()[1]
+            app = create_api(RuntimeConfig(runtime="ollama", model="fixture"),
+                             backend_config=BackendConfig(endpoint=f"http://127.0.0.1:{port}", timeout=10))
+            app.state.http_bearer_token = "t" * 40
+            app.state.http_principal_id = "local_owner"
+            messages = []
+
+            async def receive():
+                if not messages:
+                    messages.append("request")
+                    return {"type": "http.request", "body": b'{"message":"Merhaba"}', "more_body": False}
+                await disconnect.wait()
+                return {"type": "http.disconnect"}
+
+            async def send(message):
+                messages.append(message["type"])
+
+            path = "/api/assistant/respond/stream"
+            scope = {
+                "type": "http", "asgi": {"version": "3.0", "spec_version": "2.3"},
+                "http_version": "1.1", "method": "POST", "scheme": "http",
+                "path": path, "raw_path": path.encode(), "query_string": b"", "root_path": "",
+                "headers": [(b"host", b"127.0.0.1:8000"), (b"content-type", b"application/json"),
+                            (b"authorization", ("Bearer " + "t" * 40).encode())],
+                "client": ("127.0.0.1", 10000), "server": ("127.0.0.1", 8000),
+            }
+            task = asyncio.create_task(app(scope, receive, send))
+            try:
+                await asyncio.wait_for(started.wait(), timeout=3)
+                disconnect.set()
+                await asyncio.wait_for(closed.wait(), timeout=2)
+                await asyncio.wait_for(task, timeout=2)
+                assert len(backend_requests) == 1 and backend_requests[0]["stream"] is True
+                assert not app.state.assistant_stream_cleanups
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
