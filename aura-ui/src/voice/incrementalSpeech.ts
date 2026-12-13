@@ -100,14 +100,20 @@ function stableTruncatedPrefix(text: string): string {
   const mark = /[`[\]<>*~_]|\b(?:https?:\/\/|www\.)/i.exec(text);
   // Only terminal punctuation or a cleared boundary before a new word counts.
   // Optional emoji decoration after a finished sentence need not delay it.
-  const boundary = /[.!?]+[”’"')]*(?=$|\s+(?:(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F|\u200D)+\s*)*(?:[\p{Lu}\p{N}“‘"«`\[]|$))/gu;
+  const boundary = /[.!?]+[”’"')]*/gu;
+  const afterDecorations = /^\s+(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]\s*)*/u;
+  const nextSentence = /^[\p{Lu}\p{N}“‘"«`\[]/u;
   for (const match of text.matchAll(boundary)) {
     const through = (match.index ?? 0) + match[0].length;
     if (mark && through > mark.index) break;
+    const after = text.slice(through);
+    const decoration = afterDecorations.exec(after);
+    const next = decoration ? after.slice(decoration[0].length) : after;
+    if (after && (!decoration || (next && !nextSentence.test(next)))) continue;
     const tail = text.slice(Math.max(through - 20, 0), through);
     if (/\.{2,}[”’"')]*$/u.test(tail) ||
         /(?:^|\s)(?:dr|prof|doç|av|sn|bkz|vb|vs|örn|no|[A-ZÇĞİÖŞÜ])\.[”’"')]*$/iu.test(tail)) continue;
-    if (/\d\.[”’"')]*$/u.test(tail) && /^\s+\d/u.test(text.slice(through))) continue;
+    if (/\d\.[”’"')]*$/u.test(tail) && /^\d/u.test(next)) continue;
     end = through;
   }
   const candidate = text.slice(0, end);

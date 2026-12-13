@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T10:13:16.524998+00:00",
-  "git_commit": "be789c263912afe531ccee1d4a1a2ff778df19d0",
+  "generated_at": "2026-12-13T10:14:25.459944+00:00",
+  "git_commit": "4fd6ab536930256e3867547218d489c4b51aeacd",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:3d51fca73bfc3fbf9dc6a87f67a6acc6c4830a3c18772caaed22c5b7da960253",
+  "release_digest": "sha256:93f6d0da759874c0248f10e53bb676454ad00fded6ab74112202f92a7b558751",
   "file_count": 694,
   "files": [
     {
@@ -598,7 +598,7 @@
     },
     {
       "path": "aura-ui/src/voice/incrementalSpeech.ts",
-      "sha256": "8365e2c36a4c320edc785dcc0075bec85d53642c02bc91debfc602ccbec6e83f"
+      "sha256": "8304375b121168192b6b7f7466c2e2aeb82373cd5f9f18bf633e6073ae22f97b"
     },
     {
       "path": "aura-ui/src/voice/localSttBenchmark.ts",
