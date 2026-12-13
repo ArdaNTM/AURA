@@ -1,3 +1,5 @@
+import pytest
+
 from aura_core.application.directive_planner import DirectivePlanner
 from aura_core.kernel.permissions import RiskLevel
 
@@ -141,3 +143,25 @@ def test_original_creative_concepts_are_local_presentation_plans():
         assert len(plan.steps) == 1
         assert plan.steps[0].capability_id == "3d.visualize"
         assert plan.steps[0].arguments == {"model_id": expected, "target": text}
+
+
+def test_turkish_spoken_questions_with_asr_period_stay_chat_only():
+    planner = DirectivePlanner()
+    for transcript in (
+        "İki iyile iki kaç eder.", "2 ile 2 kaç eder.", "On iki artı dokuz kaç eder",
+        "Yirmi üç eksi altı ne eder.", "Bugün günlerden ne.", "Şu an saat kaç.",
+    ):
+        result = planner.plan(transcript)
+        assert result.resource_scope == "local-assistant"
+        assert result.steps == ()
+
+
+def test_turkish_spoken_question_match_does_not_absorb_actions():
+    planner = DirectivePlanner()
+    for transcript in (
+        "İki iyile iki kaç eder. Bu dosyayı sil.", "2 ile 2 kaç eder. Dosya gönder.",
+        "Arşivde kaç dosya eder olursa sil.", "Bir ile beş kaç eder, komut çalıştır.",
+    ):
+        with pytest.raises(ValueError, match="No governed capability matches"):
+            planner.plan(transcript)
+    assert planner.plan("İki ile iki kaç eder. Konuyu araştır.").steps[0].capability_id == "internet.search"

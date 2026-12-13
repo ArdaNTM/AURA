@@ -33,3 +33,38 @@ Native OCR input is now intentionally narrow: bounded 8-bit, non-interlaced gray
 - By default the endpoint cannot run OCR. Set `AURA_TESSERACT_EXECUTABLE` to an absolute path of a trusted installed Tesseract executable. Install the desired English and/or Turkish data locally; the app never downloads it.
 - Configuring an executable does **not** create a grant. A reviewed deployment policy must separately grant only `vision.ocr.extract` (capability and operation) on `vision/consented/ocr` for `local_owner`. Without it the existing Gateway denies the operation. Borrow no permission from another vision feature.
 - No screen/camera capture, fallback, memory writes, or action dispatch. Returned text is untrusted and displayed as plain text; the response is not cacheable.
+
+## Seçili pencere önizlemesinde satır konumları
+
+Yerel Owner, pencere paylaşımı durduktan sonra okunacak bölgeyi önizler.
+**Satırları önizleme üzerinde incele** seçeneğini işaretleyip aynı okuma
+düğmesine basarsa sabit Tesseract TSV biçimi kullanılır. Bir satırı
+seçmek yalnızca o satırın yerini önizleme üzerinde vurgular. Konumlar
+ekran koordinatı veya tıklama hedefi değildir; metin komut olarak
+işlenmez. Doğrulanamayan satır biçimi veya bölge dışı koordinat sonuç
+olarak gösterilmez. Bölge, dil veya mod değiştiğinde eski sonuç silinir.
+Seçenek kapalıyken önceki düz metin davranışı korunur; iki mod da aynı
+Owner, açık onay ve OCR Gateway iznini gerektirir.
+
+### Seçili satırlardan yerel not
+
+Konumu görünen satırlardan yalnızca nota girmesi gerekenleri işaretle.
+**Seçili satırları önizle**, indirilecek dosyanın içeriğini gösterir;
+**OCR notunu JSON olarak indir** ayrı bir seçimdir. Not, seçilen metni,
+önizlemeye göre piksel konumunu, dili ve kırpımın doğrulanmış SHA-256
+özetini içerir. Önizleme görseli, pencere başlığı ve seçilmeyen satırlar
+dosyaya eklenmez. Kırpım, dil veya satır seçimi değiştiğinde önceki
+indirme önizlemesi geçersiz olur. Dosya şifrelenmemiş yerel JSON’dur;
+AURA notu otomatik olarak saklamaz, yüklemez ya da yürütmez.
+
+### Yerel PNG'den seçili satırları okuma
+
+Owner ekranındaki **Yerel OCR için PNG dosyası** alanı, ekran paylaşımı açmadan
+bir ekran görüntüsünü veya belge fotoğrafının PNG kopyasını yerelde önizler.
+8 MB dosya, 4096 piksel kenar ve 8.294.400 piksel alan sınırı açmadan önce
+denetlenir. Görüntü orijinal piksel boyutunda kalır. En çok 1280 × 1280
+piksellik bir alan seç, kırpımını önizle ve ayrıca **Önizlemedeki metni yerelde oku**
+düğmesine bas. Orijinal dosya, dosya adı ve görüntü metaverisi gönderilmez;
+yalnız önizlenen kırpımdan üretilen PNG, mevcut yetkili yerel OCR yoluna girer.
+Satır kutularını açarsan seçili satırları mevcut yerel JSON notu olarak da
+indirebilirsin. Başka bir dosya seçmek veya sayfayı gizlemek eski seçimi temizler.
