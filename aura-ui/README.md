@@ -73,3 +73,16 @@ export default defineConfig([
 ])
 
 ```
+
+### Kameradan nesne tanıma
+
+Normal yerel AURA oturumunda **Görüntü stüdyosu → Kameradan nesne tanıma** bölümünü aç.
+**Kamerayı aç → Tek kare al → Bu kareyi yerel modele gönder** sırasını izle. Fotoğraf
+seçildiğinde kamera durur; bundan önce Core'a kare yollanmaz. Kareyi silebilir veya
+bölümden çıkabilirsin. Bu akış bir görev başlatmaz ve model çıktısı yalnızca tahmin olarak görünür.
+
+Core'un önceden indirilmiş bir Ollama görüntü modeli (`AURA_VISION_MODEL`) gerekir.
+Bulut modelleri bu akışa dahil değildir. Yerel kurulumda Ollama'nın bulut özelliğini de
+[Ollama'nın yönergesiyle](https://docs.ollama.com/faq#how-do-i-disable-ollamas-cloud-features)
+kapalı tut (`OLLAMA_NO_CLOUD=1`). Kişileri ve özel belgeleri kadraja alma. Uzak Core
+ve Oracle web oturumlarında kamera bölümü kasıtlı olarak çalışmaz; bu sürüm buluta kare aktarmaz.
