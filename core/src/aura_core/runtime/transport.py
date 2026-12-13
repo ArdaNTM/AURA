@@ -1,4 +1,6 @@
 from time import sleep
+from ipaddress import ip_address
+from urllib.parse import urlsplit
 import json
 from typing import Any, Protocol, runtime_checkable
 
@@ -51,6 +53,17 @@ def _bounded_stream_event(line: str, total_bytes: int) -> tuple[dict[str, Any] |
     return event, total_bytes
 
 
+def _trust_environment(endpoint: str) -> bool:
+    """Never put a configured loopback inference request on an ambient proxy."""
+    try:
+        host = urlsplit(endpoint).hostname
+        if host == "localhost":
+            return False
+        return not ip_address(host).is_loopback
+    except (TypeError, ValueError):
+        return True
+
+
 class HttpJsonTransport:
     def get_json(
         self,
@@ -61,6 +74,7 @@ class HttpJsonTransport:
             response = httpx.get(
                 endpoint,
                 timeout=timeout,
+                trust_env=_trust_environment(endpoint),
             )
             response.raise_for_status()
         except httpx.RequestError as exc:
@@ -86,6 +100,7 @@ class HttpJsonTransport:
                     endpoint,
                     json=payload,
                     timeout=timeout,
+                    trust_env=_trust_environment(endpoint),
                 )
                 response.raise_for_status()
                 return response.json()
@@ -120,7 +135,8 @@ class HttpJsonTransport:
         """
         total_bytes = 0
         try:
-            with httpx.Client(timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0))) as client:
+            with httpx.Client(timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
+                              trust_env=_trust_environment(endpoint)) as client:
                 with client.stream("POST", endpoint, json=payload) as response:
                     response.raise_for_status()
                     for line in response.iter_lines():
@@ -153,6 +169,7 @@ class HttpJsonTransport:
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
+                trust_env=_trust_environment(endpoint),
             ) as client:
                 async with client.stream("POST", endpoint, json=payload) as response:
                     response.raise_for_status()

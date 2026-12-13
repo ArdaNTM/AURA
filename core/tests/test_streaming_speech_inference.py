@@ -166,10 +166,11 @@ def test_missing_ollama_model_error_is_classified_without_exposing_backend_body(
 
 def test_disconnecting_assistant_stream_closes_blocked_native_model_socket(monkeypatch):
     """Real Core ASGI disconnect while its configured HTTP model has sent no tokens."""
-    for name in ("ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"):
+    # Local streaming must work even when an ambient proxy is unusable.
+    for name in ("ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy",
+                 "NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1,localhost")
-    monkeypatch.setenv("no_proxy", "127.0.0.1,localhost")
+    monkeypatch.setenv("ALL_PROXY", "socks5://127.0.0.1:1")
     monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "0")
 
     async def scenario():

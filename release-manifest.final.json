@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T08:11:17.514473+00:00",
-  "git_commit": "0617ee0f3ba1199561352c28ce5773f0865e89c3",
+  "generated_at": "2026-12-13T08:15:15.306566+00:00",
+  "git_commit": "e33f28251d5a6d76ca9820afcd5953156b70e41a",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:0b3753a546e78bc8b6879600896d46d9401c876f5275f243b83fd69117ab0d28",
+  "release_digest": "sha256:6de5049e3fb8d4446410cbb8fd872a5cf1d7db6c5819ffd6e88533cc32e1e26a",
   "file_count": 693,
   "files": [
     {
@@ -2374,7 +2374,7 @@
     },
     {
       "path": "core/src/aura_core/runtime/transport.py",
-      "sha256": "ca1a4e4ccc7511c6781902d607da4d1d905b862163bfd50451082028d00e3262"
+      "sha256": "8d0da84ed5508473bccd06acf0dddca086b7568169696710b8335ce12bd01e2d"
     },
     {
       "path": "core/src/aura_core/science/analysis.py",
