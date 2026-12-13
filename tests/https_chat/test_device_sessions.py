@@ -1,0 +1,285 @@
+"""Owner-initiated local registry and live HTTPS session expiry."""
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+from test_gateway import conversation
+
+ROOT = Path(__file__).resolve().parents[2]
+GATEWAY = ROOT / "scripts/https_chat/gateway.py"
+CORE_KEY = "aura-chat-" + "c" * 43
+SESSION = re.compile(rb"aura-web-[A-Za-z0-9_-]{43}")
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux/openssl")
+class Sessions(unittest.TestCase):
+    def command(self, *args, tty=False):
+        command = [sys.executable, "-B", str(GATEWAY), *map(str, args)]
+        if not tty:
+            return subprocess.run(command, capture_output=True, timeout=5)
+        import errno
+        import pty
+        r, w = pty.openpty()
+        try:
+            child = subprocess.Popen(command, stdout=w, stderr=w)
+        finally:
+            os.close(w)
+        try:
+            child.wait(timeout=5)
+            data = bytearray()
+            while True:
+                try:
+                    piece = os.read(r, 1024)
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    break
+                if not piece:
+                    break
+                data.extend(piece)
+            self.assertEqual(child.returncode, 0, bytes(data))
+            return SESSION.search(data).group().decode("ascii")
+        finally:
+            os.close(r)
+
+    def test_seed_rotate_revoke_expire(self):
+        import threading
+        ready = threading.Event()
+        ready.set()
+        with tempfile.TemporaryDirectory() as td, conversation(ready) as core_port:
+            d = Path(td)
+            registry = d / "registry.json"
+            init = ("init-sessions", "--registry", registry, "--account", "my-account")
+            self.assertEqual(self.command(*init).returncode, 0)
+            self.assertEqual(self.command(*init).returncode, 2)
+            self.assertEqual(registry.stat().st_mode & 0o777, 0o600)
+            def issue(device, **options):
+                return self.command("issue-session", "--registry", registry, "--device", device, **options)
+            self.assertEqual(issue("pc").returncode, 2, "token cannot be written to a pipe")
+            pc = issue("pc", tty=True)
+            tablet = issue("tablet", tty=True)
+            saved = json.loads(registry.read_bytes())
+            self.assertEqual(saved["account"], "my-account")
+            self.assertNotIn(pc, registry.read_text())
+            self.assertNotIn(tablet, registry.read_text())
+            self.assertIn(hashlib.sha256(pc.encode()).hexdigest(), registry.read_text())
+            self.assertTrue(all(time.time() + 3500 < item["expires"] < time.time() + 3700
+                                for item in saved["sessions"]))
+            cert, key = d / "tls.crt", d / "tls.key"
+            subprocess.run(
+                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                 "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                 "-out", str(cert), "-keyout", str(key)], check=True, capture_output=True,
+            )
+            core_key = d / "core.key"
+            core_key.write_text(CORE_KEY)
+            core_key.chmod(0o600)
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            context = ssl.create_default_context(cafile=str(cert))
+            origin = f"https://127.0.0.1:{port}"
+            command = [sys.executable, "-B", str(GATEWAY), "serve", "--cert", str(cert),
+                       "--tls-key", str(key), "--devices", str(registry), "--core-key-file",
+                       str(core_key), "--port", str(port), "--core-port", str(core_port)]
+            with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
+                def request(token, path, body):
+                    client = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
+                    try:
+                        client.request("POST", path, body=json.dumps(body),
+                                       headers={"Authorization": f"Bearer {token}", "Origin": origin,
+                                                "Content-Type": "application/json"})
+                        with client.getresponse() as response:
+                            return response.status, json.loads(response.read())
+                    finally:
+                        client.close()
+                def chat(token):
+                    return request(token, "/chat/reply", {"message": "selam"})[0]
+                try:
+                    deadline = time.monotonic() + 5
+                    while True:
+                        try:
+                            self.assertEqual(chat(pc), 200)
+                            break
+                        except ConnectionRefusedError:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(.05)
+                    self.assertEqual(chat(tablet), 200)
+                    self.assertEqual(request(tablet, "/chat/saved/list", {})[0], 404)
+                    self.assertEqual(request(tablet, "/chat/tasks/list", {})[0], 404)
+                    newer = issue("pc", tty=True)
+                    self.assertEqual(chat(pc), 401)
+                    self.assertEqual(chat(newer), 200)
+                    self.assertEqual(chat(tablet), 200)
+                    self.assertEqual(self.command("revoke-session", "--registry", registry,
+                                                  "--device", "pc").returncode, 0)
+                    self.assertEqual(chat(newer), 401)
+                    self.assertEqual(chat(tablet), 200)
+                    # Atomically simulate clock reaching this session's expiry.
+                    expired = json.loads(registry.read_bytes())
+                    expired["sessions"][0]["expires"] = int(time.time()) - 1
+                    replacement = d / "expired"
+                    replacement.write_text(json.dumps(expired))
+                    replacement.chmod(0o600)
+                    replacement.replace(registry)
+                    self.assertEqual(chat(tablet), 401)
+                finally:
+                    gateway.terminate()
+                    gateway.wait(timeout=5)
+
+
+            directory = d / "saved"
+            directory.mkdir(mode=0o700)
+            tasks_dir = d / "tasks"
+            tasks_dir.mkdir(mode=0o700)
+            handover = json.loads(registry.read_bytes())
+            stock = os.environ.get("AURA_GATEWAY_STOCK_WEB_BUNDLE")
+            saved_command = command + ["--saved-chat-dir", str(directory), "--tasks-dir", str(tasks_dir)]
+            if stock:
+                saved_command.extend(("--stock-web-bundle", stock, "--stock-web-sha256",
+                                      hashlib.sha256(Path(stock).read_bytes()).hexdigest(),
+                                      "--stock-web-commit", os.environ["AURA_GATEWAY_STOCK_WEB_COMMIT"]))
+            with subprocess.Popen(saved_command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
+                def install(record):
+                    replacement = d / "next.json"
+                    replacement.write_text(json.dumps(record))
+                    replacement.chmod(0o600)
+                    replacement.replace(registry)
+                now = int(time.time())
+                def issue_record(account, *tokens):
+                    return {"version": 1, "account": account, "sessions": [
+                        {"device": "device-" + str(i), "digest": hashlib.sha256(token.encode()).hexdigest(),
+                         "expires": now + 1800} for i, token in enumerate(tokens)]}
+                def snippet(token, operation, body=None):
+                    return request(token, "/chat/saved/" + operation, {} if body is None else body)
+                def task(token, operation, body=None):
+                    return request(token, "/chat/tasks/" + operation, {} if body is None else body)
+                install(issue_record("my-account", pc, tablet))
+                try:
+                    deadline = time.monotonic() + 5
+                    while True:
+                        try:
+                            self.assertEqual(snippet(pc, "list"), (200, {"snippets": []}))
+                            break
+                        except ConnectionRefusedError:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(.05)
+                    self.assertEqual(chat(pc), 200)
+                    self.assertEqual(list(directory.iterdir()), [], "no automatic conversation capture")
+                    self.assertEqual(snippet(pc, "list", {"account": "victim"})[0], 422)
+                    self.assertEqual(snippet(pc, "save", {"message": "selam", "answer": tablet})[0], 422)
+                    if stock and (chrome := os.environ.get("AURA_GATEWAY_CHROMIUM")):
+                        from playwright.sync_api import sync_playwright
+                        with sync_playwright() as pw:
+                            browser = pw.chromium.launch(executable_path=chrome, args=["--no-sandbox"])
+                            with browser.new_context(ignore_https_errors=True, viewport={"width": 1280, "height": 900}) as first, \
+                                    browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844}) as second:
+                                page = first.new_page()
+                                page.goto(origin + "/cihaz")
+                                page.get_by_label("Bu cihazın sohbet anahtarı").fill(pc)
+                                page.get_by_label("Mesajın").fill("İki cihaz için sentetik Merhaba")
+                                page.get_by_role("button", name="Gönder").click()
+                                save = page.get_by_role("button", name="Bu konuşma parçasını kaydet")
+                                save.wait_for()
+                                self.assertEqual(list(directory.iterdir()), [])
+                                save.click()
+                                page.get_by_text("Bu konuşma parçası kaydedildi.", exact=True).wait_for()
+                                tablet_page = second.new_page()
+                                tablet_page.goto(origin + "/cihaz")
+                                tablet_page.get_by_label("Bu cihazın sohbet anahtarı").fill(tablet)
+                                tablet_page.get_by_role("button", name="Kayıtlı konuşma parçalarını aç").click()
+                                tablet_page.get_by_text("Sen: İki cihaz için sentetik Merhaba", exact=True).wait_for()
+                                tablet_page.get_by_role("button", name="Bu kaydı sil").click()
+                                tablet_page.get_by_text("Konuşma kaydı silindi.", exact=True).wait_for()
+                                self.assertEqual(snippet(pc, "list"), (200, {"snippets": []}))
+                                page.get_by_role("button", name="Görev listesini aç").click()
+                                page.get_by_label("Görev başlığı").fill("Türkçe cihaz görevi")
+                                page.get_by_role("button", name="Görev ekle").click()
+                                page.get_by_text("Görev eklendi.", exact=True).wait_for()
+                                tablet_page.get_by_role("button", name="Görev listesini aç").click()
+                                tablet_page.get_by_text("Türkçe cihaz görevi", exact=False).wait_for()
+                                tablet_page.get_by_role("button", name="Tamamlandı işaretle").click()
+                                tablet_page.get_by_text("Görev tamamlandı.", exact=True).wait_for()
+                                page.get_by_role("button", name="Görev listesini yenile").click()
+                                page.get_by_text("(Tamamlandı)", exact=True).wait_for()
+                                tablet_page.get_by_role("button", name="Görevi sil").click()
+                                tablet_page.get_by_text("Görev silindi.", exact=True).wait_for()
+                                self.assertEqual(task(pc, "list"), (200, {"tasks": []}))
+                                page.get_by_role("button", name="Anahtarı ve sohbeti temizle").click()
+                                page.get_by_label("Görev başlığı").wait_for(state="hidden")
+                            browser.close()
+                    self.assertEqual(task(pc, "create", {"title": tablet})[0], 422)
+                    self.assertEqual(task(pc, "create", {"title": "Gizli görev", "account": "other-account"})[0], 422)
+                    self.assertEqual(task(pc, "create", {"title": "geçersiz\nbaşlık"})[0], 422)
+                    result, data = task(pc, "create", {"title": "Ödev hazırlığı"})
+                    self.assertEqual(result, 200)
+                    self.assertEqual(len(data["tasks"]), 1)
+                    task_id = data["tasks"][0]["id"]
+                    self.assertEqual(task(tablet, "list"),
+                                     (200, {"tasks": [{"id": task_id, "title": "Ödev hazırlığı", "completed": False}]}))
+                    self.assertEqual([path.stat().st_mode & 0o777 for path in tasks_dir.iterdir()], [0o600])
+                    self.assertEqual(task(tablet, "complete", {"id": task_id})[1]["tasks"][0]["completed"], True)
+                    self.assertEqual(task(tablet, "complete", {"id": task_id})[1]["tasks"][0]["completed"], True)
+                    turn = {"message": "Merhaba", "answer": "Merhaba, nasıl yardımcı olayım?"}
+                    self.assertEqual(snippet(pc, "save", turn), (200, {"ok": True}))
+                    self.assertEqual([path.stat().st_mode & 0o777 for path in directory.iterdir()], [0o600])
+                    status, payload = snippet(tablet, "list")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(len(payload["snippets"]), 1)
+                    entry = payload["snippets"][0]
+                    self.assertEqual(entry, {"id": entry["id"], **turn})
+                    install(issue_record("other-account", tablet))
+                    self.assertEqual(snippet(tablet, "list"), (200, {"snippets": []}))
+                    self.assertEqual(task(tablet, "list"), (200, {"tasks": []}))
+                    self.assertEqual(task(tablet, "delete", {"id": task_id})[0], 404)
+                    self.assertEqual(snippet(tablet, "delete", {"id": entry["id"]})[0], 404)
+                    install({"device_sha256": [hashlib.sha256(tablet.encode()).hexdigest()]})
+                    self.assertEqual(chat(tablet), 200)
+                    self.assertEqual(snippet(tablet, "list")[0], 401)
+                    self.assertEqual(task(tablet, "list")[0], 401)
+                    install(handover)
+                    self.assertEqual(snippet(tablet, "list")[0], 401)
+                    self.assertEqual(task(tablet, "list")[0], 401)
+                    install(issue_record("my-account", pc, tablet))
+                    self.assertEqual(snippet(tablet, "delete", {"id": entry["id"]}), (200, {"ok": True}))
+                    self.assertEqual(snippet(pc, "list"), (200, {"snippets": []}))
+                finally:
+                    gateway.terminate()
+                    gateway.wait(timeout=5)
+
+            with subprocess.Popen(saved_command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
+                try:
+                    deadline = time.monotonic() + 5
+                    while True:
+                        try:
+                            self.assertEqual(task(tablet, "list"),
+                                             (200, {"tasks": [{"id": task_id, "title": "Ödev hazırlığı", "completed": True}]}))
+                            break
+                        except ConnectionRefusedError:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(.05)
+                    self.assertEqual(task(tablet, "delete", {"id": task_id}), (200, {"tasks": []}))
+                    self.assertEqual(task(pc, "list"), (200, {"tasks": []}))
+                finally:
+                    gateway.terminate()
+                    gateway.wait(timeout=5)
+
+
+if __name__ == "__main__":
+    unittest.main()

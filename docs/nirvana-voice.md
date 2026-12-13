@@ -31,8 +31,9 @@ AURA_SHERPA_JOINER_PATH=D:\AURA\voices\sherpa\joiner.onnx
 AURA_SHERPA_KEYWORDS_PATH=D:\AURA\voices\sherpa\keywords.txt
 ```
 
-The keywords file must contain the owner-selected wake phrase (for example,
-`AURA`) in the model's expected keyword format. AURA reports unavailable rather
+The keyword file must contain the model-specific BPE tokens for `HEY AURA`
+with the single-token result label `@HEY_AURA`. Rerun the existing installer
+to migrate an older `@AURA` keyword file; the old label cannot arm the ASR. AURA reports unavailable rather
 than silently switching provider if the package, explicit license acknowledgement,
 or any model file is absent. Check `GET /api/speech/health` before enabling a
 microphone session.
@@ -97,3 +98,30 @@ short English command; this is not yet validated on the owner's microphone.
 
 The Work 913ms figure was one *warm* local Ollama time-to-first-token,
 not complete wake/ASR/TTS playback latency or a guaranteed target.
+
+## İsteğe bağlı Türkçe konuşma çözümleme
+
+Mevcut İngilizce uyandırma modeli ve `@HEY_AURA` etiketi değişmez.
+Sadece komut çözümlemesini Türkçeye almak için, lisansını ve kaynağını
+doğruladığınız çok dilli bir **CTranslate2 Faster Whisper** modelini önceden
+yerel diske hazırlayın. İngilizceye özel `.en` modeli uygun değildir.
+Model dizini en az `config.json`, `model.bin` ve `tokenizer.json` içermelidir.
+`AURA_NIRVANA_VOICE_ENABLED=1` ve mevcut KWS değişkenlerine ek olarak:
+
+```ini
+AURA_NIRVANA_ASR=whisper-tr
+AURA_NIRVANA_WHISPER_MODEL_PATH=D:\aura-voice-models\whisper-multilingual
+```
+
+Core'u yeniden başlatıp `/api/speech/health` altında `asr_profile=whisper-tr`,
+`asr_language=tr`, `asr_mode=utterance_final` ve `available=true` değerlerini
+kontrol edin. Bunlar dosya/paket hazırlığıdır, akustik kabul değildir.
+Bu modda İngilizce Sherpa **ASR** dosyaları gerekmez; KWS dosyaları gerekir.
+Model indirilmeye çalışılmaz; eksik veya çalışmayan model İngilizceye
+geçmez. Türkçe komut çözümlemesi için uyandırma bildirimi geldikten sonra
+konuşmaya başlayın. Uyandırma karesi ve önceki ses komut modeline iletilmez.
+Komut sanal bellekte en çok 10 saniye tutulur ve sonunda çözümlenir.
+Ara metin akışı yoktur; sonuç, mevcut gönderim onayını bekler.
+Mikrofon oturumu açıkken KWS, tarayıcıdan gelen PCM'yi yalnızca yerel Core'da
+işler. Bu ayar uzak istemci erişimi sağlamaz. Önceki profili geri almak
+için iki yeni ayarı kaldırıp Core'u yeniden başlatın.

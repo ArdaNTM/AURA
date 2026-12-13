@@ -1,0 +1,358 @@
+"""Train a Qwen adapter on reviewed local Parquet using a single NVIDIA GPU."""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+import tempfile
+
+import dataset_manifest as gate
+from plan_training import MODEL_ID, pinned_revision
+import verify_collator as col
+import verify_dataset as data
+import verify_tokenizer as tok
+
+SOURCE = ".aura-source.json"
+RUN = "aura-run.json"
+DONE = ".aura-checkpoint-complete"
+MODEL_FILES = ("LICENSE", "NOTICE", "config.json", "generation_config.json", "tokenizer.json",
+               "tokenizer_config.json", "special_tokens_map.json", "vocab.json",
+               "merges.txt", "chat_template.jinja", "model*.safetensors",
+               "model.safetensors.index.json")
+CHECKPOINT_FILES = ("adapter_config.json", "adapter_model.safetensors", "optimizer.pt",
+                    "scheduler.pt", "trainer_state.json", "rng_state.pth")
+MAX_PREPARED_TOKENS = 2_000_000
+
+
+def require(condition, message):
+    if not condition:
+        raise gate.ValidationError(message)
+
+
+def file_ready(path, *, max_bytes=None):
+    info = path.lstat() if path.exists() or path.is_symlink() else None
+    return (info is not None and stat.S_ISREG(info.st_mode) and info.st_size > 0
+            and (max_bytes is None or info.st_size <= max_bytes))
+
+
+def read_json(path):
+    require(file_ready(path, max_bytes=1024**2), "Beklenen yerel kimlik dosyası yok veya geçersiz.")
+    return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=gate.unique_object)
+
+
+def write_json(path, value):
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(value, stream, sort_keys=True)
+        stream.write("\n")
+
+
+def source(revision):
+    return {"schema": 1, "repo_id": MODEL_ID, "revision": pinned_revision(revision)}
+
+
+def local(path):
+    path = path.absolute()
+    require(path == path.resolve() and path != Path("/mnt") and Path("/mnt") not in path.parents,
+            "Model ve çalışma alanı için bağlı Windows sürücüsü değil Linux yerel yolu kullan.")
+    return path
+
+
+def private_dir(path):
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o077,
+            "Klasör bu kullanıcıya ait ve 0700 izinli olmalı.")
+
+
+def base_ready(path):
+    for name in ("config.json", "tokenizer.json", "tokenizer_config.json"):
+        require(file_ready(path / name), "Model yapılandırması veya tokenizer eksik.")
+    require(read_json(path / "config.json").get("model_type") == "qwen3", "Model Qwen3 değil.")
+    shards = sorted(path.glob("model*.safetensors"))
+    require(shards and all(file_ready(shard) for shard in shards), "Model safetensors dosyası eksik.")
+    index = path / "model.safetensors.index.json"
+    if index.exists():
+        mapping = read_json(index).get("weight_map")
+        require(isinstance(mapping, dict) and all(isinstance(s, str) for s in mapping.values())
+                and set(mapping.values()) == {s.name for s in shards}, "Model parça listesi tutarsız.")
+    else:
+        require(len(shards) == 1 and shards[0].name == "model.safetensors", "Model parça dizini eksik.")
+
+
+def snapshot(args):
+    from huggingface_hub import snapshot_download
+    identity = source(args.revision)
+    os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    models = local(args.models_dir)
+    models.mkdir(parents=True, mode=0o700, exist_ok=True)
+    private_dir(models)
+    dest = models / args.revision
+    lock = models / (args.revision + ".lock")
+    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    os.close(fd)
+    try:
+        require(not dest.exists() and not dest.is_symlink(), "Model hedefi zaten var; üzerine yazılmadı.")
+        with tempfile.TemporaryDirectory(prefix=".aura-model-", dir=models) as tmp:
+            stage = Path(tmp) / "snapshot"
+            snapshot_download(repo_id=MODEL_ID, revision=args.revision, local_dir=stage,
+                              endpoint="https://huggingface.co", allow_patterns=list(MODEL_FILES),
+                              token=False, max_workers=2)
+            base_ready(stage)
+            if (stage / ".cache").is_dir():
+                shutil.rmtree(stage / ".cache")
+            write_json(stage / SOURCE, identity)
+            require(not dest.exists() and not dest.is_symlink(), "Model hedefi zaten var.")
+            stage.rename(dest)
+    finally:
+        lock.unlink()
+    return {"status": "model_snapshot_ready", **identity}
+
+
+def encode_chat(tokenizer, messages, max_length):
+    turns = [(m["role"], m["content"]) for m in messages]
+    require(not any(mark and mark in text for _, text in turns for mark in tokenizer.all_special_tokens),
+            "İleti metni ayrılmış Qwen kontrol işareti içeriyor.")
+    expected, spans = tok.expected_chat(turns)
+    rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
+    require(rendered == expected, "Qwen sohbet şablonu veya metin sınırları beklenen biçimde değil.")
+    item = tokenizer(rendered, add_special_tokens=False, return_offsets_mapping=True, truncation=False)
+    ids = item["input_ids"]
+    require(0 < len(ids) <= max_length, "Örnek bağlam sınırı dışında; sessizce kesilmedi.")
+    labels, _ = tok.derive_labels(rendered, ids, item["offset_mapping"], spans, set(tokenizer.all_special_ids))
+    # Also teach EOS immediately after each assistant turn, without labeling prompt text.
+    assistant_ends = {right for _, right in spans}
+    stops = 0
+    for pos, (token, (start, end)) in enumerate(zip(ids, item["offset_mapping"], strict=True)):
+        if token == tokenizer.eos_token_id and start in assistant_ends and rendered[start:end] == tok.END:
+            labels[pos] = token
+            stops += 1
+    require(stops == len(spans), "Yanıt sonu Qwen EOS işareti doğrulanamadı.")
+    return ids, labels
+
+
+def checkpoint_files(require_scaler=False):
+    return (*CHECKPOINT_FILES, "scaler.pt") if require_scaler else CHECKPOINT_FILES
+
+
+def verify_checkpoint(path, step, *, require_scaler=False):
+    require(path.is_dir() and not path.is_symlink(), "Devam noktası bulunamadı.")
+    require(all(file_ready(path / name) for name in (*checkpoint_files(require_scaler), DONE)),
+            "Devam noktası eksik veya tamamlanmamış.")
+    require(read_json(path / DONE) == {"step": step}
+            and read_json(path / "trainer_state.json").get("global_step") == step,
+            "Devam noktası adımı eşleşmiyor.")
+
+
+@contextmanager
+def run_lock(run):
+    """Linux releases an advisory lease even after a hard process stop."""
+    import fcntl
+
+    fd = os.open(run / ".training.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+                 | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and info.st_nlink == 1 and not info.st_mode & 0o077,
+                "Özel eğitim kilidi geçersiz.")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise gate.ValidationError("Bu çalışma için eğitim zaten sürüyor.") from None
+        # Keep the inode in place so two processes cannot hold different locks.
+        yield
+    finally:
+        os.close(fd)
+
+
+def make_collator(torch, tokenizer, max_length):
+    def collator(rows):
+        batch = col.collate([(row["input_ids"], row["labels"]) for row in rows],
+                             pad_id=tokenizer.pad_token_id, max_sequence_tokens=max_length, align=8)
+        return {key: torch.tensor(value, dtype=torch.long) for key, value in batch.items()}
+
+    return collator
+
+
+def checkpoint_callback(callback_base, *, require_scaler=False):
+    class MarkCheckpoint(callback_base):
+        def on_save(self, config, state, control, **kwargs):
+            point = Path(config.output_dir) / f"checkpoint-{state.global_step}"
+            require(all(file_ready(point / name) for name in checkpoint_files(require_scaler)),
+                    "Checkpoint tamamlanamadı: optimizer, zamanlayıcı, adapter veya FP16 scaler eksik.")
+            write_json(point / DONE, {"step": state.global_step})
+            return control
+
+    return MarkCheckpoint()
+
+
+def trainer_options(args, checkpoints, *, bf16):
+    return dict(output_dir=str(checkpoints), dataset_kwargs={"skip_prepare_dataset": True},
+                packing=False, max_length=args.max_length, remove_unused_columns=False,
+                per_device_train_batch_size=1, per_device_eval_batch_size=1,
+                gradient_accumulation_steps=args.accumulate, gradient_checkpointing=True,
+                gradient_checkpointing_kwargs={"use_reentrant": False}, max_steps=args.steps,
+                save_strategy="steps", save_steps=args.save_steps, save_total_limit=3,
+                eval_strategy="steps", eval_steps=args.save_steps, prediction_loss_only=True,
+                learning_rate=2e-4, optim="paged_adamw_8bit", bf16=bf16, fp16=not bf16,
+                seed=args.seed, data_seed=args.seed, report_to=[], push_to_hub=False)
+
+
+
+def recover_final_adapter(model, checkpoint):
+    from peft import PeftModel
+
+    return PeftModel.from_pretrained(model, checkpoint, is_trainable=False,
+                                    local_files_only=True)
+
+
+def train(args):
+    require(sys.platform == "linux", "Bu eğitim Linux veya WSL2 Ubuntu gerektirir.")
+    require(128 <= args.max_length <= col.MAX_CONTEXT and args.max_length % 8 == 0
+            and 1 <= args.steps <= 100000 and 1 <= args.save_steps <= args.steps
+            and 1 <= args.accumulate <= 64 and 0 <= args.seed < 2**32, "Eğitim sınırları geçersiz.")
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import torch
+    from datasets import Dataset
+    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, TrainerCallback, set_seed
+    from trl import SFTConfig, SFTTrainer
+
+    base, run = local(args.base), local(args.run_dir)
+    require(read_json(base / SOURCE) == source(args.revision), "Model kaynağı veya commit eşleşmiyor.")
+    base_ready(base)
+    require(torch.cuda.is_available() and torch.cuda.device_count() == 1,
+            "Tek görünen NVIDIA CUDA aygıtı gerekli; CPU eğitimi yapılmadı.")
+    require(torch.cuda.get_device_capability(0) >= (7, 5), "GPU NF4 için desteklenen CUDA yeteneğine sahip değil.")
+    tokenizer = AutoTokenizer.from_pretrained(base, use_fast=True, local_files_only=True, trust_remote_code=False)
+    require(tokenizer.is_fast and tokenizer.pad_token == col.PAD_TOKEN
+            and tokenizer.eos_token == tok.END and tokenizer.pad_token_id != tokenizer.eos_token_id,
+            "Qwen hızlı tokenizer sınırları eşleşmiyor.")
+    split_rows = {"train": [], "validation": []}
+    prepared = 0
+
+    def observe(split, messages):
+        nonlocal prepared
+        if split in split_rows:
+            ids, labels = encode_chat(tokenizer, messages, args.max_length)
+            prepared += len(ids)
+            require(prepared <= MAX_PREPARED_TOKENS, "Hazırlanan token sayısı iş istasyonu sınırını aştı.")
+            col.collate([(ids, labels)], pad_id=tokenizer.pad_token_id,
+                        max_sequence_tokens=args.max_length, align=8)
+            split_rows[split].append({"input_ids": ids, "labels": labels})
+
+    counts = data.verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe)
+    require(all(split_rows.values()), "Eğitim ve doğrulama verisi gerekli.")
+    bf16 = torch.cuda.is_bf16_supported(including_emulation=False)
+    dtype = torch.bfloat16 if bf16 else torch.float16
+    identity = {**source(args.revision), "dataset_sha256": args.dataset_sha256,
+                "licenses": sorted(set(args.allow_license)), "max_length": args.max_length,
+                "max_steps": args.steps, "save_steps": args.save_steps, "accumulate": args.accumulate,
+                "seed": args.seed, "precision": "bf16" if bf16 else "fp16", "profile": "qlora-nf4-r8-v1"}
+    checkpoints = run / "checkpoints"
+    adapter = run / "adapter"
+    if args.resume_step is None:
+        run.mkdir(mode=0o700, parents=False, exist_ok=False)
+    private_dir(run)
+    with run_lock(run):
+        resume = None
+        if args.resume_step is None:
+            write_json(run / RUN, identity)
+            checkpoints.mkdir(mode=0o700)
+        else:
+            require(0 < args.resume_step <= args.steps and read_json(run / RUN) == identity,
+                    "Devam parametreleri özel çalışma kaydıyla eşleşmiyor.")
+            private_dir(checkpoints)
+            require(not adapter.exists() and not adapter.is_symlink(), "Bitmiş adapter zaten var.")
+            candidate = checkpoints / f"checkpoint-{args.resume_step}"
+            verify_checkpoint(candidate, args.resume_step, require_scaler=not bf16)
+            steps = [int(p.name[11:]) for p in checkpoints.glob("checkpoint-*") if p.name[11:].isdigit()]
+            require(max(steps, default=0) == args.resume_step, "Yalnız son tamamlanmış nokta ile devam edilir.")
+            resume = str(candidate)
+
+        set_seed(args.seed)
+        model = AutoModelForCausalLM.from_pretrained(
+            base, quantization_config=BitsAndBytesConfig(load_in_4bit=True,
+                bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=dtype),
+            dtype=dtype, local_files_only=True, trust_remote_code=False, use_safetensors=True,
+            device_map={"": 0}, attn_implementation="sdpa")
+        model.config.use_cache = False
+        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True,
+                                               gradient_checkpointing_kwargs={"use_reentrant": False})
+        if args.resume_step == args.steps:
+            # Trainer.train() can execute another step when the checkpoint was
+            # saved at max_steps mid-epoch. Re-export the verified final LoRA
+            # directly if training finished but adapter publication was stopped.
+            model = recover_final_adapter(model, resume)
+            completed_steps = args.steps
+        else:
+            model = get_peft_model(model, LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,
+                         target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], task_type="CAUSAL_LM", bias="none"))
+
+            trainer = SFTTrainer(model=model, processing_class=tokenizer,
+                data_collator=make_collator(torch, tokenizer, args.max_length),
+                args=SFTConfig(**trainer_options(args, checkpoints, bf16=bf16)),
+                train_dataset=Dataset.from_list(split_rows["train"]),
+                eval_dataset=Dataset.from_list(split_rows["validation"]),
+                callbacks=[checkpoint_callback(TrainerCallback, require_scaler=not bf16)])
+            trainer.train(resume_from_checkpoint=resume)
+            completed_steps = trainer.state.global_step
+            require(completed_steps == args.steps, "Eğitim istenen adımda tamamlanmadı.")
+        with tempfile.TemporaryDirectory(prefix=".adapter-stage-", dir=run) as tmp:
+            stage = Path(tmp) / "adapter"
+            model.save_pretrained(stage, safe_serialization=True)
+            require(file_ready(stage / "adapter_model.safetensors"), "Adapter yazılmadı.")
+            write_json(stage / "aura-adapter.json", identity)
+            require(not adapter.exists() and not adapter.is_symlink(), "Adapter hedefi zaten var.")
+            stage.rename(adapter)
+        return {"status": "local_adapter_saved", "revision": args.revision, "rows": counts,
+                "steps": completed_steps, "precision": identity["precision"]}
+
+
+def main():
+    parser = argparse.ArgumentParser(description="AURA: onaylı yerel veriyle NVIDIA QLoRA")
+    commands = parser.add_subparsers(dest="command", required=True)
+    fetch = commands.add_parser("snapshot", help="Sabit Qwen commit’ini yerel modele indir")
+    fetch.add_argument("--models-dir", required=True, type=Path)
+    fetch.add_argument("--revision", required=True, type=pinned_revision)
+    build = commands.add_parser("train", help="Yerel Parquet ile safetensors adapter eğit")
+    for flag in ("base", "dataset", "run-dir"):
+        build.add_argument("--" + flag, required=True, type=Path)
+    build.add_argument("--revision", required=True, type=pinned_revision)
+    build.add_argument("--dataset-sha256", required=True)
+    build.add_argument("--allow-license", required=True, action="append")
+    build.add_argument("--max-length", type=int, default=512)
+    build.add_argument("--steps", type=int, default=20)
+    build.add_argument("--save-steps", type=int, default=5)
+    build.add_argument("--accumulate", type=int, default=4)
+    build.add_argument("--seed", type=int, default=42)
+    build.add_argument("--resume-step", type=int)
+    args = parser.parse_args()
+    try:
+        result = snapshot(args) if args.command == "snapshot" else train(args)
+    except ImportError:
+        print("Model Factory eğitim bağımlılıkları eksik; ayrı Linux ortamını kur.", file=sys.stderr)
+        return 2
+    except gate.ValidationError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print("İşlem kesildi; bitmiş adapter olarak işaretlenmedi.", file=sys.stderr)
+        return 130
+    except Exception as exc:
+        kind = "CUDA bellek yetersiz" if type(exc).__name__ == "OutOfMemoryError" else "bağımlılık, dosya veya çalışma hatası"
+        print(f"İşlem tamamlanmadı: {kind}.", file=sys.stderr)
+        return 2
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

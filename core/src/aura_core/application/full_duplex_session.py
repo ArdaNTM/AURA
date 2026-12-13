@@ -90,7 +90,9 @@ def whisper_cpu_threads() -> int:
 class FasterWhisperRecognizer:
     """Shared local STT runtime: one decode, serialized inference, sticky CPU retry."""
 
-    def __init__(self, *, model_size: str | None = None, device: str = "auto", compute_type: str = "auto") -> None:
+    def __init__(self, *, model_size: str | None = None, device: str = "auto", compute_type: str = "auto",
+                 require_multilingual: bool = False) -> None:
+        self._require_multilingual = require_multilingual
         self._model_size = model_size
         self._device = device
         self._compute_type = compute_type
@@ -151,18 +153,23 @@ class FasterWhisperRecognizer:
         model = configured_whisper_model(device, self._model_size)
         extras = {}
         if local_files_only:
-            from faster_whisper.utils import download_model
-
             if not os.path.isdir(model):
+                if self._require_multilingual:
+                    raise ValueError("Offline Turkish STT model directory is missing")
+                from faster_whisper.utils import download_model
+
                 model = download_model(model, local_files_only=True)
             # Even a locally cached model must have its tokenizer to avoid an
             # independent upstream fallback in the tokenizer constructor.
             if not os.path.isfile(os.path.join(model, "tokenizer.json")):
                 raise ValueError("Offline STT tokenizer is missing")
             extras["local_files_only"] = True
-        return WhisperModel(
+        loaded = WhisperModel(
             model, device=device, compute_type=precision, cpu_threads=whisper_cpu_threads(), **extras,
         )
+        if self._require_multilingual and not loaded.model.is_multilingual:
+            raise ValueError("A multilingual STT model is required for Turkish")
+        return loaded
 
     def _load(self, device: str, precision: str, *, local_files_only: bool = False) -> None:
         try:

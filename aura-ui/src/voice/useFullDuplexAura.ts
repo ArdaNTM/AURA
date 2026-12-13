@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getVoiceReadiness, respondAsAssistant } from "../api/client";
 import { normalizeSpeechText } from "../AuraJarvisBridge";
 import { OrderedAudioPlayback } from "./orderedAudioPlayback";
+import { speechEventMatchesSession, browserOutputDelay } from "./voiceOutputMeasurement";
+import { finishCapture, type CaptureBoundary, type CaptureStageTiming } from "./voiceStageTiming";
 import { parseOperationalNotice, type OperationalNotice } from "./eventAnnouncements";
 
 type UIEvent = {
@@ -55,7 +57,7 @@ function decodeBase64(value: string): Blob {
 }
 
 export function useFullDuplexAura(
-  onTranscript: (text: string) => void,
+  onTranscript: (text: string, timing?: CaptureStageTiming) => void,
   onSpeechState?: (state: "listening" | "speaking" | "idle" | "error") => void,
 ) {
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -76,6 +78,7 @@ export function useFullDuplexAura(
   const sessionIdRef = useRef<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recorderBoundariesRef = useRef(new WeakMap<MediaRecorder, CaptureBoundary>());
   const pcmModeRef = useRef(false);
   const pcmNodeRef = useRef<AudioWorkletNode | null>(null);
   const pcmGainRef = useRef<GainNode | null>(null);
@@ -92,6 +95,7 @@ export function useFullDuplexAura(
   const speakingRef = useRef(false);
   const playerRef = useRef<HTMLAudioElement | null>(null);
   const orderedPlaybackRef = useRef<OrderedAudioPlayback | null>(null);
+  const playbackEpochRef = useRef(0);
   const onTranscriptRef = useRef(onTranscript);
   const onSpeechStateRef = useRef(onSpeechState);
 
@@ -99,6 +103,7 @@ export function useFullDuplexAura(
   onSpeechStateRef.current = onSpeechState;
 
   const stopPlayer = useCallback(() => {
+    playbackEpochRef.current += 1;
     orderedPlaybackRef.current?.cancel();
     const player = playerRef.current;
     if (player) {
@@ -162,28 +167,40 @@ export function useFullDuplexAura(
       }
       const data = event.data ?? {};
       if (event.event === "SpeechAudioReady") {
+        const playbackSession = sessionIdRef.current;
+        if (!speechEventMatchesSession(playbackSession, data.session_id)) return;
+        const playbackEpoch = playbackEpochRef.current;
         const encoded = data.audio_base64;
         if (typeof encoded !== "string") return;
         const mimeType = typeof data.mime_type === "string" ? data.mime_type : "audio/wav";
         const playback = orderedPlaybackRef.current ?? new OrderedAudioPlayback();
         orderedPlaybackRef.current = playback;
         const receivedAt = performance.now();
+        const isCurrentPlayback = () => playbackEpochRef.current === playbackEpoch
+          && sessionIdRef.current === playbackSession;
         void playback.enqueue(new Blob([decodeBase64(encoded)], { type: mimeType }), () => {
+          if (!isCurrentPlayback()) return;
           speakingRef.current = true;
           setSpeaking(true);
           onSpeechStateRef.current?.("speaking");
-          const id = sessionIdRef.current;
-          if (id) void postJson("/api/speech/sessions/latency", { session_id: id, confirmed: true, stage: "browser_first_audio", milliseconds: performance.now() - receivedAt }).catch(() => undefined);
+        }, 1, () => {
+          if (!isCurrentPlayback()) return;
+          const milliseconds = browserOutputDelay(receivedAt, performance.now());
+          if (milliseconds !== null) void postJson("/api/speech/sessions/latency", {
+            session_id: playbackSession, confirmed: true, stage: "browser_first_audio", milliseconds,
+          }).catch(() => undefined);
         }).then(() => {
+          if (!isCurrentPlayback()) return;
           speakingRef.current = false;
           setSpeaking(false);
           onSpeechStateRef.current?.("listening");
         }).catch((error: unknown) => {
+          if (!isCurrentPlayback()) return;
           setMessage(error instanceof Error ? `SES OYNATMA İZNİ: ${error.message}` : "SES OYNATMA ENGELLENDİ");
           onSpeechStateRef.current?.("error");
         });
       } else if (event.event === "SpeechAudioStop") {
-        stopPlayer();
+        if (speechEventMatchesSession(sessionIdRef.current, data.session_id)) stopPlayer();
       } else if (event.event === "AURAOperationalWarning") {
         const warning = parseOperationalNotice(data.code, event.timestamp);
         if (warning) setOperationalNotice(warning);
@@ -326,17 +343,23 @@ export function useFullDuplexAura(
               const recorder = new MediaRecorder(stream as MediaStream);
               recorderRef.current = recorder;
               recorder.ondataavailable = (event) => {
-                if (event.data.size > 0) chunksRef.current.push(event.data);
+                if (sessionIdRef.current === id && recorderRef.current === recorder && event.data.size > 0) {
+                  chunksRef.current.push(event.data);
+                }
               };
               recorder.onstop = () => {
+                if (sessionIdRef.current !== id || recorderRef.current !== recorder) return;
+                const boundary = recorderBoundariesRef.current.get(recorder);
+                recorderBoundariesRef.current.delete(recorder);
                 const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
                 chunksRef.current = [];
                 if (recorderRef.current === recorder) recorderRef.current = null;
-                if (blob.size > 0 && sessionIdRef.current) {
+                if (blob.size > 0) {
                   processingRef.current = true;
                   setBusy(true);
                   setMessage("KONUŞMA ALGILANDI — STT İŞLENİYOR");
                   void blob.arrayBuffer().then((buffer) => {
+                    if (sessionIdRef.current !== id) return null;
                     let binary = "";
                     const bytes = new Uint8Array(buffer);
                     const step = 0x8000;
@@ -344,22 +367,25 @@ export function useFullDuplexAura(
                       binary += String.fromCharCode(...bytes.subarray(offset, offset + step));
                     }
                     return postJson<{ transcript: string }>("/api/speech/sessions/audio", {
-                      session_id: sessionIdRef.current,
+                      session_id: id,
                       audio_base64: btoa(binary),
                       confirmed: true,
                     });
                   }).then((result) => {
+                    if (!result || sessionIdRef.current !== id) return;
                     const value = result.transcript.trim();
                     setTranscript(value);
                     if (value) {
-                      onTranscriptRef.current(value);
+                      onTranscriptRef.current(value, finishCapture(boundary, performance.now()));
                       setMessage("TRANSKRİPSİYON HAZIR — GÖREVİ BAŞLATMAK İÇİN AÇIK ONAY GEREKLİ");
                     } else {
                       setMessage("KONUŞMA METNE DÖNÜŞMEDİ");
                     }
                   }).catch((error: unknown) => {
+                    if (sessionIdRef.current !== id) return;
                     setMessage(error instanceof Error ? `STT HATASI: ${error.message}` : "STT HATASI");
                   }).finally(() => {
+                    if (sessionIdRef.current !== id) return;
                     processingRef.current = false;
                     setBusy(false);
                     speechStartedAtRef.current = null;
@@ -386,6 +412,7 @@ export function useFullDuplexAura(
           now - lastVoiceAtRef.current >= 850 &&
           now - speechStartedAtRef.current >= 250
         ) {
+          const boundary: CaptureBoundary = { lastVoice: lastVoiceAtRef.current, vadFinalized: now };
           if (pcmModeRef.current) {
             const endingId = sessionIdRef.current;
             pcmQueueRef.current = pcmQueueRef.current.then(async () => {
@@ -398,16 +425,19 @@ export function useFullDuplexAura(
               if (text) {
                 setWakeDetected(false);
                 setTranscript(text);
-                onTranscriptRef.current(text);
+                onTranscriptRef.current(text, finishCapture(boundary, performance.now()));
                 setMessage("METİN İNCELEMEYE HAZIR — HENÜZ GÖNDERİLMEDİ");
               }
             }).catch(error => {
+              if (endingId !== sessionIdRef.current) return;
               setMessage(error instanceof Error ? error.message : "ASR FINALIZE ERROR");
             });
             speechStartedAtRef.current = null;
             bargeInSentRef.current = false;
           } else if (recorderRef.current?.state === "recording") {
-            recorderRef.current.stop();
+            const recorder = recorderRef.current;
+            recorderBoundariesRef.current.set(recorder, boundary);
+            recorder.stop();
           } else speechStartedAtRef.current = null;
         }
         frameRef.current = requestAnimationFrame(tick);
@@ -445,16 +475,17 @@ export function useFullDuplexAura(
     streamRef.current = null;
     analyserRef.current = null;
     amplitudeRef.current = 0;
-    await audioContextRef.current?.close().catch(() => undefined);
-    audioContextRef.current = null;
     const id = sessionIdRef.current;
     sessionIdRef.current = null;
+    stopPlayer();
+    const captureContext = audioContextRef.current;
+    audioContextRef.current = null;
     setSessionId(null);
     setActive(false);
     setBusy(false);
     processingRef.current = false;
     speechStartedAtRef.current = null;
-    stopPlayer();
+    await captureContext?.close().catch(() => undefined);
     if (id) {
       try {
         await fetch(`${API_BASE}/api/speech/sessions/${encodeURIComponent(id)}`, {
