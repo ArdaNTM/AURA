@@ -88,6 +88,12 @@ export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSe
           </button>}
           <button type="button" className="astral-pill" onClick={onDiscard}>Ses metnini bırak</button>
         </div>
+        {wasCorrected && <details className="mt-2">
+          <summary className="cursor-pointer">İlk metinle karşılaştır</summary>
+          <p>Bu, mikrofonun ilk algıladığı metin. Karşılaştırmak, düzeltmeni değiştirmez ve hiçbir şey göndermez.</p>
+          <div role="region" aria-label="İlk algılanan ses metni" aria-describedby={keyboardHelp} tabIndex={0}
+            className="max-h-28 overflow-auto whitespace-pre-wrap break-words focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">{pending.originalText}</div>
+        </details>}
         {!blocked && <TranscriptTaskReview text={pending.text} />}
       </>}
     </section>
