@@ -13,7 +13,7 @@ import sys
 from typing import BinaryIO
 
 from oci_a1_source_bundle import (
-    BUNDLE_MANIFEST, COMMIT, CORE_PREFIX, MAX_BYTES, MAX_PATHS, OPTIONAL, PREVIEW, REQUIRED,
+    BUNDLE_MANIFEST, COMMIT, CORE_PREFIX, HTTPS_CHAT, MAX_BYTES, MAX_PATHS, OPTIONAL, PREVIEW, REQUIRED,
     RUNTIME_RESOURCES, SHA256, _safe_path,
 )
 
@@ -67,7 +67,7 @@ def _metadata(raw: bytes, expected_commit: str, expected_digest: str) -> tuple[d
                 or mode not in ("0644", "0755")):
             raise StageBlocked("Paketin dosya kimliği veya kipi geçersiz.")
         rel = path.removeprefix(CORE_PREFIX)
-        if path not in REQUIRED | OPTIONAL | PREVIEW and (
+        if path not in REQUIRED | OPTIONAL | PREVIEW | HTTPS_CHAT and (
             path == rel or any(part.startswith(".") for part in rel.split("/"))
             or (not rel.endswith(".py") and rel not in RUNTIME_RESOURCES)
         ):
@@ -78,6 +78,8 @@ def _metadata(raw: bytes, expected_commit: str, expected_digest: str) -> tuple[d
         raise StageBlocked("Paket zorunlu çalışma zamanı dosyalarını içermiyor.")
     if PREVIEW.intersection(files) and not PREVIEW.issubset(files):
         raise StageBlocked("Yerel sohbet önizlemesinin dosya grubu eksik.")
+    if HTTPS_CHAT.intersection(files) and not HTTPS_CHAT.issubset(files):
+        raise StageBlocked("Yerel HTTPS sohbetinin dosya grubu eksik.")
     return files, release
 
 

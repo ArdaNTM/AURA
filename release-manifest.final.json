@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T02:56:18.329827+00:00",
-  "git_commit": "eb17e414b83b255de7b75f3bb052558625f08997",
+  "generated_at": "2026-12-13T03:08:20.414672+00:00",
+  "git_commit": "94bde7a2e4004303c317f1944dea4e9fd94d15c2",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6a5969ce793868a7d89eb4a0ded15030fb1b44724d1c1e35dc31e60bd7c1193f",
-  "file_count": 680,
+  "release_digest": "sha256:999d5fc228c5f1fb12f4d9cbed27329671af2a5cb459d813aeb39c2bcddd2915",
+  "file_count": 685,
   "files": [
     {
       "path": ".gitattributes",
@@ -746,7 +746,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "7d189fcee5cf1e18dbb9d537fc0b1727e1c4f6e4358cc46d8a29feb1438916a6"
+      "sha256": "4b022f6064ed9b27d150be113ea9526b57d7f1643c421975114704c2b1a2ac6c"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -773,8 +773,12 @@
       "sha256": "6b171fea89c9adb1e0aef987bed2cb39977627900552264cb5e12f8a88515b50"
     },
     {
+      "path": "core/deployment/oci/oci_a1_launch_local_https.py",
+      "sha256": "9dfa9c417c4be3cc2d85026d41acf08eb61b420751e342c6767c58e289bcb7a6"
+    },
+    {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
-      "sha256": "9da16225dcb616bd5419a3f5d52c899598270db830ec734b148174b7b5824f17"
+      "sha256": "80cf140f9f14667f8cf2592dd3b89cfcb8d773ff6075ae7eaf481768fd347b94"
     },
     {
       "path": "core/deployment/oci/oci_a1_state.py",
@@ -790,7 +794,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_verify_stage.py",
-      "sha256": "bee61c12af86c431ae7e1eda1e500183d2b2edec840e81a95015e36b7a6ec54a"
+      "sha256": "e443e88f97f1cb18e04d5410eda3c66593c631a812be04c5699d609e67b45668"
     },
     {
       "path": "core/deployment/oci/oci_a1_web_bundle.py",
@@ -854,7 +858,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "bf6df15e7329b55f0322876f6e09540a714031e7c7b4d5e4cc2d6eeb6b5f4fe0"
+      "sha256": "014bb885f8aaea3c7635e32c805a7eb8118b296c5e121856d3cf23c785271378"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2574,7 +2578,7 @@
     },
     {
       "path": "core/tests/test_oci_a1_source_bundle.py",
-      "sha256": "e71cf76f3254c8a8acb9f2151afe779ee1c5d57e6b0840ad507666516d3bfb84"
+      "sha256": "bc57220ac4d483099e7661e82e7cbd378d13ef2d1285ae2eca92b92bc1295fb9"
     },
     {
       "path": "core/tests/test_oci_a1_state.py",
@@ -2663,6 +2667,22 @@
     {
       "path": "scripts/check_offline_hand_wasm.mjs",
       "sha256": "c781d301ea0d967ee6f7d9d92fc66edd597b70fe7ff82a5361e31131e356283a"
+    },
+    {
+      "path": "scripts/https_chat/chat.js",
+      "sha256": "5d7aa0771d6ffdb976980d4f3f0ab675d7b3784d062c13e46761c2566c1c6126"
+    },
+    {
+      "path": "scripts/https_chat/gateway.py",
+      "sha256": "d6df9cdfd2ad874aa239f19f75c82ddd6c0af1576bd378460fc7c96dfa154bda"
+    },
+    {
+      "path": "scripts/https_chat/index.html",
+      "sha256": "110d8abea85f778894f19265f76142073a1ddb28880df36f24fa19b531df8383"
+    },
+    {
+      "path": "scripts/https_chat/README.tr.md",
+      "sha256": "899c156a5b6a057a5571e7bd865a021a4e0a2b13ff9b733f2017808100e55312"
     },
     {
       "path": "scripts/Invoke-AuraF27BuildRuntime.ps1",

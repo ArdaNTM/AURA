@@ -111,3 +111,31 @@ Ayrı `aura-chat-` sohbet anahtarını yalnızca gizli terminal istemine gir.
 Owner anahtarını kullanma; anahtarı komuta veya tarayıcıya yazma. Terminalde
 görünen rastgele `http://127.0.0.1:PORT/` adresini aynı makinede aç.
 Bu önizleme paket kurulurken otomatik başlamaz. İşin bitince Ctrl+C.
+
+### Doğrulanmış Core paketinden aynı makinede HTTPS sohbeti
+
+Yeni kaynak arşivinde yalnız dört HTTPS sohbet dosyası bulunur; özel anahtar,
+sertifika, kullanıcı verisi ve cihaz listesi arşive girmez. Eski arşivler bu
+komutla başlatılmaz; kendi eski kaynak doğrulama akışları değişmez.
+
+Önce güvenilen arşiv özetini kontrol et ve arşivi yalnız servis kullanıcısının
+yazabildiği, 0700 izinli yeni bir dizine çıkar. Core’un ayrı loopback sohbet
+kanalı ve tarayıcının güvendiği **127.0.0.1 IP SAN** içeren TLS sertifikası
+önceden hazırlanmış olmalı. Çıkarılmış paketten değil, **güvenilen araç
+klasöründeki** komuttan başlat:
+
+```sh
+python3.13 -B /YOL/GUVENILIR/oci_a1_launch_local_https.py \
+  --stage-dir "$HAZIRLIK" --commit "$COMMIT" \
+  --bundle-manifest-sha256 "$GUVENILEN_KAYNAK_MANIFEST_SHA256" \
+  --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+  --core-key-file /guvenli/core-key --devices /guvenli/devices.json
+```
+
+Kaynak manifest özeti bağımsız, güvenilen kayıttan alınır; aday dizini
+özetinden farklıdır. Anahtar ve cihaz listesi paketin dışında, servis
+kullanıcısına ait 0600 kipli normal dosyalar olmalı. Tarayıcıda
+`https://127.0.0.1:8443/` adresini yalnız aynı makinede aç. Tarayıcıya Core
+veya Owner anahtarını verme; yalnız ayrı cihaz anahtarı kullanılır. Komut,
+kurulum ya da Core/Ollama başlatma yapmaz, ağdan erişim açmaz. Başka
+cihaza, tünele veya ters vekile sunma. İşin bitince Ctrl+C.
