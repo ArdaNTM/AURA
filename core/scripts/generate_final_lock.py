@@ -177,6 +177,7 @@ def files_to_hash() -> list[Path]:
         ROOT / ".github" / "workflows" / "aura-device-chat.yml",
         ROOT / "core" / "deployment" / "oci",
         ROOT / ".github" / "workflows" / "aura-oci-a1-smoke.yml",
+        ROOT / ".github" / "workflows" / "aura-oci-a1-paired-candidate.yml",
         ROOT / "aura-ui" / "public" / "aura-pcm-worklet.js",
         ROOT / "aura-ui" / "public" / "recovery.html",
         ROOT / "aura-ui" / "public" / "aura-recovery.css",
