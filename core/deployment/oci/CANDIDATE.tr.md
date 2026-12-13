@@ -41,3 +41,22 @@ Bu kriptografik imza veya Oracle çalışırlık kanıtı değildir; bağımsız
 olmadan kaynağı doğrulanmış sayma. Core’u hazırlamadan önce
 [Oracle A1 kurulum reçetesindeki](README.tr.md) mevcut arşiv ve açılan
 kaynak ağacı doğrulamasını da uygula. Kurulum yetkisi ayrıca gerekir.
+
+### İki paketi tek komutla yerel Linux'ta prova et
+
+Hazırlıkta kullandığın güvenilir kaynak ağacının **test bağımlılıkları kurulu**
+Python ortamından çalıştır. Bu komut paket kurmaz; sağlanan Python ortamında
+Core ve pytest yoksa durur. Özet, paketin içinden değil ayrı güvenilir
+kayıttan gelmelidir.
+
+```sh
+python -B core/deployment/oci/oci_a1_candidate_rehearse.py \
+  --directory "$ADAY_DIZINI" --commit "$COMMIT" --index-sha256 "$ADAY_SHA256"
+```
+
+Komut paketleri doğrular, geçici özel dizine kopyalar, statik ana sayfayı
+yerel HTTP'de açıp Türkçe ve API'den ayrı olduğunu denetler. Ardından açılan
+Core'u gerçek giriş noktasıyla başlatır ve yalnızca yerel sentetik
+sağlayıcıyla Türkçe yanıtı sınar. Bittiğinde süreçler ve geçici dizin
+kapanır. Tarayıcı ile Core birbirine bağlanmaz; OCI, cihaz eşleme,
+mikrofon, kamera veya gerçek model performansı sınanmaz.

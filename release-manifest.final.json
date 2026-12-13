@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T00:10:33.537961+00:00",
-  "git_commit": "456a9a43d42ae792d1f9cf69ed25cde78c89911f",
+  "generated_at": "2026-12-13T00:39:44.380491+00:00",
+  "git_commit": "b4a8014564949dd0b80c3f05ad20e4daeb58610a",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:3d711152739b28b78af9edc427736caeecbe07a5145cb04d1675ce25f2c73cf6",
-  "file_count": 664,
+  "release_digest": "sha256:22b03d5111cbdc07c6855fc8a2a58e5aab118af46be8b65e2d9e7922d3653b44",
+  "file_count": 666,
   "files": [
     {
       "path": ".gitattributes",
@@ -726,7 +726,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "ad866f1762a6ac506a942a3a746587b4f97281b1af2a79ea4b604b02c4c5db68"
+      "sha256": "ddee06506de9008c1ffb12a32ad023f01f99d263fd9db405aec2ce394d284823"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -739,6 +739,10 @@
     {
       "path": "core/deployment/oci/oci_a1_candidate.py",
       "sha256": "f5206ce5313044a5f504088e160e526ea3ca5227a2c62628d9bc8faf3437aa85"
+    },
+    {
+      "path": "core/deployment/oci/oci_a1_candidate_rehearse.py",
+      "sha256": "d546213754491bafad2f92ac15f46e3183296eec10c09f141cce263e3c9d7a29"
     },
     {
       "path": "core/deployment/oci/oci_a1_host.py",
@@ -822,7 +826,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "d0c4ac711f24929153270fba9d6dfef8ce19868b7798eaff60c1c6afbab5aefb"
+      "sha256": "cf07dafdb04e34c3bf623a713656f490e5204e59446e763a95bf2adc0e950674"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2523,6 +2527,10 @@
     {
       "path": "core/tests/test_oci_a1_candidate.py",
       "sha256": "dbfaa94042df2b2ca2385f8c0ce34fa93388cb6627ead34434ce8fdeba120106"
+    },
+    {
+      "path": "core/tests/test_oci_a1_candidate_rehearse.py",
+      "sha256": "a6e7011c200ce4423807f490d65558944a607465ee4cffdb32311531f9855d20"
     },
     {
       "path": "core/tests/test_oci_a1_core_launch.py",
