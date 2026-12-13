@@ -22,6 +22,28 @@ metadata, never approval authority. No model tool can execute a patch, invoke
 Git, mint a receipt, update the release lock or promote a release. Existing
 external MCP activation/attestation remains unchanged.
 
+## İsteğe bağlı: yerel modelden tek inceleme taslağı
+
+Linux'ta boşta çalışan döngüyü açmadan, bir insan tek bir sabit araştırma
+yardımcısı için inceleme isteyebilir. Güvenilir kaynak sürümünün özeti,
+mevcut özel inceleme dizini ve operatörün zaten başlattığı loopback Ollama
+gerekir. Sadece sabit stok Qwen3 4B Q4 veya mevcut özet-adlı Model Factory
+etiketi kabul edilir; araç model indirmez veya bir süreç başlatmaz.
+
+~~~sh
+PYTHONPATH="$JAS/core/src" python -B -m aura_core.evolution.operator_patch_proposal \
+  --checkout "$JAS" --review-dir "$OZEL_INCELEME" \
+  --task kaynakca --port 11439 --expected-release "sha256:$KAYNAK_SHA" \
+  --model "$DOGRULANMIS_ETIKET" --expected-model "$OLLAMA_MANIFEST_SHA"
+~~~
+
+İkinci sabit görev `--task aralik`. Yalnız seçilen izinli kaynağın metni
+127.0.0.1 üzerindeki sabit modele gider. Model özeti istekten önce ve sonra
+doğrulanır. Çıktı ya `NO_PROPOSAL` ya da özel dizindeki inceleme dosyasının
+kimliğidir. Model metni komut olarak çalışmaz; aday kaynak, sürüm özeti,
+yetkilendirme ve onay durumu değişmez. Sonraki insan incelemesi ve ayrı PR
+kabulü aşağıdaki gibi devam eder. Taslak kabul edilmiş bir düzeltme değildir.
+
 ## Live Windows proposal verification
 
 From the trusted released JAS checkout, use a Core-account-owned independently

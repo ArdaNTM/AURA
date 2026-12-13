@@ -374,6 +374,30 @@ Her satırdaki offer_host_port, belirtilen tünelin teklif tarafındaki portudur
 }
 ```
 
+### İncelenen metinlerden toplu işi hazırla
+
+Yukarıdaki planı elle kurmak yerine 1–8 işin her satırında
+`request_sha256` yerine `"message": "İncelenen Türkçe istek"` kullan.
+Bu hazırlık girdisini 0700 kipli özel bir dizinde, 0600 kipli düz JSON
+dosyası olarak kaydet. Yalnız bu işçiye göndermeye yetkili olduğun metinleri
+gir. Yerel cihaz parolalarını ya da kanal anahtarlarını JSON'a koyma.
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py prepare-batch \
+  --spec "$INCELEDIGIM_OZEL_JSON" --spec-sha256 "$ONAYLI_GIRDI_SHA256" \
+  --output "$OZEL_UST_DIZIN/yeni-paket"
+```
+
+Çıktı yeni olmalıdır; önceki bir paketi değiştirmez. Başarıda
+`controller/<iş>/request.json` her isteği standart biçimde saklar.
+`worker/<iş>` boştur. İki rol aynı `approved.json` belgesine ve çıktıda
+bildirilen tek plan özetine sahiptir. İşçi kopyasında istek metni bulunmaz.
+Komut yeni anahtar üretmez, herhangi bir veri göndermez ve GPU'yu
+başlatmaz. İşlerin kimliklerini ve plan özetini yeniden incele; yalnız işçi
+kopyasını yetkili makineye taşı, mevcut süreçle ayrı anahtarları ve güvenilen
+CA dosyalarını kur, sonra her denetleyici teklifini açıkça başlat. Yarım
+kalan hazırlık dizinini yeniden kullanma; incele, ayrı özel ad seç.
+
 Her onaylı plan için ayrı bir **gözden geçirilmiş** SHA-256 değeri kullan.
 Aşağıdaki ilk komut ağ veya GPU kullanmadan yalnız yerel üst veriyi gösterir.
 İkincisi hazır işleri belirtilen süre ve adet sınırları içinde yürütür:

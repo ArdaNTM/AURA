@@ -491,7 +491,10 @@ def decode_batch(path, expected):
     with directory(parent) as fd:
         raw = read_at(fd, path.name, BATCH_LIMIT)
     require(hmac.compare_digest(digest(raw), expected), "Onaylanan toplu iş planı özeti eşleşmedi.")
-    plan = json.loads(raw, object_pairs_hook=unique_pairs)
+    return parent, batch_profile(json.loads(raw, object_pairs_hook=unique_pairs), parent, path.name)
+
+
+def batch_profile(plan, parent, filename):
     fields = {"version", "model", "model_sha256", "budget", "jobs"}
     require(isinstance(plan, dict) and set(plan) == fields and type(plan["version"]) is int
             and plan["version"] == 1, "GPU toplu iş planı sürümü veya biçimi geçersiz.")
@@ -519,7 +522,7 @@ def decode_batch(path, expected):
         channel = batch_int(row["channel_port"], 1, 65535)
         host_port = batch_int(row["offer_host_port"], 1, 65535)
         names = [batch_name(row[key]) for key in ("directory", "channel_key", "trust_ca")]
-        require(len(set([path.name, *names])) == 4, "Plan, iş dizini, kanal anahtarı ve CA ayrı olmalı.")
+        require(len(set([filename, *names])) == 4, "Plan, iş dizini, kanal anahtarı ve CA ayrı olmalı.")
         jobs.append(SimpleNamespace(
             **vars(profile), directory=parent / names[0], channel_key_file=parent / names[1],
             trust_ca=parent / names[2], channel_port=channel, channel_host=f"{HOST}:{host_port}",
@@ -529,7 +532,61 @@ def decode_batch(path, expected):
     for name in ("directory", "channel_key_file", "channel_port", "request_sha256"):
         require(len({getattr(row, name) for row in jobs}) == len(jobs),
                 "Her toplu iş ayrı dizin, anahtar, yerel kanal ve istek özeti gerektirir.")
-    return parent, jobs
+    return jobs
+
+
+def prepare_batch(args):
+    """Materialize plans and canonical requests, without credentials or network."""
+    source = args.spec.absolute()
+    output = args.output.absolute()
+    require(source == source.resolve() and BATCH_NAME.fullmatch(source.name)
+            and BATCH_NAME.fullmatch(output.name),
+            "Yerel hazırlık girdisi ve yeni paket adı bağlantısız olmalı.")
+    with directory(source.parent) as source_fd:
+        raw = read_at(source_fd, source.name, BATCH_LIMIT + 8 * INPUT_LIMIT)
+    require(hmac.compare_digest(digest(raw), args.spec_sha256),
+            "İncelenen toplu hazırlık girdisinin özeti eşleşmedi.")
+    spec = json.loads(raw, object_pairs_hook=unique_pairs)
+    require(isinstance(spec, dict) and isinstance(spec.get("jobs"), list) and 1 <= len(spec["jobs"]) <= 8,
+            "Hazırlıkta 1–8 açıkça incelenmiş metin işi gerekli.")
+    plan = {**spec, "jobs": []}
+    requests = []
+    for row in spec["jobs"]:
+        require(isinstance(row, dict) and "message" in row and "request_sha256" not in row,
+                "Her hazırlık satırı yalnız sabit kanal alanları ve bir metin isteği içermeli.")
+        request = {"message": job(io.BytesIO(encode({"message": row["message"]})))}
+        requests.append(request)
+        plan["jobs"].append({**{k: v for k, v in row.items() if k != "message"},
+                             "request_sha256": digest(encode(request))})
+    rows = batch_profile(plan, output / "worker", "approved.json")
+    # Keys, public CAs and job directories must not alias each other across
+    # rows, apart from a deliberately shared public CA.
+    restricted = {item.directory.name for item in rows} | {item.channel_key_file.name for item in rows}
+    require(len(restricted) == 2 * len(rows)
+            and not any(item.trust_ca.name in restricted or item.channel_key_file.name in {REQUEST, RESULT, CLAIM}
+                        for item in rows),
+            "İş dizini, kanal anahtarı ve güvenilen CA birbirinden ayrı olmalı.")
+    plan_bytes = encode(plan)
+    require(len(plan_bytes) <= BATCH_LIMIT, "Hazırlanan plan boyut sınırını aştı.")
+
+    with directory(output.parent) as parent_fd:
+        # Never replace an already approved or partially prepared output.
+        os.mkdir(output.name, 0o700, dir_fd=parent_fd)
+        with directory(output) as package_fd:
+            for role in ("controller", "worker"):
+                os.mkdir(role, 0o700, dir_fd=package_fd)
+                with directory(output / role) as role_fd:
+                    for item, request in zip(rows, requests, strict=True):
+                        os.mkdir(item.directory.name, 0o700, dir_fd=role_fd)
+                        if role == "controller":
+                            with directory(output / role / item.directory.name) as job_fd:
+                                write_once(job_fd, REQUEST, request)
+                    write_once(role_fd, "approved.json", plan)
+            os.fsync(package_fd)
+        os.fsync(parent_fd)
+    return {"status": "private_batch_prepared_not_started", "plan_sha256": digest(plan_bytes),
+            "jobs": [{"directory": item.directory.name, "request_sha256": item.request_sha256}
+                     for item in rows]}
 
 
 def batch_state(pin_value, row, fd):
@@ -737,6 +794,10 @@ def process_batch(args):
 def main():
     parser = argparse.ArgumentParser(description="Tek onaylı GPU işini kapalı HTTPS kanalında taşı.")
     sub = parser.add_subparsers(dest="action", required=True)
+    prepare = sub.add_parser("prepare-batch", help="Yerel inceleme girdisinden açık onay bekleyen bir GPU iş paketi hazırla.")
+    prepare.add_argument("--spec", type=Path, required=True)
+    prepare.add_argument("--spec-sha256", type=pin, required=True)
+    prepare.add_argument("--output", type=Path, required=True)
     for name in ("pull-batch", "inspect-batch", "recover-batch-result"):
         batch = sub.add_parser(name)
         batch.add_argument("--plan", type=Path, required=True)
@@ -794,6 +855,9 @@ def main():
                            help="Ollama çalıştırmadan mevcut ve sabitlenmiş sonucu geri gönder.")
     args = parser.parse_args()
     require(sys.platform == "linux", "Bu işlem Linux ya da WSL2 gerektirir.")
+    if args.action == "prepare-batch":
+        sys.stdout.write(encode(prepare_batch(args)).decode("utf-8"))
+        return 0
     if args.action in {"pull-batch", "inspect-batch"}:
         report, status = process_batch(args)
         sys.stdout.write(encode(report).decode("utf-8"))

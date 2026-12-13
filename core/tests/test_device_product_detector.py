@@ -1,5 +1,6 @@
 """Contract checks plus opt-in actual NanoDet on operator-provided photos."""
 from pathlib import Path
+from importlib.util import find_spec
 import os
 import struct
 import tempfile
@@ -51,6 +52,46 @@ class ProductDetectorTests(unittest.TestCase):
                 detector._model_bytes(alias, detector.MODEL_SHA256)
             with self.assertRaisesRegex(ValueError, "integrity"):
                 detector._model_bytes(model, detector.MODEL_SHA256)
+
+    def test_yolox_cannot_use_nanodet_hash_or_wrong_owner_asset(self):
+        for pin in (detector.MODEL_SHA256, "0" * 64):
+            with self.subTest(pin=pin), self.assertRaisesRegex(ValueError, "pinned"):
+                detector.DeviceProductDetectorYoloX(Path("/missing"), pin)
+
+    @unittest.skipUnless(find_spec("numpy"), "optional local detector dependency")
+    def test_yolox_abstains_when_any_class_is_ambiguous_or_dominant_and_unsupported(self):
+        import numpy as np
+
+        def logits(product, other_class, other):
+            data = np.zeros((1, 8400, 85), dtype=np.float32)
+            data[0, :2, 4] = 1
+            data[0, 0, 5 + 66] = product
+            data[0, 1, 5 + other_class] = other
+            return data
+
+        self.assertIn("klavye", detector._yolox_label(logits(.85, 16, .40), np))
+        for values in ((.71, 28, .68), (.8, 16, .95), (.49, 16, .25)):
+            self.assertEqual(detector._yolox_label(logits(*values), np), detector.NO_PRODUCT)
+        with self.assertRaises(RuntimeError):
+            detector._yolox_label(logits(1.2, 16, .25), np)
+
+    @unittest.skipUnless(os.environ.get("AURA_NATIVE_YOLOX_ONNX"), "operator supplies pinned model")
+    def test_native_yolox_comparison_set(self):
+        service = detector.DeviceProductDetectorYoloX(
+            Path(os.environ["AURA_NATIVE_YOLOX_ONNX"]), detector.YOLOX_SHA256,
+        )
+        cases = {
+            "cup": "Fotoğrafta fincan veya bardak görünüyor.",
+            "bottle": "Fotoğrafta şişe görünüyor.",
+            "keyboard": "Fotoğrafta klavye görünüyor.",
+            "unfamiliar": detector.NO_PRODUCT,
+            "dog": detector.NO_PRODUCT,
+            "blank": detector.NO_PRODUCT,
+        }
+        directory = Path(os.environ["AURA_NATIVE_YOLOX_FIXTURES"])
+        for name, result in cases.items():
+            with self.subTest(name=name):
+                self.assertEqual(service.detect((directory / f"{name}.png").read_bytes()), result)
 
     @unittest.skipUnless(os.environ.get("AURA_NATIVE_NANODET_ONNX"), "operator supplies pinned model")
     def test_native_model_classifies_known_photo_and_abstains_on_negative(self):

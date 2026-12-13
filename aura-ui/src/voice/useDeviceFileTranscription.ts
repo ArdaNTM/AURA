@@ -143,17 +143,17 @@ export function useDeviceFileTranscription() {
     return convertFile(key, file);
   }
 
-  function stopAndConvert(key: string) {
+  function stopAndConvert(key: string, handoff?: (text: string) => boolean, settled?: () => void) {
     if (!available || !microphoneAllowed || microphone.phase !== "recording" || file ||
-        review !== null || conversion.current || document.hidden || !DEVICE_KEY.test(key)) return;
-    microphone.stopAndConvert(recording => {
+        review !== null || conversion.current || document.hidden || !DEVICE_KEY.test(key)) return false;
+    return microphone.stopAndConvert(recording => {
       // Preserve the local recording for an explicit retry if conversion fails.
       choose(recording);
-      void convertFile(key, recording);
+      void convertFile(key, recording, handoff).finally(settled);
     });
   }
 
-  async function convertFile(key: string, file: File) {
+  async function convertFile(key: string, file: File, handoff?: (text: string) => boolean) {
     const controller = new AbortController();
     conversion.current = controller;
     setWorking(true);
@@ -181,13 +181,17 @@ export function useDeviceFileTranscription() {
         throw new Error("response");
       }
       const result: unknown = await response.json();
-      if (conversion.current !== controller || document.hidden) return;
+      if (conversion.current !== controller || controller.signal.aborted || document.hidden) return;
       if (!record(result) || Object.keys(result).length !== 1 || typeof result.text !== "string"
           || !result.text.trim() || result.text.length > MAX_DRAFT || result.text.includes(key)
           || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(result.text)) throw new Error("response");
       clearFile();
-      setReview(result.text);
-      setNotice("Yazıya çevrildi. İstersen düzenleyip mesaj taslağına ekle.");
+      if (handoff?.(result.text.trim())) {
+        setNotice("Yazıya çevrilen kayıt sohbet isteği olarak gönderildi.");
+      } else {
+        setReview(result.text);
+        setNotice("Yazıya çevrildi. İstersen düzenleyip mesaj taslağına ekle.");
+      }
     } catch {
       if (conversion.current === controller) setNotice("Kayıt yazıya çevrilemedi. Henüz hiçbir mesaj gönderilmedi.");
     } finally {

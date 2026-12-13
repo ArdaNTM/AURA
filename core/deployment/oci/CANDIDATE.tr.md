@@ -849,6 +849,20 @@ göndermen gerekir. Arka planda dinleme ve “Hey AURA” uyandırma bu
 seçeneğe dahil değildir. Fiziksel telefon ve canlı Oracle kurulumu
 ayrıca doğrulanmalıdır.
 
+Aynı ekranda **Tek adımda sesli sohbet** ayrıca açılırsa, yalnızca boş
+mesaj taslağı ve seçili alıntı yokken **Kaydı sohbete gönder** düğmesi
+kullanılabilir. Bu açık seçim mikrofonu kapatır, kaydı yerel
+Whisper'a gönderir ve geçerli metni inceleme adımı olmadan tek bir sohbet
+isteği olarak iletir. Normal dönüştürme ve dosya seçimi hâlâ inceleme
+gerektirir. Süre sona erince veya sadece durdurunca otomatik gönderim yoktur.
+**Çevirmeyi durdur** işlemi sohbet isteği başlamadan önce zinciri keser;
+istek başladıktan sonra **Yanıtı durdur** beklemeyi bitirir, gönderilmiş
+isteği geri alamaz. Anahtar değişince veya sayfa gizlenince doğrudan kip
+kapanır. Konuşma otomatik kaydedilmez. Sesli yanıt için aşağıdaki ayrı
+okuma seçeneğini etkinleştir; tarayıcı gerekiyorsa yeniden dokunmanı ister.
+Bu kip sürekli dinleme ya da uyandırma kelimesi değildir.
+
+
 Piper ile sesli yanıt etkinse, `/cihaz` sayfasında **Yeni yanıtları sesli
 oku** seçeneği kullanılabilir. Varsayılan olarak kapalıdır; yeniden yükleme
 veya cihaz anahtarı değişikliği seçimi sıfırlar. Yalnız açıkça gönderilen
@@ -878,6 +892,21 @@ kullan. Aynı çalıştırma hesabına ait 0600 kipli özel dosya:
 ```json
 {"version":2,"model_path":"/guvenli/object_detection_nanodet_2022nov.onnx","model_sha256":"4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186"}
 ```
+
+Daha yüksek CPU ve bellek maliyetini kabul ediyorsan
+[OpenCV Zoo YOLOX 640](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/object_detection_yolox)
+(Apache 2.0) kipini ayrıca seçebilirsin. Aynı OpenCV sürümü kullanılır.
+35.858.002 baytlık model aynı sabit upstream commit'ten gelir; indirme
+ve çalışma zamanı değişikliği kendiliğinden yapılmaz:
+
+```json
+{"version":3,"model_path":"/guvenli/object_detection_yolox_2022nov.onnx","model_sha256":"c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"}
+```
+
+Bu kip de yalnız sabit Türkçe kategorilerden birini döndürür; güçlü
+ama desteklenmeyen bir sınıf veya birbirine yakın iki sınıf varsa
+sonuç vermekten kaçınır. Hız veya doğruluk garantisi değildir.
+NanoDet (`version: 2`) ve YOLOX (`version: 3`) arasında otomatik geçiş yoktur.
 
 CPU kipi serbest metin üretmez, görseli Ollama'ya göndermez ve desteklenmeyen
 veya düşük güvenli bir nesneye etiket vermez. Önceki Ollama görsel kipi

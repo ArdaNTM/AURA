@@ -137,6 +137,95 @@ class LocalHttpsWorker(unittest.TestCase):
 
         return workers, lease, rows, peers, run, inspect
 
+    def test_prepare_private_jobs_then_run_generated_plan_through_tls(self):
+        def run(*argv, code=0):
+            proc = subprocess.run([sys.executable, "-IB", SCRIPT, *argv],
+                                  capture_output=True, text=True, timeout=30)
+            self.assertEqual(proc.returncode, code, proc.stderr)
+            return proc
+
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (model_port, requests):
+            root = Path(name)
+            lease = root / "lease"
+            lease.mkdir(mode=0o700)
+            source, out = root / "reviewed.json", root / "batch"
+            cert, key = root / "tls.crt", root / "tls.key"
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                            "-subj", "/CN=fixture", "-addext", "subjectAltName=IP:127.0.0.1",
+                            "-out", cert, "-keyout", key], check=True, capture_output=True)
+            key.chmod(0o600)
+            cert_sha = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+            with socket.socket() as first, socket.socket() as second:
+                first.bind(("127.0.0.1", 0))
+                second.bind(("127.0.0.1", 0))
+                ports = [sock.getsockname()[1] for sock in (first, second)]
+            items = [dict(directory=f"task-{i}", channel_key=f"key-{i}", trust_ca="peer.crt",
+                          channel_port=port, offer_host_port=port, server_cert_sha256=cert_sha,
+                          message=f"  Kısa Türkçe özeti hazırla {i}.  ") for i, port in enumerate(ports)]
+            budget = {"context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1048576}
+            spec = dict(version=1, model=TAG, model_sha256=DIGEST, budget=budget, jobs=items)
+            encoded = json.dumps(spec, ensure_ascii=False).encode()
+            source.write_bytes(encoded)
+            source.chmod(0o600)
+            prep = ["prepare-batch", "--spec", source, "--output", out, "--spec-sha256"]
+            run(*prep, "d" * 64, code=2)
+            self.assertFalse(out.exists())
+            # No tool, URL, path, or command extra fields; nothing is written on validation failure.
+            invalid = json.dumps({**spec, "jobs": [{**items[0], "command": "ignored"}]}).encode()
+            source.write_bytes(invalid)
+            run(*prep, hashlib.sha256(invalid).hexdigest(), code=2)
+            self.assertFalse(out.exists())
+            source.write_bytes(encoded)
+            source_pin = hashlib.sha256(encoded).hexdigest()
+            prepared = run(*prep, source_pin)
+            self.assertNotIn("Kısa Türkçe", prepared.stdout + prepared.stderr)
+            data = json.loads(prepared.stdout)
+            self.assertEqual(data["status"], "private_batch_prepared_not_started")
+            self.assertEqual(requests, [])
+            worker, controller = out / "worker", out / "controller"
+            plan = worker / "approved.json"
+            self.assertEqual(plan.read_bytes(), (controller / plan.name).read_bytes())
+            self.assertNotIn("Kısa Türkçe".encode(), plan.read_bytes())
+            self.assertEqual(hashlib.sha256(plan.read_bytes()).hexdigest(), data["plan_sha256"])
+            self.assertEqual(plan.stat().st_mode & 0o777, 0o600)
+            run(*prep, source_pin, code=2)  # Existing reviewed outputs are untouched.
+            self.assertEqual(hashlib.sha256(plan.read_bytes()).hexdigest(), data["plan_sha256"])
+
+            daemons = []
+            for i, (row, port) in enumerate(zip(data["jobs"], ports, strict=True)):
+                job_name = row["directory"]
+                stored = controller / job_name / "request.json"
+                self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(hashlib.sha256(stored.read_bytes()).hexdigest(), row["request_sha256"])
+                self.assertEqual(json.loads(stored.read_bytes())["message"], items[i]["message"].strip())
+                self.assertEqual(list((worker / job_name).iterdir()), [])
+                self.assertFalse((controller / f"key-{i}").exists())
+                for side in (controller, worker):
+                    credential = side / f"key-{i}"
+                    credential.write_text("aura-gpu-" + str(i) * 43 + "\n")
+                    credential.chmod(0o600)
+                args = ["offer", "--directory", controller / job_name, "--channel-key-file", controller / f"key-{i}",
+                        "--cert", cert, "--tls-key", key, "--channel-port", str(port),
+                        "--request-sha256", row["request_sha256"], "--model", TAG, "--model-sha256", DIGEST]
+                daemon = subprocess.Popen([sys.executable, "-IB", SCRIPT, *args], stdout=subprocess.PIPE,
+                                          stderr=subprocess.PIPE, text=True)
+                self.addCleanup(self.close_server, daemon)
+                with selectors.DefaultSelector() as selector:
+                    selector.register(daemon.stdout, selectors.EVENT_READ)
+                    self.assertTrue(selector.select(timeout=5))
+                self.assertEqual(json.loads(daemon.stdout.readline())["status"], "local_https_offer_ready")
+                daemons.append(daemon)
+            shutil.copyfile(cert, worker / "peer.crt")
+            pull = run("pull-batch", "--plan", plan, "--plan-sha256", data["plan_sha256"],
+                       "--gpu-lease-dir", lease, "--port", str(model_port), "--timeout", "8")
+            self.assertEqual([x["status"] for x in json.loads(pull.stdout)["jobs"]], ["delivered", "delivered"])
+            for i, daemon in enumerate(daemons):
+                _, err = daemon.communicate(timeout=5)
+                self.assertEqual(daemon.returncode, 0, err)
+                self.assertEqual((controller / f"task-{i}" / "result.json").read_bytes(),
+                                 (worker / f"task-{i}" / "result.json").read_bytes())
+            self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
+
     def test_batch_runs_two_independent_tls_approvals_and_does_not_repeat(self):
         with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
             workers, lease, _, peers, run, inspect = self.batch_fixture(

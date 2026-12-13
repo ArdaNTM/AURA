@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T19:38:45.051662+00:00",
-  "git_commit": "61fc578723c69031f5f21046ac06e7a33cc00032",
+  "generated_at": "2026-12-13T20:04:17.386051+00:00",
+  "git_commit": "c6d318baf0106839e1e6651a32d9d7cdf8044eed",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:dc7892ba469a4b55175732faf35fb198454278f901885a0cb3526997cbb11532",
-  "file_count": 706,
+  "release_digest": "sha256:d77f33a503aa9a43868972dd9a6af141c1def58deed45a7485f2c37c421a8a7a",
+  "file_count": 707,
   "files": [
     {
       "path": ".gitattributes",
@@ -398,7 +398,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "79f5bc733c4787f176b713f4d435baa6e5e24f076009c8d8955222d3e2fb79ae"
+      "sha256": "67046c1b24bfd948d42772217fa703234023e584e52b5b14654eedbf1bbe6956"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
@@ -642,11 +642,11 @@
     },
     {
       "path": "aura-ui/src/voice/useDeviceFileTranscription.ts",
-      "sha256": "1b8109eb2a542a5eb54f8c7cfa6a69bd2d10da4cfe08d5b5d19d2e8d12a65419"
+      "sha256": "a3a3cfa15a343153dbf529f7961cb5e5a4249eb746f6ac7d9934fc06d49f7a13"
     },
     {
       "path": "aura-ui/src/voice/useDeviceMicrophone.ts",
-      "sha256": "61d8e5f9ec71fc42a0181470a45644b5598192311b76adb4a20cc9d72a492371"
+      "sha256": "5afc5bd1d3a8371681414066e970b66f49f3d9676401798262d4c751efdee74d"
     },
     {
       "path": "aura-ui/src/voice/useDeviceReplyAudio.ts",
@@ -770,7 +770,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "561c731a4b1d87b94ade5a2fb1cc6d8b0afb6da15716fc5a75287feb2da7fefe"
+      "sha256": "f8630d9d1903046489b83b5a43a7c85de278528483a15fc89464275dd069af38"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -1114,7 +1114,7 @@
     },
     {
       "path": "core/src/aura_core/application/device_product_detector.py",
-      "sha256": "8908b01c354161d8875e726f526f6dba4e55ff39cc5d6f5ae6d31b53c96f3580"
+      "sha256": "22b517b5f3c3833d17a7880dcf004d0f75643c0ac7d066332c4b4480bd170e1f"
     },
     {
       "path": "core/src/aura_core/application/device_sessions.py",
@@ -1302,7 +1302,7 @@
     },
     {
       "path": "core/src/aura_core/application/paired_device_vision.py",
-      "sha256": "d8b2ff58e52bb65b7bcbb252233768ae66468dd252069fecf0ce01b37d4106c4"
+      "sha256": "39d452c3119b2629057ca085615a8377be710d963343e9eba4ff592ee0283303"
     },
     {
       "path": "core/src/aura_core/application/paired_device_voice.py",
@@ -1679,6 +1679,10 @@
     {
       "path": "core/src/aura_core/evolution/offline_feature_preview.py",
       "sha256": "986df17f687258e4d263d046aacca8c8a5457a282c2c653d38ff4452918fcfda"
+    },
+    {
+      "path": "core/src/aura_core/evolution/operator_patch_proposal.py",
+      "sha256": "03c75eaf39df870032109e66c64be302ca040fa23816879766eca0e08fa82ca6"
     },
     {
       "path": "core/src/aura_core/evolution/owner_authority.py",
@@ -2650,7 +2654,7 @@
     },
     {
       "path": "core/tests/test_oci_a1_source_bundle.py",
-      "sha256": "9ea9df7e06245e2d8d0d6195da145660833db63de52e8ed8fc75ff2edb09628f"
+      "sha256": "9878fff9f5a6b5177502815dcb8b961e670e605858896207f1d687da6ed49888"
     },
     {
       "path": "core/tests/test_oci_a1_state.py",
@@ -2702,7 +2706,7 @@
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_GOVERNED_SELF_CODE_IMPROVEMENT.md",
-      "sha256": "12fe0de78e0713586abe2c1e1e3fce3c6373bb647126514c839678c42760ca26"
+      "sha256": "a19681b07049c9eb82333b172fffb74242c92f7d3405857f4ea761eaa5f396d2"
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_JARVIS_LOCAL_SUBSYSTEMS.md",
@@ -2790,7 +2794,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "9b3ebf42168b672a038b341c20c1abb0e129528ced9126f5d7fadcff1e7903bb"
+      "sha256": "5c29a0c46e2a6dc388ff0846eee2665d513f3411b746b587e3c1cfaf6de7b371"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

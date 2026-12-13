@@ -281,10 +281,51 @@ export default function DeviceChat() {
   const credential = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const pending = useRef<AbortController | null>(null);
+  const [directOptIn, setDirectOptIn] = useState(false);
+  const directConsent = useRef(false);
+  const [voiceTurnBusy, setVoiceTurnBusy] = useState(false);
+  const voiceTurn = useRef<{ sending: boolean } | null>(null);
   const available = supportedHttpsHost();
   const voice = useDeviceReplyAudio();
   const transcription = useDeviceFileTranscription();
   useEffect(() => () => { pending.current?.abort(); savedRequest.current?.abort(); pending.current = null; savedRequest.current = null; }, []);
+
+  const stopTranscription = transcription.stop;
+  const stopReplyAudio = voice.stop;
+  useEffect(() => {
+    const hide = () => {
+      directConsent.current = false;
+      setDirectOptIn(false);
+      if (!voiceTurn.current) return;
+      voiceTurn.current = null;
+      pending.current?.abort();
+      pending.current = null;
+      stopTranscription();
+      stopReplyAudio();
+      setVoiceTurnBusy(false);
+      setBusy(false);
+      setStatus("Sesli istek durduruldu. Yeniden gönderilmedi.");
+    };
+    const visibility = () => { if (document.hidden) hide(); };
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", hide);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", hide);
+      voiceTurn.current = null;
+    };
+  }, [stopReplyAudio, stopTranscription]);
+
+  function finishVoiceTurn() {
+    voiceTurn.current = null;
+    setVoiceTurnBusy(false);
+  }
+
+  function forgetDirectConsent() {
+    directConsent.current = false;
+    setDirectOptIn(false);
+    finishVoiceTurn();
+  }
 
   function setMessage(text: string) {
     setDraft(previous => ({ text, accountDerived: Boolean(text.trim()) && previous.accountDerived }));
@@ -295,6 +336,7 @@ export default function DeviceChat() {
   }
 
   function revokeVoiceAccess() {
+    forgetDirectConsent();
     clearRestoredDraft();
     setSelectedClips([]);
     setSnippets(null);
@@ -305,7 +347,11 @@ export default function DeviceChat() {
   }
 
   function stop(clear: boolean) {
+    const beforeVoiceSubmission = voiceTurn.current?.sending === false;
+    finishVoiceTurn();
     if (clear) {
+      directConsent.current = false;
+      setDirectOptIn(false);
       clearRestoredDraft();
       setVisionSession(previous => previous + 1);
       voice.forget();
@@ -325,7 +371,9 @@ export default function DeviceChat() {
       setTaskSession(previous => previous + 1);
       credential.current?.focus();
     }
-    setStatus(clear ? "Bu sayfadaki sohbet ve anahtar temizlendi." : "Yanıtı bekleme durduruldu. Mesaj yeniden gönderilmedi.");
+    setStatus(clear ? "Bu sayfadaki sohbet ve anahtar temizlendi." : beforeVoiceSubmission
+      ? "Sesli istek iptal edildi. Sohbete mesaj gönderilmedi."
+      : "Yanıtı bekleme durduruldu. Mesaj yeniden gönderilmedi.");
   }
 
   function resetSaved() {
@@ -338,6 +386,7 @@ export default function DeviceChat() {
   }
 
   function changeCredential() {
+    forgetDirectConsent();
     clearRestoredDraft();
     setVisionSession(previous => previous + 1);
     voice.forget();
@@ -353,7 +402,7 @@ export default function DeviceChat() {
   }
 
   async function saved(action: "save" | "list" | "delete", payload: Record<string, string>) {
-    if (!available || busy || savedRequest.current) return;
+    if (!available || busy || savedRequest.current || voiceTurn.current) return;
     const key = credential.current?.value ?? "";
     if (!keyPattern.test(key)) {
       setStatus("Önce geçerli cihaz anahtarını gir.");
@@ -414,7 +463,7 @@ export default function DeviceChat() {
   }
 
   function resumeClip(item: Snippet) {
-    if (!available || pending.current || savedRequest.current) return;
+    if (!available || pending.current || savedRequest.current || voiceTurn.current) return;
     if (!keyPattern.test(credential.current?.value ?? "") ||
         !clipBound([item]) || !item.message.trim() || item.message.length > 4000) return;
     const selection = selectedClips.some(clip => clip.id === item.id) ? selectedClips : [...selectedClips, item];
@@ -430,7 +479,7 @@ export default function DeviceChat() {
   }
 
   function draftTaskHelp(title: string) {
-    if (!available || pending.current || savedRequest.current || message.trim() || selectedClips.length ||
+    if (!available || pending.current || savedRequest.current || voiceTurn.current || message.trim() || selectedClips.length ||
         !keyPattern.test(credential.current?.value ?? "") || !title.trim() || title.length > 320) return;
     setDraft({ text: "Bu görev için uygulanabilir bir plan öner. Görevi benim adıma yürütme.\n\nGörev başlığı: " + title,
       accountDerived: true });
@@ -438,11 +487,35 @@ export default function DeviceChat() {
     composer.current?.focus();
   }
 
-  async function send(event: FormEvent) {
+  function send(event: FormEvent) {
     event.preventDefault();
-    if (!available || pending.current || savedRequest.current) return;
+    if (!available || pending.current || savedRequest.current || voiceTurn.current) return;
+    void submitChat(message.trim(), credential.current?.value ?? "", selectedClips.map(clip => clip.id));
+  }
+
+  function sendRecording() {
     const key = credential.current?.value ?? "";
-    const text = message.trim();
+    if (!directConsent.current || !available || voiceTurn.current || document.hidden || pending.current ||
+        savedRequest.current || composer.current?.value.trim() || selectedClips.length || !keyPattern.test(key)) return;
+    const turn = { sending: false };
+    voiceTurn.current = turn;
+    setVoiceTurnBusy(true);
+    const started = transcription.stopAndConvert(key, text => {
+      if (voiceTurn.current !== turn || !directConsent.current || document.hidden ||
+          credential.current?.value !== key || composer.current?.value.trim()
+          || pending.current || savedRequest.current) return false;
+      turn.sending = true;
+      // Preserve a manually retryable draft on chat failure, but never silently retry it.
+      setDraft({ text, accountDerived: true });
+      void submitChat(text, key, [], turn);
+      return true;
+    }, () => {
+      if (voiceTurn.current === turn && !turn.sending) finishVoiceTurn();
+    });
+    if (!started) finishVoiceTurn();
+  }
+
+  async function submitChat(text: string, key: string, clipIds: string[], direct?: { sending: boolean }) {
     if (!keyPattern.test(key) || !text || text.includes(key)) {
       setStatus("Geçerli cihaz anahtarını ayrı alana, mesajını mesaj alanına gir.");
       return;
@@ -450,7 +523,6 @@ export default function DeviceChat() {
     const autoGeneration = voice.beginReply();
     const controller = new AbortController();
     pending.current = controller;
-    const clipIds = selectedClips.map(clip => clip.id);
     const usedClip = clipIds.length > 0;
     const request = clipIds.length > 1 ? { message: text, saved_clip_ids: clipIds }
       : usedClip ? { message: text, saved_clip_id: clipIds[0] } : { message: text };
@@ -521,6 +593,7 @@ export default function DeviceChat() {
       clearTimeout(timer);
       if (reader) void reader.cancel().catch(() => {});
       if (pending.current === controller) { pending.current = null; setBusy(false); }
+      if (direct && voiceTurn.current === direct) finishVoiceTurn();
     }
   }
 
@@ -565,7 +638,7 @@ export default function DeviceChat() {
         </label>
         <label className="grid gap-1">Mesajın
           <textarea ref={composer} value={message} onChange={event => setMessage(event.target.value)} maxLength={4000}
-            required rows={3} className="rounded border border-cyan-900 bg-slate-950 p-2" />
+            required readOnly={voiceTurnBusy} rows={3} className="rounded border border-cyan-900 bg-slate-950 p-2" />
         </label>
         {selectedClips.length > 0 && <section aria-label="Seçilen kayıtlı alıntılar" className="grid gap-2 rounded border border-cyan-900 p-3">
           <p>Bu {selectedClips.length} kayıt yalnızca bir sonraki mesajınla yerel modele gönderilecek.</p>
@@ -580,18 +653,35 @@ export default function DeviceChat() {
             onClick={() => setSelectedClips([])}>Alıntıları temizle</button>
         </section>}
         <div className="flex flex-wrap gap-2">
-          <button type="submit" disabled={!available || busy || saving} className="astral-pill">Gönder</button>
+          <button type="submit" disabled={!available || busy || saving || voiceTurnBusy} className="astral-pill">Gönder</button>
           <button type="button" disabled={!busy} onClick={() => stop(false)} className="astral-pill">Yanıtı durdur</button>
           <button type="button" onClick={() => stop(true)} className="astral-pill">Anahtarı ve sohbeti temizle</button>
         </div>
       </form>
       {transcription.available && <details className="mt-5 space-y-3 rounded-lg border border-cyan-900/70 p-3"
-        onToggle={event => { if (!event.currentTarget.open && transcription.microphone.phase !== "idle") transcription.microphone.cancel(); }}>
+        onToggle={event => {
+          if (event.currentTarget.open) return;
+          if (voiceTurn.current) stop(false);
+          else if (transcription.microphone.phase !== "idle") transcription.microphone.cancel();
+        }}>
         <summary className="cursor-pointer font-semibold">WAV kaydını yazıya çevir</summary>
         <p className="text-sm text-cyan-200/80">
           15 saniyeye kadar mono, 16 kHz, 16 bit PCM WAV seç. Dosya yalnızca açık bir yazıya çevirme isteğiyle bu geçide gönderilir.
-          Mesaj kendiliğinden gönderilmez.
+          Varsayılan olarak metni göndermeden önce incelersin.
         </p>
+        {transcription.microphoneAllowed && <label className="flex items-start gap-2 text-sm text-cyan-100">
+          <input type="checkbox" className="mt-1" checked={directOptIn} onChange={event => {
+            const enabled = event.target.checked;
+            if (!enabled && voiceTurn.current) stop(false);
+            directConsent.current = enabled;
+            setDirectOptIn(enabled);
+          }} />
+          <span>Tek adımda sesli sohbet
+            <span className="block text-cyan-200/80">Yalnız bu sayfada. “Kaydı sohbete gönder” kaydı yazıya çevirip
+              inceleme olmadan yerel modele gönderir. Yanıtı duymak için “Yeni yanıtları sesli oku”yu ayrıca aç.
+              Kayıt kendiliğinden başlamaz.</span>
+          </span>
+        </label>}
         {transcription.review === null ? <>
           {transcription.microphoneAllowed && !transcription.working && <>
             <p className="text-sm text-cyan-200/80">
@@ -599,7 +689,7 @@ export default function DeviceChat() {
             </p>
             <div className="flex flex-wrap gap-2">
               {transcription.microphone.phase === "idle" && !transcription.file &&
-                <button type="button" className="astral-pill"
+                <button type="button" className="astral-pill" disabled={busy || saving || voiceTurnBusy}
                   onClick={() => {
                     voice.stop();
                     transcription.startMicrophone(credential.current?.value ?? "");
@@ -607,6 +697,9 @@ export default function DeviceChat() {
               {transcription.microphone.phase === "recording" && <>
                 <button type="button" className="astral-pill"
                   onClick={() => transcription.stopAndConvert(credential.current?.value ?? "")}>Durdur ve yazıya çevir</button>
+                {directOptIn && <button type="button" className="astral-pill"
+                  disabled={busy || saving || voiceTurnBusy || !!message.trim() || selectedClips.length > 0}
+                  onClick={sendRecording}>Kaydı sohbete gönder</button>}
                 <button type="button" className="astral-pill"
                   onClick={transcription.microphone.stop}>Kaydı durdur</button>
               </>}
@@ -628,7 +721,7 @@ export default function DeviceChat() {
               onChange={event => { transcription.microphone.cancel(); transcription.choose(event.target.files?.[0] ?? null); }} />
           </label>
           {transcription.working ? <button type="button" className="astral-pill"
-            onClick={transcription.stop}>Çevirmeyi durdur</button>
+            onClick={() => { if (voiceTurn.current) stop(false); else transcription.stop(); }}>Çevirmeyi durdur</button>
             : <button type="button" className="astral-pill" disabled={!transcription.file || transcription.microphone.phase !== "idle"}
               onClick={() => void transcription.convert(credential.current?.value ?? "")}>Yazıya çevir</button>}
         </> : <>
@@ -676,16 +769,19 @@ export default function DeviceChat() {
           <p>Sen: {item.message}</p><p className="mt-2 text-cyan-200">AURA: {item.answer}</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {clipBound([item]) && item.message.trim() && item.message.length <= 4000 &&
-              <button type="button" className="astral-pill" disabled={busy || saving || (
+              <button type="button" className="astral-pill" disabled={busy || saving || voiceTurnBusy || (
                 !selectedClips.some(clip => clip.id === item.id) && !clipBound([...selectedClips, item])
               )} onClick={() => resumeClip(item)}>Bu kayıttan devam et</button>}
-            {clipBound([item]) ? <button type="button" disabled={busy || saving || (
+            {clipBound([item]) ? <button type="button" disabled={busy || saving || voiceTurnBusy || (
               !selectedClips.some(clip => clip.id === item.id) && !clipBound([...selectedClips, item])
             )} className="astral-pill"
               aria-pressed={selectedClips.some(clip => clip.id === item.id)}
-              onClick={() => setSelectedClips(previous => previous.some(clip => clip.id === item.id)
-                ? previous.filter(clip => clip.id !== item.id)
-                : clipBound([...previous, item]) ? [...previous, item] : previous)}>
+              onClick={() => {
+                if (voiceTurn.current) return;
+                setSelectedClips(previous => previous.some(clip => clip.id === item.id)
+                  ? previous.filter(clip => clip.id !== item.id)
+                  : clipBound([...previous, item]) ? [...previous, item] : previous);
+              }}>
               {selectedClips.some(clip => clip.id === item.id) ? "Alıntıyı seçimden çıkar" : "Sonraki mesaja alıntı ekle"}
             </button> : <p className="text-sm text-cyan-200/80">Bu kayıt alıntı için fazla uzun.</p>}
             <button type="button" disabled={busy || saving} className="astral-pill"
@@ -696,7 +792,7 @@ export default function DeviceChat() {
       <DeviceVision key={"vision-" + visionSession} available={available} getKey={() => credential.current?.value ?? ""} />
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""}
         onInvalidKey={revokeVoiceAccess} onAsk={draftTaskHelp}
-        allowAsk={!busy && !saving && !message.trim() && selectedClips.length === 0} />
+        allowAsk={!busy && !saving && !voiceTurnBusy && !message.trim() && selectedClips.length === 0} />
       <DeviceSessions key={"sessions-" + taskSession} available={available} getKey={() => credential.current?.value ?? ""}
         beforeLogout={revokeVoiceAccess} onInvalidKey={revokeVoiceAccess}
         onLogout={() => { stop(true); setStatus("Bu cihazın oturumu sunucuda kapatıldı. Diğer cihazlar etkilenmedi."); }} />

@@ -92,9 +92,11 @@ export function useDeviceMicrophone() {
       state.frames.length = 0;
       (convert ?? state.complete)(file);
       setNotice(convert ? "Mikrofon kapatıldı." : "Kayıt bu cihazda hazır. Yazıya çevir demeden yüklenmez.");
+      return true;
     } else {
       if (state) state.frames.length = 0;
       setNotice("Kayıt çok kısa veya kullanılamıyor. Ses gönderilmedi.");
+      return false;
     }
   }, [detach]);
 
