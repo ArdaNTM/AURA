@@ -416,6 +416,31 @@ class PostgresTaskAcceptance(unittest.TestCase):
                         self.assertEqual(both.stat().st_mode & 0o777, 0o600)
                         for private in (title.encode(), turn["message"].encode(), DB_PASSWORD.encode(), b"my-account"):
                             self.assertNotIn(private, both.read_bytes())
+                        offline_check = [*cli, "verify-postgres-device", "--source", str(both),
+                                         "--expected-fingerprint", receipt_both["fingerprint"]]
+
+                        def verify_with(account, key_file, command=offline_check):
+                            return subprocess.run([*command, "--account", account,
+                                                   "--encryption-key-file", str(key_file)],
+                                                  capture_output=True, timeout=8)
+
+                        verified = verify_with("my-account", master)
+                        self.assertEqual(verified.returncode, 0, verified.stderr)
+                        self.assertEqual(json.loads(verified.stdout), {
+                            **receipt_both, "status": "backup_verified_offline",
+                        })
+                        for private in (title.encode(), turn["message"].encode(), DB_PASSWORD.encode(), b"my-account"):
+                            self.assertNotIn(private, verified.stdout + verified.stderr)
+                        self.assertEqual(verify_with("my-account", wrong).returncode, 2)
+                        self.assertEqual(verify_with("other-account", master).returncode, 2)
+                        changed = both.with_name("changed-device.auraenc")
+                        original = both.read_bytes()
+                        changed.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+                        changed.chmod(0o600)
+                        tampered = [str(changed) if value == str(both) else value for value in offline_check]
+                        self.assertEqual(verify_with("my-account", master, tampered).returncode, 2)
+                        self.assertEqual(await admin.fetchval("SELECT count(*) FROM aura_device.tasks_v1"), 0)
+                        self.assertEqual(await admin.fetchval("SELECT count(*) FROM aura_device.saved_clips_v1"), 0)
                         load_both = [*cli, "restore-postgres-device", "--config", str(combined_target),
                                      "--source", str(both), "--account", "my-account", "--expected-fingerprint",
                                      receipt_both["fingerprint"]]

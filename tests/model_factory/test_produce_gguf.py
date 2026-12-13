@@ -253,6 +253,57 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
         self.assertFalse(private[0].exists())
 
     @unittest.skipUnless(sys.platform == "linux", "The production training lock is Linux-only")
+    def test_prepare_from_run_publishes_pinned_reusable_output_then_quantizes_without_merging(self):
+        args, identity = self.completed_training()
+        args.prepare_only = True
+        args.output = self.root / "private-bf16"
+        merged_dirs = []
+
+        def merge(call):
+            call.output.mkdir(mode=0o700)
+            merged_dirs.append(call.output)
+            produce.write_json(call.output / ".aura-merge.json", {
+                "schema": 1, "model": produce.MODEL_ID, "revision": identity["revision"], "dtype": "BF16",
+            })
+            (call.output / "LICENSE").write_bytes(b"Apache License\nVersion 2.0\n")
+
+        def convert(call, _source, _imatrix, stage, *, bf16_name, matrix_name):
+            self.assertEqual(call.dataset_sha256, identity["dataset_sha256"])
+            self.assertEqual(call.allow_license, identity["licenses"])
+            (stage / bf16_name).write_bytes(b"test bf16 payload")
+            (stage / matrix_name).write_bytes(b"test matrix payload")
+            return 12, 4
+
+        def produce_pair(call, stage, *, bf16, matrix, **values):
+            self.assertEqual((stage / bf16).read_bytes(), b"test bf16 payload")
+            self.assertEqual((stage / matrix).read_bytes(), b"test matrix payload")
+            self.assertEqual(values["revision"], identity["revision"])
+            manifest = {"schema": 1, "revision": values["revision"]}
+            produce.write_json(stage / produce.MANIFEST, manifest)
+            return manifest
+
+        with patch.object(produce, "llama_source", return_value=args.llama_src), \
+                patch.object(produce, "build_tools", return_value=("imatrix", "quant")), \
+                patch.object(produce, "merge", side_effect=merge) as merger, \
+                patch.object(produce, "conversion", side_effect=convert) as converter, \
+                patch.object(produce, "imatrix_chunks", return_value=4), \
+                patch.object(produce, "produce_pair", side_effect=produce_pair):
+            receipt = produce.from_run(args)
+            self.assertEqual(receipt["status"], "local_preparation_saved_not_transferable")
+            self.assertEqual(receipt["source_optimizer_steps"], 2)
+            self.assertFalse(merged_dirs[0].exists())
+            self.assertEqual(args.output.stat().st_mode & 0o777, 0o700)
+            self.assertFalse((args.output / produce.MANIFEST).exists())
+            quant = SimpleNamespace(prepared=args.output, build_dir=args.build_dir, threads=args.threads,
+                                    runtime_context=args.runtime_context, output=self.root / "transfer",
+                                    preparation_sha256=receipt["preparation_sha256"])
+            report = produce.quantize_prepared(quant)
+            self.assertEqual(report["status"], "generated_not_model_accepted")
+            merger.assert_called_once()
+            converter.assert_called_once()
+            self.assertEqual({p.name for p in quant.output.iterdir()}, {produce.MANIFEST})
+
+    @unittest.skipUnless(sys.platform == "linux", "The production training lock is Linux-only")
     def test_from_run_cli_refuses_wrong_parquet_and_incomplete_final_checkpoint_before_merge(self):
         args, _ = self.completed_training()
         cli = [sys.executable, "-B", str(SCRIPTS / "produce_gguf.py"), "from-run",

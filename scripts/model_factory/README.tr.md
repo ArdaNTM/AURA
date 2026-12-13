@@ -274,9 +274,25 @@ safetensors adapter, sabit temel model, onaylı Parquet özeti ve eğitimdeki
 lisanslar birlikte kontrol edilir. Optimizer veya RNG durumunu açmaz.
 BF16 birleştirme geçicidir; mevcut eğitim, model ve veri değiştirilmez.
 Q4_K_M/Q5_K_M, Modelfile'lar ve doğrulanabilir aktarım manifesti üretilir.
-Kesintiye uğrayan uzun işler için yeniden kullanılabilir `prepare` ve
-`quantize-prepared` adımlarını seç. Hiçbir seçenek kendiliğinden Ollama'ya
-yüklemez, Oracle'a aktarmaz veya model kalitesini kabul edilmiş saymaz.
+Uzun işlerde birleşim ve kalibrasyonu nicemlemeden ayırmak için aynı
+komuta `--prepare-only` ekle ve `--output` olarak yeni bir özel hazırlık
+dizini seç. Aynı tamamlanmış eğitim ve onaylı Parquet kontrolleri uygulanır.
+Komutun verdiği `preparation_sha256` değerini bağımsız olarak sakla:
+
+```bash
+./model-factory.sh gguf from-run --prepare-only --run-dir "$EGITIM_DIZINI" \
+  --llama-src "$LLAMA_KAYNAK" --build-dir "$LLAMA_DERLEME" \
+  --dataset "$AYNI_ONAYLI_PARQUET" --output "$YENI_OZEL_HAZIRLIK"
+./model-factory.sh gguf quantize-prepared --prepared "$YENI_OZEL_HAZIRLIK" \
+  --preparation-sha256 "$HAZIRLIK_SHA256" --build-dir "$LLAMA_DERLEME" \
+  --output "$YENI_AKTARIM"
+```
+
+Nicemleme kesilirse yalnız ikinci komutu yeniden çalıştır; BF16
+birleştirme ve imatrix üretimi tekrarlanmaz. Hazırlık için BF16 GGUF ve
+imatrix'i saklayacak disk alanı ayır. Özel hazırlık dizinini aktarma.
+Hiçbir seçenek kendiliğinden Ollama'ya yüklemez, Oracle'a aktarmaz veya
+model kalitesini kabul edilmiş saymaz.
 
 ### Türkçe değerlendirmeyi yayımlanan GGUF'a bağlama
 

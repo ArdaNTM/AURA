@@ -222,7 +222,7 @@ PG_DEVICE_SEALED_DOMAIN = b"aura-postgres-device-paired-aes-gcm-v1\0"
 PG_DEVICE_KEY_DOMAIN = b"aura-postgres-device-paired-aes-256-gcm-key-v1"
 PG_DEVICE_LIMIT = PG_LIMIT + PG_CLIP_LIMIT + 4096
 PG_ACTIONS = ("backup-postgres", "restore-postgres", "backup-postgres-clips", "restore-postgres-clips",
-              "backup-postgres-device", "restore-postgres-device")
+              "backup-postgres-device", "restore-postgres-device", "verify-postgres-device")
 
 
 def pg_sealed_limit(clips, combined=False):
@@ -465,6 +465,18 @@ def pg_device_document(raw, account):
     }
 
 
+def pg_open_backup(args, artifact, encryption_key, *, sealed, clips, combined, document):
+    """Authenticate and read a private artifact before attempting any DB connection."""
+    raw = pg_read(artifact, sealed=sealed, clips=clips, combined=combined)
+    actual = pg_fingerprint(raw, sealed=sealed, clips=clips, combined=combined)
+    if not DIGEST.fullmatch(args.expected_fingerprint) or not hmac.compare_digest(
+        actual, args.expected_fingerprint,
+    ):
+        raise ValueError("PostgreSQL yedeği güvenilen özetle eşleşmiyor.")
+    plaintext = pg_unseal(raw, encryption_key, clips=clips, combined=combined) if sealed else raw
+    return raw, document(plaintext, args.account)
+
+
 def pg_command(args):
     if not SESSION_ID.fullmatch(args.account):
         raise ValueError("Açık ve geçerli v1 sunucu hesap kimliği gerekli.")
@@ -485,13 +497,14 @@ def pg_command(args):
         with private_directory(parent):
             pass
     else:
-        raw = pg_read(artifact, sealed=sealed, clips=clips, combined=combined)
-        if not DIGEST.fullmatch(args.expected_fingerprint) or not hmac.compare_digest(
-            pg_fingerprint(raw, sealed=sealed, clips=clips, combined=combined), args.expected_fingerprint,
-        ):
-            raise ValueError("PostgreSQL yedeği güvenilen özetle eşleşmiyor.")
-        plaintext = pg_unseal(raw, encryption_key, clips=clips, combined=combined) if sealed else raw
-        rows = document(plaintext, args.account)
+        raw, rows = pg_open_backup(args, artifact, encryption_key, sealed=sealed,
+                                   clips=clips, combined=combined, document=document)
+        if args.action == "verify-postgres-device":
+            return {"status": "backup_verified_offline",
+                    "scope": "one_postgres_device_task_and_clip_account",
+                    "records": sum(map(len, rows.values())),
+                    "groups": {name: len(group) for name, group in rows.items()},
+                    "fingerprint": args.expected_fingerprint, "cipher": "AES-256-GCM"}
     # This operator tool may use a narrowly scoped read-only export role.
     # PostgreSQL itself checks required table grants during the fixed SQL.
     store = (PostgresClips if clips else PostgresTasks)(args.config, check_ready=False)
@@ -531,7 +544,8 @@ def main():
     load.add_argument("--expected-fingerprint", required=True)
     for name in PG_ACTIONS:
         command = commands.add_parser(name)
-        command.add_argument("--config", type=Path, required=True)
+        if name != "verify-postgres-device":
+            command.add_argument("--config", type=Path, required=True)
         command.add_argument("--account", required=True)
         command.add_argument("--encryption-key-file", type=Path, required=name.endswith(("-clips", "-device")))
         if name.startswith("backup-postgres"):
@@ -552,6 +566,8 @@ def main():
         else:
             snapshot = restore(args.source, args.target, args.expected_fingerprint)
     except (ImportError, OSError, ValueError, OverflowError, RecursionError):
+        if args.action == "verify-postgres-device":
+            parser.exit(2, "Cihaz yedeği doğrulanamadı; özel dosyaları, hesabı, anahtarı ve güvenilen özeti kontrol et.\n")
         if args.action in PG_ACTIONS:
             parser.exit(2, "PostgreSQL yedeği işlemi yapılmadı; özel dosyaları, varsa şifreleme anahtarını, hesabı ve özeti, boş hedef hesabı veya PostgreSQL izinlerini kontrol et.\n")
         parser.exit(2, "Cihaz kayıtları taşınamadı. Özel 0700 dizinleri, hedefin yeni olduğunu, yedek özeti ve kilidi kontrol et.\n")

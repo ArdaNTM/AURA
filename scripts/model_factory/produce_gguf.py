@@ -557,7 +557,8 @@ def from_run(args) -> dict:
             merge(argparse.Namespace(base=base, adapter=adapter, output=merged))
             if file_summary(adapter / "adapter_model.safetensors") != trained:
                 raise Invalid("Adapter BF16 birleştirme sırasında değişti.")
-            result = quantize(argparse.Namespace(**{
+            transform = prepare if getattr(args, "prepare_only", False) else quantize
+            result = transform(argparse.Namespace(**{
                 **vars(args), "llama_src": source, "merged": merged, "output": output,
                 "dataset_sha256": digest, "allow_license": licenses,
             }))
@@ -616,6 +617,8 @@ def parser() -> argparse.ArgumentParser:
     trained = commands.add_parser("from-run", help="Tamamlanmış yerel eğitimden doğrudan Q4_K_M/Q5_K_M üret")
     for flag in ("run-dir", "base", "llama-src", "build-dir", "dataset", "output"):
         trained.add_argument("--" + flag, required=True, type=Path)
+    trained.add_argument("--prepare-only", action="store_true",
+                         help="Yalnız özel BF16 GGUF ve imatrix hazırla; nicemlemeyi daha sonra çalıştır")
     trained.add_argument("--context", type=bounded_int(256, 4096), default=512)
     trained.add_argument("--runtime-context", type=bounded_int(256, 32768), default=4096)
     trained.add_argument("--chunks", type=bounded_int(4, 256), default=32)

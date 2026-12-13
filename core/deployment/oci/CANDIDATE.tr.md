@@ -627,12 +627,26 @@ python -IB /YOL/GUVENILIR/oci_a1_device_state.py backup-postgres-device \
   --encryption-key-file "$OZEL_ANAHTAR_DIZINI/cihaz-kurtarma.key" \
   --target "$OZEL_UST_DIZIN/cihaz-pg.auraenc"
 
+# Aktarımdan sonra, veritabanına bağlanmadan kurtarma dosyasını sınamak için:
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py verify-postgres-device \
+  --account "$AURA_CIHAZ_HESABI" \
+  --encryption-key-file "$OZEL_ANAHTAR_DIZINI/cihaz-kurtarma.key" \
+  --source "$OZEL_UST_DIZIN/cihaz-pg.auraenc" \
+  --expected-fingerprint "$GUVENILEN_CIHAZ_PG_OZETI"
+
 python -IB /YOL/GUVENILIR/oci_a1_device_state.py restore-postgres-device \
   --config /guvenli/hedef-cihaz-kurtarma-pg.json --account "$AURA_CIHAZ_HESABI" \
   --encryption-key-file "$OZEL_ANAHTAR_DIZINI/cihaz-kurtarma.key" \
   --source "$OZEL_UST_DIZIN/cihaz-pg.auraenc" \
   --expected-fingerprint "$GUVENILEN_CIHAZ_PG_OZETI"
 ```
+
+Çevrimdışı doğrulama güvenilir özeti, anahtarı, zarfı ve beklenen
+hesaba ait kayıtların biçimini aynı geri yükleme kurallarıyla kontrol
+eder. İçerik yerine yalnız kayıt sayıları ve doğrulama durumunu gösterir.
+PostgreSQL bağlantı dosyası gerekmez; hedefin boş veya yazılabilir
+olduğunu kanıtlamaz. Güvenilir özeti kaynaktaki yedekleme makbuzundan
+ayrı bir kanaldan al; alınan dosyadan yeniden üretip güvenme.
 
 Her iki tablo aynı tutarlı anlık görünümden okunur. Aynı hesap için
 hedefte iki tablo da boş olmalı. Var olan kayda dokunulmaz; iki grubun
