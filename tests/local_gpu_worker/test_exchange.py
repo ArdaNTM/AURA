@@ -1,4 +1,6 @@
+from contextlib import closing
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import selectors
@@ -17,11 +19,30 @@ SCRIPT = SCRIPTS / "local_gpu_exchange.py"
 HANDOFF = SCRIPTS / "local_gpu_handoff.py"
 MESSAGE = '{"message":"Bu sabit Türkçe GPU aktarım testi."}'
 TOKEN = "aura-gpu-" + "x" * 43
+DROP = """
+import importlib.util
+import sys
+filename, drop = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("exchange", filename)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+if drop == "before":
+    module.Exchange.do_POST = lambda handler: None
+else:
+    respond = module.Exchange.respond
+    def drop_after(handler, code, *args):
+        if handler.command != "POST" or code != 200:
+            return respond(handler, code, *args)
+        handler.close_connection = True
+    module.Exchange.respond = drop_after
+sys.argv = [filename, *sys.argv[3:]]
+sys.exit(module.main())
+"""
 
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux and OpenSSL")
 class LocalHttpsWorker(unittest.TestCase):
-    def profile(self, root):
+    def profile(self, root, *, drop=None):
         for name in ("controller", "worker", "reject"):
             (root / name).mkdir(mode=0o700)
         key = root / "channel-key"
@@ -44,16 +65,24 @@ class LocalHttpsWorker(unittest.TestCase):
             port = sock.getsockname()[1]
         args = ["--model", TAG, "--model-sha256", DIGEST, "--request-sha256", request_sha,
                 "--channel-port", str(port)]
-        daemon = subprocess.Popen([sys.executable, "-IB", SCRIPT, "offer", "--directory", root / "controller",
-                                   "--channel-key-file", key, "--cert", cert, "--tls-key", tls_key,
-                                   "--offer-seconds", "20", *args], stdout=subprocess.PIPE,
+        daemon = self.offer(root, key, cert, args, drop=drop)
+        return key, wrong_key, cert, cert_sha, request_sha, args, daemon
+
+    def offer(self, root, key, cert, args, *, drop=None, recover=None):
+        prefix = [SCRIPT] if drop is None else ["-c", DROP, SCRIPT, drop]
+        extra = ["--recover-result-sha256", recover] if recover else []
+        daemon = subprocess.Popen([sys.executable, "-IB", *prefix, "offer", "--directory", root / "controller",
+                                   "--channel-key-file", key, "--cert", cert, "--tls-key", root / "tls.key",
+                                   "--offer-seconds", "20", *args, *extra], stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True)
         self.addCleanup(self.close_server, daemon)
         with selectors.DefaultSelector() as selector:
             selector.register(daemon.stdout, selectors.EVENT_READ)
             self.assertTrue(selector.select(timeout=5))
-        self.assertEqual(json.loads(daemon.stdout.readline()), {"status": "local_https_offer_ready", "port": port})
-        return key, wrong_key, cert, cert_sha, request_sha, args, daemon
+        status = "local_https_result_only_ready" if recover else "local_https_offer_ready"
+        self.assertEqual(json.loads(daemon.stdout.readline()),
+                         {"status": status, "port": int(args[args.index("--channel-port") + 1])})
+        return daemon
 
     @staticmethod
     def close_server(daemon):
@@ -115,3 +144,50 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual(list((p / "reject").iterdir()), [])
                 self.assertNotIn("/api/chat", [name for name, _ in calls])
                 self.close_server(daemon)
+
+    def test_return_existing_result_over_tls_without_repeating_inference(self):
+        for drop in ("before", "after"):
+            with self.subTest(drop=drop), tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+                p = Path(name)
+                key, recovery_key, cert, cert_sha, _, args, daemon = self.profile(p, drop=drop)
+                worker = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+                self.assertEqual(worker.returncode, 2, worker.stderr)
+                self.assertEqual(worker.stdout, "")
+                self.close_server(daemon)
+                result = p / "worker" / "result.json"
+                expected = hashlib.sha256(result.read_bytes()).hexdigest()
+                controller = p / "controller" / "result.json"
+                self.assertEqual(controller.exists(), drop == "after")
+                prior = controller.stat().st_ino if controller.exists() else None
+                if prior is not None:
+                    refused = subprocess.run(
+                        [sys.executable, "-IB", SCRIPT, "offer", "--directory", p / "controller",
+                         "--channel-key-file", recovery_key, "--cert", cert, "--tls-key", p / "tls.key",
+                         *args, "--recover-result-sha256", "e" * 64], capture_output=True, timeout=5,
+                    )
+                    self.assertEqual(refused.returncode, 2)
+                    self.assertEqual(refused.stdout, b"")
+                    self.assertEqual(controller.stat().st_ino, prior)
+                recovery = self.offer(p, recovery_key, cert, args, recover=expected)
+                remote_port = int(args[args.index("--channel-port") + 1])
+                with closing(http.client.HTTPSConnection("127.0.0.1", remote_port,
+                        context=ssl.create_default_context(cafile=str(cert)), timeout=3)) as client:
+                    client.request("GET", "/v1/job", headers={"Authorization": "Bearer " + recovery_key.read_text().strip()})
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 404)
+                    self.assertNotIn(MESSAGE.encode(), response.read())
+                wrong = self.invoke(p / "worker", recovery_key, cert, cert_sha, port,
+                                    [*args, "--return-result-sha256", "e" * 64])
+                self.assertEqual(wrong.returncode, 2)
+                recovered = self.invoke(p / "worker", recovery_key, cert, cert_sha, port,
+                                        [*args, "--return-result-sha256", expected])
+                self.assertEqual(recovered.returncode, 0, recovered.stderr)
+                server_out, server_err = recovery.communicate(timeout=5)
+                self.assertEqual(recovery.returncode, 0, server_err)
+                self.assertEqual(json.loads(recovered.stdout)["result_sha256"], expected)
+                self.assertEqual(json.loads(server_out)["result_sha256"], expected)
+                self.assertEqual(controller.read_bytes(), result.read_bytes())
+                if prior is not None:
+                    self.assertEqual(controller.stat().st_ino, prior)
+                self.assertEqual([path for path, _ in calls],
+                                 ["/api/tags", "/api/ps", "/api/chat", "/api/tags", "/api/ps"])

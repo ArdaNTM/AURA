@@ -402,12 +402,13 @@ class TaskSessionRevoked(Exception):
 
 class PostgresTasks:
     """Optional real PostgreSQL persistence for only the v1-account task list."""
-    def __init__(self, path):
+    def __init__(self, path, *, check_ready=True):
         import asyncpg  # Uses the existing pinned Core dependency only in this profile.
         self.driver = asyncpg
         self.config = postgres_task_config(path)
         # Read-only startup proof. Administrators manage schema and passwords.
-        asyncio.run(self.ready())
+        if check_ready:
+            asyncio.run(self.ready())
 
     async def connect(self):
         return await self.driver.connect(
@@ -447,6 +448,13 @@ class PostgresTasks:
             raise ValueError("Görev kayıtları sınır veya şema dışında.")
         return rows
 
+    @staticmethod
+    async def lock_account(connection, account):
+        await connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            "aura-device-tasks-v1:" + account,
+        )
+
     async def apply(self, account, operation, data, authorized):
         try:
             connection = await self.connect()
@@ -455,10 +463,7 @@ class PostgresTasks:
                     if operation != "list":
                         # Only one writer may check the per-account count and
                         # mutate. Unrelated accounts do not share this lock.
-                        await connection.execute(
-                            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                            "aura-device-tasks-v1:" + account,
-                        )
+                        await self.lock_account(connection, account)
                     if not authorized():
                         return 401, None
                     rows = await self.snapshot(connection, account)

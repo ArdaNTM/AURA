@@ -395,6 +395,42 @@ Görev işlemleri canlı cihaz anahtarından türetilen hesaba bağlıdır;
 hesap başına 64 kayıt sınırı vardır. Yazmalar işlem onayından hemen
 önce cihaz anahtarını yeniden denetler; farklı dosya ve veritabanı
 sistemleri arasında mutlak atomik iptal garanti edilmez. Mevcut dosya deposundan otomatik
-geçiş yapılmaz. Cihaz JSON yedekleme komutu PostgreSQL görevlerini
-içermez; veritabanını kendi onaylı `pg_dump` ve geri yükleme sürecinle
-ayrı koru. Uygulama paketi geri alındığında veritabanına dokunulmaz.
+geçiş yapılmaz. Dosya tabanlı cihaz JSON yedeği PostgreSQL görevlerini içermez.
+Aşağıdaki ayrı işlem tek bir hesap içindir. Tüm veritabanını kendi
+onaylı `pg_dump` ve geri yükleme sürecinle ayrıca koru.
+Uygulama paketi geri alındığında veritabanına dokunulmaz.
+
+### Bir PostgreSQL görev hesabını yedekle ve boş hesaba geri yükle
+
+Yetkili operatör, özel PostgreSQL bağlantı dosyasını ve v1 cihaz
+kaydındaki **sunucu hesap kimliğini** açıkça belirtir. Yalnız
+`aura_device.tasks_v1` tablosunun o hesaba ait en fazla 64 kaydı
+kopyalanır. Yedek; cihaz anahtarları, oturum verisi, sohbet veya
+veritabanı parolası içermez. Görev metni şifrelenmez; 0700 izinli
+özel dizin altında daha önce bulunmayan bir dosya seç:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py backup-postgres \
+  --config /guvenli/kaynak-tasks-pg.json --account "$AURA_CIHAZ_HESABI" \
+  --target "$OZEL_UST_DIZIN/gorevler-pg.json"
+```
+
+Kaynak rolü için tablo okuma yeterlidir. Çıkan `fingerprint` değerini
+özel ve bağımsız bir kayıtta sakla. Hazır şemalı, başka bir yerel
+PostgreSQL veritabanına yalnız aynı hesap kimliğiyle geri yükle:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py restore-postgres \
+  --config /guvenli/hedef-tasks-pg.json --account "$AURA_CIHAZ_HESABI" \
+  --source "$OZEL_UST_DIZIN/gorevler-pg.json" \
+  --expected-fingerprint "$GUVENILEN_PG_YEDEK_OZETI"
+```
+
+Hedef rolünün aynı tabloda okuma ve ekleme izni olmalı. İşlemden
+önce özet ve hesap eşleşmesi doğrulanır. Hedefte o hesaba ait bir
+kayıt bile varsa hiçbir şey yazılmaz. Geçit ile aynı yazma kilidini
+kullanır; kayıtlar tek işlemde eklenir ve var olan hiçbir satır
+güncellenmez ya da silinmez. Kimlikler, tamamlanma durumları ve
+sıralama zamanları korunur. Başka hesaplar taşınmaz veya değiştirilmez.
+Bu işlem canlı geçidi hedefe yönlendirmez, anahtar üretmez, Oracle'da
+kurulum veya veri tabanı geri dönüşü yapmaz.

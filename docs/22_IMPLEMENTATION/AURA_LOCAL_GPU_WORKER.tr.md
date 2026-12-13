@@ -132,3 +132,27 @@ göndermeden önce ayrı karar ver. Kanal kapanınca anahtarı başka işte kull
 TLS + tek istek/tek sonuç CLI akışı kontrollü yerel Ollama uç noktasıyla
 sınandı; gerçek Oracle tüneli ve fiziksel GPU ölçümü yapılmadı. Sonuçta GPU
 belleği yine Ollama'nın bildirimidir, donanım doğrulaması değildir.
+
+### Ağ kesilirse mevcut sonucu kurtarma
+
+Çalışan `result.json` dosyasını oluşturduysa fakat Oracle'a teslim
+onayı alınmadıysa GPU işini tekrar çalıştırmak gerekmez. Çalışan tarafında
+**özel dizindeki bir önceki çalışmanın kaydını** incele ve tam dosya
+özetini al:
+
+```bash
+sha256sum "$GPU_IS_DIZINI/result.json"
+```
+
+Bu değeri güvenilir ayrı bir yoldan Oracle operatörüne ilet. Önceki
+iki komutta aynı iş dizinlerini, istek ve model özetlerini, TLS ve port
+ayarlarını koru; yeni tek-iş kanal anahtarı kullan ve şu ekleri ver:
+
+- Oracle: `offer ... --recover-result-sha256 "$ONAYLI_SONUC_SHA"`
+- Çalışan: `pull ... --return-result-sha256 "$ONAYLI_SONUC_SHA"`
+
+Kurtarma kipi isteği ağda tekrar açmaz, Ollama'ya bağlanmaz ve
+başka bir sonuç veya model kabul etmez. Oracle'da sonuç yoksa tam dosya
+bir kez yazılır. Sonuç zaten aynı baytlarla kaydedilmişse yalnız teslim
+özeti geri verilir; farklı bir dosyanın üzerine yazılmaz. Çalışanda
+sonuç yoksa bu yöntem işlemi yeniden başlatmaz.

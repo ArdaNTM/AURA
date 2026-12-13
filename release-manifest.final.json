@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T07:33:43.080239+00:00",
-  "git_commit": "b6184d3fe3e5acda7a25c09c152ebf9ad0ec8bb5",
+  "generated_at": "2026-12-13T07:40:31.499058+00:00",
+  "git_commit": "03bdb66956fa8d09fe0336d0352bb6b7a46cc433",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:d9f08fbc174f5dc5d145514587ec84654106e0adf1352fe7e8ae20241feb5d7e",
+  "release_digest": "sha256:26a63bddcb847b23ce9b37fae4bee8c4a6bd0cc59dbcd922eee0da07be0139cd",
   "file_count": 692,
   "files": [
     {
@@ -750,7 +750,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "914005f3632b3d304c62203faa8eda37ff02e4e4d0e2276019bc2bc40b187c4a"
+      "sha256": "7bfd899e68c4896963b1a58885ba1f5421b0aa112a0ab1f94fce1a20d49bdd38"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -774,7 +774,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_device_state.py",
-      "sha256": "a1215401a0585206409165768f3d9a97227d9acebab2f7fc192b4b8098bfe169"
+      "sha256": "bcaec41b4f9e2e4e5b43fa4571d3246b80ef5ab26fa6943c9ee3ff0db645d50e"
     },
     {
       "path": "core/deployment/oci/oci_a1_host.py",
@@ -2458,7 +2458,7 @@
     },
     {
       "path": "core/src/aura_core/tts/text.py",
-      "sha256": "35c5aae1acda6c42c6b20833866ee226b3ceaadc8c0a73920f6a3a2d3c5c113b"
+      "sha256": "5f82d18e9d7877fb8295ccabab60cb0ffaed0fdc2b4db81f37dcb01d4466a462"
     },
     {
       "path": "core/src/aura_core/voice/__init__.py",
@@ -2690,7 +2690,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "7052d2f3bf2b371b11bd746f621467d474485ad2f37b0ef4bfe9136d3240829a"
+      "sha256": "dadc303743e95841ec65fb3cc129be78e5fef6d79ae229a76a2bd2a21383a0df"
     },
     {
       "path": "scripts/https_chat/index.html",
@@ -2734,7 +2734,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "5a6e1f8562748bb8ad602c64a01da125073a8e482362ab549d170b7970267d56"
+      "sha256": "0a3cd123ccdc940cf3d19aa7275fae530bc61696a77b8c04eeb187a503003037"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

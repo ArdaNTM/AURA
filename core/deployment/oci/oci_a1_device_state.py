@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 from contextlib import ExitStack, contextmanager
 import ctypes
+from datetime import datetime, timezone
 import fcntl
 import hmac
 from hashlib import sha256
@@ -11,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 import tempfile
 
@@ -19,7 +22,10 @@ from oci_a1_verify_stage import _open_stage
 
 # Use the exact same schema and no-follow file reading as the HTTPS application.
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "https_chat"))
-from gateway import DEVICE_KEY, _SERVICE_KEY, open_saved_dir, saved_decode, saved_raw
+from gateway import (
+    DEVICE_KEY, SESSION_ID, SNIPPET_ID, TASK_LIMIT, PostgresTasks, _SERVICE_KEY, _unique_pairs,
+    open_saved_dir, saved_decode, saved_raw, task_title,
+)
 
 GROUPS = {"saved-chat": re.compile(r"[0-9a-f]{64}\.json"), "tasks": re.compile(r"tasks-[0-9a-f]{64}\.json")}
 DOMAIN = b"aura-device-state-v1\0"
@@ -191,6 +197,157 @@ def restore(source, target, expected):
     return snapshot
 
 
+PG_SCHEMA = "aura.device-task-postgres-snapshot.v1"
+PG_DOMAIN = b"aura-postgres-device-tasks-v1\0"
+PG_LIMIT = 96 * 1024
+PG_FIELDS = {"id", "title", "completed", "created_at"}
+
+
+def pg_instant(value):
+    return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
+def pg_fingerprint(raw):
+    return "sha256:" + sha256(PG_DOMAIN + raw).hexdigest()
+
+
+def pg_document(raw, account):
+    if not 1 <= len(raw) <= PG_LIMIT or not SESSION_ID.fullmatch(account):
+        raise ValueError("Görev yedeği boyutu veya hesap kimliği geçersiz.")
+    document = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+    if (not isinstance(document, dict) or set(document) != {"schema", "account", "tasks"}
+            or document["schema"] != PG_SCHEMA or document["account"] != account
+            or not isinstance(document["tasks"], list) or len(document["tasks"]) > TASK_LIMIT):
+        raise ValueError("Yedek sürümü, kayıt sınırı veya açıkça seçilen hesap eşleşmiyor.")
+    seen = set()
+    rows = []
+    for row in document["tasks"]:
+        if (not isinstance(row, dict) or set(row) != PG_FIELDS or not isinstance(row["id"], str)
+                or not SNIPPET_ID.fullmatch(row["id"]) or row["id"] in seen or not task_title(row["title"])
+                or DEVICE_KEY.search(row["title"]) or _SERVICE_KEY.search(row["title"])
+                or type(row["completed"]) is not bool or not isinstance(row["created_at"], str)):
+            raise ValueError("Yedekte geçersiz görev veya anahtar bulunuyor.")
+        created = datetime.fromisoformat(row["created_at"])
+        if created.utcoffset() is None or pg_instant(created) != row["created_at"]:
+            raise ValueError("Yedek zamanı kanonik UTC biçiminde olmalı.")
+        seen.add(row["id"])
+        rows.append((account, row["id"], row["title"], row["completed"], created))
+    return rows
+
+
+def pg_file(path):
+    path = path.absolute()
+    parent = checked_dir(path.parent)
+    if path.suffix != ".json":
+        raise ValueError("Ayrı bir .json görev yedeği dosyası gerekli.")
+    return path, parent
+
+
+def pg_read(source):
+    source, parent = pg_file(source)
+    with private_directory(parent) as directory:
+        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+        with os.fdopen(os.open(source.name, flags, dir_fd=directory), "rb") as file:
+            info = os.fstat(file.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600):
+                raise ValueError("Yedek kullanıcıya ait, bağlantısız 0600 kipli normal dosya olmalı.")
+            raw = file.read(PG_LIMIT + 1)
+    if len(raw) > PG_LIMIT:
+        raise ValueError("PostgreSQL görev yedeği çok büyük.")
+    return raw
+
+
+def pg_write(target, raw):
+    target, parent = pg_file(target)
+    if target.exists() or target.is_symlink():
+        raise ValueError("Var olan yedek dosyasının üzerine yazılmaz.")
+    with private_directory(parent) as directory:
+        handle, temporary = tempfile.mkstemp(prefix=".aura-pg-tasks-", dir=parent)
+        name = Path(temporary).name
+        try:
+            with os.fdopen(handle, "wb") as file:
+                os.fchmod(file.fileno(), 0o600)
+                file.write(raw)
+                file.flush()
+                os.fsync(file.fileno())
+            publish(name, target.name, directory)
+            os.fsync(directory)
+        finally:
+            try:
+                os.unlink(name, dir_fd=directory)
+            except FileNotFoundError:
+                pass
+
+
+async def pg_capture(store, account):
+    connection = await store.connect()
+    try:
+        # A read-only consistent snapshot of just this account.
+        async with connection.transaction(isolation="repeatable_read", readonly=True):
+            result = await connection.fetch(
+                "SELECT id, title, completed, created_at FROM aura_device.tasks_v1 "
+                "WHERE account = $1 ORDER BY created_at, id LIMIT 65", account,
+            )
+            return [{**dict(row), "created_at": pg_instant(row["created_at"])} for row in result]
+    finally:
+        await connection.close(timeout=2)
+
+
+async def pg_insert(store, account, rows):
+    connection = await store.connect()
+    try:
+        async with connection.transaction():
+            # Same serialization as normal HTTPS task writes, avoiding a race
+            # with a device creating the first task in this account.
+            await store.lock_account(connection, account)
+            if await connection.fetchval("SELECT EXISTS(SELECT 1 FROM aura_device.tasks_v1 WHERE account = $1)", account):
+                raise ValueError("Hedef hesabın mevcut görevleri var; geri yükleme yapılmadı.")
+            if rows:
+                await connection.executemany(
+                    "INSERT INTO aura_device.tasks_v1 (account, id, title, completed, created_at) "
+                    "VALUES ($1, $2, $3, $4, $5)", rows,
+                )
+    finally:
+        await connection.close(timeout=2)
+
+
+def pg_command(args):
+    if not SESSION_ID.fullmatch(args.account):
+        raise ValueError("Açık ve geçerli v1 sunucu hesap kimliği gerekli.")
+    exporting = args.action == "backup-postgres"
+    if exporting:
+        target, parent = pg_file(args.target)
+        if target.exists() or target.is_symlink():
+            raise ValueError("Var olan yedek dosyasının üzerine yazılmaz.")
+        with private_directory(parent):
+            pass
+    else:
+        raw = pg_read(args.source)
+        if not DIGEST.fullmatch(args.expected_fingerprint) or not hmac.compare_digest(
+            pg_fingerprint(raw), args.expected_fingerprint,
+        ):
+            raise ValueError("PostgreSQL görev yedeği güvenilen özetle eşleşmiyor.")
+        rows = pg_document(raw, args.account)
+    # This operator tool may use a narrowly scoped read-only export role.
+    # PostgreSQL itself checks required table grants during the fixed SQL.
+    store = PostgresTasks(args.config, check_ready=False)
+    try:
+        if exporting:
+            items = asyncio.run(pg_capture(store, args.account))
+            raw = (json.dumps({"schema": PG_SCHEMA, "account": args.account, "tasks": items},
+                              ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            rows = pg_document(raw, args.account)
+            pg_write(target, raw)
+        else:
+            asyncio.run(pg_insert(store, args.account, rows))
+    except (store.driver.PostgresError, store.driver.InterfaceError, TimeoutError):
+        raise ValueError("Yerel görev veritabanı isteği tamamlanamadı.") from None
+    return {"status": "backed_up" if exporting else "restored",
+            "scope": "one_postgres_device_task_account", "records": len(rows),
+            "fingerprint": pg_fingerprint(raw)}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Cihaz görevlerini ve sohbet kayıtlarını çevrimdışı yedekle.")
     commands = parser.add_subparsers(dest="action", required=True)
@@ -202,8 +359,20 @@ def main():
     load.add_argument("--source", type=Path, required=True)
     load.add_argument("--target", type=Path, required=True)
     load.add_argument("--expected-fingerprint", required=True)
+    for name in ("backup-postgres", "restore-postgres"):
+        command = commands.add_parser(name)
+        command.add_argument("--config", type=Path, required=True)
+        command.add_argument("--account", required=True)
+        if name == "backup-postgres":
+            command.add_argument("--target", type=Path, required=True)
+        else:
+            command.add_argument("--source", type=Path, required=True)
+            command.add_argument("--expected-fingerprint", required=True)
     args = parser.parse_args()
     try:
+        if args.action in {"backup-postgres", "restore-postgres"}:
+            print(json.dumps(pg_command(args), sort_keys=True))
+            return 0
         if args.action == "backup":
             sources = {name: path for name, path in (
                 ("tasks", args.tasks_dir), ("saved-chat", args.saved_chat_dir),
@@ -211,7 +380,9 @@ def main():
             snapshot = backup(sources, args.target)
         else:
             snapshot = restore(args.source, args.target, args.expected_fingerprint)
-    except (OSError, ValueError, RecursionError):
+    except (ImportError, OSError, ValueError, OverflowError, RecursionError):
+        if args.action in {"backup-postgres", "restore-postgres"}:
+            parser.exit(2, "Görev yedeği işlemi yapılmadı; özel dosyaları, hesap ve özeti, boş hedef hesabı veya PostgreSQL izinlerini kontrol et.\n")
         parser.exit(2, "Cihaz kayıtları taşınamadı. Özel 0700 dizinleri, hedefin yeni olduğunu, yedek özeti ve kilidi kontrol et.\n")
     print(json.dumps({"status": "backed_up" if args.action == "backup" else "restored",
                       "scope": "local_device_records_only", "groups": sorted(snapshot),

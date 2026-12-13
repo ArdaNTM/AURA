@@ -128,7 +128,7 @@ class Exchange(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed():
             return self.respond(403)
-        if self.path != JOB:
+        if self.path != JOB or self.server.expected.recover_result_sha256 is not None:
             return self.respond(404)
         if self.headers.get_all("Content-Length", []) not in ([], ["0"]):
             return self.respond(422)
@@ -143,7 +143,8 @@ class Exchange(BaseHTTPRequestHandler):
             return self.respond(403)
         if self.path != RETURN:
             return self.respond(404)
-        if not self.server.claimed or present(self.server.job_fd, RESULT):
+        recovery = self.server.expected.recover_result_sha256
+        if not self.server.claimed and recovery is None:
             return self.respond(409)
         length = self.headers.get_all("Content-Length", [])
         if (self.headers.get_all("Content-Type") != ["application/json"] or len(length) != 1
@@ -154,7 +155,15 @@ class Exchange(BaseHTTPRequestHandler):
             raw = self.rfile.read(int(length[0]))
             require(len(raw) == int(length[0]), "Eksik GPU sonucu.")
             value = check_result(raw, self.server.expected)
-            result_sha = write_once(self.server.job_fd, RESULT, value)
+            result_sha = digest(raw)
+            if recovery is not None:
+                require(hmac.compare_digest(result_sha, recovery), "Kurtarılan sonuç özeti eşleşmedi.")
+            if present(self.server.job_fd, RESULT):
+                previous = read_at(self.server.job_fd, RESULT, LIMIT)
+                if recovery is None or not hmac.compare_digest(previous, raw):
+                    return self.respond(409)
+            else:
+                require(write_once(self.server.job_fd, RESULT, value) == result_sha, "Sonuç özeti eşleşmedi.")
         except (OSError, ValueError, RecursionError):
             return self.respond(422)
         self.server.receipt = result_sha
@@ -166,20 +175,27 @@ def offer(args, fd, auth):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise WorkerError("İş dizini zaten kullanımda.") from None
-    require(not present(fd, RESULT), "Bu işin sonucu zaten var.")
+    if present(fd, RESULT):
+        require(args.recover_result_sha256 is not None, "Bu işin sonucu zaten var.")
+        existing = read_at(fd, RESULT, LIMIT)
+        require(hmac.compare_digest(digest(existing), args.recover_result_sha256),
+                "Mevcut sonuç kurtarma özetiyle eşleşmedi; dosya değiştirilmedi.")
+        check_result(existing, args)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(validate_tls_file(args.cert), validate_tls_file(args.tls_key, private=True))
     with OfferServer((HOST, args.channel_port), Exchange, bind_and_activate=False) as server:
         server.tls = context
         server.expected, server.job_fd, server.authorization = args, fd, auth
-        server.request_bytes = approved_input(fd, args.request_sha256)
+        approved = approved_input(fd, args.request_sha256)
+        server.request_bytes = approved if args.recover_result_sha256 is None else None
         server.claimed, server.receipt = False, None
         server.server_bind()
         server.server_activate()
         server.canonical_host = args.channel_host
         server.timeout = 0.3
-        print(json.dumps({"status": "local_https_offer_ready", "port": server.server_port}), flush=True)
+        status = "local_https_offer_ready" if args.recover_result_sha256 is None else "local_https_result_only_ready"
+        print(json.dumps({"status": status, "port": server.server_port}), flush=True)
         deadline = time.monotonic() + args.offer_seconds
         while server.receipt is None and time.monotonic() < deadline:
             server.handle_request()
@@ -207,12 +223,29 @@ def exchange(args, context, auth, method, path, body=None):
             return raw
 
 
-def pull(args, fd, auth):
-    require(not present(fd, REQUEST) and not present(fd, RESULT),
-            "Bu giriş noktası her çekişte yeni ve boş iş dizini gerektirir.")
+def verified_tls_context(args):
     context = ssl.create_default_context(cafile=str(validate_tls_file(args.trust_ca)))
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.hostname_checks_common_name = False
+    return context
+
+
+def deliver(args, fd, context, auth, expected):
+    result = read_at(fd, RESULT, LIMIT)
+    check_result(result, args)
+    require(hmac.compare_digest(digest(result), expected), "Yerel sonuç özeti uyuşmadı.")
+    remote = json.loads(exchange(args, context, auth, "POST", RETURN, result), object_pairs_hook=unique_pairs)
+    require(remote == {"result_sha256": expected}, "Karşı uç sonuç özetini doğrulamadı.")
+    return {"status": "worker_result_delivered", "result_sha256": expected}
+
+
+def pull(args, fd, auth):
+    if args.return_result_sha256 is not None:
+        approved_input(fd, args.request_sha256)
+        return deliver(args, fd, verified_tls_context(args), auth, args.return_result_sha256)
+    require(not present(fd, REQUEST) and not present(fd, RESULT),
+            "Bu giriş noktası her çekişte yeni ve boş iş dizini gerektirir.")
+    context = verified_tls_context(args)
     raw = exchange(args, context, auth, "GET", JOB)
     require(hmac.compare_digest(digest(raw), args.request_sha256), "Uzak iş onaylanan özetle eşleşmedi.")
     request = {"message": job(io.BytesIO(raw))}
@@ -221,12 +254,7 @@ def pull(args, fd, auth):
     # No worker options are supplied by the channel. The existing worker enforces
     # local Ollama pinned GGUF and reported VRAM before sending user text.
     receipt = run(args, fd)
-    result = read_at(fd, RESULT, LIMIT)
-    check_result(result, args)
-    require(digest(result) == receipt["result_sha256"], "Yerel sonuç özeti uyuşmadı.")
-    remote = json.loads(exchange(args, context, auth, "POST", RETURN, result), object_pairs_hook=unique_pairs)
-    require(remote == {"result_sha256": receipt["result_sha256"]}, "Karşı uç sonuç özetini doğrulamadı.")
-    return {"status": "worker_result_delivered", "result_sha256": receipt["result_sha256"]}
+    return deliver(args, fd, context, auth, receipt["result_sha256"])
 
 
 def main():
@@ -246,23 +274,30 @@ def main():
             p.add_argument("--cert", type=Path, required=True)
             p.add_argument("--tls-key", type=Path, required=True)
             p.add_argument("--offer-seconds", type=number(10, 300), default=180)
+            p.add_argument("--recover-result-sha256", type=pin,
+                           help="İsteği açmadan yalnız sabitlenmiş eski sonucu kabul et.")
         else:
             p.add_argument("--trust-ca", type=Path, required=True)
             p.add_argument("--server-cert-sha256", type=pin, required=True)
             p.add_argument("--port", type=number(1, 65535), default=11434, help="Yerel Ollama portu.")
             p.add_argument("--timeout", type=number(1, 120), default=45)
             p.add_argument("--warmup", action="store_true")
+            p.add_argument("--return-result-sha256", type=pin,
+                           help="Ollama çalıştırmadan mevcut ve sabitlenmiş sonucu geri gönder.")
     args = parser.parse_args()
     require(sys.platform == "linux", "Bu işlem Linux ya da WSL2 gerektirir.")
     require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model),
             "Sabit yerel model etiketi gerekli.")
     require(args.action != "offer" or args.offer_host_port is None,
             "Teklif tarafında gerçek yerel portu kullan.")
+    require(args.action != "pull" or args.return_result_sha256 is None or not args.warmup,
+            "Sonuç gönderiminde model ısıtılamaz.")
     args.channel_host = f"{HOST}:{args.offer_host_port or args.channel_port}"
     auth = private_token(args.channel_key_file)
     previous = signal.signal(signal.SIGALRM, timeout_handler)
     try:
-        seconds = args.offer_seconds + 1 if args.action == "offer" else args.timeout + 22
+        seconds = (args.offer_seconds + 1 if args.action == "offer"
+                   else 10 if args.return_result_sha256 is not None else args.timeout + 22)
         signal.setitimer(signal.ITIMER_REAL, seconds)
         with directory(args.directory) as fd:
             result = offer(args, fd, auth) if args.action == "offer" else pull(args, fd, auth)

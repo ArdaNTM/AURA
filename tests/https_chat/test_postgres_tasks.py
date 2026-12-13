@@ -58,7 +58,7 @@ class PostgresTaskAcceptance(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             data = folder / "pgdata"
-            db_port, web_port = port(), port()
+            db_port, web_port, other_web_port = port(), port(), port()
             pwfile = folder / "pgadmin.key"
             pwfile.write_text(ADMIN_PASSWORD + "\n")
             pwfile.chmod(0o600)
@@ -95,6 +95,22 @@ class PostgresTaskAcceptance(unittest.TestCase):
                         await admin.execute(sql)
                 finally:
                     await admin.close()
+                if initial:
+                    admin = await asyncpg.connect(host="127.0.0.1", port=db_port, user="pgadmin",
+                                                  database="postgres", timeout=1, ssl=False,
+                                                  password=ADMIN_PASSWORD)
+                    try:
+                        await admin.execute("CREATE DATABASE aura_restore")
+                    finally:
+                        await admin.close()
+                    target = await asyncpg.connect(host="127.0.0.1", port=db_port, user="pgadmin",
+                                                   database="aura_restore", timeout=1, ssl=False,
+                                                   password=ADMIN_PASSWORD)
+                    try:
+                        await target.execute(sql)
+                    finally:
+                        await target.close()
+
 
             cert, key = folder / "tls.crt", folder / "tls.key"
             subprocess.run(
@@ -106,7 +122,9 @@ class PostgresTaskAcceptance(unittest.TestCase):
             core_key.write_text("aura-chat-" + "c" * 43)
             config.write_text(json.dumps({"version": 1, "port": db_port, "database": "postgres",
                                           "user": "aura_device_tasks", "password": DB_PASSWORD}))
-            for path in (config, core_key, key):
+            target_config = folder / "target-pg.json"
+            target_config.write_text(json.dumps({**json.loads(config.read_bytes()), "database": "aura_restore"}))
+            for path in (config, target_config, core_key, key):
                 path.chmod(0o600)
 
             def select(account, keys):
@@ -125,19 +143,19 @@ class PostgresTaskAcceptance(unittest.TestCase):
                        "--tasks-postgres-config", str(config)]
             ctx = ssl.create_default_context(cafile=str(cert))
 
-            def request(token, method, data=None):
-                with closing(http.client.HTTPSConnection("127.0.0.1", web_port, context=ctx, timeout=6)) as client:
+            def request(token, method, data=None, *, target_port=web_port):
+                with closing(http.client.HTTPSConnection("127.0.0.1", target_port, context=ctx, timeout=6)) as client:
                     client.request("POST", "/chat/tasks/" + method, json.dumps({} if data is None else data),
                                    {"Authorization": "Bearer " + token,
-                                    "Origin": f"https://127.0.0.1:{web_port}", "Content-Type": "application/json"})
+                                    "Origin": f"https://127.0.0.1:{target_port}", "Content-Type": "application/json"})
                     with client.getresponse() as result:
                         return result.status, json.loads(result.read())
 
-            def await_rows(key):
+            def await_rows(key, target_port=web_port):
                 deadline = time.monotonic() + 8
                 while True:
                     try:
-                        return request(key, "list")
+                        return request(key, "list", target_port=target_port)
                     except ConnectionRefusedError:
                         if time.monotonic() >= deadline:
                             raise
@@ -168,6 +186,46 @@ class PostgresTaskAcceptance(unittest.TestCase):
                     self.assertEqual(await_rows(second), (200, {"tasks": []}))
                     self.assertEqual(request(second, "delete", {"id": task["id"]})[0], 404)
                     self.assertEqual(await_rows(first)[0], 401)
+                    self.assertEqual(request(second, "create", {"title": "Başka hesap görevi"})[0], 200)
+
+                select("my-account", DEVICE_KEYS)
+                cli = [sys.executable, "-IB", str(ROOT / "core/deployment/oci/oci_a1_device_state.py")]
+                snapshot = folder / "snapshot.json"
+                export = [*cli, "backup-postgres", "--config", str(config), "--account", "my-account",
+                          "--target", str(snapshot)]
+                outcome = subprocess.run(export, capture_output=True, timeout=8)
+                self.assertEqual(outcome.returncode, 0, outcome.stderr)
+                receipt = json.loads(outcome.stdout)
+                self.assertEqual(receipt["records"], 1)
+                raw = snapshot.read_bytes()
+                self.assertEqual(snapshot.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn(DB_PASSWORD.encode(), raw)
+                self.assertNotIn("Başka hesap".encode(), raw)
+                self.assertEqual(subprocess.run(export, capture_output=True, timeout=8).returncode, 2)
+                self.assertEqual(snapshot.read_bytes(), raw)
+
+                load = [*cli, "restore-postgres", "--config", str(target_config), "--source", str(snapshot)]
+                for account, fingerprint in (("other-account", receipt["fingerprint"]), ("my-account", "sha256:" + "0" * 64)):
+                    rejected = subprocess.run([*load, "--account", account, "--expected-fingerprint", fingerprint],
+                                              capture_output=True, timeout=8)
+                    self.assertEqual(rejected.returncode, 2)
+                restore = [*load, "--account", "my-account", "--expected-fingerprint", receipt["fingerprint"]]
+                loaded = subprocess.run(restore, capture_output=True, timeout=8)
+                self.assertEqual(loaded.returncode, 0, loaded.stderr)
+                self.assertEqual(json.loads(loaded.stdout)["fingerprint"], receipt["fingerprint"])
+                self.assertEqual(subprocess.run(restore, capture_output=True, timeout=8).returncode, 2)
+                target_copy = folder / "target-copy.json"
+                re_export = [*cli, "backup-postgres", "--config", str(target_config), "--account", "my-account",
+                             "--target", str(target_copy)]
+                result = subprocess.run(re_export, capture_output=True, timeout=8)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(target_copy.read_bytes(), raw)
+
+                moved = [str(target_config) if value == str(config) else value for value in gateway]
+                independent = [str(other_web_port) if value == str(web_port) else value for value in moved]
+                with process(moved), process(independent):
+                    self.assertEqual(await_rows(first), (200, {"tasks": [task]}))
+                    self.assertEqual(await_rows(second, other_web_port), (200, {"tasks": [task]}))
             select("my-account", DEVICE_KEYS)
             with process(postgres):
                 asyncio.run(setup(False))
