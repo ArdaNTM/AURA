@@ -1,0 +1,118 @@
+# AURA HTTPS sohbeti — yerel başlangıç sürümü
+
+Bu komut var olan AURA Core’un ayrı metin kanalını gerçek HTTPS üzerinden
+kullanır; model Core’da seçilir. Core ve Ollama 127.0.0.1’de kalır. Yalnız
+güvenilen makineye bağlanır. Bu prototipi dış ağa, tünele veya ters vekile
+açma: genel amaçlı bir üretim sunucusu olarak henüz kabul edilmedi. Mevcut
+Core’u veya modelini kurmaz, başlatmaz, yeniden yapılandırmaz.
+
+1. Core’un ayrı sohbet kanalını aç ve Owner anahtarından bağımsız
+   `aura-chat-...` anahtarını yalnız servis hesabının okuyabileceği mevcut
+   bir yerel dosyaya koy (`0600`); anahtarı komuta veya tarayıcıya girme.
+2. Servis hesabı terminalinde `python3 -B scripts/https_chat/gateway.py new-device`
+   çalıştır. Çıkan **cihaz anahtarını** yalnız yetkili kullanıcıya güvenli
+   bir yoldan ver. Yalnız **SHA-256 özetini** 0600 izinli cihaz dosyasına
+   ekle: `{"device_sha256":["<64 küçük hex karakter>"]}`. Her cihaz için ayrı
+   anahtar üret. Bu işlem otomatik yetki vermez.
+3. Yerelde tarayıcının güvendiği ve 127.0.0.1 IP SAN’ı olan bir sertifikayla:
+
+   ```sh
+   python3 -B scripts/https_chat/gateway.py serve \
+     --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+     --core-key-file /guvenli/core-key --devices /guvenli/devices.json
+   ```
+
+4. Aynı makinede `https://127.0.0.1:8443/` aç, yalnız cihaz anahtarını yaz ve
+   Türkçe mesaj gönder. Sertifika doğrulamasını atlama. Sekme kullanıcı
+   anahtarını veya sohbeti dosyaya yazmaz; **Anahtarı ve sohbeti temizle**
+   bu sekmedeki değerleri siler.
+5. Cihazı iptal etmek için özetini özel cihaz dosyasından kaldır. Değişikliği
+   0600 izinli geçici dosya üzerinden atomik olarak uygula. Yeniden başlatma
+   gerekmez. İptal, Core’a ulaşmış çıkarımı durdurmaz; ağ geçidi yanıtı
+   göndermeden önce izni yeniden kontrol eder.
+
+Uç yalnızca metin sohbeti sunar. Otomatik hafıza, kalıcı görevler,
+cihazlar arası erişim, ana AURA arayüzü ve Oracle kurulumu bu sürümde yoktur.
+
+Tarayıcı yanıtı tamamlanmadan metin parçalarını gösterebilir. Akış için cihaz
+geçidi ile Core'u birlikte güncelle. Eski Core akış döndürmezse aynı istek
+otomatik tekrarlanmaz. Geçit her parçada cihaz iznini tekrar denetler; iptal
+edilen anahtara sonraki metin parçası gönderilmez. “Yanıtı durdur” tarayıcıda
+beklemeyi hemen bırakır; yerel sağlayıcının zaten başlamış işi, bağlantı
+kesildiğini fark etmesine veya zaman aşımına bağlı olarak sürebilir.
+Tamamlanmayan yanıtlar başarılı sayılmaz.
+
+### İsteğe bağlı: hesapta kayıtlı konuşma parçaları
+
+Varsayılan olarak kapalıdır. Yalnızca aynı yerel HTTPS geçidinden, ayrı v1
+hesap cihaz anahtarlarıyla çalışır. Kayıtları açmak istiyorsan çalıştıran
+Linux kullanıcısına ait özel bir dizin oluştur ve doğrulanmış başlatıcıya
+(veya doğrudan `gateway.py serve` komutuna) `--saved-chat-dir` olarak ver:
+
+```bash
+mkdir -m 700 "$HOME/aura-saved-device-chat"
+# Mevcut başlatma komutuna şunu ekle:
+# --saved-chat-dir "$HOME/aura-saved-device-chat"
+```
+
+Derlenmiş `/cihaz` ekranında model yanıtı tamamlandıktan sonra **Bu konuşma
+parçasını kaydet** düğmesi çıkar. Aynı hesaba kayıtlı diğer etkin cihaz
+anahtarlarıyla parçayı **Kayıtlı konuşma parçalarını aç** düğmesinden
+görebilir ve silebilirsin. Hesap başına 24 parça saklanır. Hiçbir sohbet
+kendiliğinden kaydedilmez veya model bağlamına eklenmez. Anahtarı ekrandan
+temizlemek, daha önce açıkça kaydedilmiş parçaları diskten silmez.
+Diskteki parçalar özel dosya izinleriyle korunur, uygulama tarafından
+şifrelenmez; sunucu hesabına erişimi olan kişiler bunları okuyabilir.
+Bu özellik Owner hafızasına, araçlara veya görev yönetimine erişim vermez;
+geçidin loopback sınırı da değişmez.
+
+### Bu bilgisayara cihaz sohbetini kurma
+
+Doğrulanmış statik Web ZIP’i olan kurulumda, `serve` komutuna
+`--stock-web-bundle <zip> --stock-web-sha256 <özet> --stock-web-commit <commit>`
+ekle. Ardından aynı makinede `https://127.0.0.1:8443/cihaz` aç. Tarayıcı
+kurma seçeneği sunuyorsa **AURA Cihaz Sohbeti** olarak ekle. Uygulama yalnız
+`/cihaz` sayfasından açılır; eski ana sayfayı veya Owner arayüzünü açmaz.
+
+Kurulum, çalışır durumdaki yerel geçide ve güvenilen HTTPS sertifikasına
+ihtiyaç duyar. Çevrimdışı sohbet veya arka plan hizmeti içermez. Cihaz
+anahtarı yeni açılışta yeniden girilir; bir servis çalışanına ya da onun
+önbelleğine yazılmaz. Bu yerel paket başka cihazların ağ üzerinden erişimini
+açmaz; iPhone/iPad veya Oracle kabulü yerine geçmez.
+
+## Kişisel görev listesi
+
+Görevleri yalnızca operatör açar. Ayrı, 0700 izinli dizini oluşturup
+doğrulanmış paket başlatıcısına (veya doğrudan `gateway.py serve` komutuna)
+`--tasks-dir` olarak ver:
+
+```sh
+mkdir -m 700 "$HOME/aura-device-tasks"
+# Başlatıcının diğer zorunlu bayraklarına ekle:
+# --tasks-dir "$HOME/aura-device-tasks"
+```
+
+Stok Web paketinde `/cihaz` sayfasında geçerli bir v1 cihaz anahtarı girip
+**Görev listesini aç** düğmesini kullan. Başlık ekle, tamamlandı işaretle veya
+sil. Aynı sunucu hesabına ait geçerli diğer cihaz anahtarı da aynı listeyi görür;
+başka hesap ve eski tip anahtarlar listeye erişemez. Liste en fazla 64 kayıt
+tutar. Görevler sohbet girdisi değildir, araç çalıştırmaz, zamanlanmaz ve
+bildirim göndermez. Gateway hiçbir işleme kendiliğinden başlamaz.
+
+Görevler ayrı dizinde, hesaba özgü 0600 kipli dosyalarda kalır; disk üzerinde
+uygulama şifrelemesi uygulanmaz. Yedekleme ve geri yüklemede bu dizini ayrı
+koru; sohbet kayıtları veya Core veritabanı yedeğine dahil değildir.
+Bu özellik uzaktan erişim açmaz; yerel HTTPS sınırı değişmez.
+
+Kayıtları açtıktan sonra yalnız bir parçanın **Sonraki mesaja alıntı ekle**
+düğmesini seçebilirsin. Göndermeden önce iki metni de önizlemede görürsün;
+**Alıntıyı kaldır** ile vazgeçebilirsin. Mesajı gönderdiğinde sunucu, etkin
+v1 cihaz anahtarının hesabına ait seçili kaydı bulur ve yalnız o tur için
+yerel Ollama'ya alıntı olarak iletir. Kayıtlar kendiliğinden açılmaz ve
+sonraki istekte seçim yeniden kullanılmaz. Eski cihaz anahtarları, başka
+hesap, iptal edilmiş anahtar veya silinmiş kayıtla gönderim gerçekleşmez;
+alınan hata alıntısız otomatik yeniden gönderime yol açmaz. 8 KiB'ı aşan
+alıntılar kullanılamaz. Yeni tur otomatik kaydedilmez; elle kaydedersen
+yeni soruyu ve görünen yanıtı kaydedersin, kaynak kaydı tekrar eklenmez.
+Yanıtın kendisi alıntıdan metin içerebilir. Araç, görev yürütme, Owner
+veya bir dış modele gönderim izni verilmez.
