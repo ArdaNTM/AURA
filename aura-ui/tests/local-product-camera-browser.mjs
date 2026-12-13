@@ -137,6 +137,18 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
     assert.equal(await panel.getByText(/^Modelin görsel gözlemi:/).count(), 0);
     assert.equal(requests.length, 2);
 
+    const retryWithNewFrame = async count => {
+      const current = await page.evaluate(() => window.auraTestConstraints.length);
+      const retry = panel.getByRole("button", { name: "Yeni kareyle dene", exact: true });
+      assert.equal(await panel.getByRole("button", { name: "Kamerayı aç", exact: true }).count(), 0);
+      assert.equal(await panel.getByRole("button", { name: "Tek kare al", exact: true }).count(), 0);
+      await retry.click();
+      await panel.getByText("Kamera açık", { exact: true }).waitFor();
+      assert.equal(await panel.getByRole("img").count(), 0);
+      assert.equal(await retry.count(), 0);
+      assert.equal(await page.evaluate(() => window.auraTestConstraints.length), current + 1);
+      assert.equal(requests.length, count);
+    };
     const send = () => panel.getByRole("button", { name: "Bu kareyi yerel modele gönder", exact: true }).click();
     await start();
     await take();
@@ -146,8 +158,7 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
     await panel.getByText(/Sonuç katalog doğrulaması değildir/).waitFor();
     assert.equal(await panel.getByRole("button", { name: "Kare incelendi" }).isDisabled(), true);
     assert.equal(requests.length, 3);
-
-    await start();
+    await retryWithNewFrame(3);
     await take();
     assert.equal(requests.length, 3);
     await send();
@@ -155,7 +166,7 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
     await panel.getByText(/Yeniden denemek için nesneyi tek başına/).waitFor();
     assert.equal(await panel.getByText(/^Modelin görsel gözlemi:/).count(), 0);
     assert.equal(requests.length, 4);
-    await start();
+    await retryWithNewFrame(4);
     await take();
     assert.equal(requests.length, 4);
     await send();

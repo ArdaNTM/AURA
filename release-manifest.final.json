@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T01:08:50.819125+00:00",
-  "git_commit": "0922c32e0d2ea6703375ff6219e49d6933a98cef",
+  "generated_at": "2026-12-13T01:38:08.093524+00:00",
+  "git_commit": "a75d642b581fd26eb0961c5a9d12a4746e0da491",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:2a39c6daed7d4bb86dfc6ead41a6ee46b8f6d5d9a3ee5bf7c01776b783f1847c",
+  "release_digest": "sha256:ae60396f5eab89b4b010f55297f8ec4fb0726ff080af2108cf7972d803073e2d",
   "file_count": 668,
   "files": [
     {
@@ -318,7 +318,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalProductCamera.tsx",
-      "sha256": "3fe314bca777e6f7be5f2424a90705f9b201a3e9c688e1d7180912600140a2e8"
+      "sha256": "4099f6ae11c7c1e69aacd479d910e1f4539113a213fedc5eda88d1bb1e9d7d52"
     },
     {
       "path": "aura-ui/src/components/LocalReplyPreview.tsx",
@@ -658,7 +658,7 @@
     },
     {
       "path": "aura-ui/tests/local-product-camera-browser.mjs",
-      "sha256": "a90a00bd2002b2032e3352f9b9da66f6b4c5117fa3197624b70325452bfc3e3e"
+      "sha256": "962b2ee0210b29d10e1a2f2cb06e38633d2384fd64e6d4058e4eed6bfee04e0c"
     },
     {
       "path": "aura-ui/tests/memory-reflection-browser.mjs",
