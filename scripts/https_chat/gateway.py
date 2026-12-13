@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
+import http.client
 from hashlib import sha256
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,7 +18,7 @@ import threading
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
-from aura_device_chat import ConversationError, _SERVICE_KEY, _port, _unique_pairs, ask
+from aura_device_chat import ConversationError, _SERVICE_KEY, _port, _unique_pairs, _KEY_HEADER, _ROUTE, ask
 
 DEVICE_KEY = re.compile(r"aura-web-[A-Za-z0-9_-]{43}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -85,11 +87,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def send_data(self, code, payload, kind="application/json"):
+    def start_response(self, code, kind, size=None):
         self.send_response(code)
+        if size is not None:
+            self.send_header("Content-Length", str(size))
+        else:
+            self.send_header("Connection", "close")
+            self.close_connection = True
         for k, v in {
             "Content-Type": kind + "; charset=utf-8",
-            "Content-Length": str(len(payload)),
             "Cache-Control": "no-store",
             "Strict-Transport-Security": "max-age=31536000",
             "Referrer-Policy": "no-referrer",
@@ -100,7 +106,93 @@ class Handler(BaseHTTPRequestHandler):
         }.items():
             self.send_header(k, v)
         self.end_headers()
+
+    def send_data(self, code, payload, kind="application/json"):
+        self.start_response(code, kind, len(payload))
         self.wfile.write(payload)
+
+    def send_event(self, event):
+        self.wfile.write((json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
+        self.wfile.flush()
+
+    def stream(self, key, message):
+        opened = False
+        held = ""
+        secrets_ = (key, self.server.core_key)
+        total_bytes = total_chars = 0
+
+        def filtered(text, *, flush=False):
+            nonlocal held
+            held += text
+            for secret in secrets_:
+                held = held.replace(secret, "[gizli anahtar]")
+            keep = 0
+            if not flush:
+                for secret in secrets_:
+                    for n in range(1, min(len(secret) - 1, len(held)) + 1):
+                        if held.endswith(secret[:n]):
+                            keep = max(keep, n)
+            out = held[:-keep] if keep else held
+            held = held[-keep:] if keep else ""
+            if out:
+                self.send_event({"delta": out})
+
+        try:
+            body = json.dumps({"message": message}, ensure_ascii=False).encode()
+            with closing(http.client.HTTPConnection("127.0.0.1", self.server.core_port, timeout=35)) as upstream:
+                upstream.request("POST", _ROUTE, body, {
+                    _KEY_HEADER: self.server.core_key,
+                    "Content-Type": "application/json",
+                    "Accept": "application/x-ndjson",
+                    "Accept-Encoding": "identity",
+                })
+                with upstream.getresponse() as response:
+                    if response.status != 200:
+                        self.fail(response.status if response.status in {413, 422, 429} else 503)
+                        return
+                    if (response.getheader("Content-Type", "").split(";", 1)[0].strip().lower()
+                            != "application/x-ndjson"
+                            or response.getheader("Content-Encoding", "identity") != "identity"):
+                        self.fail(503)  # Old Core: no replay or transport downgrade.
+                        return
+                    if not allowed(self.server.devices, key):
+                        self.fail(401)
+                        return
+                    self.start_response(200, "application/x-ndjson")
+                    opened = True
+                    while raw := response.readline(65537):
+                        if not allowed(self.server.devices, key):
+                            self.send_event({"error": "authorization_revoked"})
+                            return
+                        total_bytes += len(raw)
+                        if len(raw) > 65536 or not raw.endswith(b"\n") or total_bytes > 262144:
+                            raise ValueError("Invalid stream size")
+                        obj = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+                        if not isinstance(obj, dict):
+                            raise ValueError("Invalid event")
+                        if set(obj) == {"delta"} and isinstance(obj["delta"], str) and obj["delta"]:
+                            delta = obj["delta"]
+                            delta.encode("utf-8")
+                            total_chars += len(delta)
+                            if total_chars > 8000:
+                                raise ValueError("Invalid text size")
+                            filtered(delta)
+                        elif obj == {"done": True} and obj["done"] is True:
+                            filtered("", flush=True)
+                            self.send_event({"done": True})
+                            return
+                        else:
+                            raise ValueError("Core stream error")
+                    raise ValueError("Missing completion")
+        except (OSError, ValueError, RecursionError, http.client.HTTPException):
+            # A disconnected browser can also make the error frame unwritable.
+            try:
+                if opened:
+                    self.send_event({"error": "stream_interrupted"})
+                else:
+                    self.fail(503)
+            except OSError:
+                pass
 
     def reply(self, code, payload):
         self.send_data(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
@@ -174,6 +266,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if not allowed(self.server.devices, key):
                 self.fail(401)
+                return
+            if key in data["message"] or self.server.core_key in data["message"]:
+                self.fail(422)
+                return
+            if self.headers.get_all("Accept") == ["application/x-ndjson"]:
+                self.stream(key, data["message"])
                 return
             try:
                 reply = ask(self.server.core_port, self.server.core_key, data["message"])

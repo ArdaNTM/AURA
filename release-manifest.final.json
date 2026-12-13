@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T02:56:18.329827+00:00",
-  "git_commit": "eb17e414b83b255de7b75f3bb052558625f08997",
+  "generated_at": "2026-12-13T03:08:51.839461+00:00",
+  "git_commit": "94bde7a2e4004303c317f1944dea4e9fd94d15c2",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6a5969ce793868a7d89eb4a0ded15030fb1b44724d1c1e35dc31e60bd7c1193f",
+  "release_digest": "sha256:1596cb896fa55b10d0a7fcb689c6a43fe88207300ab29bca37f90ff2fb43baf3",
   "file_count": 680,
   "files": [
     {
@@ -1066,7 +1066,7 @@
     },
     {
       "path": "core/src/aura_core/application/device_conversation.py",
-      "sha256": "f4b33460201a81e982e2ad379dbbb18b00923b8b2da95a36c3efcdc0cd264808"
+      "sha256": "df9b2b9748cdb11cd2c28225854161c7abc4ae33c75e10a14a01d1b3914a331f"
     },
     {
       "path": "core/src/aura_core/application/device_sessions.py",
