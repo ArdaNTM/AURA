@@ -161,6 +161,11 @@ case "$sub" in
     exec "$python" -B "$here/train_local.py" train --base "$root/models/$hf_revision" --revision "$hf_revision" "$@"
     ;;
   gguf)
+    if [[ ${1:-} == from-run ]]; then
+      shift
+      for arg in "$@"; do case "$arg" in --b|--b=*|--ba*) fail "Temel model bu giriş noktasında sabittir.";; esac; done
+      exec "$python" -B "$here/produce_gguf.py" from-run --base "$root/models/$hf_revision" "$@"
+    fi
     exec "$python" -B "$here/produce_gguf.py" "$@"
     ;;
   evaluate)

@@ -184,3 +184,18 @@ kilit dosyası silmek gerekmez.
 Yalnız kayıtlı sonucu geri gönderme `--return-result-sha256` işlemi,
 GPU'ya bağlanmadığı için bu kirayı gerektirmez. Bu yöntem fiziksel toplam
 VRAM, tüm uygulamalar veya gerçek performans hakkında ölçüm değildir.
+
+### Tek onaylı iş için sınırlı GPU beklemesi
+
+Yerel kirayı alan işin bitmesi yakındaysa yeni `pull` komutuna
+`--gpu-wait-seconds 10` ekleyebilirsin. 0–30 saniye desteklenir; varsayılan
+0, yani meşgul durumda hemen çıkıştır. Bekleme yalnız bu ön plandaki
+çağrıda olur; bir iş kuyruğu, artalan görevi veya adil sıra garantisi değildir.
+Kira alınana kadar Oracle'a bağlanılmaz, teklif çekilmez, Ollama
+çalıştırılmaz ve iş dizini değiştirilmez.
+
+Süre dolarsa yeni bir yerel iş oluşmaz ve uzak teklif alınmaz. Kira
+boşalırsa ancak o zaman mevcut onaylı teklif, kimlikler, VRAM ve yerel
+model sınanır. Oracle teklif süresi bekleme sırasında uzatılmaz; teklif
+bittiyse iş açılmaz. Bekleme sırasında ortak kira dizini değişirse komut
+durur. Kayıtlı sonuç gönderimi GPU kullanmadığı için bu seçeneği almaz.

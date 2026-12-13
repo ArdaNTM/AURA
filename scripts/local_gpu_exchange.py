@@ -264,17 +264,33 @@ def deliver(args, fd, context, auth, expected):
 
 
 @contextmanager
-def worker_lease(path, job_fd):
+def worker_lease(path, job_fd, *, wait_seconds=0):
     with directory(path) as lease:
         owner, job = os.fstat(lease), os.fstat(job_fd)
         require((owner.st_dev, owner.st_ino) != (job.st_dev, job.st_ino),
                 "GPU kira dizini tekil iş dizini olamaz.")
-        try:
-            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise WorkerError("Yerel GPU kira dizini meşgul; uzak istek alınmadı.") from None
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not wait_seconds:
+                    raise WorkerError("Yerel GPU kira dizini meşgul; uzak istek alınmadı.") from None
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(min(.15, remaining))
+                if time.monotonic() >= deadline:
+                    raise WorkerError("GPU bekleme süresi doldu; uzak istek alınmadı.") from None
+        if wait_seconds:
+            # Holding an FD alone does not stop someone from replacing the
+            # named lock directory during a wait. Reopen privately and refuse
+            # to use a detached inode as the shared resource.
+            with directory(path) as current:
+                now = os.fstat(current)
+                require((owner.st_dev, owner.st_ino) == (now.st_dev, now.st_ino),
+                        "GPU kira dizini beklerken değişti; uzak istek alınmadı.")
         yield lease
-
 
 def preadmit(args):
     check = SimpleNamespace(model=args.model, digest=args.model_sha256,
@@ -289,7 +305,9 @@ def pull(args, fd, auth):
         return deliver(args, fd, verified_tls_context(args), auth, args.return_result_sha256)
     require(not present(fd, REQUEST) and not present(fd, RESULT),
             "Bu giriş noktası her çekişte yeni ve boş iş dizini gerektirir.")
-    with worker_lease(args.gpu_lease_dir, fd) as lease:
+    with worker_lease(args.gpu_lease_dir, fd, wait_seconds=args.gpu_wait_seconds) as lease:
+        require(not present(fd, REQUEST) and not present(fd, RESULT),
+                "İş dizini artık boş değil; uzak istek alınmadı.")
         context = verified_tls_context(args)
         exchange(args, context, auth, "HEAD", JOB)
         preadmit(args)
@@ -331,6 +349,8 @@ def main():
             p.add_argument("--warmup", action="store_true")
             p.add_argument("--gpu-lease-dir", type=Path,
                            help="Aynı fiziksel GPU için bütün çekişlerin ortak özel dizini.")
+            p.add_argument("--gpu-wait-seconds", type=number(0, 30), default=0,
+                           help="İsteği çekmeden önce meşgul yerel GPU için en çok 0–30 saniye bekle.")
             p.add_argument("--min-vram-mib", type=number(MIN_VRAM_MIB, 1024 * 1024), default=MIN_VRAM_MIB)
             p.add_argument("--return-result-sha256", type=pin,
                            help="Ollama çalıştırmadan mevcut ve sabitlenmiş sonucu geri gönder.")
@@ -344,12 +364,14 @@ def main():
             "Sonuç gönderiminde model ısıtılamaz.")
     require(args.action != "pull" or args.return_result_sha256 is not None or args.gpu_lease_dir is not None,
             "Yeni iş için ortak --gpu-lease-dir gerekli.")
+    require(args.action != "pull" or args.return_result_sha256 is None or not args.gpu_wait_seconds,
+            "Kayıtlı sonuç gönderiminde GPU beklemesi yapılamaz.")
     args.channel_host = f"{HOST}:{args.offer_host_port or args.channel_port}"
     auth = private_token(args.channel_key_file)
     previous = signal.signal(signal.SIGALRM, timeout_handler)
     try:
         seconds = (args.offer_seconds + 1 if args.action == "offer"
-                   else 10 if args.return_result_sha256 is not None else args.timeout + 42)
+                   else 10 if args.return_result_sha256 is not None else args.timeout + args.gpu_wait_seconds + 42)
         signal.setitimer(signal.ITIMER_REAL, seconds)
         with directory(args.directory) as fd:
             result = offer(args, fd, auth) if args.action == "offer" else pull(args, fd, auth)

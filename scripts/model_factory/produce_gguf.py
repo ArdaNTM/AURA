@@ -18,7 +18,7 @@ import tempfile
 import dataset_manifest as gate
 import inspect_gguf
 from plan_training import MODEL_ID, bounded_int
-from verify_dataset import verify
+from verify_dataset import MAX_ARTIFACT_BYTES, verify
 
 LLAMA_COMMIT = "2d6c00a9b8bb4d72f4f43c6521ff1061088e2c2c"  # upstream b7580
 QUANTS = tuple(inspect_gguf.QUANTS)
@@ -459,6 +459,59 @@ def quantize_prepared(args) -> dict:
             "manifest_sha256": file_summary(args.output / MANIFEST)["sha256"], **manifest}
 
 
+def from_run(args) -> dict:
+    # Production chaining: no data/adapter identity overrides and no optimizer
+    # state is loaded. These two conversions run CPU-only.
+    import train_local as training
+
+    run, base, output = (training.local(path) for path in (args.run_dir, args.base, args.output))
+    training.private_dir(run)
+    target_parent = trusted_dir(output.parent)
+    if (output.exists() or output.is_symlink() or
+            any(output.is_relative_to(path) or path.is_relative_to(output) for path in (run, base))):
+        raise Invalid("Yeni GGUF aktarım dizini model ve eğitim dizinlerinden ayrı olmalı.")
+    if not training.file_ready(run / training.RUN, max_bytes=1024**2):
+        raise Invalid("Model Factory eğitim kaydı bulunamadı.")
+    with training.run_lock(run):
+        identity = training.read_json(run / training.RUN)
+        adapter = run / "adapter"
+        training.private_dir(adapter)
+        if training.read_json(adapter / "aura-adapter.json") != identity:
+            raise Invalid("Yayımlanmış adapter eğitim kimliğiyle eşleşmiyor.")
+        revision = base_revision(base)
+        digest, licenses = identity.get("dataset_sha256"), identity.get("licenses")
+        precision, steps = identity.get("precision"), identity.get("max_steps")
+        if (any(identity.get(k) != v for k, v in training.source(revision).items())
+                or identity.get("profile") != "qlora-nf4-r8-v1" or precision not in ("fp16", "bf16")
+                or type(steps) is not int or not 1 <= steps <= 100000
+                or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
+                or not isinstance(licenses, list) or not licenses or
+                not all(isinstance(item, str) for item in licenses)
+                or sorted(set(licenses)) != licenses):
+            raise Invalid("Eğitim model, Parquet veya lisans kimliği geçersiz.")
+        checkpoints = run / "checkpoints"
+        training.private_dir(checkpoints)
+        training.verify_checkpoint(checkpoints / f"checkpoint-{steps}", steps, require_scaler=precision == "fp16")
+        trained = file_summary(adapter / "adapter_model.safetensors")
+        # Validate supplied bytes before spending CPU time in BF16 merge. The
+        # quantizer reuses verification when it reads calibration rows.
+        snapshot = file_summary(args.dataset, MAX_ARTIFACT_BYTES)
+        if not hmac.compare_digest(snapshot["sha256"], digest):
+            raise Invalid("Parquet, eğitimdeki onaylı SHA-256 ile eşleşmiyor.")
+        source = llama_source(args.llama_src)
+        build_tools(args.build_dir)
+        with tempfile.TemporaryDirectory(prefix=".aura-run-merge-", dir=target_parent) as work:
+            merged = Path(work) / "merged"
+            merge(argparse.Namespace(base=base, adapter=adapter, output=merged))
+            if file_summary(adapter / "adapter_model.safetensors") != trained:
+                raise Invalid("Adapter BF16 birleştirme sırasında değişti.")
+            result = quantize(argparse.Namespace(**{
+                **vars(args), "llama_src": source, "merged": merged, "output": output,
+                "dataset_sha256": digest, "allow_license": licenses,
+            }))
+    return {**result, "source_optimizer_steps": steps, "adapter_sha256": trained["sha256"]}
+
+
 def verify_transfer(args) -> dict:
     directory = trusted_dir(args.directory)
     if not re.fullmatch(r"[a-f0-9]{64}", args.manifest_sha256):
@@ -508,6 +561,13 @@ def parser() -> argparse.ArgumentParser:
     reuse.add_argument("--threads", type=bounded_int(1, 32), default=4)
     for item in (q, reuse):
         item.add_argument("--runtime-context", type=bounded_int(256, 32768), default=4096)
+    trained = commands.add_parser("from-run", help="Tamamlanmış yerel eğitimden doğrudan Q4_K_M/Q5_K_M üret")
+    for flag in ("run-dir", "base", "llama-src", "build-dir", "dataset", "output"):
+        trained.add_argument("--" + flag, required=True, type=Path)
+    trained.add_argument("--context", type=bounded_int(256, 4096), default=512)
+    trained.add_argument("--runtime-context", type=bounded_int(256, 32768), default=4096)
+    trained.add_argument("--chunks", type=bounded_int(4, 256), default=32)
+    trained.add_argument("--threads", type=bounded_int(1, 32), default=4)
     v = commands.add_parser("verify-transfer", help="Oracle hazırlık dosyalarını çevrimdışı doğrula")
     v.add_argument("--directory", required=True, type=Path)
     v.add_argument("--manifest-sha256", required=True)
@@ -521,7 +581,7 @@ def main() -> int:
         p.exit(2, "Ayrı Linux veya WSL2 Model Factory ortamı gerekli.\n")
     try:
         report = {"build": build, "merge": merge, "quantize": quantize, "prepare": prepare,
-                  "quantize-prepared": quantize_prepared, "verify-transfer": verify_transfer}[args.step](args)
+                  "quantize-prepared": quantize_prepared, "from-run": from_run, "verify-transfer": verify_transfer}[args.step](args)
     except (Invalid, gate.ValidationError, inspect_gguf.Invalid) as exc:
         p.exit(2, f"{exc}\n")
     except (ImportError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):

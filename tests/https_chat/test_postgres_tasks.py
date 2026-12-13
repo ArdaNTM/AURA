@@ -122,6 +122,8 @@ class PostgresTaskAcceptance(unittest.TestCase):
                                                        password=ADMIN_PASSWORD)
                         try:
                             await target.execute(sql)
+                            if database == "aura_restore":
+                                await target.execute(clip_sql)
                         finally:
                             await target.close()
 
@@ -142,7 +144,9 @@ class PostgresTaskAcceptance(unittest.TestCase):
             sealed_config.write_text(json.dumps({**json.loads(config.read_bytes()), "database": "aura_restore_sealed"}))
             clips_config = folder / "clips-pg.json"
             clips_config.write_text(json.dumps({**json.loads(config.read_bytes()), "user": "aura_device_clips"}))
-            for path in (config, target_config, sealed_config, clips_config, core_key, key):
+            restored_clips_config = folder / "restored-clips-pg.json"
+            restored_clips_config.write_text(json.dumps({**json.loads(clips_config.read_bytes()), "database": "aura_restore"}))
+            for path in (config, target_config, sealed_config, clips_config, restored_clips_config, core_key, key):
                 path.chmod(0o600)
 
             def select(account, keys):
@@ -268,6 +272,75 @@ class PostgresTaskAcceptance(unittest.TestCase):
                     with process(clip_gateway):
                         await_rows(first)
                         self.assertEqual(clips(first, "list"), (200, {"snippets": [clip]}))
+                        clip_backup_dir, clip_key_dir = folder / "sealed-clips", folder / "clip-keys"
+                        clip_backup_dir.mkdir(mode=0o700)
+                        clip_key_dir.mkdir(mode=0o700)
+                        master, wrong = clip_key_dir / "backup.key", clip_key_dir / "wrong.key"
+                        for entry in (master, wrong):
+                            entry.write_bytes(os.urandom(32))
+                            entry.chmod(0o600)
+                        archive = clip_backup_dir / "clips.auraenc"
+                        state_tool = [sys.executable, "-IB", str(ROOT / "core/deployment/oci/oci_a1_device_state.py")]
+                        backup = [*state_tool, "backup-postgres-clips", "--config", str(clips_config),
+                                  "--account", "my-account", "--target", str(archive)]
+                        self.assertEqual(subprocess.run(backup, capture_output=True, timeout=8).returncode, 2)
+                        report = subprocess.run([*backup, "--encryption-key-file", str(master)],
+                                                capture_output=True, timeout=8)
+                        self.assertEqual(report.returncode, 0, report.stderr)
+                        receipt = json.loads(report.stdout)
+                        self.assertEqual((receipt["cipher"], receipt["records"]), ("AES-256-GCM", 1))
+                        frozen = archive.read_bytes()
+                        self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+                        for secret in (turn["message"].encode(), turn["answer"].encode(), DB_PASSWORD.encode(),
+                                       master.read_bytes(), b"my-account"):
+                            self.assertNotIn(secret, frozen)
+                        restore = [*state_tool, "restore-postgres-clips", "--config", str(restored_clips_config)]
+                        clip_domain = b"aura-postgres-device-clips-aes-gcm-v1\0"
+                        bad = clip_backup_dir / "tampered.auraenc"
+                        bad_data = frozen[:-1] + bytes([frozen[-1] ^ 1])
+                        bad.write_bytes(bad_data)
+                        bad.chmod(0o600)
+                        bad_digest = "sha256:" + hashlib.sha256(clip_domain + bad_data).hexdigest()
+                        for account, artifact, fingerprint, key_file in (
+                            ("other-account", archive, receipt["fingerprint"], master),
+                            ("my-account", archive, receipt["fingerprint"], wrong),
+                            ("my-account", bad, bad_digest, master),
+                        ):
+                            reject = subprocess.run([*restore, "--account", account, "--source", str(artifact),
+                                                     "--expected-fingerprint", fingerprint, "--encryption-key-file",
+                                                     str(key_file)], capture_output=True, timeout=8)
+                            self.assertEqual(reject.returncode, 2)
+                        legacy_magic = b"AURA-PG-TASKS-AES256GCM-V1\0"
+                        wrong_purpose = clip_backup_dir / "wrong-purpose.auraenc"
+                        relabelled = legacy_magic + frozen[len(legacy_magic):]
+                        wrong_purpose.write_bytes(relabelled)
+                        wrong_purpose.chmod(0o600)
+                        task_digest = "sha256:" + hashlib.sha256(
+                            b"aura-postgres-device-tasks-aes-gcm-v1\0" + relabelled
+                        ).hexdigest()
+                        self.assertEqual(subprocess.run(
+                            [*state_tool, "restore-postgres", "--config", str(target_config), "--account", "my-account",
+                             "--source", str(wrong_purpose), "--expected-fingerprint", task_digest,
+                             "--encryption-key-file", str(master)], capture_output=True, timeout=8).returncode, 2)
+                        correct = [*restore, "--account", "my-account", "--source", str(archive),
+                                   "--expected-fingerprint", receipt["fingerprint"], "--encryption-key-file", str(master)]
+                        verdict = subprocess.run(correct, capture_output=True, timeout=8)
+                        self.assertEqual(verdict.returncode, 0, verdict.stderr)
+                        self.assertEqual(json.loads(verdict.stdout)["fingerprint"], receipt["fingerprint"])
+                        self.assertEqual(subprocess.run(correct, capture_output=True, timeout=8).returncode, 2)
+                        recovery_gateway = [str(restored_clips_config) if value == str(clips_config) else value
+                                            for value in second_clip_gateway]
+                        with process(recovery_gateway):
+                            await_rows(second, other_web_port)
+                            for token in DEVICE_KEYS:
+                                self.assertEqual(clips(token, "list", dest=other_web_port), (200, {"snippets": [clip]}))
+                            request(second, "reply", {"message": "Geri yüklemeden sonra normal soru"},
+                                    target_port=other_web_port, category="/chat/", stream=True)
+                            self.assertEqual(len(sent[-1]), 2, "recovery must not inject context")
+                            response = request(second, "reply", selected, target_port=other_web_port,
+                                               category="/chat/", stream=True)
+                            self.assertEqual((response[0], response[1][-1]), (200, {"done": True}))
+                            self.assertEqual(json.loads(sent[-1][-2]["content"]), {"alıntı": turn})
                         self.assertEqual(clips(second, "delete", {"id": clip["id"]}), (200, {"ok": True}))
                         self.assertEqual(clips(first, "list"), (200, {"snippets": []}))
 

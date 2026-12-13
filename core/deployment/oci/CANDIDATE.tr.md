@@ -512,7 +512,40 @@ GRANT SELECT, INSERT, DELETE ON aura_device.saved_clips_v1 TO aura_device_clips;
 ```
 
 Hesap başına en fazla 24 kayıt; alıntı için mevcut 8 KiB sınırı geçerlidir.
-Dosyadan otomatik veri geçişi yoktur. AES-256-GCM komutu yalnız
-PostgreSQL görev yedeğini kapsar; bu kayıtları şifrelemez veya yedeklemez.
-Bu tablo için mevcut JSON yedeği yerine ayrı, onaylı veritabanı
-yedekleme sürecini kullan. Core ve Owner yolları değişmez.
+Dosyadan otomatik veri geçişi yoktur. JSON yedeği ve önceki
+`backup-postgres` görev komutu bu tabloyu içermez. Açıkça kaydedilmiş
+sohbet parçaları için aşağıdaki ayrı şifreli komutu kullan.
+Core ve Owner yolları değişmez.
+
+### PostgreSQL'deki kayıtlı sohbeti şifreli dosyadan kurtar
+
+Yalnız bir v1 hesap kimliğine ait, elle kaydedilmiş sohbet parçaları
+kapsamdadır; görev, tarayıcı anahtarı, geçmişin tamamı ve veritabanı
+parolası dahil değildir. Anahtar, önceki görev yedeğinde olduğu gibi
+yedek dosyasından ayrı 0700 izinli dizindeki tek bağlantılı, 0600 kipli,
+ham 32 bayt dosyadır. Sohbet için ayrı sürümlü zarf, SHA-256 alanı ve
+HKDF-SHA-256 ile ayrılmış AES-256-GCM anahtarı kullanılır. Görev dosyası
+sohbet komutunda geçerli değildir. Sohbet yedeğinin açık JSON biçimi yoktur.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py backup-postgres-clips \
+  --config /guvenli/kaynak-clips-pg.json --account "$AURA_CIHAZ_HESABI" \
+  --encryption-key-file "$OZEL_ANAHTAR_DIZINI/sohbet-yedek.key" \
+  --target "$OZEL_UST_DIZIN/sohbet-pg.auraenc"
+
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py restore-postgres-clips \
+  --config /guvenli/hedef-clips-pg.json --account "$AURA_CIHAZ_HESABI" \
+  --encryption-key-file "$OZEL_ANAHTAR_DIZINI/sohbet-yedek.key" \
+  --source "$OZEL_UST_DIZIN/sohbet-pg.auraenc" \
+  --expected-fingerprint "$GUVENILEN_SOHBET_YEDEK_OZETI"
+```
+
+Çıktıdaki özeti ve anahtarın kurtarma kopyasını ayrı güvenli yerlerde
+tut. Yalnız aynı hesap kimliğine, gerekli tablo hazırsa ve o hesabın
+hiç kaydı yoksa tek PostgreSQL işlemiyle ekleme yapılır. Parçaların
+kimliği, içeriği ve zamanı korunur; hiçbir satır silinmez veya
+güncellenmez. Yedekleme rolüne tablo okuma, geri yükleme rolüne
+okuma ve ekleme yeterlidir (ayrıca bağlantı ve şema erişimi gerekir).
+Geçit, hesap veya model bağlantısını değiştirmez. Geri gelen kısım
+kendiliğinden modele gönderilmez; kullanıcı daha sonra bir istekte
+tek bir parçayı açıkça seçerse kullanılır.

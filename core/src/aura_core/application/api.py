@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from aura_core.agent.runtime import Plan, PlanStep, Task
+from aura_core.application.local_clock import configured_zone, exact_clock_reply
 from aura_core.application.bootstrap import create_application
 from aura_core.application.device_sessions import ConversationDeviceSessions
 from aura_core.application.live_events import LiveEventBroker
@@ -448,6 +449,8 @@ def create_api(
     *,
     trusted_device_sessions: ConversationDeviceSessions | None = None,
 ) -> FastAPI:
+
+    clock_zone = configured_zone(os.getenv("AURA_LOCAL_CLOCK_TIMEZONE", "").strip())
 
     resolved_backend_config = (
         backend_config or BackendConfig.from_environment()
@@ -1429,6 +1432,15 @@ def create_api(
             )
         return episode
 
+    def _local_clock_reply(
+        request: AssistantRespondRequest, http_request: Request, principal_id: str,
+    ) -> str | None:
+        host = http_request.client.host if http_request.client else ""
+        if (clock_zone is None or principal_id != "local_owner" or host not in ("127.0.0.1", "::1")
+                or request.research_output is not None):
+            return None
+        return exact_clock_reply(request.message, clock_zone)
+
     async def _continuous_control_reply(
         request: AssistantRespondRequest, http_request: Request, principal_id: str,
     ) -> str | None:
@@ -1461,9 +1473,14 @@ def create_api(
         principal_id: str = Depends(authenticated_principal),
     ) -> AssistantRespondResponse:
         control = await _continuous_control_reply(request, http_request, principal_id)
+        model = config.model
+        if control is None:
+            control = _local_clock_reply(request, http_request, principal_id)
+            if control is not None:
+                model = "aura-local-clock"
         if control is not None:
             return AssistantRespondResponse(
-                assistant_reply=control, model=config.model, degraded=False,
+                assistant_reply=control, model=model, degraded=False,
             )
         inference_request, memory_enabled, request_id = (
             await _prepare_assistant_inference(request, http_request, principal_id)
@@ -2006,11 +2023,16 @@ def create_api(
     ) -> StreamingResponse:
         """Authenticated incremental NDJSON; never exposes thought traces or tools."""
         control = await _continuous_control_reply(request, http_request, principal_id)
+        model = config.model
+        if control is None:
+            control = _local_clock_reply(request, http_request, principal_id)
+            if control is not None:
+                model = "aura-local-clock"
         if control is not None:
             async def control_stream():
                 yield json.dumps({"delta": control}, ensure_ascii=False) + "\n"
                 yield json.dumps({
-                    "done": True, "finish_reason": "stop", "model": config.model,
+                    "done": True, "finish_reason": "stop", "model": model,
                 }) + "\n"
             return StreamingResponse(
                 control_stream(), media_type="application/x-ndjson",

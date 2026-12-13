@@ -12,6 +12,7 @@ from unittest.mock import patch
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts" / "model_factory"
 sys.path.insert(0, str(SCRIPTS))
 import produce_gguf as produce
+import train_local as training
 sys.path.remove(str(SCRIPTS))
 
 
@@ -108,6 +109,77 @@ class ProduceGgufTest(unittest.TestCase):
                             "base_model_name_or_path": str(base)})
         (adapter / "adapter_model.bin").write_bytes(b"not safe")
         reject("safetensors")
+
+    def completed_training(self):
+        run, base = self.root / "run", self.root / "base"
+        for directory in (run, base, run / "adapter", run / "checkpoints", run / "checkpoints/checkpoint-2"):
+            directory.mkdir(mode=0o700)
+        dataset = self.root / "approved-input.parquet"
+        dataset.write_bytes(b"synthetic locked bytes")
+        identity = {"schema": 1, "repo_id": produce.MODEL_ID, "revision": "a" * 40,
+                    "dataset_sha256": produce.file_summary(dataset)["sha256"], "licenses": ["CC0-1.0"],
+                    "precision": "bf16", "max_steps": 2, "profile": "qlora-nf4-r8-v1"}
+        produce.write_json(base / ".aura-source.json", {k: identity[k] for k in ("schema", "repo_id", "revision")})
+        produce.write_json(run / "aura-run.json", identity)
+        produce.write_json(run / "adapter/aura-adapter.json", identity)
+        (run / "adapter/adapter_model.safetensors").write_bytes(b"synthetic adapter")
+        checkpoint = run / "checkpoints/checkpoint-2"
+        for name in training.CHECKPOINT_FILES:
+            (checkpoint / name).write_bytes(b'{"global_step":2}')
+        (checkpoint / training.DONE).write_bytes(b'{"step":2}')
+        args = SimpleNamespace(run_dir=run, base=base, dataset=dataset, output=self.root / "transfer",
+                               llama_src=base, build_dir=base, context=256, runtime_context=4096,
+                               chunks=4, threads=2)
+        return args, identity
+
+    @unittest.skipUnless(sys.platform == "linux", "The production training lock is Linux-only")
+    def test_completed_run_production_chains_private_merge_and_pinned_calibration(self):
+        args, identity = self.completed_training()
+        private = []
+
+        def merge(call):
+            self.assertEqual(call.adapter, args.run_dir / "adapter")
+            self.assertEqual(call.base, args.base)
+            call.output.mkdir(mode=0o700)
+            private.append(call.output.parent)
+            self.assertEqual(call.output.parent.stat().st_mode & 0o777, 0o700)
+
+        def quantize(call):
+            self.assertEqual(call.dataset_sha256, identity["dataset_sha256"])
+            self.assertEqual(call.allow_license, identity["licenses"])
+            self.assertTrue(call.merged.is_dir())
+            return {"status": "generated_not_model_accepted"}
+
+        with patch.object(produce, "llama_source", return_value=args.llama_src), \
+                patch.object(produce, "build_tools"), patch.object(produce, "merge", side_effect=merge), \
+                patch.object(produce, "quantize", side_effect=quantize):
+            receipt = produce.from_run(args)
+        self.assertEqual(receipt["source_optimizer_steps"], 2)
+        self.assertEqual(receipt["adapter_sha256"], produce.file_summary(
+            args.run_dir / "adapter/adapter_model.safetensors")["sha256"])
+        self.assertEqual(len(private), 1)
+        self.assertFalse(private[0].exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "The production training lock is Linux-only")
+    def test_from_run_cli_refuses_wrong_parquet_and_incomplete_final_checkpoint_before_merge(self):
+        args, _ = self.completed_training()
+        cli = [sys.executable, "-B", str(SCRIPTS / "produce_gguf.py"), "from-run",
+               "--run-dir", str(args.run_dir), "--base", str(args.base),
+               "--llama-src", str(args.llama_src), "--build-dir", str(args.build_dir),
+               "--dataset", str(args.dataset), "--output", str(args.output)]
+        original = args.dataset.read_bytes()
+        args.dataset.write_bytes(b"unapproved")
+        result = subprocess.run(cli, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("SHA-256", result.stderr)
+        self.assertNotIn(str(args.dataset), result.stderr)
+        self.assertFalse(args.output.exists())
+        args.dataset.write_bytes(original)
+        (args.run_dir / "checkpoints/checkpoint-2/.aura-checkpoint-complete").unlink()
+        result = subprocess.run(cli, capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("Devam noktası eksik", result.stderr)
+        self.assertFalse(args.output.exists())
 
     def test_quantization_uses_relative_calibration_names_and_publishes_manifest(self):
         source, compiled, merged = (self.root / name for name in ("source", "build", "merged"))

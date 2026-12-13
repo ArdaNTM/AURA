@@ -211,3 +211,13 @@ Soğuk açılış 30 saniyeyi aşabiliyorsa işlem için `--timeout 90` seçin.
 Bu seçenek verilmemişse `--check` yeni bir model yükleme çağrısı yapmaz.
 Ön yükleme Core süreci başlamadan önce, doğrulanmış paket başlatıcısının
 çocuğunda çalışır; tek başına standart Core başlangıcı değişmez.
+
+### İsteğe bağlı: kesin saat ve tarih yanıtları
+
+Yerel Owner sesli sohbetinde `AURA_LOCAL_CLOCK_TIMEZONE=Europe/Berlin`
+(veya kendi IANA saat diliminiz) ayarlanırsa “Saat kaç?”, “Bugün günlerden ne?”
+ve “Bugünün tarihi nedir?” gibi tek parçalı Türkçe sorular, sistem saatiyle
+doğrudan yanıtlanır. Saat dilimi ayarlanmamışsa davranış değişmez. Bileşik
+istekler, başka şehirlere ait saatler ve uzak cihaz geçidi bu kısa yola
+girmez. Bu yanıtlar modeli çağırmaz veya sohbet hafızasına yazılmaz;
+yetkili ses oynatma ve uyandırma kuralları değişmez.

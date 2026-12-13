@@ -226,3 +226,24 @@ iş birliğidir. Ayrı makinelerdeki veya ayrı WSL ortamlarında aynı görüne
 yollar ortak bir kilit değildir. Doğrudan Ollama çağrıları, kayıtlı boştaki
 modellerin GPU belleği veya bu protokole katılmayan uygulamalar yönetilmez.
 Fiziksel GPU eğitimini ve ölçülen bellek kullanımını ayrıca doğrula.
+
+### Tamamlanan eğitimden tek komutla aktarım paketi
+
+Aynı eğitimde kullanılan onaylı Parquet elindeyse, tamamlanan bir Model
+Factory çalışmasını elle adapter yolu, lisans veya veri özeti kopyalamadan
+paketleyebilirsin. Önce ayrı ve sabit llama.cpp derlemesi hazır olmalıdır:
+
+```bash
+./model-factory.sh gguf from-run --run-dir "$EGITIM_DIZINI" \
+  --llama-src "$LLAMA_KAYNAK" --build-dir "$LLAMA_DERLEME" \
+  --dataset "$AYNI_ONAYLI_PARQUET" --output "$YENI_AKTARIM"
+```
+
+Asıl eğitim kilitliyken işlem başlamaz. Son checkpoint ve yayımlanmış
+safetensors adapter, sabit temel model, onaylı Parquet özeti ve eğitimdeki
+lisanslar birlikte kontrol edilir. Optimizer veya RNG durumunu açmaz.
+BF16 birleştirme geçicidir; mevcut eğitim, model ve veri değiştirilmez.
+Q4_K_M/Q5_K_M, Modelfile'lar ve doğrulanabilir aktarım manifesti üretilir.
+Kesintiye uğrayan uzun işler için yeniden kullanılabilir `prepare` ve
+`quantize-prepared` adımlarını seç. Hiçbir seçenek kendiliğinden Ollama'ya
+yüklemez, Oracle'a aktarmaz veya model kalitesini kabul edilmiş saymaz.

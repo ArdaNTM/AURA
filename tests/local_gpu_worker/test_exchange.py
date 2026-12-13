@@ -288,3 +288,62 @@ class LocalHttpsWorker(unittest.TestCase):
             b_offer.communicate(timeout=5)
             self.assertEqual(b_offer.returncode, 0)
             self.assertEqual([url for url, _ in calls], COMPLETED_CALLS * 2)
+
+    def test_bounded_foreground_wait_keeps_offer_available(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p)
+            fd = os.open(p / "lease", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                started = time.monotonic()
+                timeout = self.invoke(p / "reject", key, cert, cert_sha, port, [*args, "--gpu-wait-seconds", "1"])
+                self.assertEqual(timeout.returncode, 2, timeout.stderr)
+                self.assertIn("bekleme süresi doldu", timeout.stderr)
+                self.assertGreaterEqual(time.monotonic() - started, .95)
+                self.assertEqual(timeout.stdout, "")
+                self.assertEqual(calls, [])
+                self.assertEqual(list((p / "reject").iterdir()), [])
+                with subprocess.Popen(
+                        self.command(p / "worker", key, cert, cert_sha, port, [*args, "--gpu-wait-seconds", "5"]),
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as ready:
+                    time.sleep(.45)
+                    self.assertIsNone(ready.poll(), "worker did not wait for lease")
+                    self.assertEqual(calls, [])
+                    self.assertEqual(list((p / "worker").iterdir()), [])
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    ready_out, ready_err = ready.communicate(timeout=10)
+                    self.assertEqual(ready.returncode, 0, ready_err)
+            finally:
+                os.close(fd)
+            server_out, server_err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, server_err)
+            self.assertEqual(json.loads(ready_out)["result_sha256"], json.loads(server_out)["result_sha256"])
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+
+    def test_wait_rejects_replaced_lease_inode(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("gpu_wait_contract", SCRIPT)
+        exchange = importlib.util.module_from_spec(spec)
+        with patch.object(sys, "path", list(sys.path)):
+            spec.loader.exec_module(exchange)
+        with tempfile.TemporaryDirectory() as scratch:
+            p = Path(scratch)
+            shared, worker = p / "lease", p / "job"
+            shared.mkdir(mode=0o700)
+            worker.mkdir(mode=0o700)
+            held = os.open(shared, os.O_RDONLY | os.O_DIRECTORY)
+            def change_inode(_seconds):
+                shared.rename(p / "old-lease")
+                shared.mkdir(mode=0o700)
+                fcntl.flock(held, fcntl.LOCK_UN)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with exchange.directory(worker) as job_fd, patch.object(exchange.time, "sleep", change_inode):
+                    with self.assertRaisesRegex(exchange.WorkerError, "beklerken değişti"):
+                        with exchange.worker_lease(shared, job_fd, wait_seconds=2):
+                            self.fail("A detached lease inode must not authorize GPU admission")
+            finally:
+                os.close(held)
+            self.assertEqual(list(worker.iterdir()), [])
