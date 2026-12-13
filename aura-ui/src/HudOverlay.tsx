@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { useAuraVoice } from "./voice/useAuraVoice";
-import { useContinuousAuraVoice } from "./voice/useContinuousAuraVoice";
 import DynamicHologram3D, { type VisualizationModelId } from "./components/DynamicHologram3D";
 import { classifyCreativeScene } from "./components/creativeScenes";
 import HudGameStudio from "./components/HudGameStudio";
@@ -211,9 +210,8 @@ export default function HudOverlay() {
     }
   };
 
-  const handleTranscript = (transcript: string, wakeRequired: boolean) => {
-    const phrase = transcript.trim();
-    const command = wakeRequired ? /(?:^|\s)aura[\s,:;.!?-]*(.*)$/i.exec(phrase)?.[1]?.trim() : phrase;
+  const handleTranscript = (transcript: string) => {
+    const command = transcript.trim();
     if (!command) return;
     if (["günün planı", "günaydın", "morning briefing", "kritik uyarılar"].includes(command.toLocaleLowerCase("tr-TR").replace(/[.!?]+$/, "").trim())) {
       void showBriefing();
@@ -236,8 +234,7 @@ export default function HudOverlay() {
       setQuestion(command.slice(0, 400));
     }
   };
-  const voice = useAuraVoice(text => handleTranscript(text, false));
-  const wake = useContinuousAuraVoice(text => handleTranscript(text, true));
+  const voice = useAuraVoice(handleTranscript);
 
   useEffect(() => {
     if (!scene?.primary) return;
@@ -373,12 +370,8 @@ export default function HudOverlay() {
       <small>Yetenek gelişimi yalnızca Owner imzası ve bağımsız attestasyonla etkinleşir.</small>
       <button onClick={() => voice.state === "recording" ? voice.stop() : voice.start()}>
         {voice.state === "recording" ? "KAYDI DURDUR" : "BAS-KONUŞ"}</button>
-      <button aria-pressed={wake.active} onClick={() => wake.active ? wake.stop() : void wake.start()}>
-        {wake.active ? "MİKROFONU KAPAT" : "AURA WAKE PHRASE / OPT-IN"}
-      </button>
-      <small>{wake.active ? "MIC ON · YEREL STT" : "MIC OFF"}
-        {" · "}
-        {activeSession ? "TRUSTED CAPTURE ACTIVE" : "CAPTURE REQUIRES NATIVE APPROVAL"}</small>
+      <small>Yerel Hey AURA dinlemesini ana AURA ekranındaki mikrofon seçeneklerinden aç.</small>
+      <small>{activeSession ? "TRUSTED CAPTURE ACTIVE" : "CAPTURE REQUIRES NATIVE APPROVAL"}</small>
       <small>Ses tek başına yeni ekran yetkisi vermez. Trusted Session otomatik yenilenmez.</small>
       {error && <div role="alert" className="hud-error">{error}</div>}
     </section>}
