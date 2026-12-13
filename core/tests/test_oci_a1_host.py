@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -190,3 +191,49 @@ class TestHostReadiness(unittest.TestCase):
         self.assertIn("release_filesystem_unverified", result["blockers"])
         if platform.machine().lower() not in {"aarch64", "arm64"}:
             self.assertIn("linux_arm64_required", result["blockers"])
+
+    def test_shell_requires_exact_runtime_family_and_working_utf8_encodings(self):
+        compatible = dict(implementation="cpython", version=(3, 13), bits=64,
+                          filesystem_encoding="utf_8", input_encoding="UTF-8", output_encoding="UTF8")
+        self.assertEqual(PROBE.inspect_shell(**compatible), [])
+        for field, value, code in (
+            ("implementation", "pypy", "shell_python_313_64_required"),
+            ("version", (3, 14), "shell_python_313_64_required"),
+            ("bits", 32, "shell_python_313_64_required"),
+            ("filesystem_encoding", None, "shell_utf8_required"),
+            ("input_encoding", "ascii", "shell_utf8_required"),
+            ("output_encoding", "invalid-encoding", "shell_utf8_required"),
+        ):
+            with self.subTest(field=field):
+                self.assertEqual(PROBE.inspect_shell(**{**compatible, field: value}), [code])
+
+    def test_text_format_renders_every_code_and_scope(self):
+        known = sorted(PROBE.ACTIONS)
+        rendered = PROBE._text_report({"status": "blocked", "blockers": known, "notices": []})
+        for code in known:
+            self.assertIn(f"Engel [{code}]: ", rendered)
+        self.assertIn("Oracle kurulumu veya systemd servisi doğrulanmadı", rendered)
+
+    def test_cli_shell_gate_and_turkish_guidance_without_disclosing_paths(self):
+        command = [sys.executable, "-B", str(SCRIPT), "--release-dir",
+                   str(self.root / "private-operator-path"), "--state-dir", str(self.root),
+                   "--min-free-gib", "1", "--check-shell"]
+        env = dict(os.environ, LC_ALL="C", PYTHONUTF8="0", PYTHONCOERCECLOCALE="0",
+                   PYTHONIOENCODING="ascii")
+        result = subprocess.run(command, env=env, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 1)
+        report = json.loads(result.stdout)
+        self.assertFalse(report["shell_toolchain_ready"])
+        self.assertIn("shell_utf8_required", report["blockers"])
+        env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
+        result = subprocess.run(command + ["--format", "text"], env=env, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 1)
+        text = result.stdout.decode("utf-8")
+        self.assertIn("Engel [release_filesystem_unverified]: Sürüm dizinini", text)
+        self.assertNotIn("private-operator-path", text)
+        self.assertNotIn("shell_utf8_required", text)
+        env.update(PYTHONUTF8="0", PYTHONIOENCODING="ascii")
+        result = subprocess.run(command + ["--format", "text"], env=env, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"shell_utf8_required", result.stdout)
+        self.assertEqual(result.stderr, b"")
