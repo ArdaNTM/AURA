@@ -291,26 +291,32 @@ def preload_digest(raw):
     return raw
 
 
-def runtime_options(parser, *, probes=True):
+def runtime_options(parser, *, probes=True, isolated_check=False):
     for name in ("cert", "tls-key", "devices"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--local-chat-preload-sha256", type=preload_digest,
                         help="İsteğe bağlı: bu yerel model özetiyle açılışta yalnız bir kez yükle.")
     parser.add_argument("--trust-ca", type=Path)
-    clip_store = parser.add_mutually_exclusive_group()
-    clip_store.add_argument("--saved-chat-dir", type=Path)
-    clip_store.add_argument("--saved-chat-postgres-config", type=Path)
-    task_store = parser.add_mutually_exclusive_group()
-    task_store.add_argument("--tasks-dir", type=Path)
-    task_store.add_argument("--tasks-postgres-config", type=Path)
+    if not isolated_check:
+        clip_store = parser.add_mutually_exclusive_group()
+        clip_store.add_argument("--saved-chat-dir", type=Path)
+        clip_store.add_argument("--saved-chat-postgres-config", type=Path)
+        task_store = parser.add_mutually_exclusive_group()
+        task_store.add_argument("--tasks-dir", type=Path)
+        task_store.add_argument("--tasks-postgres-config", type=Path)
+        parser.add_argument("--private-ip")
+        parser.add_argument("--private-network")
     if probes:
-        parser.add_argument("--accept-device-key-file", type=Path)
+        parser.add_argument("--accept-device-key-file", type=Path, required=isolated_check)
     for name, default in (("port", 8443), ("core-port", 8000), ("ollama-port", 11434), ("timeout", 30)):
-        parser.add_argument("--" + name, type=port, default=default)
-    parser.add_argument("--private-ip")
-    parser.add_argument("--private-network")
-    if probes:
+        parser.add_argument("--" + name, type=port, default=default,
+                            required=isolated_check and name in {"port", "core-port"})
+    if isolated_check:
+        parser.set_defaults(check=True, private_ip=None, private_network=None,
+                            saved_chat_dir=None, tasks_dir=None, tasks_postgres_config=None,
+                            saved_chat_postgres_config=None)
+    elif probes:
         parser.add_argument("--check", action="store_true", help="Başlama kontrolünden sonra iki süreci kapat.")
 
 

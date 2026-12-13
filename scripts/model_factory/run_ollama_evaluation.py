@@ -18,9 +18,14 @@ import unicodedata
 
 import compare_evaluation as review
 import dataset_manifest as gate
+import produce_gguf as produce
+from release_registry import checked_transfer
 
 CASE_KEYS = review.FIELDS["cases"] | {"prompt", "accepted_answers"}
 TAG = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}:[a-z0-9][a-z0-9._-]{0,62}", re.ASCII)
+RELEASE_TAG = re.compile(r"aura-local:[0-9a-f]{64}-(?:q4_k_m|q5_k_m)", re.ASCII)
+STORE_BLOB = re.compile(
+    r"(?:/(?!/)[^\r\n]*|[A-Za-z]:[/\\][^\r\n]*)[/\\]blobs[/\\]sha256[-:]([a-f0-9]{64})", re.ASCII)
 MAX_CASES = 256
 CASE_BYTES = 2 * 1024 * 1024
 RESPONSE_BYTES = 2 * 1024 * 1024
@@ -82,7 +87,7 @@ class Ollama:
         self.timeout = timeout
 
     def request(self, method: str, path: str, data: dict | None = None) -> dict:
-        if (method, path) not in {("GET", "/api/tags"), ("POST", "/api/chat")}:
+        if (method, path) not in {("GET", "/api/tags"), ("POST", "/api/chat"), ("POST", "/api/show")}:
             raise gate.ValidationError("Bu Ollama işlemi desteklenmiyor.")
         body = json.dumps(data, ensure_ascii=False).encode("utf-8") if data is not None else None
         # HTTPConnection has no system proxy routing or redirect following.
@@ -132,6 +137,25 @@ class Ollama:
             ):
                 raise gate.ValidationError("Yalnızca kurulu yerel GGUF kabul edilir; bulut modeli çalıştırılmadı.")
 
+    def confirm_candidate_blob(self, tag: str, expected: str, quantization: str) -> None:
+        # Ollama's generated Modelfile exposes its content-addressed FROM
+        # model blob (upstream docs/api.md, docs/modelfile.mdx). Only compare
+        # the digest; no server-derived filesystem path is opened or emitted.
+        shown = self.request("POST", "/api/show", {"model": tag, "verbose": False})
+        model_definition, details = shown.get("modelfile"), shown.get("details")
+        if (not isinstance(model_definition, str) or not 1 <= len(model_definition) <= 256 * 1024
+                or not isinstance(details, dict) or details.get("format") != "gguf"
+                or details.get("quantization_level") != quantization
+                or shown.get("remote_model") not in (None, "") or shown.get("remote_host") not in (None, "")):
+            raise gate.ValidationError("Kurulu aday yerel GGUF nicemleme profiliyle eşleşmedi.")
+        directives = [line.strip() for line in model_definition.splitlines()
+                      if line.strip() and not line.lstrip().startswith("#")]
+        first = directives[0].split(maxsplit=1) if directives else []
+        blob = STORE_BLOB.fullmatch(first[1].strip('"')) if len(first) == 2 and first[0] == "FROM" else None
+        if (blob is None or not hmac.compare_digest(blob[1], expected)
+                or any(line.split(maxsplit=1)[0].upper() in {"ADAPTER", "FROM"} for line in directives[1:])):
+            raise gate.ValidationError("Ollama adayının model blob'u sabitlenen GGUF baytlarıyla eşleşmedi.")
+
     def reply(self, tag: str, prompt: str, options: dict) -> str:
         result = self.request("POST", "/api/chat", {
             "model": tag, "messages": [{"role": "user", "content": prompt}],
@@ -156,20 +180,45 @@ def measure(values: list[float]) -> dict[str, float]:
     }
 
 
+def bind_candidate_transfer(args):
+    fields = (args.candidate_transfer, args.candidate_transfer_sha256, args.candidate_quantization)
+    if all(value is None for value in fields):
+        return None
+    if any(value is None for value in fields) or not gate.exact(fields[1], gate.SHA):
+        raise gate.ValidationError("Aday aktarım dizini, bağımsız manifest SHA-256 ve nicemleme birlikte gerekli.")
+    directory, sha, quant = fields
+    expected_tag = f"aura-local:{sha}-{quant.lower()}"
+    if gate.exact(args.candidate_tag, RELEASE_TAG) and args.candidate_tag != expected_tag:
+        raise gate.ValidationError("Sürüm etiketi aday aktarım kimliğiyle eşleşmedi.")
+    manifest = checked_transfer(directory, sha, selected=quant)
+    candidate = manifest["files"][f"aura-qwen3-4b-{quant}.gguf"]["sha256"]
+    return {"candidate_transfer_sha256": sha, "candidate_gguf_sha256": candidate,
+            "candidate_quantization": quant}
+
+
 def run(args) -> dict:
     tags = (args.baseline_tag, args.candidate_tag)
     digests = (args.baseline_digest, args.candidate_digest)
     if len(set(tags)) != 2 or len(set(digests)) != 2:
         raise gate.ValidationError("Temel ve aday için farklı etiket ve özet kullan.")
-    if not all(gate.exact(tag, TAG) for tag in tags) or not all(gate.exact(d, gate.SHA) for d in digests):
+    if (not all(gate.exact(tag, TAG) or gate.exact(tag, RELEASE_TAG) for tag in tags)
+            or not all(gate.exact(d, gate.SHA) for d in digests)):
         raise gate.ValidationError("Yerel ad:etiket ve tam SHA-256 değerleri gerekli.")
     cases = load_cases(args.cases, args.cases_sha256)
     if args.max_output_tokens >= args.context:
         raise gate.ValidationError("Yanıt token sınırı bağlamdan küçük olmalı.")
     options = {"seed": args.seed, "num_ctx": args.context, "num_predict": args.max_output_tokens, "temperature": 0}
+    transfer = bind_candidate_transfer(args)
     api = Ollama(args.port, args.timeout)
     pins = dict(zip(tags, digests))
+
+    def confirm_candidate():
+        if transfer is not None:
+            api.confirm_candidate_blob(tags[1], transfer["candidate_gguf_sha256"], transfer["candidate_quantization"])
+            api.pin(pins)
+
     api.pin(pins)
+    confirm_candidate()
     verdicts = [{}, {}]
     times = [[], []]
     for i, (case_id, (_, prompt, accepted)) in enumerate(cases.items()):
@@ -181,6 +230,7 @@ def run(args) -> dict:
             times[j].append(1000 * (time.monotonic() - start))
             verdicts[j][case_id] = normal(reply) in accepted
         api.pin(pins)
+    confirm_candidate()
     result = review.compare({key: value[0] for key, value in cases.items()}, *verdicts)
     if result["candidate_passed"] * 100 < len(cases) * args.min_candidate_pass_percent:
         result["status"] = "review_required"
@@ -191,6 +241,8 @@ def run(args) -> dict:
         "options": options,
         "baseline_full_request": measure(times[0]), "candidate_full_request": measure(times[1]),
     })
+    if transfer is not None:
+        result.update(transfer, scope="installed_loopback_models_transfer_bound_known_answer_cases_only")
     return result
 
 
@@ -201,6 +253,9 @@ def main() -> int:
     for name in ("baseline", "candidate"):
         parser.add_argument(f"--{name}-tag", required=True)
         parser.add_argument(f"--{name}-digest", required=True)
+    parser.add_argument("--candidate-transfer", type=Path)
+    parser.add_argument("--candidate-transfer-sha256")
+    parser.add_argument("--candidate-quantization", choices=produce.QUANTS)
     parser.add_argument("--port", type=int, default=11434)
     parser.add_argument("--timeout", type=int, default=45)
     parser.add_argument("--seed", type=int, default=42)

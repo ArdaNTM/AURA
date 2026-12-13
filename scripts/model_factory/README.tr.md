@@ -247,3 +247,29 @@ Q4_K_M/Q5_K_M, Modelfile'lar ve doğrulanabilir aktarım manifesti üretilir.
 Kesintiye uğrayan uzun işler için yeniden kullanılabilir `prepare` ve
 `quantize-prepared` adımlarını seç. Hiçbir seçenek kendiliğinden Ollama'ya
 yüklemez, Oracle'a aktarmaz veya model kalitesini kabul edilmiş saymaz.
+
+### Türkçe değerlendirmeyi yayımlanan GGUF'a bağlama
+
+Önce temel modeli ve adayın inceleme etiketini açıkça yerel Ollama'ya kur.
+Adayın etiketi için `release show` çıktısındaki `ollama_tag` kullanılabilir.
+Ollama'nın kurulu model özeti, GGUF bayt özeti ve aktarım manifest özeti
+farklı kimliklerdir; birini ötekinin yerine kullanma.
+
+```bash
+./model-factory.sh evaluate \
+  --cases "$AYRI_TURKCE_TEST" --cases-sha256 "$TEST_SHA" \
+  --baseline-tag "$TEMEL_ETIKET" --baseline-digest "$TEMEL_OLLAMA_SHA" \
+  --candidate-tag "$ADAY_ETIKET" --candidate-digest "$ADAY_OLLAMA_SHA" \
+  --candidate-transfer "$ADAY_AKTARIM" --candidate-transfer-sha256 "$AKTARIM_SHA" \
+  --candidate-quantization Q4_K_M
+```
+
+Bu seçenekler birlikte verildiğinde değerlendirme yerel aktarım baytlarını
+doğrular. Ayrıca başlamadan ve bitince kurulu etiketin
+[Ollama'nın ürettiği Modelfile](https://github.com/ollama/ollama/blob/main/docs/modelfile.mdx)
+içindeki yerel model blob SHA-256'sını ve nicemlemesini karşılaştırır.
+Uyuşmayan blob, ilave adapter veya desteklenmeyen temsil sonuç üretmez.
+Temel ve aday aynı onaylı Türkçe test örneklerinden geçer; raporda yalnız
+toplu sonuçlar ve özetler vardır. Kabul eşiği veya kritik vaka düşerse inceleme
+gerekir. Sonuç başarılı olsa bile model, sunucu yapılandırması veya aktif
+etiket otomatik değiştirilmez; sonuç bu örnek kümesinin dışına genellenmez.

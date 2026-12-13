@@ -227,3 +227,21 @@ rezervasyon yapmaz ve çağrı ortasındaki anlık tepeyi ölçmez. Tavana
 sığmayan hazır model için uzak teklif tüketilmez. Eski çıktı üst örnek
 içermiyorsa, sadece kesin dosya özetine bağlı kurtarma yapılabilir;
 yeni bir sonlu üst sınırın karşılandığı iddia edilmez.
+
+### Yeniden başlatmada aynı işin tekrar açılmasını önleme
+
+Oracle tarafı, onaylı isteğin ilk baytını göndermeden önce iş
+dizininde özel `claim.json` dosyasını oluşturur ve diske kaydeder.
+Bu kayıt yalnız iş/model özetleri ve onaylı kaynak sınırlarını taşır;
+istek metni, anahtar veya cihaz ayarı içermez. `HEAD` ön denetimi
+kayıt oluşturmaz. Kayıt varsa aynı klasörden ikinci kez yeni bir
+`offer` açılmaz; süreç öldürülse veya ağ yanıtı kaybolsa da bu
+kural geçerlidir.
+
+`claim.json`, isteğin kesin teslim edildiği veya GPU'nun onu çalıştırdığı
+anlamına gelmez. Çalışanda kaydedilmiş sonuç varsa ayrı onaylı sonuç
+özetiyle kurtarma yap; ilk onaylı iş/model/kaynak sınırlarını koru.
+Sonuç da yoksa yeniden çalıştırma otomatik yapılmaz. Yokluğu doğrula,
+sonra gerçekten yeniden çalıştırmak istiyorsan yeni özel bir iş dizini
+ve yeni kanal anahtarıyla ayrı onay ver. Aynı dizindeki kayıtları silip
+eski işi sıfırlamaya çalışma.

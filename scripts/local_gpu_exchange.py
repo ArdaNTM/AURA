@@ -41,6 +41,15 @@ MIN_VRAM_MIB = 256
 VRAM_FLOOR = "ollama_reported_gpu_mib"
 VRAM_SAMPLE_PEAK = "ollama_reported_gpu_peak_sample_mib"
 BUDGETS = ("context", "max_tokens", "min_vram_mib", "max_vram_mib")
+CLAIM = "claim.json"
+CLAIM_SCHEMA = "aura.local-gpu-claim.v1"
+CLAIM_LIMIT = 1024
+
+
+def claim_record(args):
+    # A receipt is only a durable disclosure reservation. No prompt,
+    # credentials, paths, or claim of inference completion belongs here.
+    return {"schema": CLAIM_SCHEMA, **{name: getattr(args, name) for _, name in PINS}}
 
 
 def approved_input(fd, expected):
@@ -81,7 +90,7 @@ def check_result(raw, args):
 
 def private_token(path):
     path = path.absolute()
-    require(path == path.resolve() and path.name not in {REQUEST, RESULT}, "Ayrı kanal anahtarı gerekli.")
+    require(path == path.resolve() and path.name not in {REQUEST, RESULT, CLAIM}, "Ayrı kanal anahtarı gerekli.")
     with directory(path.parent) as fd:
         token = read_at(fd, path.name, 80).removesuffix(b"\n")
     require(TOKEN.fullmatch(token), "Tek işe özel AURA GPU kanal anahtarı gerekli.")
@@ -160,7 +169,7 @@ class Exchange(BaseHTTPRequestHandler):
             return self.respond(404)
         if self.headers.get_all("Content-Length", []) not in ([], ["0"]) or not self.matches_pins():
             return self.respond(422)
-        self.respond(409 if self.server.claimed else 204)
+        self.respond(409 if self.server.claimed or present(self.server.job_fd, CLAIM) else 204)
 
     def do_GET(self):
         if not self.allowed():
@@ -171,7 +180,14 @@ class Exchange(BaseHTTPRequestHandler):
             return self.respond(422)
         if self.server.claimed:
             return self.respond(409)
-        # One disclosure only; an ambiguous transfer needs new deliberate approval.
+        # Reserve disclosure durably before any request bytes are written to
+        # the worker. Even a crash after this point must not reissue the job.
+        try:
+            write_once(self.server.job_fd, CLAIM, claim_record(self.server.expected))
+        except FileExistsError:
+            return self.respond(409)
+        except OSError:
+            return self.respond(503)
         self.server.claimed = True
         self.respond(200, self.server.request_bytes)
 
@@ -181,11 +197,12 @@ class Exchange(BaseHTTPRequestHandler):
         if self.path != RETURN:
             return self.respond(404)
         recovery = self.server.expected.recover_result_sha256
-        if recovery is None:
-            if not self.server.claimed:
-                return self.respond(409)
-            if not self.matches_pins():
-                return self.respond(422)
+        if recovery is None and not self.server.claimed:
+            return self.respond(409)
+        # A new claim remembers the exact resource approval through restarts.
+        # Old exact-SHA outputs have no durable claim and may still recover.
+        if (recovery is None or self.server.claim_at_start) and not self.matches_pins():
+            return self.respond(422)
         length = self.headers.get_all("Content-Length", [])
         if (self.headers.get_all("Content-Type") != ["application/json"] or len(length) != 1
                 or re.fullmatch(r"[1-9][0-9]{0,5}", length[0], re.ASCII) is None
@@ -215,6 +232,13 @@ def offer(args, fd, auth):
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         raise WorkerError("İş dizini zaten kullanımda.") from None
+    already_claimed = present(fd, CLAIM)
+    if already_claimed:
+        require(args.recover_result_sha256 is not None,
+                "Bu iş daha önce ayrıldı; aynı dizinden yeniden açıklanmaz.")
+        claim = read_at(fd, CLAIM, CLAIM_LIMIT)
+        require(hmac.compare_digest(claim, encode(claim_record(args))),
+                "Kalıcı iş kaydının kimliği veya kaynak sınırı kurtarma isteğiyle eşleşmedi.")
     if present(fd, RESULT):
         require(args.recover_result_sha256 is not None, "Bu işin sonucu zaten var.")
         existing = read_at(fd, RESULT, LIMIT)
@@ -230,6 +254,7 @@ def offer(args, fd, auth):
         approved = approved_input(fd, args.request_sha256)
         server.request_bytes = approved if args.recover_result_sha256 is None else None
         server.claimed, server.receipt = False, None
+        server.claim_at_start = already_claimed
         server.server_bind()
         server.server_activate()
         server.canonical_host = args.channel_host

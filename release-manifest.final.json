@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T09:12:51.802912+00:00",
-  "git_commit": "1195b81194801b54ea4700bd816799f6443b6593",
+  "generated_at": "2026-12-13T09:42:56.774638+00:00",
+  "git_commit": "832fba80d161815e69c6856adda1d36414b0013c",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:bbfbac19683eab45da626112a3b9941f118bfff34c69ffd68f11a450a4b7eb58",
+  "release_digest": "sha256:2ab8cbe4674a20f18ca645c3067c5ac0f82a61561193a60ea7e368b45e99e222",
   "file_count": 694,
   "files": [
     {
@@ -750,7 +750,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "9186393579d4fb54d3bbf75a8ccded8803a7fdf127c74fd0abc634dcb4495a5b"
+      "sha256": "a982e2786ffefa94f811d9c31dd4e6694231020aea1600bcaf8aa48b151a9c67"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -782,7 +782,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_install_pair.py",
-      "sha256": "64e74433edd5d1edf3bd6ca928e70f2439456a9dce8bd85af861ab90dabf96be"
+      "sha256": "75f7bd4dce338b0165d368146920955da4e264fb46d08ee923301f86a1368148"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
@@ -790,7 +790,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_pair.py",
-      "sha256": "e2c26cf07dcf8632defbf6aa3817ff43360a5f0589bdfc38411a63fa90c5b51f"
+      "sha256": "a1bba70ff3b66c29f722e1865d1a8984acc721b185e29f51d054f4e2f478d36b"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -1098,7 +1098,7 @@
     },
     {
       "path": "core/src/aura_core/application/directive_planner.py",
-      "sha256": "56c2bf03d514fecd459ab587b21450c9b0be0b8fb035eefe8bcc07018774af09"
+      "sha256": "994020d17f1d0703d85122e3889d91fc624078190cfa8c47e0bca8b2be98910a"
     },
     {
       "path": "core/src/aura_core/application/disk_warning_api.py",
@@ -1222,7 +1222,7 @@
     },
     {
       "path": "core/src/aura_core/application/local_clock.py",
-      "sha256": "1833b5d7ed511b13faa5a9725766395e85579df9a5e03a43b813c3e92e0a6af0"
+      "sha256": "6f5ad79d42bbeeb017c4211bd6ef484b5378ca37e33dd1e6373f02d38c0c0e72"
     },
     {
       "path": "core/src/aura_core/application/local_model_preload.py",
@@ -2742,7 +2742,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "fa8e6adda793603f02bb4ffe86f204f9fd178c127f4dd5e0e812213b6758778e"
+      "sha256": "5b3d10a8c9751ecc6508fde88a6daf3adeee7dee941113fb7f9ed4f1be89995f"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

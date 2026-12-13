@@ -267,6 +267,31 @@ python -IB /YOL/GUVENILIR/oci_a1_install_pair.py activate \
   --index-sha256 "$YENI_SHA256" --expect-active "$ESKI_SHA256"
 ```
 
+Sürümü sohbet kontrolünden geçmeden seçmemek için `activate` yerine
+`activate-checked` kullan. Adayı `add` ile kurduktan sonra ayrı, boş ve
+yalnız loopback üzerinde kullanılacak iki port ile deneme yap:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py activate-checked \
+  --prefix "$OZEL_UST_DIZIN/aura" --commit "$YENI_COMMIT" \
+  --index-sha256 "$YENI_SHA256" --expect-active "$ESKI_SHA256" \
+  --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+  --devices /guvenli/v1-deneme-cihazlari.json \
+  --accept-device-key-file /guvenli/deneme-cihazi.key \
+  --model qwen3:4b-instruct-2507-q4_K_M --core-port 18000 --port 18443
+```
+
+Ayrı bir v1 deneme kaydı ve ona ait kısa ömürlü cihaz anahtarı kullan.
+Araç doğrulanmış Web–Core adayını geçici olarak başlatır, cihaz anahtarıyla
+HTTPS üzerinden tamamlanan ve metin içeren bir sohbet akışı ister, iki
+süreci durdurur ve yalnız başarı durumunda sonraki başlatmayı seçer.
+Son satırdaki `selected_after_local_model_check` seçimin yapıldığını
+gösterir. Eski özet, bozuk paket, hatalı TLS/anahtar, dolu port veya
+tamamlanmayan sohbet geçişi engeller. Denemede dosya/PG hafızası ve özel
+ağ erişimi açılmaz; Ollama modelini indirmez veya güncellemez ama yükünü
+artırabilir. Bu bir sohbet duman testi, yanıt kalitesi ya da canlı Oracle
+kontrolü değildir. Mevcut çalışan sürece ve servis tanımına dokunulmaz.
+
 Geri dönmek için aynı komutta eski commit ve özeti hedef olarak,
 yeni özeti `--expect-active` olarak ver. Ardından eski bağımsız özetle
 `start` çalıştır. Eski dosyalar silinmez; beklenen etkin özet uyuşmazsa

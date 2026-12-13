@@ -35,11 +35,19 @@ def _small_number(value: int) -> str:
     return _TENS[decade] + (" " + _UNITS[unit] if unit else "")
 
 
-def exact_clock_reply(text: str, zone: ZoneInfo, *, now: datetime | None = None) -> str | None:
+def _clock_command(text: str) -> str:
     if len(text) > 80:
-        return None
+        return ""
     lowered = unicodedata.normalize("NFC", text).translate(str.maketrans("Iİ", "ıi")).lower()
-    command = " ".join(lowered.strip().rstrip(".!?").split())
+    return " ".join(lowered.strip().rstrip(".!?").split())
+
+
+def is_exact_clock_question(text: str) -> bool:
+    return _clock_command(text) in _CLOCK | _WEEKDAY | _DATE
+
+
+def exact_clock_reply(text: str, zone: ZoneInfo, *, now: datetime | None = None) -> str | None:
+    command = _clock_command(text)
     if command not in _CLOCK | _WEEKDAY | _DATE:
         return None
     local = datetime.now(zone) if now is None else now.astimezone(zone)

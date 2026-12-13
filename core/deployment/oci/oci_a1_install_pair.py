@@ -249,14 +249,22 @@ def stage_unit(args, stage, prefix):
                 pass
 
 
+def runtime_inputs_outside_prefix(args, prefix):
+    for name in ("cert", "tls_key", "devices", "trust_ca", "saved_chat_dir", "tasks_dir", "tasks_postgres_config",
+                 "saved_chat_postgres_config", "accept_device_key_file"):
+        value = getattr(args, name)
+        if value is not None and value.resolve(strict=True).is_relative_to(prefix):
+            raise launch.LaunchBlocked("TLS, oturum ve veri dosyaları kurulum dizini dışında olmalı.")
+
+
 def manage(args):
-    chosen = identity(args.commit, args.index_sha256) if args.action in {"install", "add", "activate"} else None
+    chosen = identity(args.commit, args.index_sha256) if args.action in {"install", "add", "activate", "activate-checked"} else None
     if args.action == "install":
         install(args, chosen)
         return summarize("installed", chosen)
     prefix = checked_dir(args.prefix)
     with private_directory(prefix) as prefix_fd:
-        prefix_lock(prefix_fd, fcntl.LOCK_EX if args.action in {"add", "activate"} else fcntl.LOCK_SH)
+        prefix_lock(prefix_fd, fcntl.LOCK_EX if args.action in {"add", "activate", "activate-checked"} else fcntl.LOCK_SH)
         with os.scandir(prefix_fd) as records:
             names = []
             for entry in records:
@@ -281,14 +289,21 @@ def manage(args):
                     publish(staged.name, target.name, directory)
                     os.fsync(directory)
                 return summarize("added_not_active", chosen)
-            if args.action == "activate":
+            if args.action in {"activate", "activate-checked"}:
                 if not SHA256.fullmatch(args.expect_active) or not hmac.compare_digest(
                     previous["index_sha256"], args.expect_active,
                 ):
                     raise launch.LaunchBlocked("Etkin paket beklenen sürüm değil. Durumu yeniden kontrol et.")
-                installed(prefix, chosen)
+                candidate = installed(prefix, chosen)
+                if args.action == "activate-checked":
+                    runtime_inputs_outside_prefix(args, prefix)
+                    session_registry(args.devices)
+                    if launch.run(args, staged_pair=candidate) != 0:
+                        raise launch.LaunchBlocked("Paket sohbet kontrolünü geçmedi; etkin seçim değiştirilmedi.")
                 select(prefix, prefix_fd, chosen)
-                return summarize("selected_for_next_start", chosen)
+                status = ("selected_after_local_model_check" if args.action == "activate-checked"
+                          else "selected_for_next_start")
+                return summarize(status, chosen)
             if args.action in {"start", "stage-unit"} and (not SHA256.fullmatch(args.index_sha256)
                     or not hmac.compare_digest(previous["index_sha256"], args.index_sha256)):
                 raise launch.LaunchBlocked("Etkin paket güvenilen başlangıç özetiyle eşleşmiyor.")
@@ -298,11 +313,7 @@ def manage(args):
             if args.action == "stage-unit":
                 stage_unit(args, stage, prefix)
                 return summarize("user_service_staged_not_installed_or_started", previous)
-    for name in ("cert", "tls_key", "devices", "trust_ca", "saved_chat_dir", "tasks_dir", "tasks_postgres_config",
-                 "saved_chat_postgres_config", "accept_device_key_file"):
-        value = getattr(args, name)
-        if value is not None and value.resolve(strict=True).is_relative_to(prefix):
-            raise launch.LaunchBlocked("TLS, oturum ve veri dosyaları kurulum dizini dışında olmalı.")
+    runtime_inputs_outside_prefix(args, prefix)
     args.commit = previous["commit"]
     return launch.run(args, staged_pair=(stage, web, report))
 
@@ -316,19 +327,21 @@ def summarize(status, chosen):
 def main():
     root = launch.Parser(description=__doc__)
     commands = root.add_subparsers(dest="action", required=True)
-    for name in ("install", "add", "activate", "status", "start", "stage-unit"):
+    for name in ("install", "add", "activate", "activate-checked", "status", "start", "stage-unit"):
         command = commands.add_parser(name)
         command.add_argument("--prefix", type=Path, required=True)
         if name in {"install", "add"}:
             command.add_argument("--directory", type=Path, required=True)
-        if name in {"install", "add", "activate"}:
+        if name in {"install", "add", "activate", "activate-checked"}:
             command.add_argument("--commit", required=True)
         if name != "status":
             command.add_argument("--index-sha256", required=True)
-        if name == "activate":
+        if name in {"activate", "activate-checked"}:
             command.add_argument("--expect-active", required=True)
         if name in {"start", "stage-unit"}:
             launch.runtime_options(command, probes=(name == "start"))
+        if name == "activate-checked":
+            launch.runtime_options(command, isolated_check=True)
         if name == "stage-unit":
             command.add_argument("--target", type=Path, required=True)
     args = root.parse_args()

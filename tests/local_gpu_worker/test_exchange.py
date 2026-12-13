@@ -33,6 +33,15 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 if drop == "before":
     module.Exchange.do_POST = lambda handler: None
+elif drop == "claimed":
+    import os
+    import signal
+    respond = module.Exchange.respond
+    def stop_after_claim(handler, code, *args):
+        if handler.command == "GET" and code == 200:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return respond(handler, code, *args)
+    module.Exchange.respond = stop_after_claim
 else:
     respond = module.Exchange.respond
     def drop_after(handler, code, *args):
@@ -73,13 +82,16 @@ class LocalHttpsWorker(unittest.TestCase):
         daemon = self.offer(root, key, cert, args, drop=drop)
         return key, wrong_key, cert, cert_sha, request_sha, args, daemon
 
-    def offer(self, root, key, cert, args, *, drop=None, recover=None):
+    def offer_command(self, root, key, cert, args, *, drop=None, recover=None):
         prefix = [SCRIPT] if drop is None else ["-c", DROP, SCRIPT, drop]
         extra = ["--recover-result-sha256", recover] if recover else []
-        daemon = subprocess.Popen([sys.executable, "-IB", *prefix, "offer", "--directory", root / "controller",
-                                   "--channel-key-file", key, "--cert", cert, "--tls-key", root / "tls.key",
-                                   "--offer-seconds", "20", *args, *extra], stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, text=True)
+        return [sys.executable, "-IB", *prefix, "offer", "--directory", root / "controller",
+                "--channel-key-file", key, "--cert", cert, "--tls-key", root / "tls.key",
+                "--offer-seconds", "20", *args, *extra]
+
+    def offer(self, root, key, cert, args, *, drop=None, recover=None):
+        daemon = subprocess.Popen(self.offer_command(root, key, cert, args, drop=drop, recover=recover),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(self.close_server, daemon)
         with selectors.DefaultSelector() as selector:
             selector.register(daemon.stdout, selectors.EVENT_READ)
@@ -164,7 +176,17 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual(worker.stdout, "")
                 self.close_server(daemon)
                 result = p / "worker" / "result.json"
+                marker = p / "controller" / "claim.json"
+                self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+                replay = subprocess.run(self.offer_command(p, recovery_key, cert, args),
+                                        capture_output=True, timeout=5)
+                self.assertEqual(replay.returncode, 2, replay.stderr)
+                self.assertIn("daha önce ayrıldı".encode(), replay.stderr)
+                self.assertEqual(replay.stdout, b"")
                 if drop == "before":
+                    # Simulate an older release's on-disk state; exercise the
+                    # explicit original no-marker result recovery as well.
+                    marker.unlink()
                     # Existing exact-SHA output from the previous release has
                     # only a lower VRAM sample and remains recoverable.
                     legacy = json.loads(result.read_text())
@@ -184,6 +206,13 @@ class LocalHttpsWorker(unittest.TestCase):
                     self.assertEqual(refused.returncode, 2)
                     self.assertEqual(refused.stdout, b"")
                     self.assertEqual(controller.stat().st_ino, prior)
+                if marker.exists():
+                    different = subprocess.run(
+                        self.offer_command(p, recovery_key, cert, [*args, "--context", "768"], recover=expected),
+                        capture_output=True, timeout=5)
+                    self.assertEqual(different.returncode, 2, different.stderr)
+                    self.assertEqual(different.stdout, b"")
+                    self.assertIn("kaynak sınırı".encode(), different.stderr)
                 recovery = self.offer(p, recovery_key, cert, args, recover=expected)
                 remote_port = int(args[args.index("--channel-port") + 1])
                 with closing(http.client.HTTPSConnection("127.0.0.1", remote_port,
@@ -372,3 +401,46 @@ class LocalHttpsWorker(unittest.TestCase):
             finally:
                 os.close(held)
             self.assertEqual(list(worker.iterdir()), [])
+
+    def test_controller_death_after_durable_claim_cannot_reissue_request(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, new_key, cert, cert_sha, request_sha, args, daemon = self.profile(p, drop="claimed")
+            # An authorized HEAD is nonclaiming; worker then actually
+            # negotiates TLS GET, whose response is dropped by server death.
+            failed = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(failed.returncode, 2, failed.stderr)
+            daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, -9)
+            marker_path = p / "controller" / "claim.json"
+            marker = marker_path.read_bytes()
+            self.assertEqual(marker_path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(marker), {
+                "schema": "aura.local-gpu-claim.v1", "request_sha256": request_sha,
+                "model": TAG, "model_sha256": DIGEST, "context": 2048,
+                "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1024 * 1024,
+            })
+            self.assertNotIn(TOKEN.encode(), marker)
+            self.assertNotIn(MESSAGE.encode(), marker)
+            self.assertEqual(list((p / "worker").iterdir()), [])
+            self.assertEqual([url for url, _ in calls], ["/api/tags", "/api/ps"])
+            self.assertFalse((p / "controller" / "result.json").exists())
+            replay = subprocess.run(self.offer_command(p, new_key, cert, args), capture_output=True, timeout=5)
+            self.assertEqual(replay.returncode, 2, replay.stderr)
+            self.assertEqual(replay.stdout, b"")
+            self.assertIn("daha önce ayrıldı".encode(), replay.stderr)
+            self.assertEqual(marker_path.read_bytes(), marker)
+
+    def test_unclaimed_offer_can_be_restarted_with_fresh_channel_key(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            _, new_key, cert, cert_sha, _, args, daemon = self.profile(p)
+            self.close_server(daemon)
+            self.assertFalse((p / "controller" / "claim.json").exists())
+            restarted = self.offer(p, new_key, cert, args)
+            completed = self.invoke(p / "worker", new_key, cert, cert_sha, port, args)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            send, err = restarted.communicate(timeout=5)
+            self.assertEqual(restarted.returncode, 0, err)
+            self.assertEqual(json.loads(send)["result_sha256"], json.loads(completed.stdout)["result_sha256"])
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
