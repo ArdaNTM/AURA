@@ -4,12 +4,98 @@ type Turn = { message: string; answer: string; complete?: boolean };
 type Snippet = { id: string; message: string; answer: string };
 const keyPattern = /^aura-web-[A-Za-z0-9_-]{43}$/;
 
+type PersonalTask = { id: string; title: string; completed: boolean };
+
+function PersonalTasks({ getKey, available }: { getKey: () => string; available: boolean }) {
+  const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
+
+  async function update(operation: "list" | "create" | "complete" | "delete", payload: Record<string, string>) {
+    if (!available || active.current) return;
+    const key = getKey();
+    if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const result = await fetch("/chat/tasks/" + operation, {
+        method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        body: JSON.stringify(payload),
+      });
+      if (active.current !== controller) return;
+      if (!result.ok) {
+        if (result.status === 401 || result.status === 404) setTasks(null);
+        setNotice(result.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
+          : result.status === 404 ? "Görev listesi bu geçitte açık değil veya görev artık yok."
+          : result.status === 409 ? "Liste dolu. Yeni görev eklemek için önce bir görev sil."
+          : result.status === 422 ? "Görev başlığı geçersiz. Başlığa gizli anahtar yazma."
+          : "Görev işlemi yapılamadı. Listeyi yenile.");
+        return;
+      }
+      const body = await result.json();
+      if (active.current !== controller) return;
+      if (!Array.isArray(body.tasks) || body.tasks.length > 64 || body.tasks.some((row: PersonalTask) =>
+        !row || !/^[0-9a-f]{32}$/.test(row.id) || typeof row.title !== "string" ||
+        row.title.length > 320 || typeof row.completed !== "boolean")) throw new Error();
+      setTasks(body.tasks);
+      if (operation === "create") setTitle("");
+      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", complete: "Görev tamamlandı.", delete: "Görev silindi." }[operation]);
+    } catch {
+      if (active.current === controller) {
+        setTasks(null);
+        setNotice("Görev işlemi doğrulanamadı. Görev listesini yeniden aç.");
+      }
+    } finally {
+      clearTimeout(timer);
+      if (active.current === controller) { active.current = null; setBusy(false); }
+    }
+  }
+
+  return <section className="mt-5 space-y-3" aria-label="Kişisel görevler">
+    <h2 className="text-lg font-semibold">Kişisel görevler</h2>
+    <p className="text-sm text-cyan-200/80">Bu liste yalnızca sana hatırlatmak içindir. AURA görevleri çalıştırmaz veya bildirim göndermez.</p>
+    <button type="button" disabled={!available || busy} className="astral-pill"
+      onClick={() => void update("list", {})}>{tasks === null ? "Görev listesini aç" : "Görev listesini yenile"}</button>
+    {tasks !== null && <>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+        event.preventDefault();
+        if (title.trim()) void update("create", { title: title.trim() });
+      }}>
+        <label className="grid grow gap-1">Görev başlığı
+          <input value={title} onChange={event => setTitle(event.target.value)} maxLength={160} required
+            className="rounded border border-cyan-900 bg-slate-950 p-2" />
+        </label>
+        <button type="submit" className="astral-pill" disabled={busy || !title.trim()}>Görev ekle</button>
+      </form>
+      {tasks.length === 0 && <p>Henüz görev yok.</p>}
+      <ul className="space-y-2">{tasks.map(task => <li key={task.id}
+        className="break-words rounded-lg border border-cyan-900/70 p-3">
+        <p>{task.title} <span className="text-sm text-cyan-200/80">({task.completed ? "Tamamlandı" : "Açık"})</span></p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {!task.completed && <button type="button" className="astral-pill" disabled={busy}
+            onClick={() => void update("complete", { id: task.id })}>Tamamlandı işaretle</button>}
+          <button type="button" className="astral-pill" disabled={busy}
+            onClick={() => void update("delete", { id: task.id })}>Görevi sil</button>
+        </div>
+      </li>)}</ul>
+    </>}
+    <p aria-live="polite" className="text-sm text-cyan-200">{notice}</p>
+  </section>;
+}
+
 export default function DeviceChat() {
   const [message, setMessage] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[] | null>(null);
+  const [taskSession, setTaskSession] = useState(0);
   const [saving, setSaving] = useState(false);
   const savedRequest = useRef<AbortController | null>(null);
   const credential = useRef<HTMLInputElement>(null);
@@ -26,6 +112,7 @@ export default function DeviceChat() {
       setMessage("");
       setTurns([]);
       resetSaved();
+      setTaskSession(previous => previous + 1);
       credential.current?.focus();
     }
     setStatus(clear ? "Bu sayfadaki sohbet ve anahtar temizlendi." : "Yanıtı bekleme durduruldu. Mesaj yeniden gönderilmedi.");
@@ -45,6 +132,7 @@ export default function DeviceChat() {
     setTurns([]);
     setStatus("");
     resetSaved();
+    setTaskSession(previous => previous + 1);
   }
 
   async function saved(action: "save" | "list" | "delete", payload: Record<string, string>) {
@@ -170,7 +258,7 @@ export default function DeviceChat() {
     <section className="mx-auto max-w-2xl rounded-xl border border-cyan-900 bg-slate-950/85 p-5 shadow-xl sm:p-8">
       <img src="/app-icons/aura.svg" alt="" className="mb-4 h-10 w-10" />
       <h1 className="mb-2 text-2xl font-semibold">AURA cihaz sohbeti</h1>
-      <p className="mb-5 text-sm text-cyan-200/80">Yalnız bu bilgisayardaki HTTPS metin sohbeti. Araç, görev, kamera, mikrofon veya Owner yetkisi verilmez.</p>
+      <p className="mb-5 text-sm text-cyan-200/80">Yalnız bu bilgisayardaki HTTPS metin sohbeti. Araç, kamera, mikrofon veya Owner yetkisi verilmez.</p>
       {!available && <p role="alert">Bu sayfayı doğrulanmış yerel HTTPS geçidinden aç.</p>}
       <ol role="log" aria-label="Sohbet" className="my-4 space-y-3">
         {turns.map((turn, i) => <li key={i} className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
@@ -206,6 +294,7 @@ export default function DeviceChat() {
             onClick={() => void saved("delete", { id: item.id })}>Bu kaydı sil</button>
         </li>)}</ul>}
       </section>
+      <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""} />
       <p role="status" className="mt-3 text-sm text-cyan-200">{status}</p>
     </section>
   </main>;

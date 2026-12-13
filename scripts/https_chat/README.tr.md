@@ -79,3 +79,27 @@ ihtiyaç duyar. Çevrimdışı sohbet veya arka plan hizmeti içermez. Cihaz
 anahtarı yeni açılışta yeniden girilir; bir servis çalışanına ya da onun
 önbelleğine yazılmaz. Bu yerel paket başka cihazların ağ üzerinden erişimini
 açmaz; iPhone/iPad veya Oracle kabulü yerine geçmez.
+
+## Kişisel görev listesi
+
+Görevleri yalnızca operatör açar. Ayrı, 0700 izinli dizini oluşturup
+doğrulanmış paket başlatıcısına (veya doğrudan `gateway.py serve` komutuna)
+`--tasks-dir` olarak ver:
+
+```sh
+mkdir -m 700 "$HOME/aura-device-tasks"
+# Başlatıcının diğer zorunlu bayraklarına ekle:
+# --tasks-dir "$HOME/aura-device-tasks"
+```
+
+Stok Web paketinde `/cihaz` sayfasında geçerli bir v1 cihaz anahtarı girip
+**Görev listesini aç** düğmesini kullan. Başlık ekle, tamamlandı işaretle veya
+sil. Aynı sunucu hesabına ait geçerli diğer cihaz anahtarı da aynı listeyi görür;
+başka hesap ve eski tip anahtarlar listeye erişemez. Liste en fazla 64 kayıt
+tutar. Görevler sohbet girdisi değildir, araç çalıştırmaz, zamanlanmaz ve
+bildirim göndermez. Gateway hiçbir işleme kendiliğinden başlamaz.
+
+Görevler ayrı dizinde, hesaba özgü 0600 kipli dosyalarda kalır; disk üzerinde
+uygulama şifrelemesi uygulanmaz. Yedekleme ve geri yüklemede bu dizini ayrı
+koru; sohbet kayıtları veya Core veritabanı yedeğine dahil değildir.
+Bu özellik uzaktan erişim açmaz; yerel HTTPS sınırı değişmez.

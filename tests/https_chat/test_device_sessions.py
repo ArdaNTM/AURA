@@ -120,6 +120,7 @@ class Sessions(unittest.TestCase):
                             time.sleep(.05)
                     self.assertEqual(chat(tablet), 200)
                     self.assertEqual(request(tablet, "/chat/saved/list", {})[0], 404)
+                    self.assertEqual(request(tablet, "/chat/tasks/list", {})[0], 404)
                     newer = issue("pc", tty=True)
                     self.assertEqual(chat(pc), 401)
                     self.assertEqual(chat(newer), 200)
@@ -143,9 +144,11 @@ class Sessions(unittest.TestCase):
 
             directory = d / "saved"
             directory.mkdir(mode=0o700)
+            tasks_dir = d / "tasks"
+            tasks_dir.mkdir(mode=0o700)
             handover = json.loads(registry.read_bytes())
             stock = os.environ.get("AURA_GATEWAY_STOCK_WEB_BUNDLE")
-            saved_command = command + ["--saved-chat-dir", str(directory)]
+            saved_command = command + ["--saved-chat-dir", str(directory), "--tasks-dir", str(tasks_dir)]
             if stock:
                 saved_command.extend(("--stock-web-bundle", stock, "--stock-web-sha256",
                                       hashlib.sha256(Path(stock).read_bytes()).hexdigest(),
@@ -163,6 +166,8 @@ class Sessions(unittest.TestCase):
                          "expires": now + 1800} for i, token in enumerate(tokens)]}
                 def snippet(token, operation, body=None):
                     return request(token, "/chat/saved/" + operation, {} if body is None else body)
+                def task(token, operation, body=None):
+                    return request(token, "/chat/tasks/" + operation, {} if body is None else body)
                 install(issue_record("my-account", pc, tablet))
                 try:
                     deadline = time.monotonic() + 5
@@ -202,7 +207,34 @@ class Sessions(unittest.TestCase):
                                 tablet_page.get_by_role("button", name="Bu kaydı sil").click()
                                 tablet_page.get_by_text("Konuşma kaydı silindi.", exact=True).wait_for()
                                 self.assertEqual(snippet(pc, "list"), (200, {"snippets": []}))
+                                page.get_by_role("button", name="Görev listesini aç").click()
+                                page.get_by_label("Görev başlığı").fill("Türkçe cihaz görevi")
+                                page.get_by_role("button", name="Görev ekle").click()
+                                page.get_by_text("Görev eklendi.", exact=True).wait_for()
+                                tablet_page.get_by_role("button", name="Görev listesini aç").click()
+                                tablet_page.get_by_text("Türkçe cihaz görevi", exact=False).wait_for()
+                                tablet_page.get_by_role("button", name="Tamamlandı işaretle").click()
+                                tablet_page.get_by_text("Görev tamamlandı.", exact=True).wait_for()
+                                page.get_by_role("button", name="Görev listesini yenile").click()
+                                page.get_by_text("(Tamamlandı)", exact=True).wait_for()
+                                tablet_page.get_by_role("button", name="Görevi sil").click()
+                                tablet_page.get_by_text("Görev silindi.", exact=True).wait_for()
+                                self.assertEqual(task(pc, "list"), (200, {"tasks": []}))
+                                page.get_by_role("button", name="Anahtarı ve sohbeti temizle").click()
+                                page.get_by_label("Görev başlığı").wait_for(state="hidden")
                             browser.close()
+                    self.assertEqual(task(pc, "create", {"title": tablet})[0], 422)
+                    self.assertEqual(task(pc, "create", {"title": "Gizli görev", "account": "other-account"})[0], 422)
+                    self.assertEqual(task(pc, "create", {"title": "geçersiz\nbaşlık"})[0], 422)
+                    result, data = task(pc, "create", {"title": "Ödev hazırlığı"})
+                    self.assertEqual(result, 200)
+                    self.assertEqual(len(data["tasks"]), 1)
+                    task_id = data["tasks"][0]["id"]
+                    self.assertEqual(task(tablet, "list"),
+                                     (200, {"tasks": [{"id": task_id, "title": "Ödev hazırlığı", "completed": False}]}))
+                    self.assertEqual([path.stat().st_mode & 0o777 for path in tasks_dir.iterdir()], [0o600])
+                    self.assertEqual(task(tablet, "complete", {"id": task_id})[1]["tasks"][0]["completed"], True)
+                    self.assertEqual(task(tablet, "complete", {"id": task_id})[1]["tasks"][0]["completed"], True)
                     turn = {"message": "Merhaba", "answer": "Merhaba, nasıl yardımcı olayım?"}
                     self.assertEqual(snippet(pc, "save", turn), (200, {"ok": True}))
                     self.assertEqual([path.stat().st_mode & 0o777 for path in directory.iterdir()], [0o600])
@@ -213,15 +245,37 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(entry, {"id": entry["id"], **turn})
                     install(issue_record("other-account", tablet))
                     self.assertEqual(snippet(tablet, "list"), (200, {"snippets": []}))
+                    self.assertEqual(task(tablet, "list"), (200, {"tasks": []}))
+                    self.assertEqual(task(tablet, "delete", {"id": task_id})[0], 404)
                     self.assertEqual(snippet(tablet, "delete", {"id": entry["id"]})[0], 404)
                     install({"device_sha256": [hashlib.sha256(tablet.encode()).hexdigest()]})
                     self.assertEqual(chat(tablet), 200)
                     self.assertEqual(snippet(tablet, "list")[0], 401)
+                    self.assertEqual(task(tablet, "list")[0], 401)
                     install(handover)
                     self.assertEqual(snippet(tablet, "list")[0], 401)
+                    self.assertEqual(task(tablet, "list")[0], 401)
                     install(issue_record("my-account", pc, tablet))
                     self.assertEqual(snippet(tablet, "delete", {"id": entry["id"]}), (200, {"ok": True}))
                     self.assertEqual(snippet(pc, "list"), (200, {"snippets": []}))
+                finally:
+                    gateway.terminate()
+                    gateway.wait(timeout=5)
+
+            with subprocess.Popen(saved_command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
+                try:
+                    deadline = time.monotonic() + 5
+                    while True:
+                        try:
+                            self.assertEqual(task(tablet, "list"),
+                                             (200, {"tasks": [{"id": task_id, "title": "Ödev hazırlığı", "completed": True}]}))
+                            break
+                        except ConnectionRefusedError:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(.05)
+                    self.assertEqual(task(tablet, "delete", {"id": task_id}), (200, {"tasks": []}))
+                    self.assertEqual(task(pc, "list"), (200, {"tasks": []}))
                 finally:
                     gateway.terminate()
                     gateway.wait(timeout=5)

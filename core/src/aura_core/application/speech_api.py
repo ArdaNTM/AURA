@@ -63,6 +63,12 @@ async def start_session(
     _require_local(request)
     if not body.confirmed:
         raise HTTPException(status_code=409, detail="Explicit confirmation is required to activate microphone processing")
+    config = getattr(request.app.state, "sherpa_onnx_config", None)
+    if (config is not None and config.enabled and config.asr_profile != "sherpa-en"
+            and not config.health()["available"]):
+        # Explicit non-default wake profiles must fail closed instead of
+        # opening a wake-free legacy recorder/inference session.
+        raise HTTPException(status_code=503, detail="Seçilen yerel uyandırma ve konuşma profili hazır değil.")
     try:
         snapshot = await _manager(request).start(body.session_id)
     except (ValueError, RuntimeError) as exc:

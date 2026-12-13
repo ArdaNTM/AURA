@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T04:09:11.895152+00:00",
-  "git_commit": "1473bf92149e3150e16b1236e3c559c1b14e973c",
+  "generated_at": "2026-12-13T04:40:55.509772+00:00",
+  "git_commit": "795ab1e7d99eda1fa254a89072a8c293557a2766",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:eaa211e2bfe5861b9ca8b052e21ef4f78e2a9535bf5d98e893e1122d9fc5c462",
+  "release_digest": "sha256:a113b1f75011f88a740c3d57fcb057476defbeb0c670bddb897c9838bbfdecfd",
   "file_count": 686,
   "files": [
     {
@@ -398,7 +398,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "fccf4eb523e54e28ff397b8a4fe998e32c835769798279f2bcd55f8db84316fb"
+      "sha256": "267de17028ce1864025237e1e7f2b3b243ccf074ba30e77ed1a9d9223ee3f557"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
@@ -778,7 +778,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
-      "sha256": "84e2c4429a6ba3855bfb91b68d54a79202bac0ff3d56cf3c62415501567ba6c9"
+      "sha256": "80b1e34dc5e61f299f740df5eb1014b67b89c222885994da1ba571e2cb63ad25"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -1126,7 +1126,7 @@
     },
     {
       "path": "core/src/aura_core/application/full_duplex_session.py",
-      "sha256": "d7471049250e20f39a214aa2e9e956f02e4788d646d2def28bfc366e5ee34472"
+      "sha256": "19f4d1c42b5cfbf63d3e941acfe15d59ceb987df0e122fc844b108a5619f6d84"
     },
     {
       "path": "core/src/aura_core/application/goal_planning.py",
@@ -1358,7 +1358,7 @@
     },
     {
       "path": "core/src/aura_core/application/speech_api.py",
-      "sha256": "69918c3bbb0e3f4b58a9edd5cd14dd277abb07269db512e77a06476161c93370"
+      "sha256": "4672e279d2655d2c49f7456536e59e0f3840250c9115292d3d376aa5cced261d"
     },
     {
       "path": "core/src/aura_core/application/stage_c_api.py",
@@ -2458,7 +2458,7 @@
     },
     {
       "path": "core/src/aura_core/voice/sherpa_onnx.py",
-      "sha256": "3937497510e1978d8ce4c5a2251908e140a3bca8860937b5c1836f89bca8bc25"
+      "sha256": "4b86d90df14d4ea1ecb7460c5883600b9a99e6a8f7903765cfb77f7206487481"
     },
     {
       "path": "core/tests/test_astral_hud_contract.py",
@@ -2678,7 +2678,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "351d3acb71a1cb4ae821a7e3f6cd54d9ff0df167a84ecdde2ed8ddbca7f3d4f9"
+      "sha256": "f50985cdd25fd87b288c2e9e807a265d06a78a6148c60cf3a71f2ec692522311"
     },
     {
       "path": "scripts/https_chat/index.html",
@@ -2686,7 +2686,7 @@
     },
     {
       "path": "scripts/https_chat/README.tr.md",
-      "sha256": "04af315d2a53b13bd83959971737ec350a027782231a6d605188eef47f62c82f"
+      "sha256": "e1afede62c8adf66385937c1d96391d46d9c75ceb82531e55e8058a322743a21"
     },
     {
       "path": "scripts/Invoke-AuraF27BuildRuntime.ps1",

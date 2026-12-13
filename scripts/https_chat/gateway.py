@@ -29,6 +29,9 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javascript")}
 MAX_BODY = 17000
 SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete"}
+TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "complete", "delete")}
+TASK_LIMIT = 64
+TASK_BYTES = 48000
 SNIPPET_ID = re.compile(r"[0-9a-f]{32}")
 SAVED_LIMIT = 24
 SAVED_BYTES = 440000
@@ -198,7 +201,8 @@ def open_saved_dir(path):
     return fd
 
 
-def saved_read(directory, name):
+def saved_read(directory, name, *, tasks=False):
+    byte_limit, row_limit = (TASK_BYTES, TASK_LIMIT) if tasks else (SAVED_BYTES, SAVED_LIMIT)
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     except FileNotFoundError:
@@ -208,16 +212,24 @@ def saved_read(directory, name):
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
             raise ValueError("Özel kayıt dosyası gerekli.")
-        raw = source.read(SAVED_BYTES + 1)
-    if len(raw) > SAVED_BYTES:
+        raw = source.read(byte_limit + 1)
+    if len(raw) > byte_limit:
         raise ValueError("Kayıt çok büyük.")
     rows = json.loads(raw, object_pairs_hook=_unique_pairs)
-    if not isinstance(rows, list) or len(rows) > SAVED_LIMIT:
+    if not isinstance(rows, list) or len(rows) > row_limit:
         raise ValueError("Kayıt geçersiz.")
+    ids = set()
     for row in rows:
-        if (not isinstance(row, dict) or set(row) != {"id", "message", "answer"}
+        fields = {"id", "title", "completed"} if tasks else {"id", "message", "answer"}
+        if (not isinstance(row, dict) or set(row) != fields
                 or not isinstance(row["id"], str) or not SNIPPET_ID.fullmatch(row["id"])
-                or not snippet_text(row["message"], 4000) or not snippet_text(row["answer"], 12000)):
+                or row["id"] in ids):
+            raise ValueError("Kayıt geçersiz.")
+        ids.add(row["id"])
+        if tasks:
+            if not task_title(row["title"]) or type(row["completed"]) is not bool:
+                raise ValueError("Görev kaydı geçersiz.")
+        elif not snippet_text(row["message"], 4000) or not snippet_text(row["answer"], 12000):
             raise ValueError("Kayıt geçersiz.")
     return rows
 
@@ -226,11 +238,15 @@ def snippet_text(text, limit):
     return isinstance(text, str) and bool(text.strip()) and len(text.encode("utf-8")) <= limit
 
 
-def saved_write(directory, name, rows):
+def task_title(title):
+    return snippet_text(title, 640) and title == title.strip() and len(title) <= 160 and title.isprintable()
+
+
+def saved_write(directory, name, rows, *, tasks=False):
     raw = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    if len(raw) > SAVED_BYTES:
+    if len(raw) > (TASK_BYTES if tasks else SAVED_BYTES):
         raise ValueError("Kayıt çok büyük.")
-    temporary = ".snippet-" + secrets.token_hex(16)
+    temporary = (".task-" if tasks else ".snippet-") + secrets.token_hex(16)
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
     try:
         with os.fdopen(fd, "wb") as target:
@@ -486,7 +502,9 @@ class Handler(BaseHTTPRequestHandler):
             self.send_data(200, (ROOT / name).read_bytes(), mime)
 
     def saved(self, key, raw):
-        if self.server.saved_directory is None:
+        tasks = self.path in TASK_ROUTES
+        directory = self.server.tasks_directory if tasks else self.server.saved_directory
+        if directory is None:
             self.fail(404)
             return
         account = active_account(self.server.devices, key)
@@ -500,9 +518,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
             if operation == "list" and data:
                 raise ValueError()
-            if operation == "delete" and (set(data) != {"id"} or not isinstance(data["id"], str)
+            if operation in {"delete", "complete"} and (set(data) != {"id"} or not isinstance(data["id"], str)
                                              or not SNIPPET_ID.fullmatch(data["id"])):
                 raise ValueError()
+            if operation == "create":
+                if (set(data) != {"title"} or not task_title(data["title"])
+                        or DEVICE_KEY.search(data["title"]) or _SERVICE_KEY.search(data["title"])
+                        or self.server.core_key in data["title"]):
+                    raise ValueError()
             if operation == "save":
                 if (set(data) != {"message", "answer"} or not snippet_text(data["message"], 4000)
                         or not snippet_text(data["answer"], 12000)
@@ -512,11 +535,10 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             self.fail(422)
             return
-        directory = self.server.saved_directory
         # The operator opts into a dedicated private directory; serialize
         # writes even if two independent gateway processes use that directory.
         import fcntl
-        with self.server.saved_lock:
+        with (self.server.tasks_lock if tasks else self.server.saved_lock):
             try:
                 fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
@@ -526,13 +548,22 @@ class Handler(BaseHTTPRequestHandler):
                 if active_account(self.server.devices, key) != account:
                     self.fail(401)
                     return
-                name = sha256(account.encode("ascii")).hexdigest() + ".json"
-                rows = saved_read(directory, name)
-                if operation == "save":
-                    if len(rows) >= SAVED_LIMIT:
+                name = ("tasks-" if tasks else "") + sha256(account.encode("ascii")).hexdigest() + ".json"
+                rows = saved_read(directory, name, tasks=tasks)
+                if operation in {"save", "create"}:
+                    if len(rows) >= (TASK_LIMIT if tasks else SAVED_LIMIT):
                         self.fail(409)
                         return
-                    rows.append({"id": secrets.token_hex(16), **data})
+                    entry = {"id": secrets.token_hex(16), **data}
+                    if tasks:
+                        entry["completed"] = False
+                    rows.append(entry)
+                elif operation == "complete":
+                    entry = next((row for row in rows if row["id"] == data["id"]), None)
+                    if entry is None:
+                        self.fail(404)
+                        return
+                    entry["completed"] = True
                 elif operation == "delete":
                     updated = [row for row in rows if row["id"] != data["id"]]
                     if len(updated) == len(rows):
@@ -543,7 +574,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.fail(401)
                     return
                 if operation != "list":
-                    saved_write(directory, name, rows)
+                    saved_write(directory, name, rows, tasks=tasks)
             except (OSError, ValueError, RecursionError):
                 self.fail(503)
                 return
@@ -552,7 +583,7 @@ class Handler(BaseHTTPRequestHandler):
         if active_account(self.server.devices, key) != account:
             self.fail(401)
             return
-        self.reply(200, {"snippets": rows} if operation == "list" else {"ok": True})
+        self.reply(200, {"tasks": rows} if tasks else {"snippets": rows} if operation == "list" else {"ok": True})
 
     def do_POST(self):
         length = self.headers.get_all("Content-Length", [])
@@ -568,7 +599,7 @@ class Handler(BaseHTTPRequestHandler):
         rejected = None
         if not self.correct_host() or self.headers.get_all("Origin") != ["https://" + self.server.host]:
             rejected = 403
-        elif self.path != "/chat/reply" and self.path not in SAVED_ROUTES:
+        elif self.path != "/chat/reply" and self.path not in (SAVED_ROUTES | TASK_ROUTES):
             rejected = 404
         elif not allowed(self.server.devices, key):
             rejected = 401
@@ -593,7 +624,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TimeoutError):
             self.fail(422)
             return
-        if self.path in SAVED_ROUTES:
+        if self.path in (SAVED_ROUTES | TASK_ROUTES):
             self.saved(key, raw)
             return
         if not self.server.inference.acquire(blocking=False):
@@ -661,6 +692,7 @@ def main():
     serve.add_argument("--stock-web-sha256")
     serve.add_argument("--stock-web-commit")
     serve.add_argument("--saved-chat-dir", type=Path)
+    serve.add_argument("--tasks-dir", type=Path)
     args = parser.parse_args()
     if args.command in {"init-sessions", "issue-session", "revoke-session"}:
         try:
@@ -674,10 +706,14 @@ def main():
         print("Cihaz anahtarı:", key)
         print("Cihaz izin listesine eklenecek SHA-256:", sha256(key.encode("ascii")).hexdigest())
         return 0
-    directory = None
+    directory = tasks_directory = None
     try:
         if args.saved_chat_dir is not None:
             directory = open_saved_dir(args.saved_chat_dir)
+        if args.tasks_dir is not None:
+            tasks_directory = open_saved_dir(args.tasks_dir)
+            if directory is not None and os.path.samestat(os.fstat(directory), os.fstat(tasks_directory)):
+                raise ValueError("Görev ve sohbet kayıt dizinleri ayrı olmalı.")
         key = private_bytes(args.core_key_file).decode("ascii").strip()
         if not _SERVICE_KEY.fullmatch(key):
             raise ValueError("Ayrı sohbet anahtarı gerekli.")
@@ -693,6 +729,8 @@ def main():
         with Gateway(("127.0.0.1", args.port), context) as gateway:
             gateway.saved_directory = directory
             gateway.saved_lock = threading.Lock()
+            gateway.tasks_directory = tasks_directory
+            gateway.tasks_lock = threading.Lock()
             gateway.stock_assets = stock
             gateway.host = "127.0.0.1" if args.port == 443 else f"127.0.0.1:{args.port}"
             gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices
@@ -705,6 +743,8 @@ def main():
     finally:
         if directory is not None:
             os.close(directory)
+        if tasks_directory is not None:
+            os.close(tasks_directory)
 
 
 if __name__ == "__main__":
