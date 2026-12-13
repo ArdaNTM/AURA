@@ -1,0 +1,330 @@
+# AURA Model Factory: yerel üretim adayı
+
+Bu klasör kaynak kodu içerir. Ubuntu görüntüsü, veri kümesi, Qwen ağırlıkları,
+derlenmiş araç, parola veya hazır model içermez. Canlı Windows ve GTX 1660 Ti
+CUDA kabulü yapılmadan iş tamamlanmış sayılmaz.
+
+1. Windows’ta `Install-AuraModelFactory.ps1` ile önce salt okunur ön kontrolü
+   al. Ayrı ve doğrulanmış Ubuntu 24.04 x64 WSL kök arşivi ve SHA-256 gerekir.
+   Ayrıntı: [WSL kurulum notu](../../docs/22_IMPLEMENTATION/AURA_MODEL_FACTORY_WSL.md).
+   Betik yalnız açık `-Apply` ile `D:\aura-model-factory\wsl` altında yeni
+   dağıtım oluşturur. C:’ye taşımaz, SSD temizlemez veya mevcut dağıtımı kapatmaz.
+2. Yalnız yeni `AURA-Model-Factory` dağıtımında yetkisiz bir Linux kullanıcısı
+   ve kendisine ait 0700 izinli `/opt/aura-model-factory` oluştur. Ubuntu
+   Python 3.12, Git, CMake, C++ araçları ve uv 0.13.13 hazır olmalı.
+   Windows’un NVIDIA sürücüsü WSL tarafından görülebilmeli; WSL içine Windows
+   sürücüsünü ayrıca kurma. Host ayarları gerekliyse ayrı onayla ele al.
+3. Ardından aynı WSL kullanıcı terminalinde, kaynağın kökünden:
+
+```bash
+MF=/opt/aura-model-factory
+AURA_MF_ROOT="$MF"
+ACT=scripts/model_factory/model-factory.sh
+bash "$ACT" init
+bash "$ACT" snapshot
+```
+
+`init` bağımlılıkları ayrı ext4 sanal ortamına kilit ve hash kontrolüyle kurar.
+İndirme veya ilk bağımlılık yükleme yarım kalırsa aynı `init` komutunu
+yeniden çalıştır. Yalnız bu aracın aynı kilit özetiyle oluşturduğu özel
+sanal ortam devam ettirilir; tamamlanmış ortam yeniden kurulmaz. Önceki
+sürümlerin işaretsiz veya başka derlemenin ortamı yerinde kalır; araç
+dosyaları sahiplenmez veya silmez. Böyle bir ortam varsa inceleyip ayrı
+bir dizine taşıdıktan sonra yeni kurulum başlat.
+`snapshot` yalnız [Qwen3-4B-Instruct-2507’nin sabit sürümünü](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/tree/cdbee75f17c01a7cc42f958dc650907174af0554)
+indirir. Model, geçici veri, önbellek ve checkpoint’ler D:’deki VHDX içinde
+kalır. Üretim ortamı/driver kurulumu ve indirme bu teslim hazırlanırken
+kullanıcının bilgisayarında çalıştırılmadı.
+
+## Kısa GPU kabulü ve devam
+
+İncelenip onaylanmış Parquet’i ayrı kaydedilen SHA-256 ve veri setinin
+gerçek lisans listesiyle kullan. Paylaşılan girdi yolu
+`/mnt/d/aura-model-factory/input` olabilir. Önce küçük, ayrı bir kabul
+çalışması başlat; örnek 256 token ve iki adımdır, VRAM garantisi değildir.
+
+```bash
+bash "$ACT" train \
+  --dataset /mnt/d/aura-model-factory/input/reviewed.parquet \
+  --dataset-sha256 "$ONAYLI_PARQUET_SHA256" --allow-license CC0-1.0 \
+  --run-dir "$MF/runs/kabul01" --max-length 256 --steps 2 --save-steps 1 --accumulate 2
+```
+
+Aynı ayarlarla kesilen çalışmayı devam ettirmek için son tamamlanmış
+checkpoint’in adımını `--resume-step N` olarak ekle. Son eğitim adımı
+tamamlandı ama adapter henüz yayımlanmadıysa aynı son adımla devam etmek
+adapter’i yeniden dışa aktarır; ek optimizer adımı çalıştırmaz. FP16
+koşusunda scaler durumu da checkpoint’in parçasıdır. Çalışan süreç ölürse
+Linux çalışma kilidini bırakır; `.training.lock` dosyasını elle silme.
+Daha yeni fakat yarım kalmış bir checkpoint varsa araç eski adımı seçip
+üzerine yazmaz; yarım dizini inceleyip eğitim alanının dışında korumaya
+aldıktan sonra son tamamlanan adımı seç. Yalnız bu uygulamanın aynı özel
+çalışmada ürettiği yerel checkpoint kullanılmalı. Harici checkpoint yükleme. Başarılı GPU kanıtı: iki gerçek optimizer adımı, safetensors adapter,
+ve çıkıp yeniden aynı koşu altında resume testi. Bağlam sınırını aşan veri
+sessizce kesilmez; onaylı kısa kabul alt kümesi hazırla. GPU sonucu gelmeden
+daha büyük bağlam veya eğitim süresi için garanti verilmez.
+
+## Üretim ve gerçek model kıyası
+
+`bash "$ACT" gguf --help` ile sabit llama.cpp derlemesi, BF16 birleştirme,
+Importance Matrix, Q4_K_M/Q5_K_M, Ollama Modelfile ve SHA-256 aktarım
+paketi komutlarına eriş. [GGUF komutları](../../docs/22_IMPLEMENTATION/AURA_MODEL_FACTORY_GGUF.tr.md).
+Sonra iki kurulmuş yerel model ve ayrı onaylı Türkçe test kümesiyle
+`bash "$ACT" evaluate --help` üzerinden gerçek model kıyasını çalıştır.
+Ne paket oluşturmak ne de aktarım özetini doğrulamak kendi başına model
+kalitesi ya da Oracle kurulum kabulü değildir.
+
+### Yerel GGUF sürüm seçimi ve geri alma
+
+Aşağıdaki komutlar yalnız yerel **sürüm seçimini** değiştirir. Model Factory'nin
+hazır GGUF aktarım dizinlerini kullanır, dosyaları kopyalamaz veya Ollama servisine
+istek göndermez. Her aktarım dizini bu Linux hesabına ait ve 0700 kipli olmalıdır.
+İki sürümün dizinini de sakla; taşınmış/değiştirilmiş sürüm seçilemez. Beklenen
+SHA-256 değerini üretim kaydından al; teslim edilen dosyadan yeni güven kökü türetme.
+
+```bash
+./model-factory.sh release init
+./model-factory.sh release register --directory "$ILK_AKTARIM" --manifest-sha256 "$ILK_SHA"
+./model-factory.sh release select --manifest-sha256 "$ILK_SHA" --quantization Q4_K_M --expect-active none
+./model-factory.sh release register --directory "$YENI_AKTARIM" --manifest-sha256 "$YENI_SHA"
+./model-factory.sh release select --manifest-sha256 "$YENI_SHA" --quantization Q5_K_M --expect-active "${ILK_SHA}:Q4_K_M"
+./model-factory.sh release show
+./model-factory.sh release rollback --expect-active "${YENI_SHA}:Q5_K_M"
+```
+
+`show` aktif sürümün doğrulanmış Modelfile yolunu, GGUF özetini ve ayrı Ollama
+etiketini döndürür; etiket bir çalışma ortamının aktif modeli değildir. İncelenmiş
+sürümü **yerel değerlendirmeye almak** için aşağıdaki komutu ayrı ve açık bir adım
+olarak çalıştır. Var olan aktif model etiketini hedefleme. Sonra mevcut
+`evaluate` komutuyla temel model ve yeni etiketi karşılaştır; kalıcı sunucu
+ayarlarını yalnız kabulden sonra ayrıca değiştir.
+
+```bash
+# TAG ve MODELFILE: release show çıktısındaki ollama_tag ve modelfile.
+ollama create "$TAG" -f "$MODELFILE"
+```
+
+Windows kurulumu, canlı Oracle aktarımı, servis geçişi ve gerçek model kalitesi
+bu sürüm seçimi ve geri alma işlemiyle doğrulanmış sayılmaz.
+
+### Eğitim ilerlemesi ve kaynak kullanımı
+
+Eğitim başlatıldıktan sonra başka bir terminalde, eğitimde kullandığın aynı
+Linux çalışma diziniyle:
+
+```bash
+./model-factory.sh progress --run-dir "$EGITIM_DIZINI"
+```
+
+Bu komut modeli açmaz ve GPU gerektirmez. Özel 0600 kipli yerel kayıtta son
+denemenin optimizer adımı, toplam adım, devam edilen checkpoint, geçen süre,
+son eğitim/doğrulama kaybı ve varsa PyTorch CUDA ayırıcısının tepe ayrılmış ve
+rezerve baytları bulunur. Bu iki sayaç kartın toplam VRAM kullanımını kapsamaz.
+Süre doğrulanmış veri hazırlığından sonra başlar; model yükleme, eğitim ve
+adapter kaydını içerir. Eğitim hiçbir kullanıcı metni, veri dosyası yolu veya
+model parçası adını bu kayda yazmaz.
+
+Kayıt başlarken ve periyodik ölçümlerde atomik yenilenir; Ctrl+C, başarısızlık,
+CUDA bellek hatası ve adapter kaydı ayrı durumlar olarak yazılır. Güç kesintisi
+veya SIGKILL son örneği `running` bırakabilir; bu durum işlemin hâlâ çalıştığını
+kanıtlamaz. Devam ederken yeni denemenin saati ve sayaçları ayrı başlar.
+
+### Tam bir checkpoint'te planlı duraklatma
+
+İş istasyonunda eğitim denemesi yapıyor veya bilgisayarı kapatacak bir zamanı
+planlıyorsan, kesme sinyali yerine `--pause-after-checkpoint` kullanabilirsin.
+Bu seçenek toplam adım sayısını ya da optimizer planını değiştirmez. Örnekte
+aynı mevcut onaylı Parquet ve aynı eğitim seçenekleri iki komutta da kullanılır:
+
+```bash
+ORTAK=(--dataset "$PARQUET" --dataset-sha256 "$PARQUET_SHA" \
+       --allow-license "$ONAYLI_LISANS" --run-dir "$EGITIM_DIZINI" \
+       --steps 20 --save-steps 5)
+./model-factory.sh train "${ORTAK[@]}" --pause-after-checkpoint 5
+./model-factory.sh progress --run-dir "$EGITIM_DIZINI"
+./model-factory.sh train "${ORTAK[@]}" --resume-step 5
+```
+
+İlk komut yalnız doğrulanmış optimizer, zamanlayıcı, RNG ve gerekiyorsa FP16
+scaler checkpoint'i tamamlandıktan sonra başarıyla `checkpoint_paused` döndürür.
+Bu aşamada nihai adapter oluşmaz. Duraklatma adımı, kaydetme aralığının katı,
+toplamdan küçük ve devam adımından büyük olmalı. İkinci eğitim çağrısında
+`--resume-step` için ilk çıktının `resume_step` değerini kullan ve diğer tüm
+ayarları aynı bırak. Önceki uyarı geçerlidir: gerçek GPU kabulü ayrı yapılır.
+
+### BF16 ve Importance Matrix'i bir kez hazırlayıp tekrar kullanma
+
+Uzun bir GGUF üretimi iki ayrı iş olarak yürütülebilir. İlk komut mevcut
+birleşik model ve onaylı Parquet ile gerçek BF16 GGUF ve Importance Matrix
+üretir. Bunlar yerel, özel (0700) bir dizine saklanır. Ham kalibrasyon metni
+saklanmaz. Bu dizini Oracle'a aktarma veya paylaşma.
+
+```bash
+./model-factory.sh gguf prepare \
+  --llama-src "$LLAMA_KAYNAK" --build-dir "$LLAMA_DERLEME" \
+  --merged "$BF16_BIRLESIM" --dataset "$PARQUET" \
+  --dataset-sha256 "$PARQUET_SHA" --allow-license "$ONAYLI_LISANS" \
+  --output "$YENI_OZEL_HAZIRLIK"
+# İkinci komut için ilk komutun çıktısındaki preparation_sha256 değerini kullan.
+./model-factory.sh gguf quantize-prepared \
+  --prepared "$YENI_OZEL_HAZIRLIK" --preparation-sha256 "$HAZIRLIK_SHA" \
+  --build-dir "$LLAMA_DERLEME" --output "$YENI_AKTARIM"
+```
+
+İkinci komut Parquet'i veya birleşik modeli yeniden açmadan Q4_K_M ve Q5_K_M
+üretir ve mevcut SHA-256 aktarım manifestini yazar. Başarısız bir nicemlemeden
+sonra özel hazırlığa dokunmadan yeni bir aktarım dizinine tekrar deneyebilir veya
+`--runtime-context` değerini değiştirebilirsin. Aktarım için yalnız ikinci
+komutun yayımladığı dizini kullan. Tek seferlik `gguf quantize` akışı da çalışır.
+
+Birleştirme ve GGUF çıktısı, (özel geçici dosyaları ayırdıktan sonra)
+aynı yerel dosya sisteminde tek atomik adımda yayımlanır. İşlem yayın
+öncesi zorla kesilirse aynı `--output` yoluyla yeniden deneyebilirsin;
+tamamlanmış ya da başkası tarafından oluşturulmuş bir hedefin üzerine
+yazılmaz. Zorla sonlandırma hedefin üst dizininde özel, gizli
+`.aura-gguf-*` çalışma kalıntısı bırakabilir. Bu dizini aktarım çıktısı
+olarak kullanma ve aktif üretim sürerken dokunma. `quantize-prepared`
+ile yeniden denerken önceki doğrulanmış BF16/imatrix hazırlığını aynen
+kullanabilirsin.
+
+### 4B modelden önce gerçek CUDA çalıştırma denemesi
+
+Owner, mevcut D: üzerindeki ayrı `AURA-Model-Factory` WSL2 ortamında ve
+`init` bağımlılıkları hazırken şu tek komutu bilerek çalıştırabilir:
+
+```bash
+./model-factory.sh cuda-smoke
+```
+
+Bu komut ağırlık veya veri indirmez; onaylı eğitim verisini de açmaz. Geçici küçük
+bir Qwen3 modeli ve sabit token dizileriyle asıl eğitimdeki NF4 katmanını,
+LoRA güncellemesini, PagedAdamW8bit optimizer adımını ve checkpoint kaydını
+gerçek CUDA üzerinde dener. FP16 kullanıldığında scaler checkpoint'i de
+doğrulanır. Geçici ağırlıklar ve checkpoint normal kapanışta silinir; mevcut
+eğitim dizinlerine, Ollama'ya veya 4B modeline dokunulmaz.
+
+Başarı çıktısı `cuda_nf4_smoke_pass_not_4b_accepted` durumunu, seçilen hassasiyeti,
+işlem süresini ve başlangıç/tepe CUDA bellek sayaçlarını verir. GPU görünmüyorsa
+CPU'ya düşmez ve başarı raporu vermez. Bu, küçük gerçek CUDA işinin kanıtıdır;
+4B modelinin GPU'ya sığdığının, onaylı Parquet ile tamamlandığının veya GGUF
+çıktısının kalitesinin kanıtı değildir.
+
+Küçük adım geçerse ve sabit 4B snapshot zaten yereldeyse, ilk Parquet
+denemesinden önce 6 GB kartta en kısa pencereyi ölç:
+
+```bash
+./model-factory.sh cuda-fit --max-length 128
+# İlk deneme geçerse ve gerçek eğitimde 512 token kullanılacaksa:
+./model-factory.sh cuda-fit --max-length 512
+```
+
+Daha önce oluşturduğun ortak GPU kira diziniyle `--gpu-lease-dir` kullanabilirsin.
+Bu işlem ağırlık indirmez veya onaylı veri açmaz: sabit 4B snapshot'ı NF4 olarak
+yükler, seçilen uzunluktaki sentetik token dizisinde gerçek LoRA optimizer
+adımı ve geçici checkpoint çalıştırır. Sonuç `cuda_4b_one_step_fit_not_training_accepted`,
+başlangıç/tepe CUDA belleği ve hassasiyeti raporlar. Gerçek eğitim dizini veya
+adapter yayımlamaz. CUDA bellek hatasında başarı raporu vermez ve CPU'ya geçmez.
+Bir uzunluğun geçmesi, daha uzun pencereyi, Parquet doğrulamasını, devam
+etmeyi, GGUF'u ya da model kalitesini doğrulamaz. Gerçek eğitimde
+`--max-length` değerini açıkça ver ve Parquet'te etiketli içeriğin
+kırpılmadığını kontrol et; ardından kısa planlı checkpoint ve ayrı değerlendirme
+yap.
+
+### Eğitim ve yerel çıkarım için ortak GPU kilidi
+
+Aynı Linux/WSL2 ortamındaki eğitim ve GPU çalışanı bir kart kullanıyorsa
+yerel dosya sisteminde kendine ait, daha önce oluşturduğun 0700 izinli
+**tek ortak dizini** ikisine de ver. Bu dizini iş ve checkpoint
+dizinlerinden ayrı tut; işlemler sürerken yeniden adlandırma veya değiştirme.
+
+```bash
+./model-factory.sh cuda-smoke --gpu-lease-dir "$ORTAK_GPU_KIRA_DIZINI"
+./model-factory.sh train "${ORTAK[@]}" --gpu-lease-dir "$ORTAK_GPU_KIRA_DIZINI"
+# Aynı kartı kullanan mevcut local_gpu_exchange.py pull komutuna da:
+#   --gpu-lease-dir "$ORTAK_GPU_KIRA_DIZINI"
+```
+
+Dizin meşgulse eğitim veya NF4 denemesi, GPU ve veri bağımlılıklarını
+açmadan başlatılmaz. Eğitim bu seçeneği verdiğinde aynı Linux çekirdek
+kilidini checkpoint ve LoRA kaydı bitene kadar tutar; GPU çalışanı da
+bu sırada yeni isteği çekmez. Bağlantılı, başka hesaba ait, özel olmayan
+veya `/mnt` altındaki dizinler kabul edilmez; komut bu dizini oluşturmaz,
+değiştirmez ve içine dosya yazmaz.
+
+Bu, aynı çekirdek ve yerel dizini paylaşan programlar için isteğe bağlı
+iş birliğidir. Ayrı makinelerdeki veya ayrı WSL ortamlarında aynı görünen
+yollar ortak bir kilit değildir. Doğrudan Ollama çağrıları, kayıtlı boştaki
+modellerin GPU belleği veya bu protokole katılmayan uygulamalar yönetilmez.
+Fiziksel GPU eğitimini ve ölçülen bellek kullanımını ayrıca doğrula.
+
+### Tamamlanan eğitimden tek komutla aktarım paketi
+
+Aynı eğitimde kullanılan onaylı Parquet elindeyse, tamamlanan bir Model
+Factory çalışmasını elle adapter yolu, lisans veya veri özeti kopyalamadan
+paketleyebilirsin. Önce ayrı ve sabit llama.cpp derlemesi hazır olmalıdır:
+
+```bash
+./model-factory.sh gguf from-run --run-dir "$EGITIM_DIZINI" \
+  --llama-src "$LLAMA_KAYNAK" --build-dir "$LLAMA_DERLEME" \
+  --dataset "$AYNI_ONAYLI_PARQUET" --output "$YENI_AKTARIM"
+```
+
+Asıl eğitim kilitliyken işlem başlamaz. Son checkpoint ve yayımlanmış
+safetensors adapter, sabit temel model, onaylı Parquet özeti ve eğitimdeki
+lisanslar birlikte kontrol edilir. Optimizer veya RNG durumunu açmaz.
+BF16 birleştirme geçicidir; mevcut eğitim, model ve veri değiştirilmez.
+Q4_K_M/Q5_K_M, Modelfile'lar ve doğrulanabilir aktarım manifesti üretilir.
+Uzun işlerde birleşim ve kalibrasyonu nicemlemeden ayırmak için aynı
+komuta `--prepare-only` ekle ve `--output` olarak yeni bir özel hazırlık
+dizini seç. Aynı tamamlanmış eğitim ve onaylı Parquet kontrolleri uygulanır.
+Komutun verdiği `preparation_sha256` değerini bağımsız olarak sakla:
+
+```bash
+./model-factory.sh gguf from-run --prepare-only --run-dir "$EGITIM_DIZINI" \
+  --llama-src "$LLAMA_KAYNAK" --build-dir "$LLAMA_DERLEME" \
+  --dataset "$AYNI_ONAYLI_PARQUET" --output "$YENI_OZEL_HAZIRLIK"
+./model-factory.sh gguf quantize-prepared --prepared "$YENI_OZEL_HAZIRLIK" \
+  --preparation-sha256 "$HAZIRLIK_SHA256" --build-dir "$LLAMA_DERLEME" \
+  --output "$YENI_AKTARIM"
+```
+
+Nicemleme kesilirse yalnız ikinci komutu yeniden çalıştır; BF16
+birleştirme ve imatrix üretimi tekrarlanmaz. Hazırlık için BF16 GGUF ve
+imatrix'i saklayacak disk alanı ayır. Özel hazırlık dizinini aktarma.
+Hiçbir seçenek kendiliğinden Ollama'ya yüklemez, Oracle'a aktarmaz veya
+model kalitesini kabul edilmiş saymaz.
+
+### Türkçe değerlendirmeyi yayımlanan GGUF'a bağlama
+
+Önce temel modeli ve adayın inceleme etiketini açıkça yerel Ollama'ya kur.
+Adayın etiketi için `release show` çıktısındaki `ollama_tag` kullanılabilir.
+Ollama'nın kurulu model özeti, GGUF bayt özeti ve aktarım manifest özeti
+farklı kimliklerdir; birini ötekinin yerine kullanma.
+
+```bash
+./model-factory.sh evaluate \
+  --cases "$AYRI_TURKCE_TEST" --cases-sha256 "$TEST_SHA" \
+  --baseline-tag "$TEMEL_ETIKET" --baseline-digest "$TEMEL_OLLAMA_SHA" \
+  --candidate-tag "$ADAY_ETIKET" --candidate-digest "$ADAY_OLLAMA_SHA" \
+  --candidate-transfer "$ADAY_AKTARIM" --candidate-transfer-sha256 "$AKTARIM_SHA" \
+  --candidate-quantization Q4_K_M
+```
+
+Bu seçenekler birlikte verildiğinde değerlendirme yerel aktarım baytlarını
+doğrular. Ayrıca başlamadan ve bitince kurulu etiketin
+[Ollama'nın ürettiği Modelfile](https://github.com/ollama/ollama/blob/main/docs/modelfile.mdx)
+içindeki yerel model blob SHA-256'sını ve nicemlemesini karşılaştırır.
+Uyuşmayan blob, ilave adapter veya desteklenmeyen temsil sonuç üretmez.
+Temel ve aday aynı onaylı Türkçe test örneklerinden geçer; raporda yalnız
+toplu sonuçlar ve özetler vardır. Kabul eşiği veya kritik vaka düşerse inceleme
+gerekir. Sonuç başarılı olsa bile model, sunucu yapılandırması veya aktif
+etiket otomatik değiştirilmez; sonuç bu örnek kümesinin dışına genellenmez.
+
+`gguf build --llama-src … --build-dir …` artık CMake çalışma dosyalarını
+ve yarım derlemeyi nihai dizine koymaz. Başarılı derlemede yalnız iki
+çalıştırılabilir araç (`bin/llama-imatrix`, `bin/llama-quantize`) ve
+`aura-build.json` özeti birlikte görünür. Derleme kesilirse ve nihai hedef
+oluşmamışsa aynı yeni hedefle tekrar çalıştır; mevcut bir hedefe hiçbir
+zaman yazılmaz. Zorla sonlandırma, ayrı bir özel geçici dizin bırakabilir.
+Bu bir derleme önbelleği değil, `gguf prepare` ve `gguf from-run` için
+kullanıma hazır doğrulanabilir araç paketidir.
