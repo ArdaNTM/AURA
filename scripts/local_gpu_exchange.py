@@ -1,0 +1,997 @@
+"""One explicitly approved AURA GPU job through a dedicated loopback HTTPS channel."""
+from __future__ import annotations
+
+import argparse
+from contextlib import ExitStack, closing, contextmanager
+import fcntl
+import hmac
+import http.client
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import ssl
+import stat
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+
+# Allow the packaged entrypoint to run in isolated Python mode.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from local_gpu_handoff import (
+    INPUT_LIMIT, LIMIT, REQUEST, RESULT, LeaseBusy, WorkerError, digest, directory,
+    encode, job, number, pin, present, read_at, require, run, unique_pairs,
+    worker_lease, write_once,
+)
+from local_gpu_worker import TAG, UNBOUNDED_VRAM_MIB, Client, admit, valid_budgets
+
+HOST = "127.0.0.1"
+JOB = "/v1/job"
+RETURN = "/v1/result"
+TOKEN = re.compile(rb"aura-gpu-[a-zA-Z0-9_-]{43}")
+PROFILE = "aura.local-gpu-result.v1"
+FIELDS = {"schema", "request_sha256", "model", "model_sha256", "reply"}
+PINS = (("X-Aura-Request-Sha256", "request_sha256"), ("X-Aura-Model-Sha256", "model_sha256"),
+        ("X-Aura-Model", "model"), ("X-Aura-Context", "context"), ("X-Aura-Max-Tokens", "max_tokens"),
+        ("X-Aura-Min-Vram-Mib", "min_vram_mib"), ("X-Aura-Max-Vram-Mib", "max_vram_mib"))
+MIN_VRAM_MIB = 256
+VRAM_FLOOR = "ollama_reported_gpu_mib"
+VRAM_SAMPLE_PEAK = "ollama_reported_gpu_peak_sample_mib"
+BUDGETS = ("context", "max_tokens", "min_vram_mib", "max_vram_mib")
+CLAIM = "claim.json"
+CLAIM_SCHEMA = "aura.local-gpu-claim.v1"
+CLAIM_LIMIT = 1024
+
+
+def claim_record(args):
+    # A receipt is only a durable disclosure reservation. No prompt,
+    # credentials, paths, or claim of inference completion belongs here.
+    return {"schema": CLAIM_SCHEMA, **{name: getattr(args, name) for _, name in PINS}}
+
+
+def approved_input(fd, expected):
+    raw = read_at(fd, REQUEST, INPUT_LIMIT)
+    require(hmac.compare_digest(digest(raw), expected), "Onaylanan iş özeti eşleşmedi.")
+    require(raw == encode({"message": job(io.BytesIO(raw))}), "İş dosyası standart biçimde değil.")
+    return raw
+
+
+def check_result(raw, args):
+    value = json.loads(raw.decode("utf-8"), object_pairs_hook=unique_pairs)
+    require(isinstance(value, dict) and set(value) == FIELDS and value["schema"] == PROFILE
+            and value["request_sha256"] == args.request_sha256
+            and value["model"] == args.model and value["model_sha256"] == args.model_sha256,
+            "Sonuç onaylanan iş ve modelle eşleşmedi.")
+    reply = value["reply"]
+    recovery = bool(getattr(args, "recover_result_sha256", None) or getattr(args, "return_result_sha256", None))
+    fields = {"ok", "text", "finish_reason", VRAM_FLOOR}
+    require(isinstance(reply, dict)
+            and (set(reply) == fields | {VRAM_SAMPLE_PEAK} or (recovery and set(reply) == fields))
+            and reply["ok"] is True and isinstance(reply["text"], str) and reply["text"].strip()
+            and len(reply["text"].encode("utf-8")) <= 32768
+            and reply["finish_reason"] in ("stop", "length")
+            and type(reply[VRAM_FLOOR]) is int
+            and raw == encode(value), "Sonuç biçimi veya bildirilen VRAM geçersiz.")
+    upper_sample = reply.get(VRAM_SAMPLE_PEAK)
+    if recovery and upper_sample is None:
+        # Legacy exact-SHA result recovery cannot attest a missing upper sample.
+        require(args.max_vram_mib == UNBOUNDED_VRAM_MIB
+                and args.min_vram_mib <= reply[VRAM_FLOOR] <= UNBOUNDED_VRAM_MIB,
+                "Eski sonuç için VRAM üst örneği kaydedilmemiş.")
+    else:
+        require(type(upper_sample) is int
+                and args.min_vram_mib <= reply[VRAM_FLOOR] <= upper_sample <= args.max_vram_mib,
+                "İşin bildirilen GPU bellek aralığı onaylanan sınırla eşleşmedi.")
+    return value
+
+
+def private_token(path):
+    path = path.absolute()
+    require(path == path.resolve() and path.name not in {REQUEST, RESULT, CLAIM}, "Ayrı kanal anahtarı gerekli.")
+    with directory(path.parent) as fd:
+        token = read_at(fd, path.name, 80).removesuffix(b"\n")
+    require(TOKEN.fullmatch(token), "Tek işe özel AURA GPU kanal anahtarı gerekli.")
+    return "Bearer " + token.decode("ascii")
+
+
+def validate_tls_file(path, *, private=False):
+    path = path.absolute()
+    require(path == path.resolve(strict=True), "TLS girdisi bağlantısız normal dosya olmalı.")
+    info = path.stat()
+    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+            and info.st_nlink == 1 and (not private or stat.S_IMODE(info.st_mode) == 0o600),
+            "TLS girdisinin sahibi veya izinleri uygun değil.")
+    return path
+
+
+class OfferServer(HTTPServer):
+    # Permit the next explicit job on this tunnel after closed TCP sockets;
+    # never set SO_REUSEPORT or permit a second live listener.
+    allow_reuse_address = True
+
+    def get_request(self):
+        client, address = self.socket.accept()
+        try:
+            client.settimeout(4)
+            return self.tls.wrap_socket(client, server_side=True), address
+        except BaseException:
+            client.close()
+            raise
+
+
+class Exchange(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    server_version = "AURA-GPU"
+    sys_version = ""
+
+    def log_message(self, *_):
+        pass
+
+    def send_error(self, code, message=None, explain=None):
+        self.respond(code)
+
+    def respond(self, code, raw=b"{}"):
+        self.close_connection = True
+        if self.command == "HEAD" or code == 204:
+            raw = b""
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def allowed(self):
+        headers = self.headers
+        auth = headers.get_all("Authorization", [])
+        return (headers.get_all("Host") == [self.server.canonical_host]
+                and len(auth) == 1 and auth[0].isascii()
+                and hmac.compare_digest(auth[0], self.server.authorization)
+                and not any(name.lower() in {"origin", "forwarded", "transfer-encoding", "expect"}
+                            or name.lower().startswith(("x-forwarded-", "sec-fetch-"))
+                            for name in headers)
+                and not headers.get_all("Content-Encoding"))
+
+    def matches_pins(self):
+        return all(self.headers.get_all(header) == [str(getattr(self.server.expected, arg))]
+                   for header, arg in PINS)
+
+    def do_HEAD(self):
+        # Admission can check authenticated identities without exposing or
+        # claiming the one-shot request. It does not reserve anything remotely.
+        if not self.allowed():
+            return self.respond(403)
+        if self.path != JOB or self.server.expected.recover_result_sha256 is not None:
+            return self.respond(404)
+        if self.headers.get_all("Content-Length", []) not in ([], ["0"]) or not self.matches_pins():
+            return self.respond(422)
+        self.respond(409 if self.server.claimed or present(self.server.job_fd, CLAIM) else 204)
+
+    def do_GET(self):
+        if not self.allowed():
+            return self.respond(403)
+        if self.path != JOB or self.server.expected.recover_result_sha256 is not None:
+            return self.respond(404)
+        if self.headers.get_all("Content-Length", []) not in ([], ["0"]) or not self.matches_pins():
+            return self.respond(422)
+        if self.server.claimed:
+            return self.respond(409)
+        # Reserve disclosure durably before any request bytes are written to
+        # the worker. Even a crash after this point must not reissue the job.
+        try:
+            write_once(self.server.job_fd, CLAIM, claim_record(self.server.expected))
+        except FileExistsError:
+            return self.respond(409)
+        except OSError:
+            return self.respond(503)
+        self.server.claimed = True
+        self.respond(200, self.server.request_bytes)
+
+    def do_POST(self):
+        if not self.allowed():
+            return self.respond(403)
+        if self.path != RETURN:
+            return self.respond(404)
+        recovery = self.server.expected.recover_result_sha256
+        if recovery is None and not self.server.claimed:
+            return self.respond(409)
+        # A new claim remembers the exact resource approval through restarts.
+        # Old exact-SHA outputs have no durable claim and may still recover.
+        if (recovery is None or self.server.claim_at_start) and not self.matches_pins():
+            return self.respond(422)
+        length = self.headers.get_all("Content-Length", [])
+        if (self.headers.get_all("Content-Type") != ["application/json"] or len(length) != 1
+                or re.fullmatch(r"[1-9][0-9]{0,5}", length[0], re.ASCII) is None
+                or int(length[0]) > LIMIT):
+            return self.respond(422)
+        try:
+            raw = self.rfile.read(int(length[0]))
+            require(len(raw) == int(length[0]), "Eksik GPU sonucu.")
+            value = check_result(raw, self.server.expected)
+            result_sha = digest(raw)
+            if recovery is not None:
+                require(hmac.compare_digest(result_sha, recovery), "Kurtarılan sonuç özeti eşleşmedi.")
+            if present(self.server.job_fd, RESULT):
+                previous = read_at(self.server.job_fd, RESULT, LIMIT)
+                if recovery is None or not hmac.compare_digest(previous, raw):
+                    return self.respond(409)
+            else:
+                require(write_once(self.server.job_fd, RESULT, value) == result_sha, "Sonuç özeti eşleşmedi.")
+        except (OSError, ValueError, RecursionError):
+            return self.respond(422)
+        self.server.receipt = result_sha
+        self.respond(200, encode({"result_sha256": result_sha}))
+
+
+def offer(args, fd, auth):
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise WorkerError("İş dizini zaten kullanımda.") from None
+    already_claimed = present(fd, CLAIM)
+    if already_claimed:
+        require(args.recover_result_sha256 is not None,
+                "Bu iş daha önce ayrıldı; aynı dizinden yeniden açıklanmaz.")
+        claim = read_at(fd, CLAIM, CLAIM_LIMIT)
+        require(hmac.compare_digest(claim, encode(claim_record(args))),
+                "Kalıcı iş kaydının kimliği veya kaynak sınırı kurtarma isteğiyle eşleşmedi.")
+    if present(fd, RESULT):
+        require(args.recover_result_sha256 is not None, "Bu işin sonucu zaten var.")
+        existing = read_at(fd, RESULT, LIMIT)
+        require(hmac.compare_digest(digest(existing), args.recover_result_sha256),
+                "Mevcut sonuç kurtarma özetiyle eşleşmedi; dosya değiştirilmedi.")
+        check_result(existing, args)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.load_cert_chain(validate_tls_file(args.cert), validate_tls_file(args.tls_key, private=True))
+    with OfferServer((HOST, args.channel_port), Exchange, bind_and_activate=False) as server:
+        server.tls = context
+        server.expected, server.job_fd, server.authorization = args, fd, auth
+        approved = approved_input(fd, args.request_sha256)
+        server.request_bytes = approved if args.recover_result_sha256 is None else None
+        server.claimed, server.receipt = False, None
+        server.claim_at_start = already_claimed
+        server.server_bind()
+        server.server_activate()
+        server.canonical_host = args.channel_host
+        server.timeout = 0.3
+        status = "local_https_offer_ready" if args.recover_result_sha256 is None else "local_https_result_only_ready"
+        print(json.dumps({"status": status, "port": server.server_port}), flush=True)
+        deadline = time.monotonic() + args.offer_seconds
+        while server.receipt is None and time.monotonic() < deadline:
+            server.handle_request()
+        require(server.receipt is not None, "İş kanalı süresi doldu; sonuç kaydedilmedi.")
+        receipt = {"status": "controller_result_ready", "result_sha256": server.receipt}
+    if args.recover_result_sha256 is None:
+        receipt["resource_limits"] = {name: getattr(args, name) for name in BUDGETS}
+    return receipt
+
+
+def exchange(args, context, auth, method, path, body=None):
+    with closing(http.client.HTTPSConnection(HOST, args.channel_port, context=context, timeout=8)) as conn:
+        conn.connect()
+        require(hmac.compare_digest(digest(conn.sock.getpeercert(binary_form=True)), args.server_cert_sha256),
+                "Sunucu sertifikası sabitlenen özetle eşleşmedi.")
+        headers = {"Host": args.channel_host, "Authorization": auth, "Accept": "application/json"}
+        if method in {"HEAD", "GET", "POST"}:
+            headers.update((header, str(getattr(args, name))) for header, name in PINS)
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        conn.request(method, path, body, headers)
+        with conn.getresponse() as response:
+            if method == "HEAD":
+                require(response.status == 204, "Onaylı GPU işi çekilmeye hazır değil.")
+                return None
+            maximum = INPUT_LIMIT if method == "GET" else 512
+            require(response.status == 200 and response.headers.get_all("Content-Type") == ["application/json"]
+                    and response.length is not None and 0 < response.length <= maximum,
+                    "Onaylı GPU iş kanalı isteği reddetti.")
+            size = response.length
+            raw = response.read(size)
+            require(len(raw) == size, "GPU iş kanalı eksik yanıt verdi.")
+            return raw
+
+
+def verified_tls_context(args):
+    context = ssl.create_default_context(cafile=str(validate_tls_file(args.trust_ca)))
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.hostname_checks_common_name = False
+    return context
+
+
+def deliver(args, fd, context, auth, expected):
+    result = read_at(fd, RESULT, LIMIT)
+    check_result(result, args)
+    require(hmac.compare_digest(digest(result), expected), "Yerel sonuç özeti uyuşmadı.")
+    remote = json.loads(exchange(args, context, auth, "POST", RETURN, result), object_pairs_hook=unique_pairs)
+    require(remote == {"result_sha256": expected}, "Karşı uç sonuç özetini doğrulamadı.")
+    return {"status": "worker_result_delivered", "result_sha256": expected}
+
+
+
+def preadmit(args, *, maximum=12):
+    check = SimpleNamespace(model=args.model, digest=args.model_sha256,
+                            min_vram_mib=args.min_vram_mib, max_vram_mib=args.max_vram_mib, warmup=args.warmup,
+                            context=args.context, max_tokens=args.max_tokens)
+    admit(check, Client(args.port, time.monotonic() + min(maximum, args.timeout)))
+
+
+class ExchangeDeadline(WorkerError):
+    """The operation-wide alarm must never turn into worker failover."""
+
+
+def exchange_timeout(_signum, _frame):
+    raise ExchangeDeadline("GPU iş kanalı zaman sınırını aştı.")
+
+
+@contextmanager
+def admitted_worker(args, fd, check_offer):
+    if args.alternate_worker is None:
+        with worker_lease(args.gpu_lease_dir, fd, wait_seconds=args.gpu_wait_seconds,
+                          confirm_wait=check_offer) as lease:
+            require(not present(fd, REQUEST) and not present(fd, RESULT),
+                    "İş dizini artık boş değil; uzak istek alınmadı.")
+            check_offer()
+            preadmit(args)
+            yield args, lease
+        return
+
+    # Both profiles are chosen locally, never by any input in the approved job.
+    alternate_port, alternate_dir = args.alternate_worker
+    check_offer()
+    def identity(descriptor):
+        info = os.fstat(descriptor)
+        return info.st_dev, info.st_ino
+
+    with directory(args.gpu_lease_dir) as primary, directory(alternate_dir) as alternate:
+        primary_id, alternate_id = identity(primary), identity(alternate)
+        require(len({primary_id, alternate_id, identity(fd)}) == 3,
+                "İş ve iki GPU kira dizini birbirinden ayrı olmalı.")
+    profiles = ((args.port, args.gpu_lease_dir, primary_id), (alternate_port, alternate_dir, alternate_id))
+    for port, lease_dir, expected_id in profiles:
+        local_args = SimpleNamespace(**{**vars(args), "port": port, "gpu_lease_dir": lease_dir})
+        with ExitStack() as stack:
+            try:
+                lease = stack.enter_context(worker_lease(lease_dir, fd))
+            except LeaseBusy:
+                continue
+            require(identity(lease) == expected_id, "GPU kira dizini seçim sırasında değişti.")
+            require(not present(fd, REQUEST) and not present(fd, RESULT),
+                    "İş dizini artık boş değil; uzak istek alınmadı.")
+            try:
+                preadmit(local_args, maximum=6)
+            except ExchangeDeadline:
+                raise
+            except (WorkerError, OSError, ValueError, RecursionError, http.client.HTTPException):
+                # Before GET only, a busy or unavailable local profile does
+                # not consume the approval. No prompt has reached this port.
+                continue
+            check_offer()
+            yield local_args, lease
+            return
+    raise WorkerError("Onaylı yerel GPU profillerinin hiçbiri hazır değil; iş alınmadı.")
+
+
+def pull(args, fd, auth, *, reserve_disclosure=None):
+    if args.return_result_sha256 is not None:
+        approved_input(fd, args.request_sha256)
+        return deliver(args, fd, verified_tls_context(args), auth, args.return_result_sha256)
+    require(not present(fd, REQUEST) and not present(fd, RESULT),
+            "Bu giriş noktası her çekişte yeni ve boş iş dizini gerektirir.")
+    context = None
+
+    def check_offer():
+        nonlocal context
+        if context is None:
+            context = verified_tls_context(args)
+        exchange(args, context, auth, "HEAD", JOB)
+
+    with admitted_worker(args, fd, check_offer) as (local_args, lease):
+        if reserve_disclosure is not None:
+            reserve_disclosure()
+        raw = exchange(args, context, auth, "GET", JOB)
+        require(hmac.compare_digest(digest(raw), args.request_sha256), "Uzak iş onaylanan özetle eşleşmedi.")
+        request = {"message": job(io.BytesIO(raw))}
+        require(raw == encode(request), "Uzak iş standart biçimde değil.")
+        require(write_once(fd, REQUEST, request) == args.request_sha256, "İş kayıt özeti uyuşmadı.")
+        # Never trust admission as proof at inference time; the pinned worker
+        # repeats checks both before it sends the prompt and after it gets text.
+        receipt = run(local_args, fd, lease_fd=lease)
+    # The worker has exited and saved the exact result. Waiting on the peer
+    # must not keep an independent local training or inference job from the GPU.
+    delivered = deliver(args, fd, context, auth, receipt["result_sha256"])
+    delivered["resource_limits"] = {name: getattr(args, name) for name in BUDGETS}
+    if args.alternate_worker is not None:
+        delivered["local_worker_profile"] = "primary" if local_args.port == args.port else "alternate"
+    return delivered
+
+
+def job_lock_held(fd):
+    # A momentary snapshot, not permission to retry; another process may
+    # start after the check. Never acquire or touch the shared GPU lease.
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    return False
+
+
+def inspect(args, fd):
+    # This local check reports only durable evidence in the selected directory.
+    # A worker's result is not proof of receipt by the controller.
+    approved_input(fd, args.request_sha256)
+    claimed = present(fd, CLAIM)
+    if claimed:
+        raw = read_at(fd, CLAIM, CLAIM_LIMIT)
+        require(hmac.compare_digest(raw, encode(claim_record(args))),
+                "Kalıcı iş kaydının kimliği veya kaynak sınırı eşleşmedi.")
+    report = {"request_sha256": args.request_sha256, "claim_record_present": claimed,
+              "result_file_present": False}
+    if args.diagnostics:
+        report["local_job_lock_held"] = job_lock_held(fd)
+    if present(fd, RESULT):
+        raw = read_at(fd, RESULT, LIMIT)
+        result_sha = digest(raw)
+        # Accept the exact legacy format only where explicit recovery does.
+        args.recover_result_sha256 = result_sha
+        result = check_result(raw, args)
+        report.update(result_file_present=True, result_sha256=result_sha)
+        if args.diagnostics:
+            report["finish_reason"] = result["reply"]["finish_reason"]
+    return report
+
+
+BATCH_LIMIT = 8192
+BATCH_RECORD_LIMIT = 512
+BATCH_ATTEMPT = "batch-attempt.json"
+BATCH_RECEIPT = "batch-receipt.json"
+BATCH_CANCEL = "batch-cancel.json"
+BATCH_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", re.ASCII)
+
+
+def batch_int(value, low, high):
+    require(type(value) is int and low <= value <= high, "GPU toplu iş sayı sınırı geçersiz.")
+    return value
+
+
+def batch_pin(value):
+    require(isinstance(value, str), "GPU toplu iş özeti geçersiz.")
+    try:
+        return pin(value)
+    except argparse.ArgumentTypeError:
+        raise WorkerError("GPU toplu iş özeti geçersiz.") from None
+
+
+def batch_name(value):
+    require(isinstance(value, str) and BATCH_NAME.fullmatch(value), "GPU toplu iş yerel adı geçersiz.")
+    return value
+
+
+def batch_record(batch, row):
+    return {"schema": "aura.local-gpu-batch-attempt.v1",
+            "plan_sha256": batch, "request_sha256": row.request_sha256}
+
+
+def batch_cancel_record(batch, row):
+    return {"schema": "aura.local-gpu-batch-cancel.v1",
+            "plan_sha256": batch, "request_sha256": row.request_sha256}
+
+
+def decode_batch(path, expected):
+    path = path.absolute()
+    parent = path.parent
+    require(path == path.resolve() and BATCH_NAME.fullmatch(path.name),
+            "Kanal planı özel dizinde bağlantısız bir dosya olmalı.")
+    with directory(parent) as fd:
+        raw = read_at(fd, path.name, BATCH_LIMIT)
+    require(hmac.compare_digest(digest(raw), expected), "Onaylanan toplu iş planı özeti eşleşmedi.")
+    return parent, batch_profile(json.loads(raw, object_pairs_hook=unique_pairs), parent, path.name)
+
+
+def batch_profile(plan, parent, filename):
+    fields = {"version", "model", "model_sha256", "budget", "jobs"}
+    require(isinstance(plan, dict) and set(plan) == fields and type(plan["version"]) is int
+            and plan["version"] == 1, "GPU toplu iş planı sürümü veya biçimi geçersiz.")
+    model = plan["model"]
+    require(isinstance(model, str) and TAG.fullmatch(model) and "cloud" not in re.split(r"[:._-]", model),
+            "Sabit yerel model etiketi gerekli.")
+    model_sha = batch_pin(plan["model_sha256"])
+    budget = plan["budget"]
+    require(isinstance(budget, dict) and set(budget) == set(BUDGETS), "GPU toplu iş bütçesi geçersiz.")
+    profile = SimpleNamespace(
+        model=model, model_sha256=model_sha,
+        context=batch_int(budget["context"], 256, 8192), max_tokens=batch_int(budget["max_tokens"], 1, 1024),
+        min_vram_mib=batch_int(budget["min_vram_mib"], MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB),
+        max_vram_mib=batch_int(budget["max_vram_mib"], MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB),
+        warmup=False,
+    )
+    require(valid_budgets(profile), "GPU toplu iş model kaynak sınırları geçersiz.")
+    require(isinstance(plan["jobs"], list) and 1 <= len(plan["jobs"]) <= 8,
+            "GPU toplu iş planında 1–8 açıkça onaylanmış iş gerekli.")
+    jobs = []
+    fields = {"directory", "channel_key", "channel_port", "offer_host_port", "trust_ca",
+              "server_cert_sha256", "request_sha256"}
+    for row in plan["jobs"]:
+        require(isinstance(row, dict) and set(row) == fields, "GPU toplu iş satırı biçimi geçersiz.")
+        channel = batch_int(row["channel_port"], 1, 65535)
+        host_port = batch_int(row["offer_host_port"], 1, 65535)
+        names = [batch_name(row[key]) for key in ("directory", "channel_key", "trust_ca")]
+        require(len(set([filename, *names])) == 4, "Plan, iş dizini, kanal anahtarı ve CA ayrı olmalı.")
+        jobs.append(SimpleNamespace(
+            **vars(profile), directory=parent / names[0], channel_key_file=parent / names[1],
+            trust_ca=parent / names[2], channel_port=channel, channel_host=f"{HOST}:{host_port}",
+            server_cert_sha256=batch_pin(row["server_cert_sha256"]), request_sha256=batch_pin(row["request_sha256"]),
+            return_result_sha256=None, alternate_worker=None, gpu_wait_seconds=0,
+        ))
+    for name in ("directory", "channel_key_file", "channel_port", "request_sha256"):
+        require(len({getattr(row, name) for row in jobs}) == len(jobs),
+                "Her toplu iş ayrı dizin, anahtar, yerel kanal ve istek özeti gerektirir.")
+    return jobs
+
+
+def collect_batch(args):
+    """Copy only explicitly approved controller replies to a private typed report."""
+    parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    output = args.output.absolute()
+    reserved = {args.plan.name}
+    for row in jobs:
+        reserved.update((row.directory.name, row.channel_key_file.name, row.trust_ca.name))
+    require(output.parent == parent and output.name.endswith(".json")
+            and batch_name(output.name) not in reserved,
+            "Yeni rapor planın özel dizininde ayrı bir JSON dosyası olmalı.")
+    selected = {}
+    approved = {row.request_sha256 for row in jobs}
+    require(len(args.include_result) <= len(jobs), "Onaylanan iş sayısından fazla sonuç seçilemez.")
+    for item in args.include_result:
+        request, sep, result = item.partition(":")
+        require(sep and batch_pin(request) in approved and request not in selected,
+                "Her sonuç plan içindeki farklı bir iş için seçilmeli.")
+        selected[request] = batch_pin(result)
+    items = []
+    for row in jobs:
+        request = row.request_sha256
+        entry = {"request_sha256": request}
+        with directory(row.directory) as fd:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                entry["status"] = "busy"
+            else:
+                approved_input(fd, request)
+                claimed = present(fd, CLAIM)
+                if claimed:
+                    require(read_at(fd, CLAIM, CLAIM_LIMIT) == encode(claim_record(row)),
+                            "Koordinatör iş makbuzu onaylanan planla eşleşmedi.")
+                if not present(fd, RESULT):
+                    entry["status"] = "awaiting_result" if claimed else "not_claimed"
+                else:
+                    require(claimed, "Koordinatör sonucu için onaylı iş makbuzu yok.")
+                    if request not in selected:
+                        entry["status"] = "result_not_selected"
+                    else:
+                        raw = read_at(fd, RESULT, LIMIT)
+                        result = selected[request]
+                        require(hmac.compare_digest(digest(raw), result),
+                                "Seçilen sonuç onaylanan özetle eşleşmedi.")
+                        reply = check_result(raw, row)["reply"]
+                        entry.update(status="collected", result_sha256=result, reply=reply)
+        items.append(entry)
+    report = {"schema": "aura.local-gpu-collected-batch.v1", "plan_sha256": args.plan_sha256,
+              "model": jobs[0].model, "model_sha256": jobs[0].model_sha256, "jobs": items}
+    with directory(parent) as fd:
+        require(not present(fd, output.name), "Rapor dosyası zaten var; yeni bir dosya adı gerekli.")
+        report_sha = write_once(fd, output.name, report)
+    counts = {}
+    for entry in items:
+        status = entry["status"]
+        counts[status] = counts.get(status, 0) + 1
+    return {"status": "private_batch_report_written", "report_sha256": report_sha, "counts": counts}
+
+
+def prepare_batch(args):
+    """Materialize plans and canonical requests, without credentials or network."""
+    source = args.spec.absolute()
+    output = args.output.absolute()
+    require(source == source.resolve() and BATCH_NAME.fullmatch(source.name)
+            and BATCH_NAME.fullmatch(output.name),
+            "Yerel hazırlık girdisi ve yeni paket adı bağlantısız olmalı.")
+    with directory(source.parent) as source_fd:
+        raw = read_at(source_fd, source.name, BATCH_LIMIT + 8 * INPUT_LIMIT)
+    require(hmac.compare_digest(digest(raw), args.spec_sha256),
+            "İncelenen toplu hazırlık girdisinin özeti eşleşmedi.")
+    spec = json.loads(raw, object_pairs_hook=unique_pairs)
+    require(isinstance(spec, dict) and isinstance(spec.get("jobs"), list) and 1 <= len(spec["jobs"]) <= 8,
+            "Hazırlıkta 1–8 açıkça incelenmiş metin işi gerekli.")
+    plan = {**spec, "jobs": []}
+    requests = []
+    for row in spec["jobs"]:
+        require(isinstance(row, dict) and "message" in row and "request_sha256" not in row,
+                "Her hazırlık satırı yalnız sabit kanal alanları ve bir metin isteği içermeli.")
+        request = {"message": job(io.BytesIO(encode({"message": row["message"]})))}
+        requests.append(request)
+        plan["jobs"].append({**{k: v for k, v in row.items() if k != "message"},
+                             "request_sha256": digest(encode(request))})
+    rows = batch_profile(plan, output / "worker", "approved.json")
+    # Keys, public CAs and job directories must not alias each other across
+    # rows, apart from a deliberately shared public CA.
+    restricted = {item.directory.name for item in rows} | {item.channel_key_file.name for item in rows}
+    require(len(restricted) == 2 * len(rows)
+            and not any(item.trust_ca.name in restricted or item.channel_key_file.name in {REQUEST, RESULT, CLAIM}
+                        for item in rows),
+            "İş dizini, kanal anahtarı ve güvenilen CA birbirinden ayrı olmalı.")
+    plan_bytes = encode(plan)
+    require(len(plan_bytes) <= BATCH_LIMIT, "Hazırlanan plan boyut sınırını aştı.")
+
+    with directory(output.parent) as parent_fd:
+        # Never replace an already approved or partially prepared output.
+        os.mkdir(output.name, 0o700, dir_fd=parent_fd)
+        with directory(output) as package_fd:
+            for role in ("controller", "worker"):
+                os.mkdir(role, 0o700, dir_fd=package_fd)
+                with directory(output / role) as role_fd:
+                    for item, request in zip(rows, requests, strict=True):
+                        os.mkdir(item.directory.name, 0o700, dir_fd=role_fd)
+                        if role == "controller":
+                            with directory(output / role / item.directory.name) as job_fd:
+                                write_once(job_fd, REQUEST, request)
+                    write_once(role_fd, "approved.json", plan)
+            os.fsync(package_fd)
+        os.fsync(parent_fd)
+    return {"status": "private_batch_prepared_not_started", "plan_sha256": digest(plan_bytes),
+            "jobs": [{"directory": item.directory.name, "request_sha256": item.request_sha256}
+                     for item in rows]}
+
+
+def batch_state(pin_value, row, fd):
+    # Report durable local metadata, never input/output content. A local
+    # result by itself cannot attest that the controller accepted it.
+    expected = batch_record(pin_value, row)
+    receipt_exists = present(fd, BATCH_RECEIPT)
+    result_exists = present(fd, RESULT)
+    request_exists = present(fd, REQUEST)
+    attempted = present(fd, BATCH_ATTEMPT)
+    if present(fd, BATCH_CANCEL):
+        require(not (attempted or request_exists or result_exists or receipt_exists or present(fd, CLAIM))
+                and hmac.compare_digest(read_at(fd, BATCH_CANCEL, BATCH_RECORD_LIMIT),
+                                        encode(batch_cancel_record(pin_value, row))),
+                "Yerel iptal kaydı plan veya işin geçmişiyle eşleşmedi.")
+        return {"request_sha256": row.request_sha256, "status": "cancelled"}
+    if attempted:
+        require(hmac.compare_digest(read_at(fd, BATCH_ATTEMPT, BATCH_RECORD_LIMIT), encode(expected)),
+                "Toplu iş ayrıldı ancak kayıt bu planla eşleşmiyor; yeniden alınmadı.")
+    result_sha = None
+    status = "attempted_no_result" if attempted else "ready"
+    if result_exists:
+        raw = read_at(fd, RESULT, LIMIT)
+        require(attempted, "Toplu iş dizininde daha önce başka bir iş çalıştırılmış.")
+        approved_input(fd, row.request_sha256)
+        check_result(raw, row)
+        result_sha = digest(raw)
+        status = "local_result_not_confirmed"
+    elif not attempted:
+        require(not request_exists and not present(fd, CLAIM),
+                "Toplu iş dizininde daha önce başka bir istek var.")
+    if receipt_exists:
+        require(result_sha is not None, "Toplu iş teslim fişi amaçlanan yerel sonuçla eşleşmiyor.")
+        receipt = {"schema": "aura.local-gpu-batch-receipt.v1",
+                   "plan_sha256": pin_value, "request_sha256": row.request_sha256, "result_sha256": result_sha}
+        require(hmac.compare_digest(read_at(fd, BATCH_RECEIPT, BATCH_RECORD_LIMIT), encode(receipt)),
+                "Toplu iş teslim fişi amaçlanan yerel sonuçla eşleşmiyor.")
+        status = "delivered"
+    report = {"request_sha256": row.request_sha256, "status": status}
+    if result_sha is not None:
+        report["result_sha256"] = result_sha
+    return report
+
+
+def cancel_batch_row(args, opened):
+    selected = [(row, fd) for row, fd in opened
+                if hmac.compare_digest(row.request_sha256, args.cancel_request_sha256)]
+    require(len(selected) == 1, "İptal için SHA-256 değeri bu onaylı planın bir isteğine ait olmalı.")
+    row, fd = selected[0]
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise WorkerError("İş kilitli; açıklama durumu belirsizken iptal edilmedi.") from None
+    try:
+        state = batch_state(args.plan_sha256, row, fd)["status"]
+        require(state in {"ready", "cancelled"},
+                "Açıklaması başlatılmış iş artık bu komutla iptal edilemez.")
+        if state == "ready":
+            write_once(fd, BATCH_CANCEL, batch_cancel_record(args.plan_sha256, row))
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def record_batch_delivery(plan_sha, row, fd, result_sha):
+    write_once(fd, BATCH_RECEIPT, {"schema": "aura.local-gpu-batch-receipt.v1",
+               "plan_sha256": plan_sha, "request_sha256": row.request_sha256,
+               "result_sha256": result_sha})
+
+
+def recover_batch_result(args):
+    # Reuse the same pinned job and peer from the approved plan. Recovery
+    # can only POST the exact existing result; it never enters pull/admission.
+    parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    targets = [row for row in jobs if hmac.compare_digest(row.request_sha256, args.request_sha256)]
+    require(len(targets) == 1, "Kurtarılacak istek onaylı toplu iş planında yer almalı.")
+    row = targets[0]
+    with directory(row.directory) as fd:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise WorkerError("İş kilitli; sonuç kurtarma başlatılmadı.") from None
+        current = batch_state(args.plan_sha256, row, fd)
+        require(current["status"] in {"local_result_not_confirmed", "delivered"}
+                and hmac.compare_digest(current["result_sha256"], args.result_sha256),
+                "İşin mevcut ve tam onaylanmış sonucu kurtarma özetiyle eşleşmedi.")
+        if current["status"] == "delivered":
+            # Make a verified rerun purely local, even after key disposal.
+            return {"plan_sha256": args.plan_sha256, "job": current}
+        key = parent / batch_name(args.recovery_key_name)
+        reserved = {args.plan.absolute()}
+        for planned in jobs:
+            reserved.update((planned.directory, planned.channel_key_file, planned.trust_ca))
+        require(key not in reserved, "Kurtarma için plan yanında yeni ve ayrı kanal anahtarı gerekli.")
+        auth = private_token(key)
+        # A retained original key must not also become a recovery key.
+        with directory(parent) as root_fd:
+            for planned in jobs:
+                if present(root_fd, planned.channel_key_file.name):
+                    require(not hmac.compare_digest(auth, private_token(planned.channel_key_file)),
+                            "Kurtarma için yeni kanal anahtarı gerekli.")
+        previous = signal.signal(signal.SIGALRM, exchange_timeout)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 10)
+            deliver(row, fd, verified_tls_context(row), auth, args.result_sha256)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+        record_batch_delivery(args.plan_sha256, row, fd, args.result_sha256)
+        return {"plan_sha256": args.plan_sha256, "job": batch_state(args.plan_sha256, row, fd)}
+
+
+
+def batch_exit(states):
+    return 0 if all(row["status"] in {"delivered", "cancelled"} for row in states) else 3
+
+
+def process_batch(args):
+    parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    def identity(fd):
+        st = os.fstat(fd)
+        return st.st_dev, st.st_ino
+
+    running = args.action == "pull-batch"
+    previous = None
+    if running:
+        require(args.port not in {row.channel_port for row in jobs}, "Kanal ve yerel Ollama portları ayrı olmalı.")
+        previous = signal.signal(signal.SIGALRM, exchange_timeout)
+    try:
+        with ExitStack() as stack:
+            opened = [(row, stack.enter_context(directory(row.directory))) for row in jobs]
+            if running:
+                lease = stack.enter_context(directory(args.gpu_lease_dir))
+                root = stack.enter_context(directory(parent))
+                require(len({identity(fd) for _, fd in opened} | {identity(lease), identity(root)}) == len(opened) + 2,
+                        "Plan, iş ve GPU kira dizinleri ayrı olmalı.")
+            if not running and args.cancel_request_sha256 is not None:
+                cancel_batch_row(args, opened)
+            states = [batch_state(args.plan_sha256, row, fd) for row, fd in opened]
+            if not running:
+                return {"plan_sha256": args.plan_sha256, "jobs": states}, 0
+            active = [((row, fd), current) for (row, fd), current in zip(opened, states, strict=True)
+                      if current["status"] == "ready"]
+            if not active:
+                return {"plan_sha256": args.plan_sha256, "jobs": states}, batch_exit(states)
+            # Validate every remaining job locally before any HEAD/GET. A key
+            # must be explicit, private and one-use across this batch.
+            auth_by_request = {row.request_sha256: private_token(row.channel_key_file)
+                               for (row, _), state in zip(opened, states, strict=True)
+                               if state["status"] != "cancelled"}
+            require(len(set(auth_by_request.values())) == len(auth_by_request),
+                    "Her toplu iş için ayrı kanal anahtarı içeriği gerekli.")
+            for (row, _), _state in active:
+                verified_tls_context(row)
+            deadline = time.monotonic() + args.batch_seconds
+            for (row, fd), current in active:
+                remaining = deadline - time.monotonic()
+                if remaining < 1:
+                    break
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    current["status"] = "busy"
+                    continue
+                try:
+                    updated = batch_state(args.plan_sha256, row, fd)
+                    if updated["status"] != "ready":
+                        current.update(updated)
+                        continue
+                    row.gpu_lease_dir = args.gpu_lease_dir
+                    row.port = args.port
+                    row.timeout = args.timeout
+                    available = deadline - time.monotonic()
+                    require(available > 0, "Toplu GPU işi zaman sınırına ulaştı.")
+                    signal.setitimer(signal.ITIMER_REAL, min(available, args.timeout + 42))
+                    # A blocked lease, rejected HEAD or failed local model
+                    # admission has not requested the prompt. Only reserve
+                    # after those checks, durably and under the job lock,
+                    # immediately before the HTTPS GET can disclose it.
+                    def reserve():
+                        write_once(fd, BATCH_ATTEMPT, batch_record(args.plan_sha256, row))
+
+                    delivered = pull(row, fd, auth_by_request[row.request_sha256],
+                                     reserve_disclosure=reserve)
+                    record_batch_delivery(args.plan_sha256, row, fd, delivered["result_sha256"])
+                except LeaseBusy:
+                    current["status"] = "waiting_for_gpu"
+                except (WorkerError, OSError, ValueError, RecursionError, http.client.HTTPException,
+                        subprocess.TimeoutExpired):
+                    # Preserve a deferred preflight vs. an uncertain, never
+                    # automatically retried, disclosure in the operator report.
+                    current["status"] = "preflight_not_ready"
+                finally:
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                updated = batch_state(args.plan_sha256, row, fd)
+                if updated["status"] != "ready":
+                    current.update(updated)
+            return {"plan_sha256": args.plan_sha256, "jobs": states}, batch_exit(states)
+    finally:
+        if previous is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Tek onaylı GPU işini kapalı HTTPS kanalında taşı.")
+    sub = parser.add_subparsers(dest="action", required=True)
+    prepare = sub.add_parser("prepare-batch", help="Yerel inceleme girdisinden açık onay bekleyen bir GPU iş paketi hazırla.")
+    prepare.add_argument("--spec", type=Path, required=True)
+    prepare.add_argument("--spec-sha256", type=pin, required=True)
+    prepare.add_argument("--output", type=Path, required=True)
+    for name in ("pull-batch", "inspect-batch", "recover-batch-result"):
+        batch = sub.add_parser(name)
+        batch.add_argument("--plan", type=Path, required=True)
+        batch.add_argument("--plan-sha256", type=pin, required=True)
+        if name == "pull-batch":
+            batch.add_argument("--gpu-lease-dir", type=Path, required=True)
+            batch.add_argument("--port", type=number(1, 65535), default=11434)
+            batch.add_argument("--timeout", type=number(1, 120), default=45)
+            batch.add_argument("--batch-seconds", type=number(1, 600), default=180)
+        elif name == "inspect-batch":
+            batch.add_argument("--cancel-request-sha256", type=pin,
+                               help="Yalnız açıklama başlamamış, tam özeti verilen işi yerelde iptal et.")
+        else:
+            batch.add_argument("--request-sha256", type=pin, required=True)
+            batch.add_argument("--result-sha256", type=pin, required=True)
+            batch.add_argument("--recovery-key-name", required=True,
+                               help="Planın yanında ayrı, yeni tek kullanımlık kanal anahtarının dosya adı.")
+    collect = sub.add_parser("collect-batch", help="Yalnız özetleri onaylanan koordinatör yanıtlarını özel rapora yaz.")
+    collect.add_argument("--plan", type=Path, required=True)
+    collect.add_argument("--plan-sha256", type=pin, required=True)
+    collect.add_argument("--include-result", action="append", default=[], metavar="REQUEST_SHA:RESULT_SHA")
+    collect.add_argument("--output", type=Path, required=True)
+    for name in ("offer", "pull", "inspect"):
+        p = sub.add_parser(name)
+        p.add_argument("--directory", type=Path, required=True)
+        if name == "inspect":
+            p.add_argument("--diagnostics", action="store_true",
+                           help="Yerel iş kilidi anlık durumunu ve varsa sonuç bitiş nedenini göster.")
+        else:
+            p.add_argument("--channel-key-file", type=Path, required=True)
+            p.add_argument("--channel-port", type=number(1, 65535), required=True)
+            p.add_argument("--offer-host-port", type=number(1, 65535),
+                           help="Tünel yerel portu farklıysa teklif tarafının gerçek portu.")
+        p.add_argument("--request-sha256", type=pin, required=True)
+        p.add_argument("--model", required=True)
+        p.add_argument("--model-sha256", type=pin, required=True)
+        p.add_argument("--context", type=number(256, 8192), default=2048)
+        p.add_argument("--max-tokens", type=number(1, 1024), default=256)
+        p.add_argument("--min-vram-mib", type=number(MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB), default=MIN_VRAM_MIB)
+        p.add_argument("--max-vram-mib", type=number(MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB), default=UNBOUNDED_VRAM_MIB)
+        if name == "offer":
+            p.add_argument("--cert", type=Path, required=True)
+            p.add_argument("--tls-key", type=Path, required=True)
+            p.add_argument("--offer-seconds", type=number(10, 300), default=180)
+            p.add_argument("--recover-result-sha256", type=pin,
+                           help="İsteği açmadan yalnız sabitlenmiş eski sonucu kabul et.")
+        elif name == "pull":
+            p.add_argument("--trust-ca", type=Path, required=True)
+            p.add_argument("--server-cert-sha256", type=pin, required=True)
+            p.add_argument("--port", type=number(1, 65535), default=11434, help="Yerel Ollama portu.")
+            p.add_argument("--timeout", type=number(1, 120), default=45)
+            p.add_argument("--warmup", action="store_true")
+            p.add_argument("--gpu-lease-dir", type=Path,
+                           help="Aynı fiziksel GPU için bütün çekişlerin ortak özel dizini.")
+            p.add_argument("--alternate-worker", nargs=2, metavar=("PORT", "GPU_LEASE_DIR"),
+                           help="Önceden hazır ikinci yerel Ollama ve ayrı fiziksel GPU kira dizini.")
+            p.add_argument("--gpu-wait-seconds", type=number(0, 30), default=0,
+                           help="İsteği çekmeden önce meşgul yerel GPU için en çok 0–30 saniye bekle.")
+            p.add_argument("--return-result-sha256", type=pin,
+                           help="Ollama çalıştırmadan mevcut ve sabitlenmiş sonucu geri gönder.")
+    args = parser.parse_args()
+    require(sys.platform == "linux", "Bu işlem Linux ya da WSL2 gerektirir.")
+    if args.action == "prepare-batch":
+        sys.stdout.write(encode(prepare_batch(args)).decode("utf-8"))
+        return 0
+    if args.action in {"pull-batch", "inspect-batch"}:
+        report, status = process_batch(args)
+        sys.stdout.write(encode(report).decode("utf-8"))
+        return status
+    if args.action == "recover-batch-result":
+        sys.stdout.write(encode(recover_batch_result(args)).decode("utf-8"))
+        return 0
+    if args.action == "collect-batch":
+        sys.stdout.write(encode(collect_batch(args)).decode("utf-8"))
+        return 0
+    require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model),
+            "Sabit yerel model etiketi gerekli.")
+    require(valid_budgets(args),
+            "GPU bütçesi geçersiz; VRAM üst sınırı varken model önceden yüklü olmalı.")
+    require(args.action != "offer" or args.offer_host_port is None,
+            "Teklif tarafında gerçek yerel portu kullan.")
+    require(args.action != "pull" or args.return_result_sha256 is None or not args.warmup,
+            "Sonuç gönderiminde model ısıtılamaz.")
+    require(args.action != "pull" or args.return_result_sha256 is not None or args.gpu_lease_dir is not None,
+            "Yeni iş için ortak --gpu-lease-dir gerekli.")
+    require(args.action != "pull" or args.return_result_sha256 is None or not args.gpu_wait_seconds,
+            "Kayıtlı sonuç gönderiminde GPU beklemesi yapılamaz.")
+    if args.action == "pull" and args.alternate_worker is not None:
+        try:
+            alt_port = number(1, 65535)(args.alternate_worker[0])
+        except argparse.ArgumentTypeError:
+            parser.error("İkinci yerel Ollama portu geçersiz.")
+        require(alt_port != args.port and args.return_result_sha256 is None
+                and not args.warmup and not args.gpu_wait_seconds,
+                "İkinci GPU profili farklı port ister; ısıtma, bekleme veya kayıtlı sonuçla kullanılamaz.")
+        args.alternate_worker = alt_port, Path(args.alternate_worker[1])
+    if args.action == "inspect":
+        with directory(args.directory) as fd:
+            result = inspect(args, fd)
+        sys.stdout.write(encode(result).decode("utf-8"))
+        return 0
+    args.channel_host = f"{HOST}:{args.offer_host_port or args.channel_port}"
+    auth = private_token(args.channel_key_file)
+    previous = signal.signal(signal.SIGALRM, exchange_timeout)
+    try:
+        seconds = (args.offer_seconds + 1 if args.action == "offer"
+                   else 10 if args.return_result_sha256 is not None else args.timeout + args.gpu_wait_seconds + 42)
+        signal.setitimer(signal.ITIMER_REAL, seconds)
+        with directory(args.directory) as fd:
+            if args.action == "offer":
+                result = offer(args, fd, auth)
+            else:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise WorkerError("İş dizini zaten kullanımda.") from None
+                if args.return_result_sha256 is None:
+                    require(not any(present(fd, name) for name in (BATCH_ATTEMPT, BATCH_CANCEL, BATCH_RECEIPT)),
+                            "Toplu iş geçmişi olan dizinden yeni tekli iş alınmaz.")
+                result = pull(args, fd, auth)
+        sys.stdout.write(encode(result).decode("utf-8"))
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+    except WorkerError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from None
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        print("GPU iş kanalı tamamlanamadı; TLS, kanal erişimi ve özel dosyaları kontrol et.", file=sys.stderr)
+        raise SystemExit(2) from None

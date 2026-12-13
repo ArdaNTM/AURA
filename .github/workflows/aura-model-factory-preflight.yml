@@ -1,0 +1,92 @@
+name: AURA Model Factory preflight
+on:
+  pull_request:
+    paths:
+      - "scripts/model_factory/**"
+      - "tests/model_factory/**"
+      - ".github/workflows/aura-model-factory-preflight.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  linux-stdlib:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Run standard-library tests
+        run: python -B -m unittest discover -s tests/model_factory -v
+      - name: Exercise dataset CLI with allowed and rejected licenses
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$temp_dir"' EXIT
+          manifest="$temp_dir/manifest.ndjson"
+          printf '%s\n' '{"id":"tr-001","source_id":"ci-fixture","group_id":"topic-a","license":"CC0-1.0","approved":true,"privacy_reviewed":true,"split":"train","lang":"tr","content_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}' > "$manifest"
+          python -B scripts/model_factory/dataset_manifest.py "$manifest" --allow-license CC0-1.0
+          status=0
+          python -B scripts/model_factory/dataset_manifest.py "$manifest" --allow-license MIT || status=$?
+          test "$status" -eq 2
+  linux-parquet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install isolated dataset dependency
+        run: |
+          python -m pip install --only-binary=:all: --no-deps pyarrow==21.0.0
+          python -c "import pyarrow.parquet"
+      - name: Verify preparation and read-only handoff of reviewed datasets
+        run: python -B -m unittest discover -s tests/model_factory -v
+  linux-tokenizer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install isolated local tokenizer dependencies
+        run: |
+          python -m pip install --only-binary=:all: --no-deps tokenizers==0.23.2 jinja2==3.1.6 markupsafe==3.0.4
+      - name: Verify the Turkish template, assistant labels and collator without a model
+        run: python -B -m unittest discover -s tests/model_factory -p 'test_verify_tokenizer*.py' -v
+  windows-host-probe:
+    # Hosted CLI smoke; not proof of owner hardware, WSL CUDA, or training.
+    runs-on: windows-2022
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Verify native preflight blocks an unverified WSL distro
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $distro = "AURA-CI-NOT-INSTALLED-" + [Guid]::NewGuid().ToString('N')
+          $payload = python -X utf8 -B scripts/model_factory/preflight.py --distro $distro
+          $status = $LASTEXITCODE
+          if ($status -ne 2) { throw "Expected blocked exit 2, got $status" }
+          $result = $payload | ConvertFrom-Json
+          if ($result.status -ne 'blocked' -or 'WSL2_DISTRO_NOT_VERIFIED' -notin $result.failures) {
+            throw 'Windows preflight did not report the expected unverified distro.'
+          }
+          Write-Host "Windows host probe blocked the unknown distribution as expected."
+          exit 0

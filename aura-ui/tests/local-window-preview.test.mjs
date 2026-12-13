@@ -54,6 +54,8 @@ test("sampling errors still release the stream and frame size is bounded", async
   assert.deepEqual(fitWindowFrame(1920, 1080), { width: 1280, height: 720 });
   assert.deepEqual(fitWindowFrame(400, 800), { width: 400, height: 800 });
   assert.throws(() => fitWindowFrame(0, 10), /boyut/);
+  assert.deepEqual(fitWindowFrame(1920, 1080, true), { width: 1920, height: 1080 });
+  assert.throws(() => fitWindowFrame(4096, 2160, true), /boyut/);
 });
 
 test("preview UI keeps explicit opt-in capture and no direct external or file sinks", () => {
