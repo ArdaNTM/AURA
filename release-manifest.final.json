@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T02:51:37.600410+00:00",
-  "git_commit": "6daa5edd6289c6e7bd8427203f6ff9ba466e8e66",
+  "generated_at": "2026-12-13T02:56:18.286735+00:00",
+  "git_commit": "d74d43ff031ba350dfca519fdbdcca78cafdde38",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:1b7ab5b98394c9bf499c6c922b341699aae9c31903cd4f8078842013ee2a922d",
+  "release_digest": "sha256:6a5969ce793868a7d89eb4a0ded15030fb1b44724d1c1e35dc31e60bd7c1193f",
   "file_count": 680,
   "files": [
     {
@@ -2454,7 +2454,7 @@
     },
     {
       "path": "core/tests/test_astral_hud_contract.py",
-      "sha256": "f76069ccbea8710e4c30dbb9ea80c3146003ea459b89a6fef2734f62989774ae"
+      "sha256": "eee9ec93403879debdb1883cc6a33453cdc1f4218fba42d51f8f59562b8a9259"
     },
     {
       "path": "core/tests/test_audit_broker_attestor.py",
