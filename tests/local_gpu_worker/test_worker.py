@@ -16,7 +16,7 @@ ANSWER = "Çalışma tamamlandı."
 
 
 @contextmanager
-def endpoint(mode, *, first_chat_release=None):
+def endpoint(mode, *, first_chat_release=None, vram_mib=1536):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -57,7 +57,12 @@ def endpoint(mode, *, first_chat_release=None):
                     self.send_json({"models": []})
                     return
                 queried = sum(path == "/api/ps" for path, _ in calls)
-                row["size_vram"] = 0 if mode == "cpu" or (mode == "lost" and queried > 1) else 1536 * 1024**2
+                sample = vram_mib * 1024**2
+                if mode == "cpu" or (mode == "lost" and queried > 1):
+                    sample = 0
+                elif mode == "grew" and any(path == "/api/chat" for path, _ in calls):
+                    sample *= 2
+                row["size_vram"] = sample
                 self.send_json({"models": [row]})
             else:
                 self.send_json({}, 404)
@@ -75,6 +80,11 @@ def endpoint(mode, *, first_chat_release=None):
                 result["done_reason"] = "load"
             elif mode == "tools":
                 result["message"]["tool_calls"] = [{"type": "function"}]
+            elif mode == "oversized_tokens":
+                result["eval_count"] = data["options"]["num_predict"] + 1
+            elif mode == "oversized_context":
+                result["prompt_eval_count"] = data["options"]["num_ctx"]
+                result["eval_count"] = 1
             self.send_json(result)
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -109,7 +119,8 @@ class WorkerCLI(unittest.TestCase):
             result = self.run_worker(port, "--context", "512", "--max-tokens", "40")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), {"ok": True, "text": ANSWER, "finish_reason": "stop",
-                                                    "ollama_reported_gpu_mib": 1536})
+                                                    "ollama_reported_gpu_mib": 1536,
+                                                    "ollama_reported_gpu_peak_sample_mib": 1536})
         self.assertEqual([path for path, _ in calls], ["/api/tags", "/api/ps", "/api/chat", "/api/tags", "/api/ps"])
         self.assertEqual(calls[2][1], {
             "model": TAG, "stream": False, "keep_alive": "2m",
@@ -155,6 +166,21 @@ class WorkerCLI(unittest.TestCase):
         with endpoint("timeout") as (port, calls):
             self.assert_blocked(self.run_worker(port, "--timeout", "1"))
             self.assertIn("/api/chat", [path for path, _ in calls])
+
+
+    def test_ceiling_and_reported_token_limits_fail_without_delivering_text(self):
+        for mode, flags, expected_chat in (
+                ("warm", ["--max-vram-mib", "1480"], False),
+                ("cold", ["--max-vram-mib", "1700", "--warmup"], False),
+                ("grew", ["--max-vram-mib", "1792"], True),
+                ("oversized_tokens", ["--max-tokens", "40"], True),
+                ("oversized_context", ["--context", "512"], True)):
+            with self.subTest(mode=mode), endpoint(mode) as (port, calls):
+                response = self.run_worker(port, *flags)
+                self.assertEqual(response.returncode, 2, response.stderr)
+                self.assertEqual(response.stdout, "")
+                self.assertNotIn(ANSWER, response.stderr)
+                self.assertEqual(any(path == "/api/chat" for path, _ in calls), expected_chat)
 
 
 if __name__ == "__main__":

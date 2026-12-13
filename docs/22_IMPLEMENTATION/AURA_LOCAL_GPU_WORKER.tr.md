@@ -35,9 +35,11 @@ verir ve kod 2 ile biter. Çalışan oturum veya geçmiş tutmaz, araç
 çağırmaz, yürütme komutu almaz. Çağıran süreç yanıtı veya istemi
 kendi kararıyla kaydedebilir; stdout içeriği yerel kullanıcı verisidir.
 
-Bellek değeri Ollama’nın çağrı öncesi ve sonrası **bildirdiği GPU
-kullanımının** küçüğüdür. Tüm katmanların GPU’da çalıştığını, her tokenı
-veya donanımın performansını doğrulamaz. Gerçek GPU ve Oracle bağlantısı
+`ollama_reported_gpu_mib` iki Ollama ölçümünün küçük olanıdır.
+`ollama_reported_gpu_peak_sample_mib` ise giriş ve çıkışta alınan
+iki ölçümün büyük olanıdır; çağrı sırasındaki gerçek tepe değildir.
+Bu değerler tüm katmanların GPU’da çalıştığını, her tokenı veya donanımın
+performansını doğrulamaz. Gerçek GPU ve Oracle bağlantısı
 bu aşamada sınanmadı.
 
 Kaynaklar: [Ollama çalışan modeller](https://docs.ollama.com/api/ps),
@@ -199,3 +201,29 @@ boşalırsa ancak o zaman mevcut onaylı teklif, kimlikler, VRAM ve yerel
 model sınanır. Oracle teklif süresi bekleme sırasında uzatılmaz; teklif
 bittiyse iş açılmaz. Bekleme sırasında ortak kira dizini değişirse komut
 durur. Kayıtlı sonuç gönderimi GPU kullanmadığı için bu seçeneği almaz.
+
+### Operatörün iki uçta sabitlediği kaynak bütçesi
+
+Yeni bir iş için `offer` ve `pull` komutlarına **aynı dört değeri** ver:
+
+```bash
+--context 1024 --max-tokens 72 --min-vram-mib 1024 --max-vram-mib 1792
+```
+
+Bunlar örnektir, donanım önerisi değildir. Bağlam 256–8192, çıktı
+1–1024 token ve bağlamdan küçük olmalıdır. Varsayılanlar 2048/256,
+en az 256 MiB ve pratikte üst sınır yok (protokol üst tavanı 1 TiB).
+İki uç da aynı sürümü kullanmalıdır. Bütçe veya kimlik uyuşmuyorsa
+TLS ön denetimi teklifi çekmeden, modeli çağırmadan reddeder. Yerel
+çalışan bu sayıları doğrudan Ollama'ya verir; Ollama yanıtında
+token sayaçları varsa sınırları da denetler. Olağan teslim bildiriminde
+onaylanan `resource_limits`, sonuç dosyasında iki VRAM örneğinin küçük
+ve büyük olanı kaydedilir.
+
+Sonlu VRAM tavanıyla önce modeli ayrı ve bilinçli olarak yükle;
+`--warmup` kullanılamaz. Çalışan yalnız yüklenmiş modelin bildirdiği
+giriş/çıkış değerlerini denetleyebilir; GPU sistem genelinde
+rezervasyon yapmaz ve çağrı ortasındaki anlık tepeyi ölçmez. Tavana
+sığmayan hazır model için uzak teklif tüketilmez. Eski çıktı üst örnek
+içermiyorsa, sadece kesin dosya özetine bağlı kurtarma yapılabilir;
+yeni bir sonlu üst sınırın karşılandığı iddia edilmez.

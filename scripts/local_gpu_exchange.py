@@ -26,7 +26,7 @@ from local_gpu_handoff import (
     encode, job, number, pin, present, read_at, require, run, unique_pairs,
     write_once,
 )
-from local_gpu_worker import TAG, Client, admit, timeout_handler
+from local_gpu_worker import TAG, UNBOUNDED_VRAM_MIB, Client, admit, timeout_handler, valid_budgets
 
 HOST = "127.0.0.1"
 JOB = "/v1/job"
@@ -35,8 +35,12 @@ TOKEN = re.compile(rb"aura-gpu-[a-zA-Z0-9_-]{43}")
 PROFILE = "aura.local-gpu-result.v1"
 FIELDS = {"schema", "request_sha256", "model", "model_sha256", "reply"}
 PINS = (("X-Aura-Request-Sha256", "request_sha256"), ("X-Aura-Model-Sha256", "model_sha256"),
-        ("X-Aura-Model", "model"))
+        ("X-Aura-Model", "model"), ("X-Aura-Context", "context"), ("X-Aura-Max-Tokens", "max_tokens"),
+        ("X-Aura-Min-Vram-Mib", "min_vram_mib"), ("X-Aura-Max-Vram-Mib", "max_vram_mib"))
 MIN_VRAM_MIB = 256
+VRAM_FLOOR = "ollama_reported_gpu_mib"
+VRAM_SAMPLE_PEAK = "ollama_reported_gpu_peak_sample_mib"
+BUDGETS = ("context", "max_tokens", "min_vram_mib", "max_vram_mib")
 
 
 def approved_input(fd, expected):
@@ -53,14 +57,25 @@ def check_result(raw, args):
             and value["model"] == args.model and value["model_sha256"] == args.model_sha256,
             "Sonuç onaylanan iş ve modelle eşleşmedi.")
     reply = value["reply"]
+    recovery = bool(getattr(args, "recover_result_sha256", None) or getattr(args, "return_result_sha256", None))
+    fields = {"ok", "text", "finish_reason", VRAM_FLOOR}
     require(isinstance(reply, dict)
-            and set(reply) == {"ok", "text", "finish_reason", "ollama_reported_gpu_mib"}
+            and (set(reply) == fields | {VRAM_SAMPLE_PEAK} or (recovery and set(reply) == fields))
             and reply["ok"] is True and isinstance(reply["text"], str) and reply["text"].strip()
             and len(reply["text"].encode("utf-8")) <= 32768
             and reply["finish_reason"] in ("stop", "length")
-            and type(reply["ollama_reported_gpu_mib"]) is int
-            and reply["ollama_reported_gpu_mib"] >= getattr(args, "min_vram_mib", MIN_VRAM_MIB)
+            and type(reply[VRAM_FLOOR]) is int
             and raw == encode(value), "Sonuç biçimi veya bildirilen VRAM geçersiz.")
+    upper_sample = reply.get(VRAM_SAMPLE_PEAK)
+    if recovery and upper_sample is None:
+        # Legacy exact-SHA result recovery cannot attest a missing upper sample.
+        require(args.max_vram_mib == UNBOUNDED_VRAM_MIB
+                and args.min_vram_mib <= reply[VRAM_FLOOR] <= UNBOUNDED_VRAM_MIB,
+                "Eski sonuç için VRAM üst örneği kaydedilmemiş.")
+    else:
+        require(type(upper_sample) is int
+                and args.min_vram_mib <= reply[VRAM_FLOOR] <= upper_sample <= args.max_vram_mib,
+                "İşin bildirilen GPU bellek aralığı onaylanan sınırla eşleşmedi.")
     return value
 
 
@@ -132,6 +147,10 @@ class Exchange(BaseHTTPRequestHandler):
                             for name in headers)
                 and not headers.get_all("Content-Encoding"))
 
+    def matches_pins(self):
+        return all(self.headers.get_all(header) == [str(getattr(self.server.expected, arg))]
+                   for header, arg in PINS)
+
     def do_HEAD(self):
         # Admission can check authenticated identities without exposing or
         # claiming the one-shot request. It does not reserve anything remotely.
@@ -139,8 +158,7 @@ class Exchange(BaseHTTPRequestHandler):
             return self.respond(403)
         if self.path != JOB or self.server.expected.recover_result_sha256 is not None:
             return self.respond(404)
-        if self.headers.get_all("Content-Length", []) not in ([], ["0"]) or any(
-                self.headers.get_all(header) != [getattr(self.server.expected, arg)] for header, arg in PINS):
+        if self.headers.get_all("Content-Length", []) not in ([], ["0"]) or not self.matches_pins():
             return self.respond(422)
         self.respond(409 if self.server.claimed else 204)
 
@@ -149,7 +167,7 @@ class Exchange(BaseHTTPRequestHandler):
             return self.respond(403)
         if self.path != JOB or self.server.expected.recover_result_sha256 is not None:
             return self.respond(404)
-        if self.headers.get_all("Content-Length", []) not in ([], ["0"]):
+        if self.headers.get_all("Content-Length", []) not in ([], ["0"]) or not self.matches_pins():
             return self.respond(422)
         if self.server.claimed:
             return self.respond(409)
@@ -163,8 +181,11 @@ class Exchange(BaseHTTPRequestHandler):
         if self.path != RETURN:
             return self.respond(404)
         recovery = self.server.expected.recover_result_sha256
-        if not self.server.claimed and recovery is None:
-            return self.respond(409)
+        if recovery is None:
+            if not self.server.claimed:
+                return self.respond(409)
+            if not self.matches_pins():
+                return self.respond(422)
         length = self.headers.get_all("Content-Length", [])
         if (self.headers.get_all("Content-Type") != ["application/json"] or len(length) != 1
                 or re.fullmatch(r"[1-9][0-9]{0,5}", length[0], re.ASCII) is None
@@ -219,7 +240,10 @@ def offer(args, fd, auth):
         while server.receipt is None and time.monotonic() < deadline:
             server.handle_request()
         require(server.receipt is not None, "İş kanalı süresi doldu; sonuç kaydedilmedi.")
-        return {"status": "controller_result_ready", "result_sha256": server.receipt}
+        receipt = {"status": "controller_result_ready", "result_sha256": server.receipt}
+    if args.recover_result_sha256 is None:
+        receipt["resource_limits"] = {name: getattr(args, name) for name in BUDGETS}
+    return receipt
 
 
 def exchange(args, context, auth, method, path, body=None):
@@ -228,8 +252,8 @@ def exchange(args, context, auth, method, path, body=None):
         require(hmac.compare_digest(digest(conn.sock.getpeercert(binary_form=True)), args.server_cert_sha256),
                 "Sunucu sertifikası sabitlenen özetle eşleşmedi.")
         headers = {"Host": args.channel_host, "Authorization": auth, "Accept": "application/json"}
-        if method == "HEAD":
-            headers.update((header, getattr(args, name)) for header, name in PINS)
+        if method in {"HEAD", "GET", "POST"}:
+            headers.update((header, str(getattr(args, name))) for header, name in PINS)
         if body is not None:
             headers["Content-Type"] = "application/json"
         conn.request(method, path, body, headers)
@@ -294,8 +318,8 @@ def worker_lease(path, job_fd, *, wait_seconds=0):
 
 def preadmit(args):
     check = SimpleNamespace(model=args.model, digest=args.model_sha256,
-                            min_vram_mib=args.min_vram_mib, warmup=args.warmup,
-                            context=2048, max_tokens=256)
+                            min_vram_mib=args.min_vram_mib, max_vram_mib=args.max_vram_mib, warmup=args.warmup,
+                            context=args.context, max_tokens=args.max_tokens)
     admit(check, Client(args.port, time.monotonic() + min(12, args.timeout)))
 
 
@@ -319,7 +343,9 @@ def pull(args, fd, auth):
         # Never trust admission as proof at inference time; the pinned worker
         # repeats checks both before it sends the prompt and after it gets text.
         receipt = run(args, fd, lease_fd=lease)
-        return deliver(args, fd, context, auth, receipt["result_sha256"])
+        delivered = deliver(args, fd, context, auth, receipt["result_sha256"])
+        delivered["resource_limits"] = {name: getattr(args, name) for name in BUDGETS}
+        return delivered
 
 
 def main():
@@ -335,6 +361,10 @@ def main():
         p.add_argument("--request-sha256", type=pin, required=True)
         p.add_argument("--model", required=True)
         p.add_argument("--model-sha256", type=pin, required=True)
+        p.add_argument("--context", type=number(256, 8192), default=2048)
+        p.add_argument("--max-tokens", type=number(1, 1024), default=256)
+        p.add_argument("--min-vram-mib", type=number(MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB), default=MIN_VRAM_MIB)
+        p.add_argument("--max-vram-mib", type=number(MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB), default=UNBOUNDED_VRAM_MIB)
         if name == "offer":
             p.add_argument("--cert", type=Path, required=True)
             p.add_argument("--tls-key", type=Path, required=True)
@@ -351,13 +381,14 @@ def main():
                            help="Aynı fiziksel GPU için bütün çekişlerin ortak özel dizini.")
             p.add_argument("--gpu-wait-seconds", type=number(0, 30), default=0,
                            help="İsteği çekmeden önce meşgul yerel GPU için en çok 0–30 saniye bekle.")
-            p.add_argument("--min-vram-mib", type=number(MIN_VRAM_MIB, 1024 * 1024), default=MIN_VRAM_MIB)
             p.add_argument("--return-result-sha256", type=pin,
                            help="Ollama çalıştırmadan mevcut ve sabitlenmiş sonucu geri gönder.")
     args = parser.parse_args()
     require(sys.platform == "linux", "Bu işlem Linux ya da WSL2 gerektirir.")
     require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model),
             "Sabit yerel model etiketi gerekli.")
+    require(valid_budgets(args),
+            "GPU bütçesi geçersiz; VRAM üst sınırı varken model önceden yüklü olmalı.")
     require(args.action != "offer" or args.offer_host_port is None,
             "Teklif tarafında gerçek yerel portu kullan.")
     require(args.action != "pull" or args.return_result_sha256 is None or not args.warmup,

@@ -116,3 +116,16 @@ alıntılar kullanılamaz. Yeni tur otomatik kaydedilmez; elle kaydedersen
 yeni soruyu ve görünen yanıtı kaydedersin, kaynak kaydı tekrar eklenmez.
 Yanıtın kendisi alıntıdan metin içerebilir. Araç, görev yürütme, Owner
 veya bir dış modele gönderim izni verilmez.
+
+## Cihaz oturumları
+
+`/cihaz` sayfasında v1 cihaz anahtarını girdikten sonra **Cihaz oturumları**
+bölümünü aç ve **Cihaz oturumlarını getir** düğmesini kullan. Aynı hesaba
+ait etkin cihazların kayıt adları ve yerel saatte bitiş zamanları görünür;
+şu an kullandığın anahtar **Bu cihaz** olarak işaretlenir. Liste kendiliğinden
+okunmaz, tarayıcıya kaydedilmez ve anahtar alanı değişince temizlenir.
+Eski izin listesi, süresi dolan veya iptal edilen anahtar bu listeyi açamaz.
+
+Bu bölüm salt okunurdur; cihaz anahtarları, özetleri ve Owner bilgileri
+gösterilmez. Yeni anahtar verme, değiştirme veya iptal yalnız mevcut
+`issue-session` ve `revoke-session` operatör komutlarıyla yapılır.

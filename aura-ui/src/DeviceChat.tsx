@@ -104,6 +104,72 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
   </section>;
 }
 
+type DeviceSession = { device: string; expires: number; current: boolean };
+
+function DeviceSessions({ getKey, available }: { getKey: () => string; available: boolean }) {
+  const [sessions, setSessions] = useState<DeviceSession[] | null>(null);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
+
+  async function load() {
+    if (!available || active.current) return;
+    const key = getKey();
+    if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setSessions(null);
+    setNotice("");
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const result = await fetch("/chat/device-sessions/list", {
+        method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        body: "{}",
+      });
+      if (active.current !== controller) return;
+      if (!result.ok) {
+        setNotice(result.status === 401 ? "Etkin v1 cihaz anahtarı gerekli; anahtar eski veya iptal edilmiş olabilir."
+          : result.status === 404 ? "Bu geçit cihaz oturumlarını göstermiyor." : "Cihaz oturumları okunamadı.");
+        return;
+      }
+      const body = await result.json();
+      if (active.current !== controller) return;
+      if (!Array.isArray(body.devices) || body.devices.length < 1 || body.devices.length > 32
+          || body.devices.some((item: DeviceSession) => !item || typeof item.device !== "string"
+            || !/^[a-z0-9][a-z0-9_-]{0,47}$/.test(item.device) || !Number.isSafeInteger(item.expires)
+            || item.expires < 1 || typeof item.current !== "boolean")
+          || body.devices.filter((item: DeviceSession) => item.current).length !== 1) throw new Error();
+      setSessions(body.devices);
+      setNotice("Etkin cihaz oturumları alındı.");
+    } catch {
+      if (active.current === controller) setNotice("Cihaz oturumları doğrulanamadı. Yeniden getir.");
+    } finally {
+      clearTimeout(timeout);
+      if (active.current === controller) { active.current = null; setBusy(false); }
+    }
+  }
+
+  return <details className="mt-5 space-y-3 rounded-lg border border-cyan-900/70 p-3">
+    <summary className="cursor-pointer font-semibold">Cihaz oturumları</summary>
+    <p className="text-sm text-cyan-200/80">Bu hesaptaki etkin anahtarların cihaz adını ve bitiş saatini gör. Buradan anahtar oluşturulmaz ya da iptal edilmez.</p>
+    <button type="button" disabled={!available || busy} className="astral-pill"
+      onClick={() => void load()}>Cihaz oturumlarını getir</button>
+    {sessions !== null && <ul aria-label="Etkin cihazlar" className="space-y-2">{sessions.map(session => {
+      const until = new Date(session.expires * 1000);
+      return <li key={session.device} className="break-words rounded border border-cyan-900/70 p-2">
+        <p>{session.device}{session.current && <span className="text-sm text-cyan-200/80"> (Bu cihaz)</span>}</p>
+        <p className="text-sm text-cyan-200/80">Bitiş: {Number.isFinite(until.getTime())
+          ? <time dateTime={until.toISOString()}>{until.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" })}</time>
+          : "Saat gösterilemiyor"}</p>
+      </li>;
+    })}</ul>}
+    <p aria-live="polite" className="text-sm text-cyan-200">{notice}</p>
+  </details>;
+}
+
 export default function DeviceChat() {
   const [message, setMessage] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -340,6 +406,7 @@ export default function DeviceChat() {
         </li>)}</ul>}
       </section>
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""} />
+      <DeviceSessions key={"sessions-" + taskSession} available={available} getKey={() => credential.current?.value ?? ""} />
       <p role="status" className="mt-3 text-sm text-cyan-200">{status}</p>
     </section>
   </main>;

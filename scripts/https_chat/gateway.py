@@ -32,6 +32,7 @@ ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javasc
 MAX_BODY = 17000
 SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete"}
 TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "complete", "delete")}
+DEVICE_SESSIONS_ROUTE = "/chat/device-sessions/list"
 TASK_LIMIT = 64
 TASK_BYTES = 48000
 SNIPPET_ID = re.compile(r"[0-9a-f]{32}")
@@ -194,6 +195,28 @@ def active_account(path: Path, key: str):
     except (OSError, ValueError, RecursionError):
         pass
     return None
+
+
+def visible_device_sessions(path: Path, key: str):
+    """Only public labels and expiry of the current live v1 account."""
+    if not DEVICE_KEY.fullmatch(key):
+        return None
+    try:
+        registry = session_registry(path)
+        key_digest = sha256(key.encode("ascii")).hexdigest()
+        now = time.time()
+        rows = [
+            {"device": entry["device"], "expires": entry["expires"],
+             "current": hmac.compare_digest(key_digest, entry["digest"])}
+            for entry in registry["sessions"] if now < entry["expires"]
+        ]
+        if not any(row["current"] for row in rows):
+            return None
+        if active_account(path, key) != registry["account"]:
+            return None
+        return sorted(rows, key=lambda row: (not row["current"], row["device"]))
+    except (OSError, ValueError, RecursionError):
+        return None
 
 
 def open_saved_dir(path, *, dir_fd=None):
@@ -790,6 +813,19 @@ class Handler(BaseHTTPRequestHandler):
             name, mime = ASSETS[self.path]
             self.send_data(200, (ROOT / name).read_bytes(), mime)
 
+    def device_sessions(self, key, raw):
+        try:
+            if json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs) != {}:
+                raise ValueError()
+        except (ValueError, RecursionError):
+            self.fail(422)
+            return
+        rows = visible_device_sessions(self.server.devices, key)
+        if rows is None:
+            self.fail(401)
+            return
+        self.reply(200, {"devices": rows})
+
     def saved(self, key, raw):
         tasks = self.path in TASK_ROUTES
         directory = self.server.tasks_directory if tasks else self.server.saved_directory
@@ -946,7 +982,7 @@ class Handler(BaseHTTPRequestHandler):
         rejected = None
         if not self.correct_host() or self.headers.get_all("Origin") != ["https://" + self.server.host]:
             rejected = 403
-        elif self.path != "/chat/reply" and self.path not in (SAVED_ROUTES | TASK_ROUTES):
+        elif self.path not in (SAVED_ROUTES | TASK_ROUTES | {"/chat/reply", DEVICE_SESSIONS_ROUTE}):
             rejected = 404
         elif not self.device_allowed(key):
             rejected = 401
@@ -970,6 +1006,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Incomplete body")
         except (ValueError, TimeoutError):
             self.fail(422)
+            return
+        if self.path == DEVICE_SESSIONS_ROUTE:
+            self.device_sessions(key, raw)
             return
         if self.path in (SAVED_ROUTES | TASK_ROUTES):
             self.saved(key, raw)

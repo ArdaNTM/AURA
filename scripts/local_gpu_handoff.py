@@ -110,8 +110,9 @@ def run(args, fd, *, lease_fd=None):
             "--port", str(args.port), "--timeout", str(args.timeout)]
     if args.warmup:
         argv.append("--warmup")
-    if (threshold := getattr(args, "min_vram_mib", None)) is not None:
-        argv.extend(("--min-vram-mib", str(threshold)))
+    for key in ("min_vram_mib", "max_vram_mib", "context", "max_tokens"):
+        if (value := getattr(args, key, None)) is not None:
+            argv.extend(("--" + key.replace("_", "-"), str(value)))
     # The worker is this app's fixed, versioned sibling, never selected by the request.
     # Keep the same open-file description in the fixed worker. If its
     # parent is killed during inference, this still owns the kernel lease
@@ -121,10 +122,13 @@ def run(args, fd, *, lease_fd=None):
                             pass_fds=inherited_lease, env={"PATH": os.defpath, "LANG": "C.UTF-8"})
     require(result.returncode == 0 and 0 < len(result.stdout) <= LIMIT, "Yerel GPU işi tamamlanamadı.")
     reply = json.loads(result.stdout, object_pairs_hook=unique_pairs)
-    require(isinstance(reply, dict) and set(reply) == {"ok", "text", "finish_reason", "ollama_reported_gpu_mib"}
+    require(isinstance(reply, dict) and set(reply) == {
+                "ok", "text", "finish_reason", "ollama_reported_gpu_mib", "ollama_reported_gpu_peak_sample_mib"}
             and reply["ok"] is True and isinstance(reply["text"], str) and reply["text"].strip()
             and isinstance(reply["finish_reason"], str) and reply["finish_reason"] in {"stop", "length"}
-            and type(reply["ollama_reported_gpu_mib"]) is int and reply["ollama_reported_gpu_mib"] > 0,
+            and type(reply["ollama_reported_gpu_mib"]) is int and reply["ollama_reported_gpu_mib"] > 0
+            and type(reply["ollama_reported_gpu_peak_sample_mib"]) is int
+            and reply["ollama_reported_gpu_peak_sample_mib"] >= reply["ollama_reported_gpu_mib"],
             "Yerel GPU işinin yanıtı doğrulanamadı.")
     sha = write_once(fd, RESULT, {"schema": "aura.local-gpu-result.v1",
                                   "request_sha256": args.request_sha256, "model": args.model,

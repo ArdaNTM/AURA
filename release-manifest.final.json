@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T08:44:19.872448+00:00",
-  "git_commit": "d6c6bc6cd084757f61ea85fd33e3223d649c2498",
+  "generated_at": "2026-12-13T09:12:51.802912+00:00",
+  "git_commit": "1195b81194801b54ea4700bd816799f6443b6593",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:63bf6faaf4861d8ef8b9aad799534ae6f5f907f2085c4682e335fdd456c447ce",
+  "release_digest": "sha256:bbfbac19683eab45da626112a3b9941f118bfff34c69ffd68f11a450a4b7eb58",
   "file_count": 694,
   "files": [
     {
@@ -398,7 +398,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "80eb33d204140fd877123c0e6343f98ee149a7b2fe3ecd510a256f60fa15db76"
+      "sha256": "63b3fab8208b77b8dd4e6d16d32f51fb5ec26eca8463f4c15956f0a69b7e08d8"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
@@ -2698,7 +2698,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "0d8b22a475300cc39f9a92c141c9a3dcbe7378f7856ee879d163804dd03fe599"
+      "sha256": "7840c80c53efb1d86c969ce7757bcd108270bf7e554e531afa36b774887aef5f"
     },
     {
       "path": "scripts/https_chat/index.html",
@@ -2706,7 +2706,7 @@
     },
     {
       "path": "scripts/https_chat/README.tr.md",
-      "sha256": "e4959943bdc2338450b7138974b48918a1886e304569d41ca21b053eace303de"
+      "sha256": "339833e9cf728f5c08fa64e3a9eb4f4384824b8a1a6d44a0c174e7dc191245bc"
     },
     {
       "path": "scripts/Invoke-AuraF27BuildRuntime.ps1",
@@ -2742,15 +2742,15 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "66220e0eb020ad44c41f94badcb0e3e2aa5f6daa83f7734259d09ce1070e59b5"
+      "sha256": "fa8e6adda793603f02bb4ffe86f204f9fd178c127f4dd5e0e812213b6758778e"
     },
     {
       "path": "scripts/local_gpu_handoff.py",
-      "sha256": "48012045a2d6baf081b90aeb61724bfc9835c18a0616c7c00915562cce4eba78"
+      "sha256": "9bf16a252d864fde2333a6b679d696e0eb96e3c168914d669d775f21ac6928ee"
     },
     {
       "path": "scripts/local_gpu_worker.py",
-      "sha256": "184fd543df7bd00fc68e36f30c3bf0bff1e01dff17251a76801893756afc78d5"
+      "sha256": "ce3d895d4da38fe1528cd5de690802f476e9c3e6bf3bc02f8076c5578095f2ee"
     },
     {
       "path": "scripts/offline-hand-asset-pins.json",

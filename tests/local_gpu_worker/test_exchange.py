@@ -47,7 +47,7 @@ sys.exit(module.main())
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux and OpenSSL")
 class LocalHttpsWorker(unittest.TestCase):
-    def profile(self, root, *, drop=None, message=MESSAGE):
+    def profile(self, root, *, drop=None, message=MESSAGE, resource_limits=()):
         for name in ("controller", "worker", "reject", "lease"):
             (root / name).mkdir(mode=0o700)
         key = root / "channel-key"
@@ -69,7 +69,7 @@ class LocalHttpsWorker(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
         args = ["--model", TAG, "--model-sha256", DIGEST, "--request-sha256", request_sha,
-                "--channel-port", str(port)]
+                "--channel-port", str(port), *resource_limits]
         daemon = self.offer(root, key, cert, args, drop=drop)
         return key, wrong_key, cert, cert_sha, request_sha, args, daemon
 
@@ -164,6 +164,13 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual(worker.stdout, "")
                 self.close_server(daemon)
                 result = p / "worker" / "result.json"
+                if drop == "before":
+                    # Existing exact-SHA output from the previous release has
+                    # only a lower VRAM sample and remains recoverable.
+                    legacy = json.loads(result.read_text())
+                    del legacy["reply"]["ollama_reported_gpu_peak_sample_mib"]
+                    result.write_text(json.dumps(legacy, ensure_ascii=False, sort_keys=True,
+                                                 separators=(",", ":")) + "\n")
                 expected = hashlib.sha256(result.read_bytes()).hexdigest()
                 controller = p / "controller" / "result.json"
                 self.assertEqual(controller.exists(), drop == "after")
@@ -201,20 +208,38 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual([path for path, _ in calls],
                                  COMPLETED_CALLS)
 
-    def test_threshold_refusal_does_not_consume_offer(self):
-        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+    def test_resource_mismatch_and_resident_ceiling_keep_offer_available(self):
+        flags = ("--context", "1024", "--max-tokens", "72", "--min-vram-mib", "1024", "--max-vram-mib", "1792")
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", vram_mib=2048) as (port, large_calls), \
+                endpoint("warm", vram_mib=1536) as (fitting_port, fitting_calls):
             p = Path(name)
-            key, _, cert, cert_sha, _, args, daemon = self.profile(p)
-            denied = self.invoke(p / "reject", key, cert, cert_sha, port, [*args, "--min-vram-mib", "1600"])
-            self.assertEqual(denied.returncode, 2)
-            self.assertIn("GPU belleği", denied.stderr)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p, resource_limits=flags)
+            mismatch = [*args]
+            mismatch[mismatch.index("--max-tokens") + 1] = "73"
+            denied = self.invoke(p / "reject", key, cert, cert_sha, port, mismatch)
+            self.assertEqual(denied.returncode, 2, denied.stderr)
+            self.assertEqual(large_calls, [])
             self.assertEqual(list((p / "reject").iterdir()), [])
-            self.assertEqual([url for url, _ in calls], ["/api/tags", "/api/ps"])
-            allowed = self.invoke(p / "worker", key, cert, cert_sha, port, [*args, "--min-vram-mib", "1024"])
+            warmup = self.invoke(p / "reject", key, cert, cert_sha, port, [*args, "--warmup"])
+            self.assertEqual(warmup.returncode, 2, warmup.stderr)
+            self.assertEqual(large_calls, [])
+            denied = self.invoke(p / "reject", key, cert, cert_sha, port, args)
+            self.assertEqual(denied.returncode, 2, denied.stderr)
+            self.assertIn("üst sınırı", denied.stderr)
+            self.assertEqual(list((p / "reject").iterdir()), [])
+            self.assertEqual([url for url, _ in large_calls], ["/api/tags", "/api/ps"])
+            allowed = self.invoke(p / "worker", key, cert, cert_sha, fitting_port, args)
             self.assertEqual(allowed.returncode, 0, allowed.stderr)
-            self.assertEqual([url for url, _ in calls], ["/api/tags", "/api/ps", *COMPLETED_CALLS])
-            daemon.communicate(timeout=5)
-            self.assertEqual(daemon.returncode, 0)
+            self.assertEqual([url for url, _ in fitting_calls], COMPLETED_CALLS)
+            self.assertEqual(next(body for url, body in fitting_calls if url == "/api/chat")["options"],
+                             {"num_ctx": 1024, "num_predict": 72, "temperature": 0.0})
+            server_out, server_err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, server_err)
+            expected = {"context": 1024, "max_tokens": 72, "min_vram_mib": 1024, "max_vram_mib": 1792}
+            self.assertEqual(json.loads(allowed.stdout)["resource_limits"], expected)
+            self.assertEqual(json.loads(server_out)["resource_limits"], expected)
+            result = json.loads((p / "controller" / "result.json").read_text())["reply"]
+            self.assertEqual(result["ollama_reported_gpu_peak_sample_mib"], 1536)
 
     def test_one_shared_gpu_lease_keeps_second_tls_offer_unclaimed(self):
         with tempfile.TemporaryDirectory() as name, endpoint("timeout") as (port, calls):

@@ -15,6 +15,7 @@ SHA = re.compile(r"[0-9a-f]{64}", re.ASCII)
 INPUT_LIMIT = 8192
 OUTPUT_LIMIT = 256 * 1024
 MIB = 1024 ** 2
+UNBOUNDED_VRAM_MIB = 1024 * 1024
 
 
 class WorkerError(ValueError):
@@ -144,7 +145,26 @@ def admit(args, client):
         before = running_vram(args, client)
     if before < args.min_vram_mib * MIB:
         raise WorkerError("Yeterli GPU belleği bildirilmedi; kullanıcı metni gönderilmedi.")
+    if before > args.max_vram_mib * MIB:
+        raise WorkerError("GPU bellek üst sınırı aşıldı; kullanıcı metni gönderilmedi.")
     return before
+
+
+def valid_budgets(args):
+    return (args.max_tokens < args.context and args.min_vram_mib <= args.max_vram_mib
+            and (not getattr(args, "warmup", False) or args.max_vram_mib == UNBOUNDED_VRAM_MIB))
+
+
+def verify_reported_tokens(result, args):
+    total = 0
+    for name, ceiling in (("prompt_eval_count", args.context), ("eval_count", args.max_tokens)):
+        if name in result:
+            observed = result[name]
+            if type(observed) is not int or not 0 <= observed <= ceiling:
+                raise WorkerError("Modelin bildirdiği token sınırı aşıldı; yanıt yayımlanmadı.")
+            total += observed
+    if total > args.context:
+        raise WorkerError("Modelin bildirdiği toplam bağlam sınırı aşıldı; yanıt yayımlanmadı.")
 
 
 def work(args, text, client):
@@ -159,12 +179,14 @@ def work(args, text, client):
             or not isinstance(message.get("content"), str) or not message["content"].strip()
             or len(message["content"].encode("utf-8")) > 32768):
         raise WorkerError("Modelin tamamlanmış metin yanıtı doğrulanamadı.")
+    verify_reported_tokens(result, args)
     model_pin(args, client)
     after = running_vram(args, client)
-    if after < args.min_vram_mib * MIB:
+    if not args.min_vram_mib * MIB <= after <= args.max_vram_mib * MIB:
         raise WorkerError("GPU bellek doğrulaması değişti; yanıt yayımlanmadı.")
     return {"ok": True, "text": message["content"], "finish_reason": result["done_reason"],
-            "ollama_reported_gpu_mib": min(before, after) // MIB}
+            "ollama_reported_gpu_mib": min(before, after) // MIB,
+            "ollama_reported_gpu_peak_sample_mib": (max(before, after) + MIB - 1) // MIB}
 
 
 def timeout_handler(signum, frame):
@@ -178,12 +200,13 @@ def main(argv=None):
     p.add_argument("--port", type=number(1, 65535), default=11434)
     p.add_argument("--context", type=number(256, 8192), default=2048)
     p.add_argument("--max-tokens", type=number(1, 1024), default=256)
-    p.add_argument("--min-vram-mib", type=number(1, 1024 * 1024), default=256)
+    p.add_argument("--min-vram-mib", type=number(1, UNBOUNDED_VRAM_MIB), default=256)
+    p.add_argument("--max-vram-mib", type=number(1, UNBOUNDED_VRAM_MIB), default=UNBOUNDED_VRAM_MIB)
     p.add_argument("--timeout", type=number(1, 120), default=45)
     p.add_argument("--warmup", action="store_true", help="Gerekirse modelin boş mesajla yüklenmesine izin ver.")
     args = p.parse_args(argv)
     if (not TAG.fullmatch(args.model) or not SHA.fullmatch(args.digest) or args.digest == "0" * 64
-            or "cloud" in re.split(r"[:._-]", args.model) or args.max_tokens >= args.context):
+            or "cloud" in re.split(r"[:._-]", args.model) or not valid_budgets(args)):
         p.error("Sabit bir yerel model etiketi, bağımsız özet ve geçerli bağlam sınırı gerekli.")
     if sys.platform != "linux":
         p.error("Bu işlem sınırlı zamanlayıcılı Linux veya WSL2 çalıştırması gerektirir.")
