@@ -57,6 +57,11 @@ PREVIEW = {"scripts/local_chat_demo/" + name for name in (
 )}
 
 
+HTTPS_CHAT = {"scripts/https_chat/" + name for name in (
+    "gateway.py", "index.html", "chat.js", "README.tr.md",
+)}
+
+
 class BundleError(ValueError):
     """Report a safe packaging error without exposing file contents."""
 
@@ -172,7 +177,13 @@ def _selected_paths(entries: dict[str, GitEntry], locked: dict[str, str]) -> lis
         if not PREVIEW.issubset(entries) or not PREVIEW.issubset(locked):
             raise BundleError("Yerel sohbet önizlemesinin dosya grubu eksik.")
         preview = PREVIEW
-    paths = REQUIRED | OPTIONAL.intersection(entries) | preview
+    gateway = set()
+    # Legacy branches contained the development gateway without shipping it.
+    if HTTPS_CHAT.intersection(locked):
+        if not HTTPS_CHAT.issubset(entries) or not HTTPS_CHAT.issubset(locked):
+            raise BundleError("Yerel HTTPS sohbetinin dosya grubu eksik.")
+        gateway = HTTPS_CHAT
+    paths = REQUIRED | OPTIONAL.intersection(entries) | preview | gateway
     runtime = {path for path in entries if path.startswith(CORE_PREFIX)}
     if CORE_PREFIX + "__main__.py" not in runtime:
         raise BundleError("Temel AURA Core giriş dosyası eksik.")

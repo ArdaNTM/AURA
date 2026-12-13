@@ -7,6 +7,10 @@ import json
 from pathlib import Path
 import shutil
 import stat
+import socket
+import ssl
+import time
+from urllib.request import HTTPSHandler, ProxyHandler, build_opener
 import subprocess
 import sys
 import tarfile
@@ -35,6 +39,11 @@ SOURCES = {
 
 PREVIEW = {"scripts/local_chat_demo/" + name for name in (
     "preview.py", "local_http.py", "preview.html", "demo.css", "demo.js",
+)}
+
+
+HTTPS_CHAT = {"scripts/https_chat/" + name for name in (
+    "gateway.py", "index.html", "chat.js", "README.tr.md",
 )}
 
 
@@ -151,6 +160,77 @@ class A1SourceBundleTest(unittest.TestCase):
         self.assertEqual(report["file_count"], len(SOURCES))
         with tarfile.open(output, "r:gz") as archive:
             self.assertFalse(PREVIEW.intersection(archive.getnames()))
+
+    def test_locked_https_chat_is_all_or_none_and_unlocked_git_files_are_excluded(self):
+        for name in HTTPS_CHAT:
+            self.write(name, b"example gateway fixture")
+        self.write("scripts/https_chat/private.key", b"unshippable fixture")
+        self.lock()
+        output = self.root / "legacy-gateway.tar.gz"
+        report = self.pack(self.commit(), output)
+        self.assertEqual(report["file_count"], len(SOURCES))
+        self.lock(self.files | {"scripts/https_chat/gateway.py"})
+        output = self.root / "partial-gateway.tar.gz"
+        self.assertIn("dosya grubu eksik", self.pack(self.commit(), output, expected=1)["reason"])
+        self.assertFalse(output.exists())
+        self.lock(self.files | HTTPS_CHAT)
+        output = self.root / "complete-gateway.tar.gz"
+        self.pack(self.commit(), output)
+        with tarfile.open(output, "r:gz") as archive:
+            self.assertEqual(set(archive.getnames()), SOURCES | HTTPS_CHAT | {METADATA, "test-data"})
+
+    @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux/openssl")
+    def test_trusted_launcher_verifies_and_starts_extracted_loopback_https_gateway(self):
+        for name in HTTPS_CHAT | {"scripts/aura_device_chat.py"}:
+            self.write(name, (ROOT / name).read_bytes())
+        self.lock(self.files | HTTPS_CHAT)
+        commit = self.commit()
+        output = self.root / "real-gateway.tar.gz"
+        report = self.pack(commit, output)
+        stage = self.root / "stage"
+        stage.mkdir(mode=0o700)
+        with tarfile.open(output, "r:gz") as archive:
+            archive.extractall(stage, filter="data")
+        cert, key = self.root / "tls.crt", self.root / "tls.key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-out", str(cert), "-keyout", str(key)], check=True, capture_output=True)
+        core, devices = self.root / "core-key", self.root / "devices.json"
+        core.write_text("aura-chat-" + "x" * 43)
+        devices.write_text('{"device_sha256":[]}')
+        for file in (key, core, devices):
+            file.chmod(0o600)
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        args = [sys.executable, "-B", str(SCRIPT.with_name("oci_a1_launch_local_https.py")),
+                "--stage-dir", str(stage), "--commit", commit, "--cert", str(cert),
+                "--tls-key", str(key), "--core-key-file", str(core), "--devices", str(devices),
+                "--port", str(port), "--bundle-manifest-sha256"]
+        self.assertEqual(subprocess.run(args + ["0" * 64], capture_output=True, timeout=5).returncode, 2)
+        key.chmod(0o644)
+        self.assertEqual(subprocess.run(args + [report["bundle_manifest_sha256"]], capture_output=True,
+                                        timeout=5).returncode, 2)
+        key.chmod(0o600)
+        digest = report["bundle_manifest_sha256"]
+        with subprocess.Popen(args + [digest], stdout=subprocess.PIPE, stderr=subprocess.PIPE) as runner:
+            try:
+                context = ssl.create_default_context(cafile=str(cert))
+                opener = build_opener(ProxyHandler({}), HTTPSHandler(context=context))
+                for _ in range(50):
+                    if runner.poll() is not None:
+                        self.fail(runner.communicate()[1].decode())
+                    try:
+                        with opener.open(f"https://127.0.0.1:{port}/", timeout=1) as page:
+                            self.assertIn(b"AURA", page.read())
+                        break
+                    except OSError:
+                        time.sleep(.05)
+                else:
+                    self.fail("Yerel HTTPS ağ geçidi hazır olmadı.")
+            finally:
+                runner.terminate()
+                runner.wait(timeout=5)
 
     def test_partial_preview_group_cannot_build(self):
         path = "scripts/local_chat_demo/preview.py"
