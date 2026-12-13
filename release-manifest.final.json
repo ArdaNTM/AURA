@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T03:09:44.876453+00:00",
-  "git_commit": "94bde7a2e4004303c317f1944dea4e9fd94d15c2",
+  "generated_at": "2026-12-13T03:39:22.358547+00:00",
+  "git_commit": "7a50bb2303eb65eef5a10f177a9df77147077da1",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:a9f26f00f86ab8106095fe05b0bba314297c321f1317cfdaf6ac1dbb1921a412",
+  "release_digest": "sha256:15e4765999b3a7b2fbaf3b010e7a162d28a999e11111912c15a03a3c1a5a9e97",
   "file_count": 685,
   "files": [
     {
@@ -2674,7 +2674,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "6f91d5d40de548de95cc67411be3f1fed374e6b8f28c07f79fe6b585a9204626"
+      "sha256": "4797a59e916145172601febf8fafa4917a7d87f33ed338d39e066ebb008128ac"
     },
     {
       "path": "scripts/https_chat/index.html",
