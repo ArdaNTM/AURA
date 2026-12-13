@@ -435,6 +435,28 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(json.loads(ready_out)["result_sha256"], json.loads(server_out)["result_sha256"])
             self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
 
+    def test_wait_refuses_wrong_offer_without_waiting_or_claiming(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, wrong_key, cert, cert_sha, _, args, daemon = self.profile(p)
+            fd = os.open(p / "lease", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                wrong = self.invoke(p / "reject", wrong_key, cert, cert_sha, port,
+                                    [*args, "--gpu-wait-seconds", "6"])
+                self.assertEqual(wrong.returncode, 2, wrong.stderr)
+                self.assertIn("çekilmeye hazır değil", wrong.stderr)
+                self.assertFalse((p / "controller" / "claim.json").exists())
+                self.assertEqual(list((p / "reject").iterdir()), [])
+                self.assertEqual(calls, [])
+            finally:
+                os.close(fd)
+            allowed = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0)
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+
     def test_wait_rejects_replaced_lease_inode(self):
         import importlib.util
         from unittest.mock import patch

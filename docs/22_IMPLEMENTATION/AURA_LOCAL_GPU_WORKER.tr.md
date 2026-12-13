@@ -195,12 +195,14 @@ Yerel kirayı alan işin bitmesi yakındaysa yeni `pull` komutuna
 `--gpu-wait-seconds 10` ekleyebilirsin. 0–30 saniye desteklenir; varsayılan
 0, yani meşgul durumda hemen çıkıştır. Bekleme yalnız bu ön plandaki
 çağrıda olur; bir iş kuyruğu, artalan görevi veya adil sıra garantisi değildir.
-Kira alınana kadar Oracle'a bağlanılmaz, teklif çekilmez, Ollama
-çalıştırılmaz ve iş dizini değiştirilmez.
+GPU meşgulse ve beklemeye izin verilmişse, uyumadan önce Oracle'a yalnız
+kimliği doğrulanmış, içeriği taşımayan bir `HEAD` isteği gönderilir. Teklif
+yoksa ya da onaylı kimlikler eşleşmezse bekleme başlamaz. Kira alınana kadar
+teklif çekilmez, Ollama çalıştırılmaz ve iş dizini değiştirilmez.
 
 Süre dolarsa yeni bir yerel iş oluşmaz ve uzak teklif alınmaz. Kira
-boşalırsa ancak o zaman mevcut onaylı teklif, kimlikler, VRAM ve yerel
-model sınanır. Oracle teklif süresi bekleme sırasında uzatılmaz; teklif
+boşalırsa teklif ve kimlikler yeniden doğrulanır; VRAM ile yerel model
+ancak o zaman sınanır. Oracle teklif süresi bekleme sırasında uzatılmaz; teklif
 bittiyse iş açılmaz. Bekleme sırasında ortak kira dizini değişirse komut
 durur. Kayıtlı sonuç gönderimi GPU kullanmadığı için bu seçeneği almaz.
 

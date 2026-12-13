@@ -4,20 +4,29 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import threading
 
 import httpx
 
 from aura_core.application.local_model_readiness_api import _bounded_json, _endpoint, _tag
+from aura_core.application.owner_chat_prompt import public_default_owner_chat_system_prefix
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
 
 _DIGEST = re.compile(r"[a-f0-9]{64}", flags=re.ASCII)
+_PREFIX_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
+_PREFIX_DIGEST = "0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0"
+_PREFIX_PROBE = "Bağlantı hazır mı?"
+_START_LOCK = threading.Lock()
+_STARTED = False
 
 
 async def preload_local_chat_model(
-    config: RuntimeConfig, backend: BackendConfig, expected_digest: str,
+    config: RuntimeConfig, backend: BackendConfig, expected_digest: str, *, prefix_prefill: bool = False,
 ) -> None:
-    """Load once before ready; never generate, pull, retry or warm another model."""
+    """Load before ready; only the separately opted-in public prefix can generate."""
+    if prefix_prefill and (config.model != _PREFIX_MODEL or expected_digest != _PREFIX_DIGEST):
+        raise RuntimeError("Owner prompt prefill requires the supported local public model and pinned manifest")
     if not expected_digest:
         return
     endpoint = _endpoint(backend.endpoint)
@@ -61,14 +70,47 @@ async def preload_local_chat_model(
                     or loaded.get("done_reason") != "load" or _tag(loaded.get("model")) != model
                     or loaded.get("response") not in (None, "")):
                 raise ValueError("unexpected preload result")
+            if prefix_prefill:
+                async with asyncio.timeout(25):
+                    response = await _bounded_json(
+                        client, "POST", endpoint.removesuffix("/tags") + "/chat",
+                        payload={
+                            "model": model, "stream": False, "think": False, "keep_alive": "5m",
+                            "options": {"num_predict": 1, "temperature": 0.0},
+                            "messages": [
+                                {"role": "system", "content": public_default_owner_chat_system_prefix()},
+                                {"role": "user", "content": _PREFIX_PROBE},
+                            ],
+                        },
+                    )
+                if (not isinstance(response, dict) or response.get("done") is not True
+                        or _tag(response.get("model")) != model
+                        or any(response.get(key) for key in ("remote_host", "remote_model", "error"))
+                        or response.get("done_reason") not in ("stop", "length")
+                        or type(response.get("eval_count")) is not int
+                        or response["eval_count"] != 1):
+                    raise ValueError("unexpected bounded prefill result")
     except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
         # Do not log paths, provider bodies or model contents on failure.
         raise RuntimeError("Configured local Ollama chat model could not be preloaded") from None
 
 def preload_from_environment() -> None:
     """Optional preparation in the verified pair's child before its Core starts."""
+    global _STARTED
     digest = os.getenv("AURA_LOCAL_CHAT_PRELOAD_SHA256", "").strip()
-    if digest:
-        asyncio.run(preload_local_chat_model(
-            RuntimeConfig.from_environment(), BackendConfig.from_environment(), digest,
-        ))
+    prefill = os.getenv("AURA_LOCAL_OWNER_PREFIX_PREFILL", "0") == "1"
+    if not (digest or prefill):
+        return
+    if prefill:
+        with _START_LOCK:
+            if _STARTED:
+                raise RuntimeError("Local model preparation was already attempted this startup")
+            _STARTED = True
+    asyncio.run(preload_local_chat_model(
+        RuntimeConfig.from_environment(), BackendConfig.from_environment(), digest,
+        prefix_prefill=prefill,
+    ))
+
+
+if __name__ == "__main__":
+    preload_from_environment()

@@ -292,6 +292,17 @@ ağ erişimi açılmaz; Ollama modelini indirmez veya güncellemez ama yükünü
 artırabilir. Bu bir sohbet duman testi, yanıt kalitesi ya da canlı Oracle
 kontrolü değildir. Mevcut çalışan sürece ve servis tanımına dokunulmaz.
 
+Sadece akışın tamamlanmasını değil, anlamlı bir kısa yanıtı da şart
+koşmak için `--require-turkish-answer` ekle. Bu seçenek
+`activate-checked`, `start` ve doğrudan çift başlatıcı ile çalışır;
+`--accept-device-key-file` zorunludur. Araç cihazın gerçek HTTPS sohbet
+yolundan Türkçe, tek kelimelik bir bilgi sorusu sorar. Yanlış yanıt,
+sorunun tekrarı veya istenenden farklı biçim kontrolü geçmez.
+Sohbet metni ve anahtar yazdırılmaz; başarı çıktısında yalnızca
+`turkish_short_answer: passed` ve ölçülen süreler görülür. Bu, Türkçe
+sohbet kalitesinin genel değerlendirmesi değildir. Ölçüm için
+`start --check` kullan; bu sürüm seçimini değiştirmez.
+
 Başarılı kontrollü geçiş, seçilen aday ve önceki paket kimliğini tek
 atomik kayıtta saklar. `status --prefix ...` bu kayıttaki
 `checked_at_unix` ve `previous` alanlarını gösterir. Zaman damgası

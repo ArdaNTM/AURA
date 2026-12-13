@@ -52,6 +52,7 @@ from aura_core.application.semantic_intent_review import advisory_intent, numeri
 from aura_core.application.research_notices import ResearchCompletionNotices
 from aura_core.application.self_tool_synthesis import ToolCandidate
 from aura_core.application.persona_policy import PersonaPolicy
+from aura_core.application.owner_chat_prompt import owner_chat_system_prefix
 from aura_core.application.reflexion import ExperimentBudget, ProceduralSkillLibrary, ReflexionExperimentLoop
 from aura_core.application.reflexion_inference import ModelBackedDraftRevision, ModelRevisionConfig
 from aura_core.application.sandbox_runner import DockerPythonRunner
@@ -1348,7 +1349,7 @@ def create_api(
             except (ValueError, TypeError):
                 logger.warning("Invalid persona environment settings; using safe defaults")
                 persona_policy = PersonaPolicy()
-        system_prompt = system_prompt + "\n\n" + persona_policy.system_style_prompt()
+        system_prompt = owner_chat_system_prefix(system_prompt, persona_policy)
         # Reflect live registries, never the 117 informational feature index
         # as if it were a callable provider. Metadata never grants authority.
         active_tools: list[dict[str, str]] = []

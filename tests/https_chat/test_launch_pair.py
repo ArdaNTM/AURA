@@ -48,9 +48,13 @@ class LocalModel(BaseHTTPRequestHandler):
         if self.path == "/api/show" and payload == {"model": MODEL}:
             self.send(b'{"capabilities":["completion"],"model_info":{"architecture":"fixture"}}')
         elif self.path == "/api/chat" and payload.get("model") == MODEL and payload.get("stream") is True:
-            self.server.sent.append(payload["messages"][-1]["content"])
+            prompt = payload["messages"][-1]["content"]
+            self.server.sent.append(prompt)
+            override = getattr(self.server, "reply_override", None)
+            reply = override(prompt) if override is not None else REPLY
             self.send(b"".join(json.dumps(value).encode() + b"\n" for value in (
-                {"message": {"content": REPLY}, "done": False},
+                {"message": {"content": reply[:2]}, "done": False},
+                {"message": {"content": reply[2:]}, "done": False},
                 {"message": {"content": ""}, "done": True},
             )), "application/x-ndjson")
         else:
@@ -207,12 +211,43 @@ class LaunchPair(unittest.TestCase):
             # Simulate the already-tested product selector changing after a
             # unit was generated; the stale unit cannot choose a new release.
             account_state = prefix / "active.json"
-            selected = json.loads(account_state.read_bytes())
+            previous_active = account_state.read_bytes()
+            selected = json.loads(previous_active)
             selected["index_sha256"] = "0" * 64
             account_state.write_text(json.dumps(selected))
             result = subprocess.run(exec_start, env=env, capture_output=True, timeout=12)
             self.assertEqual(result.returncode, 2)
             self.assertEqual(len(server.sent), 2)
+            assert_stopped()
+
+            # A complete, nonempty NDJSON response or a prompt echo is not
+            # enough for the opt-in Turkish check. The default flow above passed.
+            strict = [*cmd, "--check", "--require-turkish-answer"]
+            result = subprocess.run(strict, env=env, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(len(server.sent), 2)
+            strict.extend(("--accept-device-key-file", str(device_key_path)))
+            for answer in (lambda _: "İstanbul", lambda prompt: prompt):
+                server.reply_override = answer
+                result = subprocess.run(strict, env=env, capture_output=True, timeout=50)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("Türkçe kısa yanıt kontrolünü".encode(), result.stderr)
+                self.assertNotIn(server.sent[-1].encode(), result.stderr + result.stdout)
+                self.assertNotIn("İstanbul".encode(), result.stderr + result.stdout)
+                assert_stopped()
+            server.reply_override = lambda _: " Ankara. "
+            account_state.write_bytes(previous_active)
+            result = subprocess.run(
+                [*install_cli, "start", *location, *cmd[9:], "--check", "--require-turkish-answer",
+                 "--accept-device-key-file", str(device_key_path)],
+                env=env, capture_output=True, timeout=50,
+            )
+            self.assertEqual(account_state.read_bytes(), previous_active)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = json.loads(result.stdout)
+            self.assertEqual(report["model_acceptance"]["turkish_short_answer"], "passed")
+            self.assertNotIn(b"Ankara", result.stdout + result.stderr)
+            self.assertNotIn(KEY.encode(), result.stdout + result.stderr)
             assert_stopped()
 
             cmd[cmd.index(identity)] = "0" * 64

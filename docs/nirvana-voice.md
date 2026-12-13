@@ -221,3 +221,24 @@ doğrudan yanıtlanır. Saat dilimi ayarlanmamışsa davranış değişmez. Bile
 istekler, başka şehirlere ait saatler ve uzak cihaz geçidi bu kısa yola
 girmez. Bu yanıtlar modeli çağırmaz veya sohbet hafızasına yazılmaz;
 yetkili ses oynatma ve uyandırma kuralları değişmez.
+
+### İsteğe bağlı: yerel Owner sohbetinin ilk model yanıtını öne alma
+
+Bu seçenek yalnız sabitlenmiş yerel **Qwen3 4B Instruct 2507 Q4_K_M** ile çalışır.
+Core'u hazır olmadan önce başlatan operatör, aynı ortamda sırayla şunları çalıştırır:
+
+```bash
+export AURA_RUNTIME=ollama AURA_MODEL=qwen3:4b-instruct-2507-q4_K_M
+export AURA_BACKEND_ENDPOINT=http://127.0.0.1:11434
+export AURA_LOCAL_CHAT_PRELOAD_SHA256=0edcdef34593eac1aa2be9c7d06c432dcf81945adca5eca2f27662c18f168ba0
+export AURA_LOCAL_OWNER_PREFIX_PREFILL=1 AURA_OLLAMA_FAST_RESPONSE=1
+python -m aura_core.application.local_model_preload && python -m aura_core
+```
+
+Ollama Cloud'u kapalı tutun (`OLLAMA_NO_CLOUD=1`). Bu seçenek yükleme ve ilk
+istem hesaplamasının bir bölümünü açılışa taşır. Yalnız sabit, herkese açık
+varsayılan sohbet yönergesi ile sabit bir bağlantı sorusu kullanır; geçmiş,
+hafıza, kişisel ayarlar veya canlı araç listesi gönderilmez. Bir jeton sınırı,
+25 saniyelik hazırlık sınırı ve beş dakika bellekte tutma isteği vardır.
+Bellek boşalırsa veya profil değişirse kazanım azalabilir. Bu ölçüm, dış
+HTTPS cihaz arayüzü ya da mikrofon ve ses oynatma gecikmesi için geçerli değildir.

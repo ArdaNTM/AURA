@@ -85,3 +85,81 @@ def test_unexpected_provider_answer_does_not_confirm_readiness(monkeypatch):
     with pytest.raises(RuntimeError, match="could not be preloaded"):
         asyncio.run(call)
     assert len(requests) == 2
+
+
+def test_explicit_prefill_sends_only_supported_public_static_messages(monkeypatch):
+    from aura_core.application import local_model_preload as preload
+    from aura_core.application.context_synthesizer import ContextSynthesizer
+    from aura_core.application.owner_chat_prompt import owner_chat_system_prefix
+    from aura_core.application.persona_policy import PersonaPolicy
+
+    seen = []
+    original = httpx.AsyncClient
+    pin = preload._PREFIX_DIGEST
+
+    def request(http_request):
+        seen.append(http_request)
+        route = http_request.url.path
+        if route == "/api/tags":
+            payload = {"models": [{"name": TAG, "digest": pin, "size": 1}]}
+        elif route == "/api/generate":
+            payload = {"model": TAG, "done": True, "done_reason": "load"}
+        else:
+            assert route == "/api/chat"
+            payload = {"model": TAG, "done": True, "done_reason": "length", "eval_count": 1}
+        return httpx.Response(200, json=payload)
+
+    def client(**kwargs):
+        assert kwargs["trust_env"] is False
+        assert kwargs["follow_redirects"] is False
+        return original(transport=httpx.MockTransport(request), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    asyncio.run(preload.preload_local_chat_model(
+        RuntimeConfig(model=TAG, runtime="ollama"), BackendConfig(endpoint="http://localhost:11434"),
+        pin, prefix_prefill=True,
+    ))
+    assert [r.url.path for r in seen] == ["/api/tags", "/api/generate", "/api/chat"]
+    assert {r.url.host for r in seen} == {"127.0.0.1"}
+    payload = json.loads(seen[-1].content)
+    result = ContextSynthesizer().synthesize(
+        message="Private question", memories=("Private memory",), research_context="Private evidence",
+    )
+    assert payload["messages"] == [
+        {"role": "system", "content": owner_chat_system_prefix(result.system_prompt, PersonaPolicy())},
+        {"role": "user", "content": "Bağlantı hazır mı?"},
+    ]
+    assert "Private" not in json.dumps(payload)
+    assert payload["options"] == {"num_predict": 1, "temperature": 0.0}
+    assert payload["think"] is False and "tools" not in payload
+
+
+def test_prefill_rejects_unknown_digest_before_network(monkeypatch):
+    from aura_core.application.local_model_preload import preload_local_chat_model
+
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: pytest.fail("unexpected network"))
+    with pytest.raises(RuntimeError, match="pinned manifest"):
+        asyncio.run(preload_local_chat_model(
+            RuntimeConfig(model=TAG, runtime="ollama"), BackendConfig(endpoint="http://localhost:11434"),
+            DIGEST, prefix_prefill=True,
+        ))
+
+
+def test_prefill_opt_in_startup_never_repeats(monkeypatch):
+    from aura_core.application import local_model_preload as preload
+
+    calls = []
+
+    async def record(*args, **kwargs):
+        calls.append(kwargs)
+
+    monkeypatch.setattr(preload, "_STARTED", False)
+    monkeypatch.setattr(preload, "preload_local_chat_model", record)
+    monkeypatch.setenv("AURA_LOCAL_OWNER_PREFIX_PREFILL", "1")
+    monkeypatch.setenv("AURA_LOCAL_CHAT_PRELOAD_SHA256", preload._PREFIX_DIGEST)
+    monkeypatch.setenv("AURA_RUNTIME", "ollama")
+    monkeypatch.setenv("AURA_MODEL", TAG)
+    preload.preload_from_environment()
+    with pytest.raises(RuntimeError, match="already attempted"):
+        preload.preload_from_environment()
+    assert calls == [{"prefix_prefill": True}]

@@ -37,6 +37,8 @@ from aura_device_chat import private_binding
 CORE_HEADER = "X-AURA-Conversation-Token"
 CORE_ROUTE = "/api/device/conversation"
 PROMPT = "Türkçe ve tek kısa cümleyle yanıtla: AURA bağlantı kontrolü başarılı mı?"
+TURKISH_PROBE = "Türkiye’nin başkenti neresidir? Yalnızca şehrin adını yaz."
+TURKISH_ANSWER = "ankara"
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,117}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PRELOAD_DIGEST = re.compile(r"[a-f0-9]{64}", flags=re.ASCII)
 LAUNCH_CORE = (
@@ -160,14 +162,16 @@ def origin(port, host="127.0.0.1"):
     return f"https://{host}" if port == 443 else f"https://{host}:{port}"
 
 
-def accept(port, context, key, *, host="127.0.0.1"):
+def accept(port, context, key, *, host="127.0.0.1", require_turkish_answer=False):
     start = time.monotonic()
     size = 0
     first = None
+    answer = []
     headers = {"Content-Type": "application/json", "Origin": origin(port, host),
                "Authorization": "Bearer " + key, "Accept": "application/x-ndjson"}
     with gateway_request(port, context, "POST", "/chat/reply",
-                         json.dumps({"message": PROMPT}), headers, timeout=40, host=host) as response:
+                         json.dumps({"message": TURKISH_PROBE if require_turkish_answer else PROMPT}),
+                         headers, timeout=40, host=host) as response:
         if response.status != 200 or response.headers.get_content_type() != "application/x-ndjson":
             raise LaunchBlocked("HTTPS cihaz anahtarı veya model yanıtı doğrulanamadı.")
         for _ in range(4096):
@@ -178,10 +182,18 @@ def accept(port, context, key, *, host="127.0.0.1"):
                 break
             event = json.loads(line)
             if isinstance(event, dict) and set(event) == {"delta"} and isinstance(event["delta"], str):
+                if require_turkish_answer:
+                    answer.append(event["delta"])
                 if event["delta"].strip() and first is None:
                     first = now
             elif event == {"done": True} and event["done"] is True and first is not None:
-                return {"first_text_ms": round((first - start) * 1000), "total_ms": round((now - start) * 1000)}
+                result = {"first_text_ms": round((first - start) * 1000), "total_ms": round((now - start) * 1000)}
+                if require_turkish_answer:
+                    normalized = "".join(answer).strip().removesuffix(".").rstrip().casefold()
+                    if normalized != TURKISH_ANSWER:
+                        raise LaunchBlocked("Model Türkçe kısa yanıt kontrolünü geçmedi; aday seçilmedi.")
+                    result["turkish_short_answer"] = "passed"
+                return result
             else:
                 break
     raise LaunchBlocked("HTTPS sohbet akışı tamamlanmadı.")
@@ -196,6 +208,9 @@ def check_profile(args):
 
 def run(args, *, staged_pair=None):
     check_profile(args)
+    require_turkish_answer = args.require_turkish_answer
+    if require_turkish_answer and not args.accept_device_key_file:
+        raise LaunchBlocked("Türkçe yanıt kontrolü için özel cihaz anahtarı dosyası gerekli.")
     host, peers = private_binding(args.private_ip, args.private_network)
     with tempfile.TemporaryDirectory(prefix="aura-a1-pair-") as root:
         work = Path(root).resolve()
@@ -276,7 +291,9 @@ def run(args, *, staged_pair=None):
                 result = {"status": "ready", "scope": "same_host_https" if peers is None else "opt_in_private_ipv4_https",
                           "commit": args.commit, "url": origin(args.port, host) + "/cihaz", "model_acceptance": "not_run"}
                 if device_key is not None:
-                    result["model_acceptance"] = accept(args.port, ctx, device_key, host=host)
+                    result["model_acceptance"] = accept(
+                        args.port, ctx, device_key, host=host, require_turkish_answer=require_turkish_answer,
+                    )
                 print(json.dumps(result, sort_keys=True), flush=True)
                 if args.check:
                     return 0
@@ -309,6 +326,8 @@ def runtime_options(parser, *, probes=True, isolated_check=False):
         parser.add_argument("--private-network")
     if probes:
         parser.add_argument("--accept-device-key-file", type=Path, required=isolated_check)
+        parser.add_argument("--require-turkish-answer", action="store_true",
+                            help="Cihaz anahtarıyla sabit Türkçe soruya kısa doğru yanıtı doğrula.")
     for name, default in (("port", 8443), ("core-port", 8000), ("ollama-port", 11434), ("timeout", 30)):
         parser.add_argument("--" + name, type=port, default=default,
                             required=isolated_check and name in {"port", "core-port"})

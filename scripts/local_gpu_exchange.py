@@ -313,7 +313,7 @@ def deliver(args, fd, context, auth, expected):
 
 
 @contextmanager
-def worker_lease(path, job_fd, *, wait_seconds=0):
+def worker_lease(path, job_fd, *, wait_seconds=0, confirm_wait=None):
     with directory(path) as lease:
         owner, job = os.fstat(lease), os.fstat(job_fd)
         require((owner.st_dev, owner.st_ino) != (job.st_dev, job.st_ino),
@@ -326,6 +326,9 @@ def worker_lease(path, job_fd, *, wait_seconds=0):
             except BlockingIOError:
                 if not wait_seconds:
                     raise WorkerError("Yerel GPU kira dizini meşgul; uzak istek alınmadı.") from None
+                if confirm_wait is not None:
+                    confirm_wait()
+                    confirm_wait = None
                 remaining = deadline - time.monotonic()
                 if remaining > 0:
                     time.sleep(min(.15, remaining))
@@ -354,11 +357,20 @@ def pull(args, fd, auth):
         return deliver(args, fd, verified_tls_context(args), auth, args.return_result_sha256)
     require(not present(fd, REQUEST) and not present(fd, RESULT),
             "Bu giriş noktası her çekişte yeni ve boş iş dizini gerektirir.")
-    with worker_lease(args.gpu_lease_dir, fd, wait_seconds=args.gpu_wait_seconds) as lease:
+    context = None
+
+    def check_offer():
+        nonlocal context
+        if context is None:
+            context = verified_tls_context(args)
+        exchange(args, context, auth, "HEAD", JOB)
+
+    with worker_lease(args.gpu_lease_dir, fd, wait_seconds=args.gpu_wait_seconds,
+                      confirm_wait=check_offer) as lease:
         require(not present(fd, REQUEST) and not present(fd, RESULT),
                 "İş dizini artık boş değil; uzak istek alınmadı.")
-        context = verified_tls_context(args)
-        exchange(args, context, auth, "HEAD", JOB)
+        # A successful HEAD before waiting is not a reservation. Recheck under the lease.
+        check_offer()
         preadmit(args)
         raw = exchange(args, context, auth, "GET", JOB)
         require(hmac.compare_digest(digest(raw), args.request_sha256), "Uzak iş onaylanan özetle eşleşmedi.")
