@@ -431,6 +431,69 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
         self.assertIn("Devam noktası eksik", result.stderr)
         self.assertFalse(args.output.exists())
 
+    @unittest.skipUnless(sys.platform == "linux", "Atomic checkpoint requires Linux")
+    def test_interrupted_q5_reuses_verified_q4_without_publish_or_aliasing(self):
+        prepared = self.root / "prepared"
+        prepared.mkdir(mode=0o700)
+        files = {produce.PREPARED_BF16: b"bf16", produce.PREPARED_MATRIX: b"matrix",
+                 "LICENSE": b"Apache License\nVersion 2.0\n"}
+        for path, data in files.items():
+            (prepared / path).write_bytes(data)
+        receipt = prepared / produce.PREPARATION
+        produce.write_json(receipt, {
+            "schema": 1, "model": produce.MODEL_ID, "revision": "a" * 40, "dtype": "BF16",
+            "llama_commit": produce.LLAMA_COMMIT, "calibration_rows": 8, "calibration_chunks": 4,
+            "files": {name: produce.file_summary(prepared / name) for name in files},
+        })
+        tools = self.root / "build"
+        tools.mkdir(mode=0o700)
+        quant = tools / "tool"
+        quant.write_bytes(b"pinned quantizer")
+        args = SimpleNamespace(prepared=prepared, preparation_sha256=produce.file_summary(receipt)["sha256"],
+                               build_dir=tools, output=self.root / "transfer", threads=2, runtime_context=4096,
+                               q4_resume_dir=self.root / "private-q4")
+        called = []
+        reject_q5 = True
+
+        def invoke(label, cmd, cwd):
+            called.append(cmd[-2])
+            self.assertEqual((cwd / cmd[2]).read_bytes(), b"matrix")
+            self.assertEqual((cwd / cmd[3]).read_bytes(), b"bf16")
+            if cmd[-2] == "Q5_K_M" and reject_q5:
+                raise produce.Invalid("controlled Q5 failure")
+            (cwd / cmd[-3]).write_bytes(cmd[-2].encode("ascii"))
+
+        with patch.object(produce, "build_tools", return_value=(None, str(quant))), \
+                patch.object(produce, "imatrix_chunks", return_value=4), \
+                patch.object(produce, "invoke", side_effect=invoke), \
+                patch.object(produce.inspect_gguf, "inspect"):
+            with self.assertRaisesRegex(produce.Invalid, "controlled"):
+                produce.quantize_prepared(args)
+            self.assertEqual(called, ["Q4_K_M", "Q5_K_M"])
+            self.assertFalse(args.output.exists())
+            cache = args.q4_resume_dir / "aura-qwen3-4b-Q4_K_M.gguf"
+            self.assertEqual(cache.read_bytes(), b"Q4_K_M")
+            self.assertEqual(len(list(args.q4_resume_dir.iterdir())), 2)
+            result = args.output / cache.name
+            reject_q5 = False
+            args.threads = 3
+            with self.assertRaisesRegex(produce.Invalid, "girdileriyle"):
+                produce.quantize_prepared(args)
+            self.assertEqual(called, ["Q4_K_M", "Q5_K_M"])
+            args.threads = 2
+            original = cache.read_bytes()
+            cache.write_bytes(b"altered")
+            with self.assertRaisesRegex(produce.Invalid, "girdileriyle"):
+                produce.quantize_prepared(args)
+            self.assertFalse(args.output.exists())
+            cache.write_bytes(original)
+            report = produce.quantize_prepared(args)
+            self.assertEqual(called, ["Q4_K_M", "Q5_K_M", "Q5_K_M"])
+            self.assertEqual(result.read_bytes(), original)
+            self.assertNotEqual(result.stat().st_ino, cache.stat().st_ino)
+            self.assertEqual({p.name for p in args.output.iterdir()}, produce.RELEASE_NAMES | {produce.MANIFEST})
+            self.assertEqual(self.verify_cli(args.output, report["manifest_sha256"]).returncode, 0)
+
     def test_quantization_uses_relative_calibration_names_and_publishes_manifest(self):
         source, compiled, merged = (self.root / name for name in ("source", "build", "merged"))
         for path in (source, compiled, merged):

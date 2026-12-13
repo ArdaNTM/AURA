@@ -312,7 +312,15 @@ Komutun verdiği `preparation_sha256` değerini bağımsız olarak sakla:
 
 Nicemleme kesilirse yalnız ikinci komutu yeniden çalıştır; BF16
 birleştirme ve imatrix üretimi tekrarlanmaz. Hazırlık için BF16 GGUF ve
-imatrix'i saklayacak disk alanı ayır. Özel hazırlık dizinini aktarma.
+imatrix'i saklayacak disk alanı ayır. İsteğe bağlı
+`--q4-resume-dir "$OZEL_UST_DIZIN/q4-devam"` ile biten Q4_K_M dosyası,
+Q5_K_M başlamadan önce ayrı bir özel dizinde saklanır. Üst dizin sana
+ait 0700 izinli olmalı. İş kesilirse aynı hazırlık özeti, derleme,
+iş parçacığı sayısı, devam dizini ve yeni/boş aktarım hedefiyle
+komutu yinele. Başarılı Q4 aynen kullanılır; yarım Q5 baştan yapılır.
+Hedefe ancak iki GGUF ve doğrulanabilir manifest birlikte yayımlanır.
+Devam dizini yalnız yerel kullanım içindir ve bağımsız Q4 kopyası kadar
+ek disk ister. Özel hazırlık ve devam dizinlerini aktarma.
 Hiçbir seçenek kendiliğinden Ollama'ya yüklemez, Oracle'a aktarmaz veya
 model kalitesini kabul edilmiş saymaz.
 

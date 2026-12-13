@@ -479,14 +479,60 @@ def conversion(args, source, imatrix, stage, *, bf16_name, matrix_name):
     return rows, chunks
 
 
-def produce_pair(args, stage, *, bf16, matrix, quant, revision, license_files):
+def produce_quant(args, *, stage, bf16, matrix, quant, label):
+    output = stage / f"aura-qwen3-4b-{label}.gguf"
+    invoke(label + " nicemlemesi", [quant, "--imatrix", str(matrix), str(bf16), output.name,
+           label, str(args.threads)], stage)
+    summary = file_summary(output)
+    inspect_gguf.inspect(output, summary["sha256"], label, MAX_FILE // 1024**2)
+    return summary
+
+
+def checkpoint_q4(args, checkpoint, *, stage, bf16, matrix, quant):
+    name = "aura-qwen3-4b-Q4_K_M.gguf"
+    receipt_name = "aura-quantization-q4.json"
+    identity = {"schema": 1, "preparation_sha256": args.preparation_sha256,
+                "tool_sha256": file_summary(Path(quant))["sha256"], "threads": args.threads,
+                "llama_commit": LLAMA_COMMIT, "quantization": "Q4_K_M"}
+    if not checkpoint.exists() and not checkpoint.is_symlink():
+        with publish_dir(checkpoint) as cache:
+            (cache / bf16).symlink_to((stage / bf16).resolve(strict=True))
+            (cache / matrix).symlink_to((stage / matrix).resolve(strict=True))
+            summary = produce_quant(args, stage=cache, bf16=bf16, matrix=matrix, quant=quant, label="Q4_K_M")
+            write_json(cache / receipt_name, {**identity, "file": summary})
+    private = trusted_dir(checkpoint)
+    info = private.lstat()
+    if (info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700
+            or {item.name for item in private.iterdir()} != {name, receipt_name}):
+        raise Invalid("Özel Q4 devam dizini geçersiz; mevcut dosyalar değiştirilmedi.")
+    receipt = read_json(private / receipt_name, 8192)
+    identity_received = {key: value for key, value in receipt.items() if key != "file"}
+    if identity_received != identity:
+        raise Invalid("Q4 devam kaydı onaylı çalışma girdileriyle eşleşmiyor.")
+    source = private / name
+    # Copy to create independent final bytes. Recheck the resulting digest
+    # instead of trusting or linking a mutable checkpoint into the package.
+    with open_regular(source, MAX_FILE) as old, (stage / name).open("xb") as final:
+        limit = os.fstat(old.fileno()).st_size
+        copied = 0
+        while buffer := old.read(1024**2):
+            copied += len(buffer)
+            if copied > limit:
+                raise Invalid("Q4 devam dosyası okunurken değişti.")
+            final.write(buffer)
+    summary = file_summary(stage / name)
+    if receipt != {**identity, "file": summary}:
+        raise Invalid("Q4 devam dosyası onaylı çalışma girdileriyle eşleşmiyor.")
+    inspect_gguf.inspect(stage / name, summary["sha256"], "Q4_K_M", MAX_FILE // 1024**2)
+
+
+def produce_pair(args, stage, *, bf16, matrix, quant, revision, license_files, q4_resume=None):
     for label in QUANTS:
         name = f"aura-qwen3-4b-{label}.gguf"
-        output = stage / name
-        invoke(label + " nicemlemesi", [quant, "--imatrix", str(matrix), str(bf16), output.name,
-               label, str(args.threads)], stage)
-        summary = file_summary(output)
-        inspect_gguf.inspect(output, summary["sha256"], label, MAX_FILE // 1024**2)
+        if label == "Q4_K_M" and q4_resume is not None:
+            checkpoint_q4(args, q4_resume, stage=stage, bf16=bf16, matrix=matrix, quant=quant)
+        else:
+            produce_quant(args, stage=stage, bf16=bf16, matrix=matrix, quant=quant, label=label)
         (stage / f"Modelfile.{label}").write_text(modelfile(name, args.runtime_context), encoding="ascii")
     copy_license(license_files, stage)
     (stage / CHANGES).write_text(
@@ -568,6 +614,18 @@ def quantize_prepared(args) -> dict:
             or imatrix_chunks(directory / PREPARED_MATRIX) != chunks):
         raise Invalid("BF16 hazırlık dosyaları veya özetleri eşleşmiyor.")
     _, quant = build_tools(args.build_dir)
+    requested = getattr(args, "q4_resume_dir", None)
+    resume_dir = None
+    if requested is not None:
+        resume_parent = trusted_dir(requested.parent)
+        mode = resume_parent.lstat()
+        resume_dir = resume_parent / requested.name
+        tool_parent = trusted_dir(args.build_dir)
+        if (requested.name in {"", ".", ".."} or mode.st_uid != os.getuid()
+                or stat.S_IMODE(mode.st_mode) != 0o700
+                or any(resume_dir.is_relative_to(path) or path.is_relative_to(resume_dir)
+                       for path in (directory, tool_parent, dest))):
+            raise Invalid("Q4 devamı için ayrı, özel 0700 üst dizinde yeni bir çalışma yolu gerekli.")
     with publish_dir(args.output) as stage:
         # llama-quantize embeds its imatrix argument in model metadata.
         # Fixed, non-published local aliases prevent host path disclosure and
@@ -576,7 +634,7 @@ def quantize_prepared(args) -> dict:
         (stage / bf16).symlink_to(directory / PREPARED_BF16)
         (stage / matrix).symlink_to(directory / PREPARED_MATRIX)
         manifest = produce_pair(args, stage, bf16=bf16, matrix=matrix, quant=quant, revision=revision,
-                                license_files=license_files)
+                                license_files=license_files, q4_resume=resume_dir)
     return {"status": "generated_not_model_accepted", "calibration_rows": rows, "calibration_chunks": chunks,
             "manifest_sha256": file_summary(args.output / MANIFEST)["sha256"], **manifest}
 
@@ -690,6 +748,8 @@ def parser() -> argparse.ArgumentParser:
     for flag in ("prepared", "build-dir", "output"):
         reuse.add_argument("--" + flag, required=True, type=Path)
     reuse.add_argument("--preparation-sha256", required=True)
+    reuse.add_argument("--q4-resume-dir", type=Path,
+                       help="Başarılı Q4 çıktısını Q5 kesintisine karşı ayrı özel dizinde sakla")
     reuse.add_argument("--threads", type=bounded_int(1, 32), default=4)
     for item in (q, reuse):
         item.add_argument("--runtime-context", type=bounded_int(256, 32768), default=4096)

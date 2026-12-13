@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { deviceReplyCanBeSpoken, useDeviceReplyAudio } from "./voice/useDeviceReplyAudio";
+import { useDeviceFileTranscription } from "./voice/useDeviceFileTranscription";
 
 type Turn = { message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
@@ -267,10 +268,18 @@ export default function DeviceChat() {
   const pending = useRef<AbortController | null>(null);
   const available = supportedHttpsHost();
   const voice = useDeviceReplyAudio();
+  const transcription = useDeviceFileTranscription();
   useEffect(() => () => { pending.current?.abort(); savedRequest.current?.abort(); pending.current = null; savedRequest.current = null; }, []);
+
+  function revokeVoiceAccess() {
+    voice.reset();
+    transcription.reset();
+  }
 
   function stop(clear: boolean) {
     voice.reset();
+    if (clear) transcription.reset();
+    else transcription.stop();
     pending.current?.abort();
     pending.current = null;
     setBusy(false);
@@ -295,6 +304,8 @@ export default function DeviceChat() {
 
   function changeCredential() {
     voice.reset();
+    if (available) void transcription.check(credential.current?.value ?? "");
+    else transcription.reset();
     pending.current?.abort();
     pending.current = null;
     setBusy(false);
@@ -323,7 +334,7 @@ export default function DeviceChat() {
       });
       if (savedRequest.current !== controller) return;
       if (!response.ok) {
-        if (response.status === 401) voice.reset();
+        if (response.status === 401) revokeVoiceAccess();
         setSnippets(null);
         setSelectedClips([]);
         const reason = response.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
@@ -393,7 +404,10 @@ export default function DeviceChat() {
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key, "Accept": "application/x-ndjson" },
         body: JSON.stringify(request), signal: controller.signal,
       });
-      if (response.status === 401) throw new Error("Cihaz anahtarı geçersiz veya iptal edilmiş.");
+      if (response.status === 401) {
+        revokeVoiceAccess();
+        throw new Error("Cihaz anahtarı geçersiz veya iptal edilmiş.");
+      }
       if (usedClip && [404, 422, 503].includes(response.status))
         throw new Error("Seçilen kayıtla yanıt alınamadı. Kayıtları yeniden aç veya alıntısız gönder.");
       if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/x-ndjson"
@@ -429,6 +443,7 @@ export default function DeviceChat() {
             setStatus("Yanıt modelin çıktı sınırında kesildi.");
             return;
           } else if (part.error === "authorization_revoked") {
+            revokeVoiceAccess();
             throw new Error("Cihaz anahtarı akış sırasında iptal edildi.");
           } else throw new Error();
         }
@@ -500,6 +515,47 @@ export default function DeviceChat() {
           <button type="button" onClick={() => stop(true)} className="astral-pill">Anahtarı ve sohbeti temizle</button>
         </div>
       </form>
+      {transcription.available && <details className="mt-5 space-y-3 rounded-lg border border-cyan-900/70 p-3">
+        <summary className="cursor-pointer font-semibold">WAV kaydını yazıya çevir</summary>
+        <p className="text-sm text-cyan-200/80">
+          15 saniyeye kadar mono, 16 kHz, 16 bit PCM WAV seç. Yalnızca Yazıya çevir’e bastığında dosya bu geçide gönderilir.
+          Mikrofon açılmaz, mesaj kendiliğinden gönderilmez.
+        </p>
+        {transcription.review === null ? <>
+          <label className="grid gap-1">WAV dosyası
+            <input key={transcription.revision} type="file" accept=".wav,audio/wav,audio/x-wav"
+              disabled={transcription.working}
+              onChange={event => transcription.choose(event.target.files?.[0] ?? null)} />
+          </label>
+          {transcription.working ? <button type="button" className="astral-pill"
+            onClick={transcription.stop}>Çevirmeyi durdur</button>
+            : <button type="button" className="astral-pill" disabled={!transcription.file}
+              onClick={() => void transcription.convert(credential.current?.value ?? "")}>Yazıya çevir</button>}
+        </> : <>
+          <label className="grid gap-1">Yazıya çevrilen kayıt
+            <textarea value={transcription.review} onChange={event => transcription.setReview(event.target.value)}
+              maxLength={4000} rows={3} className="rounded border border-cyan-900 bg-slate-950 p-2" />
+          </label>
+          {message.length + transcription.review.trim().length + (message.length ? 1 : 0) > 4000 &&
+            <p className="text-sm text-cyan-200">Birleşik taslak fazla uzun. Eklemeden önce metni kısalt.</p>}
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="astral-pill"
+              disabled={busy || !transcription.review.trim() ||
+                message.length + transcription.review.trim().length + (message.length ? 1 : 0) > 4000}
+              onClick={() => {
+                const addition = transcription.review?.trim();
+                if (!addition) return;
+                const draft = message ? message + "\n" + addition : addition;
+                if (draft.length > 4000) return;
+                setMessage(draft);
+                transcription.clearReview();
+                setStatus("Metin taslağa eklendi. Henüz gönderilmedi.");
+              }}>{message ? "Mevcut taslağın sonuna ekle" : "Mesaj taslağına ekle"}</button>
+            <button type="button" className="astral-pill" onClick={transcription.clearReview}>Dönüştürülen metni sil</button>
+          </div>
+        </>}
+        <p aria-live="polite" className="text-sm text-cyan-200">{transcription.notice}</p>
+      </details>}
       <section className="mt-5 space-y-3" aria-label="Kayıtlı konuşma parçaları">
         <p className="text-sm text-cyan-200/80">Sohbet otomatik kaydedilmez. Aynı hesabın cihazlarında kayıtları açabilir, silebilir veya sonraki mesaja en çok üç kısa kayıt ekleyebilirsin.</p>
         <button type="button" disabled={!available || busy || saving} className="astral-pill"
@@ -524,9 +580,9 @@ export default function DeviceChat() {
         </li>)}</ul>}
       </section>
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""}
-        onInvalidKey={voice.reset} />
+        onInvalidKey={revokeVoiceAccess} />
       <DeviceSessions key={"sessions-" + taskSession} available={available} getKey={() => credential.current?.value ?? ""}
-        beforeLogout={voice.reset} onInvalidKey={voice.reset}
+        beforeLogout={revokeVoiceAccess} onInvalidKey={revokeVoiceAccess}
         onLogout={() => { stop(true); setStatus("Bu cihazın oturumu sunucuda kapatıldı. Diğer cihazlar etkilenmedi."); }} />
       <p role="status" className="mt-3 text-sm text-cyan-200">{status}</p>
     </section>

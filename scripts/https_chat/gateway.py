@@ -46,6 +46,10 @@ CORE_BODY_BYTES = 24 * 1024
 VOICE_STATUS = "/chat/voice/status"
 VOICE_SYNTH = "/chat/voice/synthesize"
 VOICE_ROUTES = {VOICE_STATUS, VOICE_SYNTH}
+TRANSCRIPTION_STATUS = "/chat/voice/transcribe-status"
+TRANSCRIPTION = "/chat/voice/transcribe"
+MAX_TRANSCRIPTION = 480044
+MAX_TRANSCRIPT_BYTES = 4000
 MAX_VOICE_TEXT = 800
 MAX_VOICE_AUDIO = 4 * 1024 * 1024
 
@@ -752,6 +756,8 @@ class Gateway(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(16)
         self.inference = threading.BoundedSemaphore(1)
         self.voice_audio = False
+        self.transcription_audio = False
+        self.transcription_slot = threading.BoundedSemaphore(1)
         self.voice_inference = threading.BoundedSemaphore(1)
         self.voice_replies = OrderedDict()
         self.voice_lock = threading.Lock()
@@ -1242,7 +1248,151 @@ class Handler(BaseHTTPRequestHandler):
             return 422, None, None
         return 200, account, clips
 
+    def reject_transcription(self, code, *, limit=8192):
+        # Drain only a short, bounded rejected upload so TLS clients can read
+        # the rejection. Never keep, parse, or forward any rejected audio.
+        lengths = self.headers.get_all("Content-Length", [])
+        if (len(lengths) == 1 and re.fullmatch(r"[0-9]{1,6}", lengths[0]) is not None
+                and 0 < (left := int(lengths[0])) <= limit and "Expect" not in self.headers
+                and "Transfer-Encoding" not in self.headers):
+            try:
+                deadline = time.monotonic() + 0.25
+                while left > 0 and (remaining := deadline - time.monotonic()) > 0:
+                    self.connection.settimeout(remaining)
+                    received = len(self.rfile.read1(min(65536, left)))
+                    if received == 0:
+                        break
+                    left -= received
+            except OSError:
+                pass
+            finally:
+                self.connection.settimeout(4)
+        self.fail(code)
+
+    def transcribe_request(self):
+        # This is the only binary body accepted by the gateway. Authenticate
+        # and reserve capacity before reading any selected audio bytes.
+        auth = self.headers.get_all("Authorization", [])
+        key = auth[0][7:] if len(auth) == 1 and auth[0].startswith("Bearer ") else ""
+        if not self.correct_host() or self.headers.get_all("Origin") != ["https://" + self.server.host]:
+            self.reject_transcription(403)
+            return
+        account = active_account(self.server.devices, key) if DEVICE_KEY.fullmatch(key) else None
+        if account is None:
+            self.reject_transcription(401)
+            return
+
+        def authorized():
+            return active_account(self.server.devices, key) == account
+
+        status = self.path == TRANSCRIPTION_STATUS
+        limit = 32 if status else MAX_TRANSCRIPTION
+        content_length = self.headers.get_all("Content-Length", [])
+        if (len(content_length) != 1 or re.fullmatch(r"[0-9]{1,6}", content_length[0]) is None
+                or not (1 if status else 46) <= int(content_length[0]) <= limit):
+            self.reject_transcription(413)
+            return
+        length = int(content_length[0])
+        if (self.headers.get_all("Content-Type") != ["application/json" if status else "audio/wav"]
+                or any(name in self.headers for name in ("Content-Encoding", "Transfer-Encoding", "Expect"))):
+            self.reject_transcription(415)
+            return
+        if not status and not self.server.transcription_audio:
+            self.reject_transcription(404, limit=MAX_TRANSCRIPTION)
+            return
+        if not status and not self.server.transcription_slot.acquire(blocking=False):
+            self.reject_transcription(429, limit=MAX_TRANSCRIPTION)
+            return
+        try:
+            self.read_transcription(key, status, length, authorized)
+        finally:
+            if not status:
+                self.server.transcription_slot.release()
+
+    def read_transcription(self, key, status, length, authorized):
+        raw = bytearray()
+        try:
+            deadline = time.monotonic() + 4
+            while len(raw) < length:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                self.connection.settimeout(remaining)
+                part = self.rfile.read1(min(65536, length - len(raw)))
+                if not part:
+                    raise ValueError("Incomplete audio")
+                raw.extend(part)
+            if status and json.loads(raw, object_pairs_hook=_unique_pairs) != {}:
+                raise ValueError("Invalid status body")
+        except (ValueError, RecursionError, OSError):
+            self.fail(422)
+            return
+        finally:
+            self.connection.settimeout(4)
+        if not authorized():
+            self.fail(401)
+            return
+        if status and not self.server.transcription_audio:
+            self.reply(200, {"available": False})
+            return
+        try:
+            with closing(http.client.HTTPConnection("127.0.0.1", self.server.core_port,
+                                                    timeout=2 if status else 14)) as core:
+                headers = {_KEY_HEADER: self.server.core_key, "Accept": "application/json",
+                           "Accept-Encoding": "identity"}
+                if status:
+                    core.request("GET", "/api/device/voice/transcribe-status", headers=headers)
+                else:
+                    headers["Content-Type"] = "audio/wav"
+                    core.request("POST", "/api/device/voice/transcribe", raw, headers)
+                with core.getresponse() as response:
+                    if response.status != 200:
+                        code = response.status if response.status in (413, 415, 422, 429) else 503
+                        if not authorized():
+                            self.fail(401)
+                        elif status:
+                            self.reply(200, {"available": False})
+                        else:
+                            self.fail(code)
+                        return
+                    # Core's JSON middleware explicitly adds the UTF-8 charset.
+                    if (response.getheader("Content-Type", "").lower() not in
+                            {"application/json", "application/json; charset=utf-8"}
+                            or response.getheader("Content-Encoding", "identity") != "identity"):
+                        raise ValueError("Unexpected internal content")
+                    wire_limit = 64 if status else 25000
+                    result = response.read(wire_limit + 1)
+                    if len(result) > wire_limit:
+                        raise ValueError("Reply size")
+                    payload = json.loads(result, object_pairs_hook=_unique_pairs)
+        except (OSError, ValueError, RecursionError, http.client.HTTPException):
+            if not authorized():
+                self.fail(401)
+            elif status:
+                self.reply(200, {"available": False})
+            else:
+                self.fail(503)
+            return
+        if not authorized():
+            self.fail(401)
+            return
+        if status:
+            self.reply(200, {"available": isinstance(payload, dict) and set(payload) == {"available"}
+                                             and payload["available"] is True})
+        else:
+            text = payload.get("text") if isinstance(payload, dict) and set(payload) == {"text"} else None
+            if (not isinstance(text, str) or len(text.encode("utf-8", errors="replace")) > MAX_TRANSCRIPT_BYTES
+                    or any(0xD800 <= ord(char) <= 0xDFFF for char in text)
+                    or DEVICE_KEY.search(text) or _SERVICE_KEY.search(text) or key in text
+                    or self.server.core_key in text):
+                self.fail(503)
+                return
+            self.reply(200, {"text": text})
+
     def do_POST(self):
+        if self.path in {TRANSCRIPTION_STATUS, TRANSCRIPTION}:
+            self.transcribe_request()
+            return
         length = self.headers.get_all("Content-Length", [])
         if (len(length) != 1 or re.fullmatch(r"[0-9]{1,5}", length[0]) is None
                 or not 1 <= int(length[0]) <= MAX_BODY):
@@ -1390,6 +1540,7 @@ def main():
     task_store.add_argument("--tasks-postgres-config", type=Path)
     serve.add_argument("--private-ip")
     serve.add_argument("--device-voice", action="store_true")
+    serve.add_argument("--device-transcription", action="store_true")
     serve.add_argument("--private-network")
     args = parser.parse_args()
     if args.command in {"init-sessions", "issue-session", "revoke-session"}:
@@ -1432,7 +1583,7 @@ def main():
         stock = load_stock(*identities) if all(identities) else {}
         canonical = bind if args.port == 443 else f"{bind}:{args.port}"
         select_stock_scope(stock, "https://" + canonical if peers is not None else None)
-        if args.device_voice or args.tasks_postgres_config is not None or args.saved_chat_postgres_config is not None:
+        if args.device_voice or args.device_transcription or args.tasks_postgres_config is not None or args.saved_chat_postgres_config is not None:
             session_registry(args.devices)
         if args.tasks_postgres_config is not None:
             pg_tasks = PostgresTasks(args.tasks_postgres_config)
@@ -1447,6 +1598,7 @@ def main():
             gateway.tasks_lock = threading.Lock()
             gateway.stock_assets = stock
             gateway.voice_audio = args.device_voice
+            gateway.transcription_audio = args.device_transcription
             gateway.host = canonical
             gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices
             path = DEVICE_PATH if peers is not None else "/"

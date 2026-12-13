@@ -733,3 +733,36 @@ doğrulanamadıysa metin sohbeti çalışır ama ses sunulmaz. Türkçe
 Piper ayrı, sadece seslendirme yetkili MCP akışından çağrılır;
 Core/Ollama/Owner ağ kapsamı genişlemez. Bu seçenek uyandırma kelimesi,
 mikrofon aktarımı, fiziksel cihaz veya canlı Oracle kabulü değildir.
+
+### İsteğe bağlı: kısa bir Türkçe kaydı mesaj taslağına dönüştür
+
+`start` veya `stage-unit` komutuna
+`--device-whisper-config /guvenli/cihaz-whisper.json` eklenirse uyumlu v1
+cihaz oturumları bir ses dosyasını seçip **Yazıya çevir** komutunu verebilir.
+Kayıt tek kanallı, 16 kHz, 16 bit PCM WAV biçiminde ve en çok 15 saniye
+olmalıdır. Mikrofon izni verilmez, kayıt kendiliğinden gönderilmez ve
+metne çevrilen içerik sohbeti veya hafızayı değiştirmez. Kullanıcı metni
+düzenleyip ayrıca gönderebilir. Ayar bulunmazsa yazılı sohbet eskisi gibi
+çalışır.
+
+Core'un kilitli `faster-whisper` bağımlılıklarını aynı güvenilir Python
+ortamında kur. Pakete model ekleme. Kullanacağın yerel, çok dilli
+CTranslate2 modelinin sürümünü ve lisansını ayrıca doğrula; çalıştırıcı
+gerekli dosyaları internetten indirmez. Aynı çalıştırma hesabına ait
+0600 kipli özel ayar dosyasının örneği:
+
+```json
+{
+  "version": 1,
+  "model_dir": "/guvenli/whisper-modeli",
+  "sha256": {
+    "config.json": "<güvenilen 64 haneli SHA-256>",
+    "model.bin": "<güvenilen 64 haneli SHA-256>",
+    "tokenizer.json": "<güvenilen 64 haneli SHA-256>",
+    "vocabulary.txt": "<güvenilen 64 haneli SHA-256>"
+  }
+}
+```
+
+Bu seçenek sadece açıkça seçilen dosyayı Türkçe olarak çözer. Uyandırma
+kelimesi, canlı mikrofon, fiziksel cihaz veya canlı Oracle kabulü değildir.
