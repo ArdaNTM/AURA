@@ -88,3 +88,58 @@ class HandoffCliTests(unittest.TestCase):
         failure = self.verify(self.digest())
         self.assertEqual(failure.returncode, 2, failure)
         self.assertIn("grubu sınırı", failure.stderr)
+
+    def test_overlap_checks_individual_turkish_turn_across_different_transcripts(self):
+        import unicodedata
+
+        prompt = "IŞIK AYARLARINI İNCELE VE KISA TÜRKÇE RAPOR HAZIRLA."
+        variants = [prompt, "  ışık  ayarlarını incele\n ve kısa " +
+                    unicodedata.normalize("NFD", "Türkçe rapor hazırla."), "Bu metin diğerlerinden tamamen farklıdır."]
+        for i, entry in enumerate(self.rows):
+            # Put the repeated prompt at a different turn within different conversations.
+            if i == 1:
+                entry["messages"].extend([
+                    {"role": "user", "content": variants[i]},
+                    {"role": "assistant", "content": "Başka bir sentetik cevap."},
+                ])
+            else:
+                entry["messages"][1]["content"] = variants[i]
+            entry["content_sha256"] = prepare.content_digest(entry["messages"])
+        self.raw.write_text("".join(json.dumps(record) + "\n" for record in self.rows), encoding="utf-8")
+        self.assertEqual(self.cli("prepare_dataset.py", self.raw, self.data,
+                                  "--allow-license", "CC0-1.0").returncode, 0)
+        self.assertEqual(self.verify(self.digest()).returncode, 0)
+        checked = self.cli("verify_dataset.py", self.data, "--expected-sha256", self.digest(),
+                           "--allow-license", "CC0-1.0", "--check-prompt-overlap")
+        self.assertEqual(checked.returncode, 3, checked)
+        report = json.loads(checked.stdout)
+        self.assertEqual(report["status"], "prompt_overlap_blocked")
+        overlap = report["prompt_overlap"]
+        self.assertEqual(overlap["distinct_overlapping_prompts"], 1)
+        self.assertEqual(overlap["overlaps_by_split_pair"]["train:validation"], 1)
+        self.assertEqual(overlap["overlaps_by_split_pair"]["train:test"], 0)
+        self.assertEqual(overlap["skipped_short_user_turns"], 1)
+        self.assertNotIn("ışık", checked.stdout.lower())
+        self.assertNotIn("id-", checked.stdout + checked.stderr)
+
+    def test_overlap_passes_with_unique_prompts_and_rejects_missing_coverage(self):
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+
+        for idx, entry in enumerate(self.rows):
+            entry["messages"][1]["content"] = f"Deneme {idx} için özgün veri kullanarak liste hazırla."
+            entry["content_sha256"] = prepare.content_digest(entry["messages"])
+        for expected in ("dataset_verified", "prompt_overlap_no_coverage"):
+            if expected != "dataset_verified":
+                self.rows[1]["messages"][1]["content"] = "Tamam."
+                self.rows[1]["content_sha256"] = prepare.content_digest(self.rows[1]["messages"])
+            pq.write_table(pa.Table.from_pylist(self.rows, schema=prepare.schema_for(pa)),
+                           self.data, compression="ZSTD")
+            checked = self.cli("verify_dataset.py", self.data, "--expected-sha256", self.digest(),
+                               "--allow-license", "CC0-1.0", "--check-prompt-overlap")
+            self.assertEqual(checked.returncode, 0 if expected == "dataset_verified" else 3, checked)
+            self.assertEqual(json.loads(checked.stdout)["status"], expected)
+        failure = self.cli("verify_dataset.py", self.data, "--expected-sha256", "0" * 64,
+                           "--allow-license", "CC0-1.0", "--check-prompt-overlap")
+        self.assertEqual(failure.returncode, 2, failure)
+        self.assertEqual(failure.stdout, "")
