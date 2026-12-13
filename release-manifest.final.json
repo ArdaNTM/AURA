@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T04:40:55.509772+00:00",
-  "git_commit": "795ab1e7d99eda1fa254a89072a8c293557a2766",
+  "generated_at": "2026-12-13T05:12:01.630696+00:00",
+  "git_commit": "1ff68469aac411842c360566fb633e27b9b35e63",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:a113b1f75011f88a740c3d57fcb057476defbeb0c670bddb897c9838bbfdecfd",
-  "file_count": 686,
+  "release_digest": "sha256:32aafe39e61670825a09c294c12b23cd359df2fc285a541ddbba0e264d8db28a",
+  "file_count": 687,
   "files": [
     {
       "path": ".gitattributes",
@@ -642,7 +642,7 @@
     },
     {
       "path": "aura-ui/src/voice/useFullDuplexAura.ts",
-      "sha256": "90fe4f29b5677d3e5cc776b70d893bebba02ef975f20419b7e827fc45e206508"
+      "sha256": "3336b60d5a596288d256a53df3beb2d9d49ccef0a5024854150fb2fe7dd9fb41"
     },
     {
       "path": "aura-ui/src/voice/useSpeechReplay.ts",
@@ -714,7 +714,7 @@
     },
     {
       "path": "aura-ui/tests/voice-output-measurement.test.mjs",
-      "sha256": "d89f28d7422a6ee8e4353a10361e05acf296024a7536089d63fef5c5b97bb50e"
+      "sha256": "5d9f9bef5ece775d87acaf16a0041370684efb96763d28b1a7318cbcbe199a04"
     },
     {
       "path": "aura-ui/tests/voice-prefetch-browser-smoke.mjs",
@@ -750,7 +750,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "9b42d1a9fcc0e06263686133ba8b4a6e4f5a2a2e3de93f3944f5eff339f7c89d"
+      "sha256": "ec5892ec46ec590ab9d3ce6e7f5c746c68bd723e2af565274c9d5ef0cddba715"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -778,7 +778,11 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
-      "sha256": "80b1e34dc5e61f299f740df5eb1014b67b89c222885994da1ba571e2cb63ad25"
+      "sha256": "d3aaf95a82d3f72e5391dae31785921dbcaa8b84cca2943f112383427ea63368"
+    },
+    {
+      "path": "core/deployment/oci/oci_a1_launch_pair.py",
+      "sha256": "e7821d0bd044cdc927146582c6dfbd00b983e4312bc9c3a80fc48cf76041ed34"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -1126,7 +1130,7 @@
     },
     {
       "path": "core/src/aura_core/application/full_duplex_session.py",
-      "sha256": "19f4d1c42b5cfbf63d3e941acfe15d59ceb987df0e122fc844b108a5619f6d84"
+      "sha256": "fb201d8c6c7ad56ee8d0723e54a57cdf0514c7abf6356606d1128d38a7563c3f"
     },
     {
       "path": "core/src/aura_core/application/goal_planning.py",
@@ -1358,7 +1362,7 @@
     },
     {
       "path": "core/src/aura_core/application/speech_api.py",
-      "sha256": "4672e279d2655d2c49f7456536e59e0f3840250c9115292d3d376aa5cced261d"
+      "sha256": "1b7dcf4f727d12d2b554981d36d9c420ca8ce35f34f328f3b2e6f003839f3832"
     },
     {
       "path": "core/src/aura_core/application/stage_c_api.py",
@@ -2546,7 +2550,7 @@
     },
     {
       "path": "core/tests/test_full_duplex_session.py",
-      "sha256": "aa1222b2994f2d799f48b5948a124ab68bcb4674e851a1922561b36b08ae8d8b"
+      "sha256": "32e7a9c39de410675ec0d5c15d5a0beb70c1df9cdda4f4c6bc1da877a8769161"
     },
     {
       "path": "core/tests/test_jarvis_new_subsystems.py",

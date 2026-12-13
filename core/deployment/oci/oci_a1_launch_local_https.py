@@ -8,6 +8,10 @@ from pathlib import Path
 import stat
 import sys
 
+
+# Trust only this operator tool directory for local sibling imports in -I mode.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
 from oci_a1_source_bundle import HTTPS_CHAT
 from oci_a1_verify_stage import StageBlocked, verify
 

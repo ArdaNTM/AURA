@@ -153,3 +153,42 @@ sabit `/chat/reply` akışına bağlanır. Anahtar ve sohbet bu sekme dışına
 kaydedilmez. Önceki basit HTTPS metin istemcisi `/` adresinde değişmez.
 Statik ZIP tek başına yine Core'a bağlanmaz. Bu yerel çalışma, başka
 cihazla eşleme, internete açma veya Oracle kurulumu değildir.
+
+### Tek komutla aynı makinede birleşik Core + Web'i aç
+
+Bu seçenek önceki sentetik provadan farklıdır: doğrulanmış çiftin
+Core girişini ve Web arşivini tek komutla aynı makinede açar; mevcut
+**yerel** Ollama hizmetindeki kurulu modeli kullanır. Python ortamına
+Core'un kilitli bağımlılıklarını önceden kur. Paket/model indirmez,
+servis kurmaz veya var olan bir Core’u devralmaz. Bu yalnız metin profilinde
+Core harici MCP sağlayıcıları başlatmaz. Core ve Ollama loopback
+sınırında kalır. Cihaz kayıt dosyası, tarayıcının güvendiği 127.0.0.1 IP SAN
+içeren TLS sertifikası ve özel anahtarı önceden hazırlanmış olmalı.
+Anahtar ve cihaz kayıt dosyası servis hesabına ait, 0600 kipli normal
+dosyalar olmalı.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_launch_pair.py \
+  --directory "$ADAY_DIZINI" --commit "$COMMIT" --index-sha256 "$ADAY_SHA256" \
+  --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+  --devices /guvenli/devices.json --model qwen3:4b-instruct-2507-q4_K_M
+```
+
+TLS sertifikasını ayrı bir CA imzaladıysa bu CA sertifikasını
+`--trust-ca` ile ekle; TLS denetimini kapatma. Portlar varsayılan olarak
+Core 8000, HTTPS 8443, Ollama 11434'tür; değiştirmek için `--core-port`,
+`--port`, `--ollama-port` kullan. Komut tamamlanmış hazır bildirimi verince
+aynı makinede `https://127.0.0.1:8443/cihaz` yolunu aç ve yalnız cihaz
+anahtarını gir. Core ve geçit için geçici gizli anahtarlar oluşturulur;
+Owner ve servis anahtarı tarayıcıya verilmez. Ctrl+C'de veya bileşenlerden
+biri kapanırsa çift birlikte kapanır. Core'un geçici durumu temizlenir.
+Yalnız açıkça verdiğin `--tasks-dir` ve `--saved-chat-dir` özel dizinlerde
+istemcinin bilerek kaydettiği veriler kapanıştan sonra da durur.
+
+Otomatik çalıştırma için `--check` seçeneğini kullan; hazır kontrolünden
+sonra iki süreci kapatır. Gerçek model üzerinden tek sabit Türkçe
+deneme sorusu göndermek için ayrıca `--accept-device-key-file` ile bu
+hesaba ait 0600 kipli **cihaz** anahtarı dosyasını belirt. Sonuçta yalnız
+ilk metin ve toplam süre yazılır; anahtar veya yanıt metni yazılmaz.
+Kontrol yalnızca tamamlanan metin akışını doğrular; model kalitesi,
+ses, uzaktan erişim, gerçek OCI kurulumu veya cihaz kabulü değildir.

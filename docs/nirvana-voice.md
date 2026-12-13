@@ -125,3 +125,20 @@ Ara metin akışı yoktur; sonuç, mevcut gönderim onayını bekler.
 Mikrofon oturumu açıkken KWS, tarayıcıdan gelen PCM'yi yalnızca yerel Core'da
 işler. Bu ayar uzak istemci erişimi sağlamaz. Önceki profili geri almak
 için iki yeni ayarı kaldırıp Core'u yeniden başlatın.
+
+## Açık ses oturumunda yanıtı dinleme
+
+Gönderdiğiniz metne gelen akıştaki cümleler, yetki denetimli TTS üzerinden
+sentezlenir. Güncel Web tam çift yönlü oturumda sesi yalnızca kendi
+kimlik doğrulamalı yerel HTTP yanıtından alır ve sonraki cümleye tarayıcı
+oynatmayı bitirince geçer. Eski SSE ses yayınları bu oturuma ek ses çalmaz.
+Araya girmek veya oturumu kapatmak kuyruk ve bekleyen yanıtı iptal eder.
+Sekme arka plana geçerse mikrofon oturumu kapanır; tekrar açmak için yeniden
+başlatın. Ses metnini onaylamadan model veya araç çalışmaz.
+
+Ses hazırlığında `tts_browser_first_signal`, sentez isteğinin gönderilmesinden
+Web Audio analizörünün ilk ses sinyalini görmesine kadar ölçülür. Bu; LLM
+beklemesi, hoparlörün fiziksel çıkışı veya kullanıcı tarafından duyulan toplam
+gecikme değildir. `browser_first_audio` yalnızca ses yanıtının tarayıcıya
+varışından ilk analizör sinyaline kadar olan süreyi gösterir. Web ve Core'u aynı
+sürümden kullanın; eski Core'da sesli oturumun doğrudan yanıtı bulunmaz.

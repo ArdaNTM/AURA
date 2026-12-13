@@ -16,13 +16,15 @@ test("the proxy uses only valid monotonic intervals and the exact active session
   assert.equal(speechEventMatchesSession(null, null), false);
 });
 
-test("current session and cancellation guard playback, latency reporting and SpeechAudioStop", () => {
+test("foreground playback binds the current session, awaits WAV completion and ignores SSE audio", () => {
   const view = readFileSync(new URL("../src/voice/useFullDuplexAura.ts", import.meta.url), "utf8");
-  assert.match(view, /const playbackSession = sessionIdRef.current;\s+if \(!speechEventMatchesSession\(playbackSession, data.session_id\)\) return;/);
-  assert.match(view, /if \(!isCurrentPlayback\(\)\) return;\s+const milliseconds = browserOutputDelay/);
-  assert.match(view, /stage: "browser_first_audio", milliseconds/);
-  assert.match(view, /if \(speechEventMatchesSession\(sessionIdRef.current, data.session_id\)\) stopPlayer/);
-  assert.match(view, /sessionIdRef.current = null;\s+stopPlayer\(\);[\s\S]+await captureContext/);
+  assert.match(view, /const id = sessionId;\s+if \(!id \|\| id !== sessionIdRef.current/);
+  assert.match(view, /directPlaybackRef.current\?\.abort\(\)/);
+  assert.match(view, /return_audio: true,[\s\S]+controller.signal/);
+  assert.match(view, /if \(!isCurrent\(\)\) return false;[\s\S]+await playback.enqueue/);
+  assert.match(view, /stage: "tts_browser_first_signal"/);
+  assert.doesNotMatch(view, /event.event === "SpeechAudio(?:Ready|Stop)"/);
+  assert.match(view, /sessionIdRef.current = null;[\s\S]+stopPlayer\(\);[\s\S]+await captureContext/);
 });
 
 function clockedAudioFixture(t) {
