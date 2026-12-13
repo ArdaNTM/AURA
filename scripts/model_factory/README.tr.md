@@ -25,6 +25,12 @@ bash "$ACT" snapshot
 ```
 
 `init` bağımlılıkları ayrı ext4 sanal ortamına kilit ve hash kontrolüyle kurar.
+İndirme veya ilk bağımlılık yükleme yarım kalırsa aynı `init` komutunu
+yeniden çalıştır. Yalnız bu aracın aynı kilit özetiyle oluşturduğu özel
+sanal ortam devam ettirilir; tamamlanmış ortam yeniden kurulmaz. Önceki
+sürümlerin işaretsiz veya başka derlemenin ortamı yerinde kalır; araç
+dosyaları sahiplenmez veya silmez. Böyle bir ortam varsa inceleyip ayrı
+bir dizine taşıdıktan sonra yeni kurulum başlat.
 `snapshot` yalnız [Qwen3-4B-Instruct-2507’nin sabit sürümünü](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/tree/cdbee75f17c01a7cc42f958dc650907174af0554)
 indirir. Model, geçici veri, önbellek ve checkpoint’ler D:’deki VHDX içinde
 kalır. Üretim ortamı/driver kurulumu ve indirme bu teslim hazırlanırken

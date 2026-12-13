@@ -46,19 +46,104 @@ for folder in "$root/cache" "$root/tmp" "$root/models" "$root/runs" "$root/.venv
   [[ ! -L "$folder" && $(readlink -m "$folder") == "$folder" ]] ||
     fail 'Model Factory çalışma dizini yönlendirilmiş.'
 done
+# Ambient uv options must not redirect installs, choose an extra index, or
+# replace the locked dependency profile. Set our supported options below.
+for name in "${!UV_@}"; do unset "$name"; done
 export XDG_CACHE_HOME="$root/cache" UV_CACHE_DIR="$root/cache/uv" HF_HOME="$root/cache/huggingface" HF_XET_CACHE="$root/cache/huggingface/xet"
 export HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1
 export TMPDIR="$root/tmp" PYTHONDONTWRITEBYTECODE=1
 export PYTHONNOUSERSITE=1 UV_NO_CONFIG=1
-unset PYTHONPATH PYTHONHOME UV_SYSTEM_PYTHON UV_PYTHON_DOWNLOADS VIRTUAL_ENV UV_INDEX UV_INDEX_URL UV_EXTRA_INDEX_URL UV_DEFAULT_INDEX UV_FIND_LINKS
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
 python="$root/.venv/bin/python"
+venv="$root/.venv"
+pending="$venv/.aura-lock-sha256"
+ready="$venv/.aura-ready"
+lockfile="$here/train-cu128.lock"
+
+present() { [[ -e "$1" || -L "$1" ]]; }
+private_file() { [[ -f "$1" && ! -L "$1" && -O "$1" && $(stat -c '%a:%h' -- "$1") == '600:1' ]]; }
+lock_digest() { sha256sum -- "$1" | cut -d ' ' -f 1; }
+
+install_locked() {
+  local sum scratch done_file dir
+  # The private directory inode is the lock, so it remains stable across
+  # interruptions and can never be replaced by a leftover PID/lock file.
+  [[ $(stat -c '%a' -- "$root") == 700 ]] ||
+    fail 'Model Factory kökü 0700 kipli olmalı.'
+  exec 9<"$root"
+  flock -n 9 || fail 'Başka bir Model Factory kurulumu sürüyor.'
+  # Sync the very same bytes used for the identity, even if the source
+  # checkout changes while dependencies are being downloaded.
+  [[ $(readlink -m "$root/tmp") == "$root/tmp" && $(stat -c '%a' -- "$root/tmp") == 700 ]] ||
+    fail 'Model Factory geçici dizini 0700 kipli olmalı.'
+  lock_snapshot=$(mktemp --suffix=.txt -- "$root/tmp/.aura-lock.XXXXXXXX")
+  trap 'rm -f -- "$lock_snapshot"' EXIT
+  cat -- "$lockfile" >"$lock_snapshot"
+  sum=$(lock_digest "$lock_snapshot")
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || fail 'Bağımlılık kilidinin özeti alınamadı.'
+
+  if ! present "$venv"; then
+    # Identify the new directory before publishing it. uv builds the venv
+    # in place so Python and package entry points keep their correct paths.
+    scratch=$(mktemp -d -- "$root/.aura-venv-init.XXXXXXXX")
+    printf '%s\n' "$sum" >"$scratch/.aura-lock-sha256"
+    mv -T --no-clobber -- "$scratch" "$venv"
+    [[ ! -e "$scratch" ]] || fail 'Ortam hedefi oluştu; hiçbir dosyanın üzerine yazılmadı.'
+  fi
+
+  [[ -d "$venv" && ! -L "$venv" && -O "$venv" && $(stat -c '%a' -- "$venv") == 700 ]] &&
+    private_file "$pending" ||
+    fail 'Mevcut ortam bu kurulum tarafından oluşturulmamış; değiştirilmedi.'
+  cmp -s -- "$pending" <(printf '%s\n' "$sum") ||
+    fail 'Bağımlılık kilidi değişti; mevcut ortam değiştirilmedi.'
+  if present "$ready"; then
+    private_file "$ready" && cmp -s -- "$ready" <(printf '%s\n' "$sum") ||
+      fail 'Kurulum tamamlanma kaydı doğrulanamadı; ortam değiştirilmedi.'
+    printf '%s\n' 'Bu kilit için ortam zaten hazır.'
+    return
+  fi
+
+  # uv may link bin/python to the pinned interpreter, but must never
+  # install scripts or packages through a redirected destination directory.
+  for dir in "$venv/bin" "$venv/lib" "$venv/lib/python3.12" "$venv/lib/python3.12/site-packages"; do
+    if present "$dir"; then
+      [[ -d "$dir" && -O "$dir" && $(readlink -m "$dir") == "$dir" ]] ||
+        fail 'Ortamın kurulum yolu yönlendirilmiş; değiştirilmedi.'
+    fi
+  done
+  if present "$venv/pyvenv.cfg"; then
+    [[ -f "$venv/pyvenv.cfg" && ! -L "$venv/pyvenv.cfg" && -O "$venv/pyvenv.cfg" ]] ||
+      fail 'Mevcut Python ortamı yapılandırması geçersiz.'
+  fi
+  if [[ ! -x "$python" || ! -f "$venv/pyvenv.cfg" ]]; then
+    uv venv --allow-existing --no-python-downloads --python python3.12 "$venv"
+  fi
+  [[ $(readlink -f "$python") == "$(readlink -f "$(command -v python3.12)")" ]] ||
+    fail 'Python ortamı beklenen Python 3.12 çalıştırıcısına bağlı değil.'
+  uv pip sync --require-hashes --no-build --torch-backend cu128 \
+    --default-index https://pypi.org/simple --python "$python" "$lock_snapshot" ||
+    fail 'Bağımlılık kurulumu tamamlanmadı; aynı init komutuyla kaldığın yerden dene.'
+  # A dependency-only installation is valid without a GPU; CUDA fit/training
+  # remains a separate acceptance. Publish readiness only after imports work.
+  "$python" -B -c 'import torch, transformers, peft, trl, bitsandbytes; print("Bağımlılıklar hazır; CUDA erişimi:", torch.cuda.is_available())' ||
+    fail 'Bağımlılıklar yüklenemedi; aynı init komutuyla yeniden dene.'
+  done_file=$(mktemp -- "$venv/.aura-ready-stage.XXXXXXXX")
+  printf '%s\n' "$sum" >"$done_file"
+  mv -T --no-clobber -- "$done_file" "$ready"
+  [[ ! -e "$done_file" ]] || fail 'Kurulum kaydı oluştu; üzerine yazılmadı.'
+}
+
+# Older releases have no known provenance marker. Do not adopt or modify them
+# during init; preserve their existing read/operation behavior.
+if [[ "$sub" != init ]] && present "$pending"; then
+  private_file "$pending" && private_file "$ready" && cmp -s -- "$pending" "$ready" ||
+    fail 'Bağımlılık kurulumu yarım; aynı init komutunu yeniden çalıştır.'
+  cmp -s -- "$ready" <(lock_digest "$lockfile") ||
+    fail 'Bağımlılık kilidi değişti; bu ortamla eşleşen paketi kullan.'
+fi
 case "$sub" in
   init)
-    [[ ! -e "$root/.venv" ]] || fail 'Ortam zaten var; mevcut ortam değiştirilmedi.'
-    uv venv --no-python-downloads --python python3.12 "$root/.venv"
-    uv pip sync --require-hashes --no-build --torch-backend cu128 \
-      --default-index https://pypi.org/simple --python "$python" "$here/train-cu128.lock"
-    "$python" -B -c 'import torch, transformers, peft, trl, bitsandbytes; print("Bağımlılıklar hazır; CUDA erişimi:", torch.cuda.is_available())'
+    install_locked
     ;;
   snapshot)
     [[ $# == 0 ]] || fail 'Sabit model indirmesi ek seçenek kabul etmez.'
