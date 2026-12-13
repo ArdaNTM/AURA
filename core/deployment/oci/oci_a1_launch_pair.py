@@ -39,7 +39,12 @@ CORE_ROUTE = "/api/device/conversation"
 PROMPT = "Türkçe ve tek kısa cümleyle yanıtla: AURA bağlantı kontrolü başarılı mı?"
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,117}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 PRELOAD_DIGEST = re.compile(r"[a-f0-9]{64}", flags=re.ASCII)
-LAUNCH_CORE = "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('aura_core',run_name='__main__')"
+LAUNCH_CORE = (
+    "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); "
+    "from aura_core.application.local_model_preload import preload_from_environment; "
+    "preload_from_environment(); runpy.run_module('aura_core',run_name='__main__')"
+)
+LEGACY_LAUNCH_CORE = "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('aura_core',run_name='__main__')"
 
 
 class LaunchBlocked(ValueError):
@@ -259,7 +264,8 @@ def run(args, *, staged_pair=None):
                 launcher.extend((option, str(path.absolute())))
         if args.tasks_postgres_config is not None:
             launcher.extend(("--tasks-postgres-config", str(regular_input(args.tasks_postgres_config, stage, private=True))))
-        core = [sys.executable, "-IB", "-c", LAUNCH_CORE, str(stage / "core" / "src")]
+        core_entry = LAUNCH_CORE if args.local_chat_preload_sha256 else LEGACY_LAUNCH_CORE
+        core = [sys.executable, "-IB", "-c", core_entry, str(stage / "core" / "src")]
         with child(core, work=runtime, env=env) as core_process:
             wait_core(core_process, args.core_port, args.timeout)
             expect_core_auth(args.core_port, core_key)

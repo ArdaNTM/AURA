@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 
 import httpx
@@ -63,3 +64,11 @@ async def preload_local_chat_model(
     except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
         # Do not log paths, provider bodies or model contents on failure.
         raise RuntimeError("Configured local Ollama chat model could not be preloaded") from None
+
+def preload_from_environment() -> None:
+    """Optional preparation in the verified pair's child before its Core starts."""
+    digest = os.getenv("AURA_LOCAL_CHAT_PRELOAD_SHA256", "").strip()
+    if digest:
+        asyncio.run(preload_local_chat_model(
+            RuntimeConfig.from_environment(), BackendConfig.from_environment(), digest,
+        ))
