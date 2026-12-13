@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing, contextmanager
+from contextlib import closing
 import fcntl
 import hmac
 import http.client
@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_gpu_handoff import (
     INPUT_LIMIT, LIMIT, REQUEST, RESULT, WorkerError, digest, directory,
     encode, job, number, pin, present, read_at, require, run, unique_pairs,
-    write_once,
+    worker_lease, write_once,
 )
 from local_gpu_worker import TAG, UNBOUNDED_VRAM_MIB, Client, admit, timeout_handler, valid_budgets
 
@@ -312,37 +312,6 @@ def deliver(args, fd, context, auth, expected):
     return {"status": "worker_result_delivered", "result_sha256": expected}
 
 
-@contextmanager
-def worker_lease(path, job_fd, *, wait_seconds=0, confirm_wait=None):
-    with directory(path) as lease:
-        owner, job = os.fstat(lease), os.fstat(job_fd)
-        require((owner.st_dev, owner.st_ino) != (job.st_dev, job.st_ino),
-                "GPU kira dizini tekil iş dizini olamaz.")
-        deadline = time.monotonic() + wait_seconds
-        while True:
-            try:
-                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
-                if not wait_seconds:
-                    raise WorkerError("Yerel GPU kira dizini meşgul; uzak istek alınmadı.") from None
-                if confirm_wait is not None:
-                    confirm_wait()
-                    confirm_wait = None
-                remaining = deadline - time.monotonic()
-                if remaining > 0:
-                    time.sleep(min(.15, remaining))
-                if time.monotonic() >= deadline:
-                    raise WorkerError("GPU bekleme süresi doldu; uzak istek alınmadı.") from None
-        if wait_seconds:
-            # Holding an FD alone does not stop someone from replacing the
-            # named lock directory during a wait. Reopen privately and refuse
-            # to use a detached inode as the shared resource.
-            with directory(path) as current:
-                now = os.fstat(current)
-                require((owner.st_dev, owner.st_ino) == (now.st_dev, now.st_ino),
-                        "GPU kira dizini beklerken değişti; uzak istek alınmadı.")
-        yield lease
 
 def preadmit(args):
     check = SimpleNamespace(model=args.model, digest=args.model_sha256,

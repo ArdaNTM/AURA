@@ -541,4 +541,7 @@ class PostgresTaskAcceptance(unittest.TestCase):
                     status, payload = request(second, "complete", {"id": task["id"]})
                     self.assertEqual(status, 200)
                     self.assertEqual(payload["tasks"], [{**task, "completed": True}])
+                    self.assertEqual(request(first, "reopen", {"id": task["id"]}), (200, {"tasks": [task]}))
+                    self.assertEqual(request(first, "reopen", {"id": task["id"]}), (200, {"tasks": [task]}))
+                    self.assertEqual(request(second, "list"), (200, {"tasks": [task]}))
                     self.assertEqual(request(first, "delete", {"id": task["id"]}), (200, {"tasks": []}))

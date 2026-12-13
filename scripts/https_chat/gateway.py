@@ -31,7 +31,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javascript")}
 MAX_BODY = 17000
 SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete"}
-TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "complete", "delete")}
+TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "complete", "reopen", "delete")}
 DEVICE_SESSIONS_ROUTE = "/chat/device-sessions/list"
 TASK_LIMIT = 64
 TASK_BYTES = 48000
@@ -568,12 +568,13 @@ class PostgresTasks(DevicePostgres):
                     item = next((row for row in rows if row["id"] == data["id"]), None)
                     if item is None:
                         return 404, None
-                    if operation == "complete":
+                    if operation in {"complete", "reopen"}:
+                        completed = operation == "complete"
                         await connection.execute(
-                            "UPDATE aura_device.tasks_v1 SET completed = TRUE WHERE account = $1 AND id = $2",
-                            account, data["id"],
+                            "UPDATE aura_device.tasks_v1 SET completed = $3 WHERE account = $1 AND id = $2",
+                            account, data["id"], completed,
                         )
-                        item["completed"] = True
+                        item["completed"] = completed
                     elif operation == "delete":
                         await connection.execute(
                             "DELETE FROM aura_device.tasks_v1 WHERE account = $1 AND id = $2",
@@ -901,8 +902,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError()
             if operation == "list" and data:
                 raise ValueError()
-            if operation in {"delete", "complete"} and (set(data) != {"id"} or not isinstance(data["id"], str)
-                                             or not SNIPPET_ID.fullmatch(data["id"])):
+            if operation in {"delete", "complete", "reopen"} and (
+                    set(data) != {"id"} or not isinstance(data["id"], str) or not SNIPPET_ID.fullmatch(data["id"])):
                 raise ValueError()
             if operation == "create":
                 if (set(data) != {"title"} or not task_title(data["title"])
@@ -954,12 +955,12 @@ class Handler(BaseHTTPRequestHandler):
                     if tasks:
                         entry["completed"] = False
                     rows.append(entry)
-                elif operation == "complete":
+                elif operation in {"complete", "reopen"}:
                     entry = next((row for row in rows if row["id"] == data["id"]), None)
                     if entry is None:
                         self.fail(404)
                         return
-                    entry["completed"] = True
+                    entry["completed"] = operation == "complete"
                 elif operation == "delete":
                     updated = [row for row in rows if row["id"] != data["id"]]
                     if len(updated) == len(rows):

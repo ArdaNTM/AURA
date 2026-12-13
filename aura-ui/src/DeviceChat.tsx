@@ -29,7 +29,7 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
 
-  async function update(operation: "list" | "create" | "complete" | "delete", payload: Record<string, string>) {
+  async function update(operation: "list" | "create" | "complete" | "reopen" | "delete", payload: Record<string, string>) {
     if (!available || active.current) return;
     const key = getKey();
     if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
@@ -60,7 +60,7 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
         row.title.length > 320 || typeof row.completed !== "boolean")) throw new Error();
       setTasks(body.tasks);
       if (operation === "create") setTitle("");
-      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", complete: "Görev tamamlandı.", delete: "Görev silindi." }[operation]);
+      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", complete: "Görev tamamlandı.", reopen: "Görev yeniden açıldı.", delete: "Görev silindi." }[operation]);
     } catch {
       if (active.current === controller) {
         setTasks(null);
@@ -93,8 +93,10 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
         className="break-words rounded-lg border border-cyan-900/70 p-3">
         <p>{task.title} <span className="text-sm text-cyan-200/80">({task.completed ? "Tamamlandı" : "Açık"})</span></p>
         <div className="mt-2 flex flex-wrap gap-2">
-          {!task.completed && <button type="button" className="astral-pill" disabled={busy}
-            onClick={() => void update("complete", { id: task.id })}>Tamamlandı işaretle</button>}
+          <button type="button" className="astral-pill" disabled={busy}
+            onClick={() => void update(task.completed ? "reopen" : "complete", { id: task.id })}>
+            {task.completed ? "Görevi yeniden aç" : "Tamamlandı işaretle"}
+          </button>
           <button type="button" className="astral-pill" disabled={busy}
             onClick={() => void update("delete", { id: task.id })}>Görevi sil</button>
         </div>

@@ -108,8 +108,16 @@ def rename_no_replace(src_parent: int, src: str, dst_parent: int, dst: str) -> N
         raise OSError(code, os.strerror(code), dst)
 
 
+def flush_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 @contextmanager
-def publish_dir(target: Path):
+def publish_dir(target: Path, *, executable_bundle=False):
     # On a crash there can be private scratch, but the final name is either
     # absent (retry is safe) or contains the complete finished package.
     parent = trusted_dir(target.parent)
@@ -129,13 +137,19 @@ def publish_dir(target: Path):
                 if path.name.startswith(".private-"):
                     path.unlink()
                     continue
-                with open_regular(path, MAX_FILE) as stream:
-                    os.fsync(stream.fileno())
-            stage_fd = os.open(stage, dir_flags)
-            try:
-                os.fsync(stage_fd)
-            finally:
-                os.close(stage_fd)
+                if executable_bundle and path.name == "bin":
+                    if path.is_symlink() or not path.is_dir() or {p.name for p in path.iterdir()} != set(TOOLS):
+                        raise Invalid("Derleme araç dizini geçersiz.")
+                    for binary in path.iterdir():
+                        with open_regular(binary, MAX_FILE) as stream:
+                            if not os.fstat(stream.fileno()).st_mode & stat.S_IXUSR:
+                                raise Invalid("Derleme aracı çalıştırılabilir değil.")
+                            os.fsync(stream.fileno())
+                    flush_directory(path)
+                else:
+                    with open_regular(path, MAX_FILE) as stream:
+                        os.fsync(stream.fileno())
+            flush_directory(stage)
             stage_parent_fd = os.open(tmp, dir_flags)
             try:
                 rename_no_replace(stage_parent_fd, stage.name, parent_fd, target.name)
@@ -188,20 +202,33 @@ def build(args) -> dict:
     build_path = trusted_dir(args.build_dir.parent) / args.build_dir.name
     if build_path.is_relative_to(source):
         raise Invalid("Derleme dizini llama.cpp kaynak ağacının dışında olmalı.")
-    build_path.mkdir(mode=0o700)
     cmake = shutil.which("cmake")
     if cmake is None:
         raise Invalid("Ayrı Model Factory ortamında CMake gerekli.")
-    invoke("llama.cpp CPU yapılandırması", [cmake, "-S", str(source), "-B", str(build_path),
-           "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF",
-           "-DGGML_CUDA=OFF", "-DLLAMA_CURL=OFF", "-DLLAMA_BUILD_TESTS=OFF",
-           "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_SERVER=OFF",
-           "-DLLAMA_BUILD_TOOLS=ON"], build_path)
-    invoke("llama.cpp CPU derlemesi", [cmake, "--build", str(build_path), "--config", "Release",
-           "--parallel", str(args.jobs), "--target", *TOOLS], build_path)
-    receipt = {"schema": 1, "llama_commit": LLAMA_COMMIT,
-               "tools": {name: file_summary(build_path / "bin" / name) for name in TOOLS}}
-    write_json(build_path / "aura-build.json", receipt)
+    with publish_dir(build_path, executable_bundle=True) as stage:
+        # Never publish CMakeCache.txt: it names this disposable workspace.
+        workspace = stage.parent / "cmake"
+        workspace.mkdir(mode=0o700)
+        invoke("llama.cpp CPU yapılandırması", [cmake, "-S", str(source), "-B", str(workspace),
+               "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF",
+               "-DGGML_CUDA=OFF", "-DLLAMA_CURL=OFF", "-DLLAMA_BUILD_TESTS=OFF",
+               "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_SERVER=OFF",
+               "-DLLAMA_BUILD_TOOLS=ON"], workspace)
+        invoke("llama.cpp CPU derlemesi", [cmake, "--build", str(workspace), "--config", "Release",
+               "--parallel", str(args.jobs), "--target", *TOOLS], workspace)
+        tools = stage / "bin"
+        tools.mkdir(mode=0o700)
+        for name in TOOLS:
+            with open_regular(workspace / "bin" / name, MAX_FILE) as binary:
+                if not os.fstat(binary.fileno()).st_mode & stat.S_IXUSR:
+                    raise Invalid("Derleme aracı çalıştırılabilir değil.")
+                dest = tools / name
+                with dest.open("xb") as out:
+                    shutil.copyfileobj(binary, out)
+                    os.fchmod(out.fileno(), 0o700)
+        receipt = {"schema": 1, "llama_commit": LLAMA_COMMIT,
+                   "tools": {name: file_summary(tools / name) for name in TOOLS}}
+        write_json(stage / "aura-build.json", receipt)
     return receipt
 
 

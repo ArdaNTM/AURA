@@ -95,8 +95,10 @@ mkdir -m 700 "$HOME/aura-device-tasks"
 ```
 
 Stok Web paketinde `/cihaz` sayfasında geçerli bir v1 cihaz anahtarı girip
-**Görev listesini aç** düğmesini kullan. Başlık ekle, tamamlandı işaretle veya
-sil. Aynı sunucu hesabına ait geçerli diğer cihaz anahtarı da aynı listeyi görür;
+**Görev listesini aç** düğmesini kullan. Başlık ekle, tamamlandı işaretle, tamamlanan bir görevi yeniden aç veya sil.
+**Görevi yeniden aç** başlığı ve kaydı değiştirmez; yalnız görevi açık duruma
+getirir. Diğer cihazda güncel durumu görmek için listeyi yenile. Aynı sunucu
+hesabına ait geçerli diğer cihaz anahtarı da aynı listeyi görür;
 başka hesap ve eski tip anahtarlar listeye erişemez. Liste en fazla 64 kayıt
 tutar. Görevler sohbet girdisi değildir, araç çalıştırmaz, zamanlanmaz ve
 bildirim göndermez. Gateway hiçbir işleme kendiliğinden başlamaz.

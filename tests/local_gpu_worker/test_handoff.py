@@ -26,9 +26,9 @@ class HandoffCLI(unittest.TestCase):
         self.assertNotIn("Gizli", proc.stdout)
         return json.loads(proc.stdout)["request_sha256"]
 
-    def run_job(self, directory, port, sha, model_sha=DIGEST):
+    def run_job(self, directory, port, sha, model_sha=DIGEST, *, flags=()):
         return self.invoke("run", directory, "--port", str(port),
-                           "--request-sha256", sha, "--model", TAG, "--model-sha256", model_sha)
+                           "--request-sha256", sha, "--model", TAG, "--model-sha256", model_sha, *flags)
 
     def test_explicit_safe_job_receipt_uses_real_worker_and_never_replays(self):
         with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
@@ -87,6 +87,76 @@ class HandoffCLI(unittest.TestCase):
                 first.communicate(timeout=6)
                 self.assertEqual(first.returncode, 0)
             self.assertEqual(sum(path == "/api/chat" for path, _ in calls), 1)
+
+    def test_training_lease_blocks_local_inference_until_released(self):
+        from unittest.mock import patch
+
+        # Acquire exactly the lease used by train/cuda-fit, not a local mock.
+        with patch.object(sys, "path", [str(SCRIPT.parent / "model_factory"), *sys.path]):
+            from train_local import gpu_lease
+
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", context_length=512) as (port, calls):
+            p = Path(name)
+            job, lease = p / "job", p / "lease"
+            job.mkdir(mode=0o700)
+            lease.mkdir(mode=0o700)
+            sha = self.prepare(job)
+            flags = ("--gpu-lease-dir", str(lease), "--context", "512", "--max-tokens", "64",
+                     "--max-vram-mib", "2048")
+            self.assertEqual(self.run_job(job, port, sha, flags=("--gpu-wait-seconds", "1")).returncode, 2)
+            self.assertEqual(self.run_job(job, port, sha, flags=("--gpu-lease-dir", str(job))).returncode, 2)
+            with gpu_lease(lease):
+                blocked = self.run_job(job, port, sha, flags=flags)
+                self.assertEqual(blocked.returncode, 2)
+                self.assertIn("meşgul", blocked.stderr)
+                self.assertFalse((job / "result.json").exists())
+                self.assertEqual(calls, [])
+
+            accepted = self.run_job(job, port, sha, flags=flags)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            chat, = [payload for route, payload in calls if route == "/api/chat"]
+            self.assertEqual((chat["options"]["num_ctx"], chat["options"]["num_predict"]), (512, 64))
+            self.assertTrue((job / "result.json").exists())
+
+    def test_killing_handoff_parent_does_not_release_job_during_inference(self):
+        import fcntl
+        import os
+        import threading
+
+        release = threading.Event()
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", first_chat_release=release) as (port, calls):
+            p = Path(name)
+            sha = self.prepare(p)
+            with subprocess.Popen([sys.executable, "-B", str(SCRIPT), "run", "--directory", str(p),
+                                   "--port", str(port), "--request-sha256", sha, "--model", TAG,
+                                   "--model-sha256", DIGEST],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as first:
+                try:
+                    until = time.monotonic() + 4
+                    while not any(path == "/api/chat" for path, _ in calls) and time.monotonic() < until:
+                        time.sleep(.025)
+                    self.assertIn("/api/chat", [path for path, _ in calls])
+                    first.kill()
+                    first.wait(timeout=3)
+                    competing = self.run_job(p, port, sha)
+                    self.assertEqual(competing.returncode, 2)
+                    self.assertIn("zaten çalışıyor", competing.stderr)
+                    self.assertEqual(sum(path == "/api/chat" for path, _ in calls), 1)
+                finally:
+                    release.set()
+            fd = os.open(p, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                until = time.monotonic() + 4
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        self.assertLess(time.monotonic(), until, "worker did not release inherited lock")
+                        time.sleep(.025)
+                self.assertFalse((p / "result.json").exists())
+            finally:
+                os.close(fd)
 
     def test_worker_refusal_leaves_no_result_or_text(self):
         with tempfile.TemporaryDirectory() as name, endpoint("cpu") as (port, calls):

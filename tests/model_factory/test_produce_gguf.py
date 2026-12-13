@@ -126,6 +126,57 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
             (stage / "final.gguf").write_bytes(b"ready")
         self.assertEqual({p.name for p in target.iterdir()}, {"final.gguf"})
 
+    @unittest.skipUnless(sys.platform == "linux", "Atomic toolchain publication requires Linux")
+    def test_build_retries_same_target_and_publishes_only_executable_tools(self):
+        target = self.root / "toolchain"
+        source = self.root / "llama"
+        source.mkdir(mode=0o700)
+        args = SimpleNamespace(llama_src=source, build_dir=target, jobs=2)
+        calls = []
+
+        def cmake(label, command, workspace):
+            self.assertFalse(target.exists())
+            calls.append(workspace)
+            (workspace / "CMakeCache.txt").write_text(str(workspace))
+            tools = workspace / "bin"
+            tools.mkdir(exist_ok=True)
+            helper = tools / produce.TOOLS[0]
+            helper.write_bytes(b"unfinished")
+            raise produce.Invalid("configure failed after writing private files")
+
+        with patch.object(produce, "llama_source", return_value=source), \
+                patch.object(produce.shutil, "which", return_value="/usr/bin/cmake"), \
+                patch.object(produce, "invoke", side_effect=cmake):
+            with self.assertRaises(produce.Invalid):
+                produce.build(args)
+        self.assertFalse(target.exists())
+        self.assertFalse(calls[0].exists())
+
+        def finish(label, command, workspace):
+            self.assertFalse(target.exists())
+            if "--build" not in command:
+                (workspace / "CMakeCache.txt").write_text(str(workspace))
+                return
+            tools = workspace / "bin"
+            tools.mkdir()
+            for binary in produce.TOOLS:
+                path = tools / binary
+                path.write_bytes(b"#!/bin/sh\nprintf '%s' tool-ready\n")
+                path.chmod(0o700)
+
+        with patch.object(produce, "llama_source", return_value=source), \
+                patch.object(produce.shutil, "which", return_value="/usr/bin/cmake"), \
+                patch.object(produce, "invoke", side_effect=finish) as invokes:
+            receipt = produce.build(args)
+            with self.assertRaises(FileExistsError):
+                produce.build(args)
+            self.assertEqual(invokes.call_count, 2)
+        self.assertEqual(receipt["llama_commit"], produce.LLAMA_COMMIT)
+        self.assertEqual({path.name for path in target.iterdir()}, {"bin", "aura-build.json"})
+        for tool in produce.build_tools(target):
+            result = subprocess.run([tool], check=True, capture_output=True, timeout=5)
+            self.assertEqual(result.stdout, b"tool-ready")
+
     def test_wrong_base_or_pickle_refused_before_loading_runtime(self):
         base, adapter = (self.root / name for name in ("model", "adapter"))
         base.mkdir()

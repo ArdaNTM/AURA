@@ -303,6 +303,10 @@ class Sessions(unittest.TestCase):
                                 tablet_page.get_by_text("Görev tamamlandı.", exact=True).wait_for()
                                 page.get_by_role("button", name="Görev listesini yenile").click()
                                 page.get_by_text("(Tamamlandı)", exact=True).wait_for()
+                                page.get_by_role("button", name="Görevi yeniden aç").click()
+                                page.get_by_text("Görev yeniden açıldı.", exact=True).wait_for()
+                                tablet_page.get_by_role("button", name="Görev listesini yenile").click()
+                                tablet_page.get_by_text("(Açık)", exact=True).wait_for()
                                 tablet_page.get_by_role("button", name="Görevi sil").click()
                                 tablet_page.get_by_text("Görev silindi.", exact=True).wait_for()
                                 self.assertEqual(task(pc, "list"), (200, {"tasks": []}))
@@ -322,6 +326,12 @@ class Sessions(unittest.TestCase):
                     self.assertEqual([path.stat().st_mode & 0o777 for path in tasks_dir.iterdir()], [0o600])
                     self.assertEqual(task(tablet, "complete", {"id": task_id})[1]["tasks"][0]["completed"], True)
                     self.assertEqual(task(tablet, "complete", {"id": task_id})[1]["tasks"][0]["completed"], True)
+                    self.assertEqual(task(pc, "reopen", {"id": task_id, "account": "other-account"})[0], 422)
+                    self.assertEqual(task(pc, "reopen", {"id": "0" * 32})[0], 404)
+                    reopened = {"id": task_id, "title": "Ödev hazırlığı", "completed": False}
+                    self.assertEqual(task(pc, "reopen", {"id": task_id}), (200, {"tasks": [reopened]}))
+                    self.assertEqual(task(pc, "reopen", {"id": task_id}), (200, {"tasks": [reopened]}))
+                    self.assertEqual(task(tablet, "list"), (200, {"tasks": [reopened]}))
                     turn = {"message": "Merhaba", "answer": "Merhaba, nasıl yardımcı olayım?"}
                     self.assertEqual(snippet(pc, "save", turn), (200, {"ok": True}))
                     self.assertEqual([path.stat().st_mode & 0o777 for path in directory.iterdir()], [0o600])
@@ -341,6 +351,8 @@ class Sessions(unittest.TestCase):
                     install(issue_record("other-account", tablet))
                     self.assertEqual(request(pc, session_path, {})[0], 401)
                     self.assertEqual(len(request(tablet, session_path, {})[1]["devices"]), 1)
+                    self.assertEqual(task(pc, "reopen", {"id": task_id})[0], 401)
+                    self.assertEqual(task(tablet, "reopen", {"id": task_id})[0], 404)
                     self.assertEqual(request(tablet, "/chat/reply", context_request, stream=True)[0], 404)
                     self.assertEqual(len(observed), hits)
                     self.assertEqual(snippet(tablet, "list"), (200, {"snippets": []}))
@@ -375,7 +387,7 @@ class Sessions(unittest.TestCase):
                     while True:
                         try:
                             self.assertEqual(task(tablet, "list"),
-                                             (200, {"tasks": [{"id": task_id, "title": "Ödev hazırlığı", "completed": True}]}))
+                                             (200, {"tasks": [{"id": task_id, "title": "Ödev hazırlığı", "completed": False}]}))
                             break
                         except ConnectionRefusedError:
                             if time.monotonic() >= deadline:

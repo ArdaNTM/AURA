@@ -303,3 +303,12 @@ Temel ve aday aynı onaylı Türkçe test örneklerinden geçer; raporda yalnız
 toplu sonuçlar ve özetler vardır. Kabul eşiği veya kritik vaka düşerse inceleme
 gerekir. Sonuç başarılı olsa bile model, sunucu yapılandırması veya aktif
 etiket otomatik değiştirilmez; sonuç bu örnek kümesinin dışına genellenmez.
+
+`gguf build --llama-src … --build-dir …` artık CMake çalışma dosyalarını
+ve yarım derlemeyi nihai dizine koymaz. Başarılı derlemede yalnız iki
+çalıştırılabilir araç (`bin/llama-imatrix`, `bin/llama-quantize`) ve
+`aura-build.json` özeti birlikte görünür. Derleme kesilirse ve nihai hedef
+oluşmamışsa aynı yeni hedefle tekrar çalıştır; mevcut bir hedefe hiçbir
+zaman yazılmaz. Zorla sonlandırma, ayrı bir özel geçici dizin bırakabilir.
+Bu bir derleme önbelleği değil, `gguf prepare` ve `gguf from-run` için
+kullanıma hazır doğrulanabilir araç paketidir.

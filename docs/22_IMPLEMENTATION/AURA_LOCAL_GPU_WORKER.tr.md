@@ -77,6 +77,19 @@ otomatik tekrar yoktur. Bu, aynı makinede ve aynı hesapta bir iş teslimi
 yoludur; Oracle kuyruğu, ağ dinleyicisi, kimlik paylaşımı ve gerçek GPU
 kabulü değildir.
 
+Aynı GPU üzerinde Model Factory eğitimi ve yerel çıkarım yapıyorsan,
+`run` komutuna eğitimin ve HTTPS çalışanın kullandığı **aynı** Linux
+dizinini `--gpu-lease-dir "$ORTAK_GPU_KIRASI"` olarak ver. Dizin bu
+hesaba ait 0700 izinli, iş dizininden ayrı ve Linux dosya sisteminde
+olmalı. Kira meşgulse varsayılan olarak Ollama'ya bağlanmadan reddedilir;
+`--gpu-wait-seconds 10` gibi bir seçenekle en fazla 30 saniye bekleyebilirsin.
+Dizini kullanan süreç ölse bile mevcut çalışan bitene kadar iş ve ortak GPU
+kilidini tutar. Bu, aynı kirayı kullanmayan süreçleri durdurmaz.
+
+Yerel `run` için de `--context`, `--max-tokens`, `--min-vram-mib` ve
+`--max-vram-mib` ayrı operatör seçenekleridir. Sonlu VRAM tavanıyla
+`--warmup` kullanılamaz; modeli önce aynı bağlam boyutuyla yerelde yükle.
+
 ## Oracle ile ayrı Linux/WSL2 çalışanı arasında tek iş (isteğe bağlı)
 
 İlk olarak yukarıdaki `prepare` adımıyla Oracle'daki özel bir dizinde

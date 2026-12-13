@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import hmac
 import io
@@ -14,8 +14,10 @@ import secrets
 import stat
 import subprocess
 import sys
+import time
 
-from local_gpu_worker import INPUT_LIMIT, SHA, TAG, WorkerError, job, number, unique_pairs
+from local_gpu_worker import (INPUT_LIMIT, SHA, TAG, UNBOUNDED_VRAM_MIB, WorkerError,
+                              job, number, unique_pairs, valid_budgets)
 
 REQUEST = "request.json"
 RESULT = "result.json"
@@ -92,6 +94,41 @@ def pin(value):
     return value
 
 
+@contextmanager
+def worker_lease(path, job_fd, *, wait_seconds=0, confirm_wait=None):
+    import fcntl
+
+    with directory(path) as lease:
+        owner, job = os.fstat(lease), os.fstat(job_fd)
+        require((owner.st_dev, owner.st_ino) != (job.st_dev, job.st_ino),
+                "GPU kira dizini tekil iş dizini olamaz.")
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            try:
+                fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not wait_seconds:
+                    raise WorkerError("Yerel GPU kira dizini meşgul; iş başlatılmadı.") from None
+                if confirm_wait is not None:
+                    confirm_wait()
+                    confirm_wait = None
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(min(.15, remaining))
+                if time.monotonic() >= deadline:
+                    raise WorkerError("GPU bekleme süresi doldu; iş başlatılmadı.") from None
+        if wait_seconds:
+            # Holding an FD alone does not stop someone from replacing the
+            # named lock directory during a wait. Reopen privately and refuse
+            # to use a detached inode as the shared resource.
+            with directory(path) as current:
+                now = os.fstat(current)
+                require((owner.st_dev, owner.st_ino) == (now.st_dev, now.st_ino),
+                        "GPU kira dizini beklerken değişti; iş başlatılmadı.")
+        yield lease
+
+
 def run(args, fd, *, lease_fd=None):
     import fcntl
 
@@ -114,12 +151,11 @@ def run(args, fd, *, lease_fd=None):
         if (value := getattr(args, key, None)) is not None:
             argv.extend(("--" + key.replace("_", "-"), str(value)))
     # The worker is this app's fixed, versioned sibling, never selected by the request.
-    # Keep the same open-file description in the fixed worker. If its
-    # parent is killed during inference, this still owns the kernel lease
-    # until that bounded worker process exits.
-    inherited_lease = () if lease_fd is None else (lease_fd,)
+    # Keep both open-file descriptions in the fixed worker until it exits.
+    # A killed parent must not release the job or GPU lock mid-inference.
+    inherited_locks = (fd,) if lease_fd is None else (fd, lease_fd)
     result = subprocess.run(argv, input=clean, capture_output=True, timeout=args.timeout + 2,
-                            pass_fds=inherited_lease, env={"PATH": os.defpath, "LANG": "C.UTF-8"})
+                            pass_fds=inherited_locks, env={"PATH": os.defpath, "LANG": "C.UTF-8"})
     require(result.returncode == 0 and 0 < len(result.stdout) <= LIMIT, "Yerel GPU işi tamamlanamadı.")
     reply = json.loads(result.stdout, object_pairs_hook=unique_pairs)
     require(isinstance(reply, dict) and set(reply) == {
@@ -151,6 +187,15 @@ def main():
             entry.add_argument("--port", type=number(1, 65535), default=11434)
             entry.add_argument("--timeout", type=number(1, 120), default=45)
             entry.add_argument("--warmup", action="store_true")
+            entry.add_argument("--gpu-lease-dir", type=Path,
+                               help="Eğitim ve çıkarımın ortak 0700 izinli GPU kira dizini.")
+            entry.add_argument("--gpu-wait-seconds", type=number(0, 30), default=0,
+                               help="Ortak kira için en çok 0–30 saniye bekle.")
+            entry.add_argument("--context", type=number(256, 8192), default=2048)
+            entry.add_argument("--max-tokens", type=number(1, 1024), default=256)
+            entry.add_argument("--min-vram-mib", type=number(256, UNBOUNDED_VRAM_MIB), default=256)
+            entry.add_argument("--max-vram-mib", type=number(256, UNBOUNDED_VRAM_MIB),
+                               default=UNBOUNDED_VRAM_MIB)
         if name == "read":
             entry.add_argument("--result-sha256", type=pin, required=True)
     args = parser.parse_args()
@@ -160,7 +205,13 @@ def main():
             output = {"status": "local_request_ready",
                       "request_sha256": write_once(fd, REQUEST, {"message": job(sys.stdin.buffer)})}
         elif args.action == "run":
-            output = run(args, fd)
+            require(valid_budgets(args), "GPU bütçesi geçersiz; VRAM üst sınırı varken model önceden yüklü olmalı.")
+            require(not args.gpu_wait_seconds or args.gpu_lease_dir is not None,
+                    "GPU beklemek için ortak kira dizini gerekli.")
+            lease = (worker_lease(args.gpu_lease_dir, fd, wait_seconds=args.gpu_wait_seconds)
+                     if args.gpu_lease_dir is not None else nullcontext())
+            with lease as lease_fd:
+                output = run(args, fd, lease_fd=lease_fd)
         else:
             body = read_at(fd, RESULT, LIMIT)
             require(hmac.compare_digest(digest(body), args.result_sha256), "Sonuç onaylanan özetle eşleşmedi.")
