@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -134,13 +135,80 @@ def encode_chat(tokenizer, messages, max_length):
     return ids, labels
 
 
-def verify_checkpoint(path, step):
+def checkpoint_files(require_scaler=False):
+    return (*CHECKPOINT_FILES, "scaler.pt") if require_scaler else CHECKPOINT_FILES
+
+
+def verify_checkpoint(path, step, *, require_scaler=False):
     require(path.is_dir() and not path.is_symlink(), "Devam noktası bulunamadı.")
-    require(all(file_ready(path / name) for name in (*CHECKPOINT_FILES, DONE)),
+    require(all(file_ready(path / name) for name in (*checkpoint_files(require_scaler), DONE)),
             "Devam noktası eksik veya tamamlanmamış.")
     require(read_json(path / DONE) == {"step": step}
             and read_json(path / "trainer_state.json").get("global_step") == step,
             "Devam noktası adımı eşleşmiyor.")
+
+
+@contextmanager
+def run_lock(run):
+    """Linux releases an advisory lease even after a hard process stop."""
+    import fcntl
+
+    fd = os.open(run / ".training.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+                 | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and info.st_nlink == 1 and not info.st_mode & 0o077,
+                "Özel eğitim kilidi geçersiz.")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise gate.ValidationError("Bu çalışma için eğitim zaten sürüyor.") from None
+        # Keep the inode in place so two processes cannot hold different locks.
+        yield
+    finally:
+        os.close(fd)
+
+
+def make_collator(torch, tokenizer, max_length):
+    def collator(rows):
+        batch = col.collate([(row["input_ids"], row["labels"]) for row in rows],
+                             pad_id=tokenizer.pad_token_id, max_sequence_tokens=max_length, align=8)
+        return {key: torch.tensor(value, dtype=torch.long) for key, value in batch.items()}
+
+    return collator
+
+
+def checkpoint_callback(callback_base, *, require_scaler=False):
+    class MarkCheckpoint(callback_base):
+        def on_save(self, config, state, control, **kwargs):
+            point = Path(config.output_dir) / f"checkpoint-{state.global_step}"
+            require(all(file_ready(point / name) for name in checkpoint_files(require_scaler)),
+                    "Checkpoint tamamlanamadı: optimizer, zamanlayıcı, adapter veya FP16 scaler eksik.")
+            write_json(point / DONE, {"step": state.global_step})
+            return control
+
+    return MarkCheckpoint()
+
+
+def trainer_options(args, checkpoints, *, bf16):
+    return dict(output_dir=str(checkpoints), dataset_kwargs={"skip_prepare_dataset": True},
+                packing=False, max_length=args.max_length, remove_unused_columns=False,
+                per_device_train_batch_size=1, per_device_eval_batch_size=1,
+                gradient_accumulation_steps=args.accumulate, gradient_checkpointing=True,
+                gradient_checkpointing_kwargs={"use_reentrant": False}, max_steps=args.steps,
+                save_strategy="steps", save_steps=args.save_steps, save_total_limit=3,
+                eval_strategy="steps", eval_steps=args.save_steps, prediction_loss_only=True,
+                learning_rate=2e-4, optim="paged_adamw_8bit", bf16=bf16, fp16=not bf16,
+                seed=args.seed, data_seed=args.seed, report_to=[], push_to_hub=False)
+
+
+
+def recover_final_adapter(model, checkpoint):
+    from peft import PeftModel
+
+    return PeftModel.from_pretrained(model, checkpoint, is_trainable=False,
+                                    local_files_only=True)
 
 
 def train(args):
@@ -193,10 +261,7 @@ def train(args):
     if args.resume_step is None:
         run.mkdir(mode=0o700, parents=False, exist_ok=False)
     private_dir(run)
-    lock = run / ".training.lock"
-    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    os.close(fd)
-    try:
+    with run_lock(run):
         resume = None
         if args.resume_step is None:
             write_json(run / RUN, identity)
@@ -207,7 +272,7 @@ def train(args):
             private_dir(checkpoints)
             require(not adapter.exists() and not adapter.is_symlink(), "Bitmiş adapter zaten var.")
             candidate = checkpoints / f"checkpoint-{args.resume_step}"
-            verify_checkpoint(candidate, args.resume_step)
+            verify_checkpoint(candidate, args.resume_step, require_scaler=not bf16)
             steps = [int(p.name[11:]) for p in checkpoints.glob("checkpoint-*") if p.name[11:].isdigit()]
             require(max(steps, default=0) == args.resume_step, "Yalnız son tamamlanmış nokta ile devam edilir.")
             resume = str(candidate)
@@ -221,36 +286,25 @@ def train(args):
         model.config.use_cache = False
         model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True,
                                                gradient_checkpointing_kwargs={"use_reentrant": False})
-        model = get_peft_model(model, LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,
-                     target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], task_type="CAUSAL_LM", bias="none"))
+        if args.resume_step == args.steps:
+            # Trainer.train() can execute another step when the checkpoint was
+            # saved at max_steps mid-epoch. Re-export the verified final LoRA
+            # directly if training finished but adapter publication was stopped.
+            model = recover_final_adapter(model, resume)
+            completed_steps = args.steps
+        else:
+            model = get_peft_model(model, LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,
+                         target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], task_type="CAUSAL_LM", bias="none"))
 
-        def collator(rows):
-            batch = col.collate([(row["input_ids"], row["labels"]) for row in rows],
-                                 pad_id=tokenizer.pad_token_id, max_sequence_tokens=args.max_length, align=8)
-            return {key: torch.tensor(value, dtype=torch.long) for key, value in batch.items()}
-
-        class MarkCheckpoint(TrainerCallback):
-            def on_save(self, config, state, control, **kwargs):
-                point = Path(config.output_dir) / f"checkpoint-{state.global_step}"
-                require(all(file_ready(point / name) for name in CHECKPOINT_FILES),
-                        "Checkpoint tamamlanamadı: optimizer, zamanlayıcı veya adapter eksik.")
-                write_json(point / DONE, {"step": state.global_step})
-                return control
-
-        trainer = SFTTrainer(model=model, processing_class=tokenizer, data_collator=collator,
-            args=SFTConfig(output_dir=str(checkpoints), dataset_kwargs={"skip_prepare_dataset": True},
-                packing=False, max_length=args.max_length, remove_unused_columns=False,
-                per_device_train_batch_size=1, per_device_eval_batch_size=1,
-                gradient_accumulation_steps=args.accumulate, gradient_checkpointing=True,
-                gradient_checkpointing_kwargs={"use_reentrant": False}, max_steps=args.steps,
-                save_strategy="steps", save_steps=args.save_steps, save_total_limit=3,
-                eval_strategy="steps", eval_steps=args.save_steps, prediction_loss_only=True,
-                learning_rate=2e-4, optim="paged_adamw_8bit", bf16=bf16, fp16=not bf16,
-                seed=args.seed, data_seed=args.seed, report_to=[], push_to_hub=False),
-            train_dataset=Dataset.from_list(split_rows["train"]),
-            eval_dataset=Dataset.from_list(split_rows["validation"]), callbacks=[MarkCheckpoint()])
-        trainer.train(resume_from_checkpoint=resume)
-        require(trainer.state.global_step == args.steps, "Eğitim istenen adımda tamamlanmadı.")
+            trainer = SFTTrainer(model=model, processing_class=tokenizer,
+                data_collator=make_collator(torch, tokenizer, args.max_length),
+                args=SFTConfig(**trainer_options(args, checkpoints, bf16=bf16)),
+                train_dataset=Dataset.from_list(split_rows["train"]),
+                eval_dataset=Dataset.from_list(split_rows["validation"]),
+                callbacks=[checkpoint_callback(TrainerCallback, require_scaler=not bf16)])
+            trainer.train(resume_from_checkpoint=resume)
+            completed_steps = trainer.state.global_step
+            require(completed_steps == args.steps, "Eğitim istenen adımda tamamlanmadı.")
         with tempfile.TemporaryDirectory(prefix=".adapter-stage-", dir=run) as tmp:
             stage = Path(tmp) / "adapter"
             model.save_pretrained(stage, safe_serialization=True)
@@ -259,9 +313,7 @@ def train(args):
             require(not adapter.exists() and not adapter.is_symlink(), "Adapter hedefi zaten var.")
             stage.rename(adapter)
         return {"status": "local_adapter_saved", "revision": args.revision, "rows": counts,
-                "steps": trainer.state.global_step, "precision": identity["precision"]}
-    finally:
-        lock.unlink()
+                "steps": completed_steps, "precision": identity["precision"]}
 
 
 def main():
