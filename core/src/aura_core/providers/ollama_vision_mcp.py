@@ -115,7 +115,7 @@ class LocalOllamaVisionMCP:
     def __init__(
         self, *, model: str = "qwen2.5vl:3b",
         base_url: str = "http://127.0.0.1:11434",
-        timeout: float = 60.0,
+        timeout: float = 60.0, manifest_sha256: str | None = None,
     ) -> None:
         validated_url = _validate_local_url(base_url)
         if (
@@ -126,8 +126,11 @@ class LocalOllamaVisionMCP:
         ):
             raise ValueError("Invalid local model or timeout")
         self._backend = LocalOllamaVisionProvider(
-            model=model, base_url=validated_url, timeout=float(timeout),
+            model=model, base_url=validated_url, timeout=float(timeout), manifest_sha256=manifest_sha256,
         )
+
+    async def verify_installed(self) -> None:
+        await self._backend.verify_installed()
 
     async def list_tools(self) -> tuple[MCPTool, ...]:
         return (MCPTool(
@@ -186,13 +189,14 @@ def register_local_ollama_vision(
     capabilities: CapabilityRegistry,
     model: str = "qwen2.5vl:3b",
     base_url: str = "http://127.0.0.1:11434",
+    timeout: float = 60.0, manifest_sha256: str | None = None,
 ) -> LocalOllamaVisionMCP:
     """Opt-in local provider registration; never installs a permission policy."""
     if not (isinstance(services, ServiceRegistry)
             and isinstance(providers, ProviderRegistry)
             and isinstance(capabilities, CapabilityRegistry)):
         raise TypeError("Existing authoritative AURA Core registries are required")
-    instance = LocalOllamaVisionMCP(model=model, base_url=base_url)
+    instance = LocalOllamaVisionMCP(model=model, base_url=base_url, timeout=timeout, manifest_sha256=manifest_sha256)
     if any(x.definition.provider_id == _PROVIDER for x in providers.records()):
         raise ValueError("Local vision provider already registered")
     if capabilities.providers(_CAPABILITY):

@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T17:10:52.993538+00:00",
-  "git_commit": "1318bc38d25f8d2f6db48e0d520efc002467934f",
+  "generated_at": "2026-12-13T17:34:37.884367+00:00",
+  "git_commit": "ba94f338b62e3bcbb46a3031f4b3bb84f21cf85a",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:e57d8ebdf3d39d296bd189024c17ee674c3c9c4a63979f4c9c92884ac8d875cf",
-  "file_count": 702,
+  "release_digest": "sha256:5445234267e5c2b18f5874f90dfb820edb8934894a3c36d89a62c18e44cc1d85",
+  "file_count": 704,
   "files": [
     {
       "path": ".gitattributes",
@@ -398,11 +398,15 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "5f1483cb05d4230e47e409dcbb09badfc22b5925d71270e6d9648a1af5946d2a"
+      "sha256": "9df705628a3b8adc3a29c677a55878f37a0d14e6e38c411c62f131cbda8f14d9"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
       "sha256": "0e8ad61fcf277023955c0fdcc5a28b51f4ce172c6bcbc940e9068a2011480b4b"
+    },
+    {
+      "path": "aura-ui/src/DeviceVision.tsx",
+      "sha256": "f358f3cb36a0de4c1b4263d87c7a16e1bd66ca6db9053ba27b18b944657ee100"
     },
     {
       "path": "aura-ui/src/documents/localCitationReport.ts",
@@ -766,7 +770,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "8713b653480db39f4aa6255fc8b0f276db6f342102cdc4a40d1738f886a1d675"
+      "sha256": "792a4cd5fa24c4762250945be15c6d7001ed3829d40f64996aeba4f8e85aa7ea"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -798,15 +802,15 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_install_pair.py",
-      "sha256": "43c6155122e27c6333617554d4c3eca2be4e41cbeab2b707f4647541c6885761"
+      "sha256": "0e94c48c22b78f0a41bdb548cf9c13f2148fd7e248e8cfb1217cf3981971e637"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
-      "sha256": "baea393f4af423d2744519369be8a642c4993518fb466cc981695fa7e3a74879"
+      "sha256": "0c327eb34ff883d5d891cdcc40f0007c6f532f76d1ae73f14d6964ecd012a8b4"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_pair.py",
-      "sha256": "18f917f7829b2aaf7022f15b4f25825ccec197fcf437a0a2bffc09533f736dc5"
+      "sha256": "7a85e36253922b75e5deb304b5da0c8ecad1125650935fd63668043a8aaaca29"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -1291,6 +1295,10 @@
     {
       "path": "core/src/aura_core/application/paired_device_transcription.py",
       "sha256": "f19ecc1f4ba99cb1345a6a6a4862a4c7f0807200ab9605a26d15c6105b72b1a2"
+    },
+    {
+      "path": "core/src/aura_core/application/paired_device_vision.py",
+      "sha256": "cc31a778c030a813a74e7460d080555f50dec54605d8e7f7887617c24ef77581"
     },
     {
       "path": "core/src/aura_core/application/paired_device_voice.py",
@@ -2286,7 +2294,7 @@
     },
     {
       "path": "core/src/aura_core/providers/local_vision.py",
-      "sha256": "8711e718d8132d4a237f8f57c802161e91aa209c158ce8fe7f2531fc1d2c40b9"
+      "sha256": "bae18b001a981ff1986547e7f849087e3cf5262a57d826afdccedadba39259ef"
     },
     {
       "path": "core/src/aura_core/providers/managed_applications_mcp.py",
@@ -2298,7 +2306,7 @@
     },
     {
       "path": "core/src/aura_core/providers/ollama_vision_mcp.py",
-      "sha256": "68d3f18d979f5a90c62bd02852e7297d59753d01bf1c44fa41a66225a0caa8e9"
+      "sha256": "3bd7d476598b593996ac6d275716e818e17f2369e0c071d128ce2f123af39470"
     },
     {
       "path": "core/src/aura_core/providers/opencv_camera_mcp.py",
@@ -2730,7 +2738,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "2b6a068692d74139b4ea85efd603c7ddf36941a50ec3220a64259ab04b3150c3"
+      "sha256": "6b8fbedcbdabd5e2bc8b9d5bb2c5efed1d82159ee910a1eb24848e9326310ab0"
     },
     {
       "path": "scripts/https_chat/index.html",
@@ -2774,7 +2782,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "153aba87eec0c6d49cf7c552248c8a13144472299bfe392f8ad77d23abbee122"
+      "sha256": "c49b286c715348d5276a0f61e9bf3fa1bc38e03f3e96fdc62165e8920b9bb897"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

@@ -72,11 +72,11 @@ sys.exit(module.main())
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux and OpenSSL")
 class LocalHttpsWorker(unittest.TestCase):
-    def profile(self, root, *, drop=None, message=MESSAGE, resource_limits=()):
+    def profile(self, root, *, drop=None, message=MESSAGE, resource_limits=(), token=TOKEN):
         for name in ("controller", "worker", "reject", "lease"):
             (root / name).mkdir(mode=0o700)
         key = root / "channel-key"
-        key.write_text(TOKEN + "\n", encoding="ascii")
+        key.write_text(token + "\n", encoding="ascii")
         key.chmod(0o600)
         wrong_key = root / "other-key"
         wrong_key.write_text("aura-gpu-" + "y" * 43 + "\n", encoding="ascii")
@@ -97,6 +97,78 @@ class LocalHttpsWorker(unittest.TestCase):
                 "--channel-port", str(port), *resource_limits]
         daemon = self.offer(root, key, cert, args, drop=drop)
         return key, wrong_key, cert, cert_sha, request_sha, args, daemon
+
+    def test_batch_runs_two_independent_tls_approvals_and_does_not_repeat(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            root = Path(name)
+            workers = root / "batch"
+            workers.mkdir(mode=0o700)
+            lease = root / "batch-lease"
+            lease.mkdir(mode=0o700)
+            rows = []
+            peers = []
+            for index in ("a", "b"):
+                server = root / index
+                server.mkdir(mode=0o700)
+                used = f"aura-gpu-{index * 43}"
+                key, _, cert, cert_sha, request_sha, values, peer = self.profile(
+                    server, message=json.dumps({"message": f"Türkçe güvenli ürün özeti {index}."}),
+                    token=used,
+                )
+                (workers / f"worker-{index}").mkdir(mode=0o700)
+                shutil.copyfile(key, workers / f"token-{index}")
+                (workers / f"token-{index}").chmod(0o600)
+                shutil.copyfile(cert, workers / f"ca-{index}.crt")
+                channel = int(values[values.index("--channel-port") + 1])
+                rows.append(dict(directory=f"worker-{index}", channel_key=f"token-{index}",
+                                 trust_ca=f"ca-{index}.crt", channel_port=channel, offer_host_port=channel,
+                                 request_sha256=request_sha, server_cert_sha256=cert_sha))
+                peers.append((server, peer))
+            plan = workers / "approved.json"
+            value = {"version":1, "model":TAG,"model_sha256":DIGEST, "budget": {
+                "context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1048576,
+            }, "jobs": rows}
+            raw = json.dumps(value).encode()
+            plan.write_bytes(raw)
+            plan.chmod(0o600)
+            prefix = [sys.executable, "-IB", SCRIPT]
+            args = ["--plan", plan, "--plan-sha256", hashlib.sha256(raw).hexdigest()]
+            run = [*prefix, "pull-batch", *args, "--gpu-lease-dir", lease, "--port", str(port),
+                   "--batch-seconds", "30", "--timeout", "8"]
+            inspect = [*prefix, "inspect-batch", *args]
+
+            def call(argv, code=0):
+                result = subprocess.run(argv, capture_output=True, text=True, timeout=35)
+                self.assertEqual(result.returncode, code, result.stderr)
+                if code == 0:
+                    self.assertNotIn(ANSWER, result.stdout)
+                    for index in ("a", "b"):
+                        self.assertNotIn(f"aura-gpu-{index * 43}", result.stdout + result.stderr)
+                    return json.loads(result.stdout)
+
+            call([*run, "--plan-sha256", "d" * 64], code=2)
+            self.assertEqual(calls, [])
+            self.assertFalse(any((server / "controller" / "claim.json").exists() for server, _ in peers))
+            self.assertEqual([x["status"] for x in call(inspect)["jobs"]], ["ready", "ready"])
+            accepted = call(run)
+            self.assertEqual([x["status"] for x in accepted["jobs"]], ["delivered", "delivered"])
+            for index, (server, peer) in enumerate(peers):
+                out, err = peer.communicate(timeout=5)
+                self.assertEqual(peer.returncode, 0, err)
+                self.assertEqual(accepted["jobs"][index]["result_sha256"], json.loads(out)["result_sha256"])
+                self.assertTrue((server / "controller" / "claim.json").exists())
+            self.assertEqual([route for route, _ in calls].count("/api/chat"), 2)
+            self.assertEqual(call(inspect), accepted)
+            (workers / "token-a").unlink()  # A fully reserved plan needs no credentials on repeat.
+            self.assertEqual(call(run), accepted)
+            self.assertEqual([route for route, _ in calls].count("/api/chat"), 2)
+
+            # A local result without batch receipt is not evidence of delivery.
+            (workers / "worker-a" / "batch-receipt.json").unlink()
+            stale = subprocess.run(run, capture_output=True, text=True, timeout=5)
+            self.assertEqual(stale.returncode, 3, stale.stderr)
+            self.assertEqual(json.loads(stale.stdout)["jobs"][0]["status"], "local_result_not_confirmed")
+            self.assertEqual([route for route, _ in calls].count("/api/chat"), 2)
 
     def offer_command(self, root, key, cert, args, *, drop=None, recover=None):
         prefix = [SCRIPT] if drop is None else ["-c", DROP, SCRIPT, drop]

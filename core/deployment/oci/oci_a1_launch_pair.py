@@ -50,6 +50,8 @@ VOICE_INIT = ("from aura_core.application.paired_device_voice import install_fro
               "install_from_environment(); ")
 TRANSCRIPTION_INIT = ("from aura_core.application.paired_device_transcription import install_from_environment; "
                       "install_from_environment(); ")
+VISION_INIT = ("from aura_core.application.paired_device_vision import install_from_environment; "
+               "install_from_environment(); ")
 LEGACY_LAUNCH_CORE = "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('aura_core',run_name='__main__')"
 
 
@@ -241,6 +243,8 @@ def run(args, *, staged_pair=None):
                         if args.device_piper_config is not None else None)
         whisper_config = (regular_input(args.device_whisper_config, stage, private=True)
                           if args.device_whisper_config is not None else None)
+        vision_config = (regular_input(args.device_vision_config, stage, private=True)
+                         if args.device_vision_config is not None else None)
         # Shared between Core and gateway only for this process lifetime. The
         # browser never receives this or the unrelated private Core Owner token.
         core_key = "aura-chat-" + secrets.token_urlsafe(32)
@@ -296,6 +300,10 @@ def run(args, *, staged_pair=None):
             env["AURA_PAIRED_DEVICE_PIPER_CONFIG"] = str(piper_config)
             launcher.append("--device-voice")
             core_entry = core_entry.replace("runpy.run_module(", VOICE_INIT + "runpy.run_module(", 1)
+        if vision_config is not None:
+            env["AURA_PAIRED_DEVICE_VISION_CONFIG"] = str(vision_config)
+            launcher.append("--device-vision")
+            core_entry = core_entry.replace("runpy.run_module(", VISION_INIT + "runpy.run_module(", 1)
         if whisper_config is not None:
             env["AURA_PAIRED_DEVICE_WHISPER_CONFIG"] = str(whisper_config)
             launcher.append("--device-transcription")
@@ -346,6 +354,8 @@ def runtime_options(parser, *, probes=True, isolated_check=False):
                             help="İsteğe bağlı: cihaz sohbetinde sabit yerel Türkçe Piper yanıtı.")
         parser.add_argument("--device-whisper-config", type=Path,
                             help="İsteğe bağlı: seçilen kısa Türkçe ses dosyasını yazıya dök.")
+        parser.add_argument("--device-vision-config", type=Path,
+                            help="İsteğe bağlı: seçilen tek ürün fotoğrafını yerel modelle açıkla.")
         parser.add_argument("--device-microphone", action="store_true",
                             help="İsteğe bağlı: yalnız doğrulanmış cihaz sayfasında kısa elle kayıt.")
         parser.add_argument("--private-ip")
@@ -361,7 +371,7 @@ def runtime_options(parser, *, probes=True, isolated_check=False):
         parser.set_defaults(check=True, private_ip=None, private_network=None,
                             saved_chat_dir=None, tasks_dir=None, tasks_postgres_config=None,
                             saved_chat_postgres_config=None, device_piper_config=None, device_whisper_config=None,
-                            device_microphone=False)
+                            device_microphone=False, device_vision_config=None)
     elif probes:
         parser.add_argument("--check", action="store_true", help="Başlama kontrolünden sonra iki süreci kapat.")
 

@@ -341,3 +341,57 @@ alanında `primary` veya `alternate` olur. Bir kez istek açıldıktan sonra
 iş hataya düşse bile diğer GPU'ya geçirilmez veya tekrarlanmaz. Bu özellik
 yeni eğitim görevi açmaz, uzaktaki komut çalıştırmaz veya fiziksel GPU
 kullanımını Ollama bildirimi dışında doğrulamaz.
+
+### Birden çok açıkça onaylanmış işi bir defada çek
+
+Yerel operatör, birbiriyle karışmayan 1–8 mevcut HTTPS teklifini sınırlı
+bir çalışma halinde işleyebilir. Her teklif yine önceki ayrı onay ve
+SHA-256 sabitleme adımıyla açılır. TLS kanalı, iş, anahtar ve kaynak bütçesi
+tekli çalıştırmadakiyle aynıdır. Worker internette teklif aramaz veya
+dinleyici açmaz; yerel tüneller önceden operatör tarafından kurulmuş olmalı.
+Bir GPU için tek paylaşılan kira dizini kullanılır ve işler sırayla işlenir.
+
+Worker tarafında 0700 kipli özel plan klasörü oluştur. İçine 0600 kipli
+plan, 0600 kipli ayrı kanal anahtarları, güvenilen CA dosyaları ve her işin
+kendi, boş 0700 kipli alt dizini konur. Plan dosya adları yalnızca doğrudan
+alt öğe adlarıdır; tam yol, symlink, alt klasör yolu veya komut kabul edilmez.
+Aşağıda tek satırlı bir planın biçimi var. Çok iş için jobs dizisine
+farklı yerel kanal portu, istek özeti, anahtar ve dizinle yeni satır ekle.
+Her satırdaki offer_host_port, belirtilen tünelin teklif tarafındaki portudur.
+
+```json
+{
+  "version": 1,
+  "model": "qwen3:4b-instruct-2507-q4_K_M",
+  "model_sha256": "<onaylı model manifest özeti>",
+  "budget": {"context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 4096},
+  "jobs": [
+    {"directory": "is-a", "channel_key": "anahtar-a", "trust_ca": "ca-a.crt",
+     "channel_port": 8444, "offer_host_port": 8443,
+     "server_cert_sha256": "<sunucu sertifikasının DER SHA-256 özeti>",
+     "request_sha256": "<Oracle tarafında doğrulanmış istek özeti>"}
+  ]
+}
+```
+
+Her onaylı plan için ayrı bir **gözden geçirilmiş** SHA-256 değeri kullan.
+Aşağıdaki ilk komut ağ veya GPU kullanmadan yalnız yerel üst veriyi gösterir.
+İkincisi hazır işleri belirtilen süre ve adet sınırları içinde yürütür:
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py inspect-batch \
+  --plan "$GPU_PLAN" --plan-sha256 "$ONAYLI_PLAN_SHA256"
+python3 -IB scripts/local_gpu_exchange.py pull-batch \
+  --plan "$GPU_PLAN" --plan-sha256 "$ONAYLI_PLAN_SHA256" \
+  --gpu-lease-dir "$AURA_GPU_KIRA" --batch-seconds 180 --timeout 45
+```
+
+Bir istek çekilebilmeden önce özel dizine tek seferlik giriş kaydı yazılır.
+Kesinti veya reddedilen bağlantı halinde aynı planın aynı satırı kendiliğinden
+tekrar açılmaz. Plan tekrar çalıştırıldığında yalnız henüz denenmemiş satırlar
+ilerler. Durumlar `ready`, `attempted_no_result`, `local_result_not_confirmed`
+ve `delivered`; anlık kilitli satır `busy` olarak raporlanır. Metin, token
+ve özel yollar yazdırılmaz. Henüz teslimi doğrulanmayan iş varsa komut 3,
+plan veya güvenlik kontrolü reddedildiyse 2 ile çıkar. Sadece aynı özetle
+bağımsız doğrulanmış sonuç mevcutsa, eski tekli `--return-result-sha256`
+ve `--recover-result-sha256` adımlarını kullan; yerel fişi elle oluşturma.

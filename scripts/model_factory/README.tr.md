@@ -107,21 +107,49 @@ SHA-256 değerini üretim kaydından al; teslim edilen dosyadan yeni güven kök
 ```
 
 `show` aktif sürümün doğrulanmış Modelfile yolunu, GGUF özetini ve ayrı Ollama
-etiketini döndürür. `candidate`, henüz seçmediğin kayıtlı sürüm için aynı
-doğrulamayı yapar; etkin veya önceki seçimi değiştirmez. Dönen etiket
-bir çalışma ortamının aktif modeli değildir. İncelenmiş
-sürümü **yerel değerlendirmeye almak** için aşağıdaki komutu ayrı ve açık bir adım
-olarak çalıştır. Var olan aktif model etiketini hedefleme. Sonra mevcut
-`evaluate` komutuyla temel model ve yeni etiketi karşılaştır; kalıcı sunucu
-ayarlarını yalnız kabulden sonra ayrıca değiştir.
+etiketini döndürür. `candidate`, aynı doğrulamayı seçimi değiştirmeden yapar.
+Bunlar yalnız dosya seçimi yapar; Ollama kurulumu veya modelin çalıştığına
+dair kabul değildir.
+
+### Yalıtılmış Ollama’ya aktarım, seçim ve geri alma
+
+Her aday için yeni özel bir Ollama deposu oluştur. Mevcut Ollama hizmeti,
+ayarları, modelleri ve etiketleri değişmez. Elle yüklediğin güvenilir Ollama
+dağıtımının **yürütücü dosya** SHA-256 değerini bağımsız kaynaktan al; bu,
+sıkıştırılmış dağıtım arşivinin özeti değildir. Yürütücünün normal dağıtımı
+ve beraberindeki yerel kütüphaneler güvenilir olmalıdır.
 
 ```bash
-# TAG ve MODELFILE: release candidate çıktısındaki candidate.ollama_tag ve candidate.modelfile.
-ollama create "$TAG" -f "$MODELFILE"
+mkdir -m 700 "$OZEL_ADAY_DEPOLARI"
+ortak=(--store-root "$OZEL_ADAY_DEPOLARI")
+aday=(--manifest-sha256 "$YENI_SHA" --quantization Q5_K_M)
+./model-factory.sh release stage-ollama "${ortak[@]}" "${aday[@]}" \
+  --ollama-binary "$GUVENILIR_OLLAMA" --ollama-sha256 "$OLLAMA_BIN_SHA"
+# Gerçek model kalite kıyası ve aday kabulünden sonra:
+./model-factory.sh release select-staged "${ortak[@]}" "${aday[@]}" \
+  --expect-active "${ILK_SHA}:Q4_K_M"
+# Önceki sürüm de aynı işlemle ayrı bir depoya hazırlanmış olmalı:
+./model-factory.sh release rollback-staged "${ortak[@]}" \
+  --expect-active "${YENI_SHA}:Q5_K_M"
 ```
 
-Windows kurulumu, canlı Oracle aktarımı, servis geçişi ve gerçek model kalitesi
-bu sürüm seçimi ve geri alma işlemiyle doğrulanmış sayılmaz.
+İlk seçim için `--expect-active none` kullan. Aktarımda yalnız sabit yerel
+Modelfile ve özeti eşleşen GGUF kullanılır. Geçici süreç sistemin belirlediği
+bir loopback portunda çalışır ve işlem sonunda kapanır; varsayılan servis,
+dış ağ, otomatik model çekme veya yetki yükseltme kullanılmaz. Paket, gerçek
+tek belirteçlik üretimden ve GGUF/manifest özeti doğrulanmadan yayımlanmaz.
+Bu mekanik kabul, yanıt kalitesi veya gecikme kabulü değildir. Başarısız
+hazırlık, seçme ya da geri alma önceki işaretçiyi değiştirmez. Tamamlanmadan
+kesilen işlemden kalan, kayda alınmamış bir depoyu araç benimsemez veya
+silmez; inceleyip ayırdıktan sonra yeni özel kökle tekrar dene.
+
+Kabul çıktısındaki `runtime.model_store` değeri ayrı aday Ollama sürecinin
+`OLLAMA_MODELS` yolu, `runtime.ollama_tag` model etiketi ve
+`runtime.ollama_manifest_sha256` paket başlatıcısının bağımsız model özetidir.
+Mevcut dağıtımı değiştirmeden aday sürecinde kalite kıyası yap ve kurulu AURA
+paketinde `check-release --model "$TAG" --local-chat-preload-sha256 "$PIN"`
+ile bunu sınayabilirsin. Oracle dağıtımı, etkin hizmeti değiştirmek ve fiziksel
+kabul ayrı yetki ve adımdır.
 
 ### Eğitim ilerlemesi ve kaynak kullanımı
 

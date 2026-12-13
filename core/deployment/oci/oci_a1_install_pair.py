@@ -184,7 +184,7 @@ def rendered_unit(args, stage, prefix):
     argv = [str(interpreter), "-IB", str(launcher), "start",
             "--prefix", str(prefix), "--index-sha256", args.index_sha256]
     for name in ("cert", "tls-key", "devices", "trust-ca", "tasks-postgres-config", "saved-chat-postgres-config",
-                 "device-piper-config", "device-whisper-config"):
+                 "device-piper-config", "device-whisper-config", "device-vision-config"):
         path = getattr(args, name.replace("-", "_"))
         if path is not None:
             private = name not in {"cert", "trust-ca"}
@@ -278,7 +278,7 @@ def stage_unit(args, stage, prefix):
 
 def runtime_inputs_outside_prefix(args, prefix):
     for name in ("cert", "tls_key", "devices", "trust_ca", "saved_chat_dir", "tasks_dir", "tasks_postgres_config",
-                 "saved_chat_postgres_config", "accept_device_key_file", "device_piper_config", "device_whisper_config"):
+                 "saved_chat_postgres_config", "accept_device_key_file", "device_piper_config", "device_whisper_config", "device_vision_config"):
         value = getattr(args, name)
         if value is not None and value.resolve(strict=True).is_relative_to(prefix):
             raise launch.LaunchBlocked("TLS, oturum ve veri dosyaları kurulum dizini dışında olmalı.")

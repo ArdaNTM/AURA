@@ -19,9 +19,11 @@ import re
 import secrets
 import ssl
 import stat
+import struct
 import sys
 import threading
 import time
+import zlib
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
@@ -48,6 +50,11 @@ VOICE_SYNTH = "/chat/voice/synthesize"
 VOICE_ROUTES = {VOICE_STATUS, VOICE_SYNTH}
 TRANSCRIPTION_STATUS = "/chat/voice/transcribe-status"
 TRANSCRIPTION = "/chat/voice/transcribe"
+VISION_STATUS = "/chat/vision/status"
+VISION = "/chat/vision/describe"
+MAX_VISION = 2 * 1024 * 1024
+MAX_VISION_TEXT = 3000
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 MAX_TRANSCRIPTION = 480044
 MAX_TRANSCRIPT_BYTES = 4000
 MAX_VOICE_TEXT = 800
@@ -58,6 +65,64 @@ DEVICE_PATH = "/cihaz"
 DEVICE_MANIFEST_PATH = "/cihaz.webmanifest"
 DEVICE_PCM_WORKLET_PATH = "/aura-pcm-worklet.js"
 _STOCK_MANIFEST_LINK = re.compile(rb'<link rel="manifest" href="(?:\./|/)?aura\.webmanifest"\s*/?>')
+
+
+def canonical_vision_png(raw: bytes | bytearray) -> bytes:
+    """Bounded, lossless subset of PNG as produced by a browser canvas."""
+    if not raw.startswith(PNG_MAGIC) or len(raw) > MAX_VISION:
+        raise ValueError("Invalid image")
+    offset, header, pixels, row, height = len(PNG_MAGIC), None, bytearray(), 0, 0
+    started, ended, kind = False, False, None
+    for _ in range(512):
+        if len(raw) - offset < 12:
+            break
+        size, kind = struct.unpack_from(">I4s", raw, offset)
+        end = offset + 12 + size
+        if end > len(raw) or not re.fullmatch(rb"[A-Za-z]{4}", kind) or kind[2:3].islower():
+            raise ValueError("Invalid PNG chunk")
+        body = raw[offset + 8:end - 4]
+        if zlib.crc32(body, zlib.crc32(kind)) != struct.unpack_from(">I", raw, end - 4)[0]:
+            raise ValueError("Invalid PNG checksum")
+        offset = end
+        if kind == b"IHDR" and header is None:
+            if size != 13:
+                raise ValueError("Invalid PNG header")
+            width, height, bits, color, compression, filtering, interlaced = struct.unpack(">IIBBBBB", body)
+            if (not 1 <= width <= 1024 or not 1 <= height <= 1024
+                    or bits != 8 or color not in (2, 6) or any((compression, filtering, interlaced))):
+                raise ValueError("Unsupported PNG dimensions or encoding")
+            row = width * (3 if color == 2 else 4) + 1
+            header = bytes(body)
+        elif header is None:
+            raise ValueError("Missing PNG header")
+        elif kind == b"IDAT" and not ended:
+            started = True
+            pixels.extend(body)
+        elif kind == b"IEND" and started and not size and offset == len(raw):
+            break
+        elif kind[0:1].islower() and kind not in {b"acTL", b"fcTL", b"fdAT", b"tRNS"}:
+            ended |= started  # Reject non-contiguous IDAT; discard metadata.
+        else:
+            raise ValueError("Unsupported PNG chunk")
+    else:
+        raise ValueError("Too many PNG chunks")
+    if header is None or not pixels or kind != b"IEND" or offset != len(raw):
+        raise ValueError("Incomplete PNG")
+    codec = zlib.decompressobj()
+    try:
+        raster = codec.decompress(pixels, row * height + 1)
+    except zlib.error as exc:
+        raise ValueError("Invalid PNG compression") from exc
+    if (len(raster) != row * height or not codec.eof or codec.unused_data or codec.unconsumed_tail
+            or any(raster[index] > 4 for index in range(0, len(raster), row))):
+        raise ValueError("Invalid PNG raster")
+    def chunk(name: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(data, zlib.crc32(name)))
+    # Rebuild the validated compressed image without arbitrary metadata or extra streams.
+    canonical = PNG_MAGIC + chunk(b"IHDR", header) + chunk(b"IDAT", bytes(pixels)) + chunk(b"IEND", b"")
+    if len(canonical) > MAX_VISION:
+        raise ValueError("Image too large")
+    return canonical
 
 
 def device_app_assets(index: bytes):
@@ -762,6 +827,8 @@ class Gateway(ThreadingHTTPServer):
         self.slots = threading.BoundedSemaphore(16)
         self.inference = threading.BoundedSemaphore(1)
         self.voice_audio = False
+        self.vision_image = False
+        self.vision_slot = threading.BoundedSemaphore(1)
         self.transcription_audio = False
         self.device_microphone = False
         self.transcription_slot = threading.BoundedSemaphore(1)
@@ -1263,11 +1330,11 @@ class Handler(BaseHTTPRequestHandler):
             return 422, None, None
         return 200, account, clips
 
-    def reject_transcription(self, code, *, limit=8192):
+    def reject_media(self, code, *, limit=8192):
         # Drain only a short, bounded rejected upload so TLS clients can read
-        # the rejection. Never keep, parse, or forward any rejected audio.
+        # the rejection. Never keep, parse, or forward any rejected media.
         lengths = self.headers.get_all("Content-Length", [])
-        if (len(lengths) == 1 and re.fullmatch(r"[0-9]{1,6}", lengths[0]) is not None
+        if (len(lengths) == 1 and re.fullmatch(r"[0-9]{1,7}", lengths[0]) is not None
                 and 0 < (left := int(lengths[0])) <= limit and "Expect" not in self.headers
                 and "Transfer-Encoding" not in self.headers):
             try:
@@ -1284,47 +1351,50 @@ class Handler(BaseHTTPRequestHandler):
                 self.connection.settimeout(4)
         self.fail(code)
 
-    def transcribe_request(self):
-        # This is the only binary body accepted by the gateway. Authenticate
-        # and reserve capacity before reading any selected audio bytes.
+    def media_request(self, *, vision=False):
+        # Authenticate and reserve capacity before reading any selected media bytes.
         auth = self.headers.get_all("Authorization", [])
         key = auth[0][7:] if len(auth) == 1 and auth[0].startswith("Bearer ") else ""
         if not self.correct_host() or self.headers.get_all("Origin") != ["https://" + self.server.host]:
-            self.reject_transcription(403)
+            self.reject_media(403)
             return
         account = active_account(self.server.devices, key) if DEVICE_KEY.fullmatch(key) else None
         if account is None:
-            self.reject_transcription(401)
+            self.reject_media(401)
             return
 
         def authorized():
             return active_account(self.server.devices, key) == account
 
-        status = self.path == TRANSCRIPTION_STATUS
-        limit = 32 if status else MAX_TRANSCRIPTION
+        status = self.path in {TRANSCRIPTION_STATUS, VISION_STATUS}
+        mediatype = "image/png" if vision else "audio/wav"
+        maximum = MAX_VISION if vision else MAX_TRANSCRIPTION
+        enabled = self.server.vision_image if vision else self.server.transcription_audio
+        slot = self.server.vision_slot if vision else self.server.transcription_slot
+        limit = 32 if status else maximum
         content_length = self.headers.get_all("Content-Length", [])
-        if (len(content_length) != 1 or re.fullmatch(r"[0-9]{1,6}", content_length[0]) is None
+        if (len(content_length) != 1 or re.fullmatch(r"[0-9]{1,7}" if vision else r"[0-9]{1,6}", content_length[0]) is None
                 or not (1 if status else 46) <= int(content_length[0]) <= limit):
-            self.reject_transcription(413)
+            self.reject_media(413)
             return
         length = int(content_length[0])
-        if (self.headers.get_all("Content-Type") != ["application/json" if status else "audio/wav"]
+        if (self.headers.get_all("Content-Type") != ["application/json" if status else mediatype]
                 or any(name in self.headers for name in ("Content-Encoding", "Transfer-Encoding", "Expect"))):
-            self.reject_transcription(415)
+            self.reject_media(415)
             return
-        if not status and not self.server.transcription_audio:
-            self.reject_transcription(404, limit=MAX_TRANSCRIPTION)
+        if not status and not enabled:
+            self.reject_media(404, limit=maximum)
             return
-        if not status and not self.server.transcription_slot.acquire(blocking=False):
-            self.reject_transcription(429, limit=MAX_TRANSCRIPTION)
+        if not status and not slot.acquire(blocking=False):
+            self.reject_media(429, limit=maximum)
             return
         try:
-            self.read_transcription(key, status, length, authorized)
+            self.read_media(key, status, length, authorized, mediatype, enabled, vision)
         finally:
             if not status:
-                self.server.transcription_slot.release()
+                slot.release()
 
-    def read_transcription(self, key, status, length, authorized):
+    def read_media(self, key, status, length, authorized, mediatype, enabled, vision):
         raw = bytearray()
         try:
             deadline = time.monotonic() + 4
@@ -1335,10 +1405,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.connection.settimeout(remaining)
                 part = self.rfile.read1(min(65536, length - len(raw)))
                 if not part:
-                    raise ValueError("Incomplete audio")
+                    raise ValueError("Incomplete media")
                 raw.extend(part)
             if status and json.loads(raw, object_pairs_hook=_unique_pairs) != {}:
                 raise ValueError("Invalid status body")
+            if vision and not status:
+                raw = canonical_vision_png(raw)
         except (ValueError, RecursionError, OSError):
             self.fail(422)
             return
@@ -1347,18 +1419,22 @@ class Handler(BaseHTTPRequestHandler):
         if not authorized():
             self.fail(401)
             return
-        if status and not self.server.transcription_audio:
+        if status and not enabled:
             self.reply(200, {"available": False})
             return
         try:
             with closing(http.client.HTTPConnection("127.0.0.1", self.server.core_port,
-                                                    timeout=2 if status else 14)) as core:
+                                                    timeout=(8 if status else 110) if vision else (2 if status else 14))) as core:
                 headers = {_KEY_HEADER: self.server.core_key, "Accept": "application/json",
                            "Accept-Encoding": "identity"}
-                if status:
+                if vision:
+                    headers["Content-Type"] = "application/json" if status else mediatype
+                    core.request("POST", "/api/device/vision/status" if status else "/api/device/vision",
+                                 b"{}" if status else raw, headers)
+                elif status:
                     core.request("GET", "/api/device/voice/transcribe-status", headers=headers)
                 else:
-                    headers["Content-Type"] = "audio/wav"
+                    headers["Content-Type"] = mediatype
                     core.request("POST", "/api/device/voice/transcribe", raw, headers)
                 with core.getresponse() as response:
                     if response.status != 200:
@@ -1375,7 +1451,7 @@ class Handler(BaseHTTPRequestHandler):
                             {"application/json", "application/json; charset=utf-8"}
                             or response.getheader("Content-Encoding", "identity") != "identity"):
                         raise ValueError("Unexpected internal content")
-                    wire_limit = 64 if status else 25000
+                    wire_limit = 64 if status else 4096 if vision else 25000
                     result = response.read(wire_limit + 1)
                     if len(result) > wire_limit:
                         raise ValueError("Reply size")
@@ -1394,20 +1470,25 @@ class Handler(BaseHTTPRequestHandler):
         if status:
             available = isinstance(payload, dict) and set(payload) == {"available"} and payload["available"] is True
             self.reply(200, {"available": available},
-                       microphone_ready=available and self.server.device_microphone)
+                       microphone_ready=not vision and available and self.server.device_microphone)
         else:
-            text = payload.get("text") if isinstance(payload, dict) and set(payload) == {"text"} else None
-            if (not isinstance(text, str) or len(text.encode("utf-8", errors="replace")) > MAX_TRANSCRIPT_BYTES
+            name = "description" if vision else "text"
+            text = payload.get(name) if isinstance(payload, dict) and set(payload) == {name} else None
+            maximum = MAX_VISION_TEXT if vision else MAX_TRANSCRIPT_BYTES
+            if (not isinstance(text, str) or len(text.encode("utf-8", errors="replace")) > maximum
                     or any(0xD800 <= ord(char) <= 0xDFFF for char in text)
                     or DEVICE_KEY.search(text) or _SERVICE_KEY.search(text) or key in text
                     or self.server.core_key in text):
                 self.fail(503)
                 return
-            self.reply(200, {"text": text})
+            self.reply(200, {name: text})
 
     def do_POST(self):
         if self.path in {TRANSCRIPTION_STATUS, TRANSCRIPTION}:
-            self.transcribe_request()
+            self.media_request()
+            return
+        if self.path in {VISION_STATUS, VISION}:
+            self.media_request(vision=True)
             return
         length = self.headers.get_all("Content-Length", [])
         if (len(length) != 1 or re.fullmatch(r"[0-9]{1,5}", length[0]) is None
@@ -1557,6 +1638,7 @@ def main():
     serve.add_argument("--private-ip")
     serve.add_argument("--device-voice", action="store_true")
     serve.add_argument("--device-transcription", action="store_true")
+    serve.add_argument("--device-vision", action="store_true")
     serve.add_argument("--device-microphone", action="store_true")
     serve.add_argument("--private-network")
     args = parser.parse_args()
@@ -1599,10 +1681,12 @@ def main():
             verify_private_certificate(context, args.cert, bind)
         if args.device_microphone and (not args.device_transcription or not all(identities)):
             raise ValueError("Mikrofon için doğrulanmış cihaz Web paketi ve Türkçe yazıya çeviri gerekli.")
+        if args.device_vision and not all(identities):
+            raise ValueError("Görsel açıklama için doğrulanmış cihaz Web paketi gerekli.")
         stock = load_stock(*identities, device_microphone=args.device_microphone) if all(identities) else {}
         canonical = bind if args.port == 443 else f"{bind}:{args.port}"
         select_stock_scope(stock, "https://" + canonical if peers is not None else None)
-        if args.device_voice or args.device_transcription or args.tasks_postgres_config is not None or args.saved_chat_postgres_config is not None:
+        if args.device_voice or args.device_transcription or args.device_vision or args.tasks_postgres_config is not None or args.saved_chat_postgres_config is not None:
             session_registry(args.devices)
         if args.tasks_postgres_config is not None:
             pg_tasks = PostgresTasks(args.tasks_postgres_config)
@@ -1618,6 +1702,7 @@ def main():
             gateway.stock_assets = stock
             gateway.voice_audio = args.device_voice
             gateway.transcription_audio = args.device_transcription
+            gateway.vision_image = args.device_vision
             gateway.device_microphone = args.device_microphone
             gateway.host = canonical
             gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices

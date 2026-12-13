@@ -790,3 +790,27 @@ yeni mesajın tamamlanmış kısa yanıtı okunur; taslak, eski konuşma veya ya
 yanıt okunmaz. Tarayıcı otomatik oynatmayı engellerse kullanıcı hazır sesi
 elle başlatabilir. Sesli okumayı kapatmak, durdurmak veya mikrofon kaydını
 başlatmak sürmekte olan otomatik okumayı keser.
+
+### İsteğe bağlı: seçilen ürün fotoğrafını yerelde açıkla
+
+`start` veya `stage-unit` için `--device-vision-config /guvenli/cihaz-gorsel.json`
+kullan. Aynı çalıştırma hesabına ait 0600 kipli özel dosyada
+`{"version":1,"model":"qwen3-vl:2b-instruct-q4_K_M","manifest_sha256":"<64 küçük hex>"}`
+bulunur. Model operatör tarafından önceden ayrı yerel Ollama deposuna
+kurulmalı; uygulama model indirmez veya bulut sağlayıcısına bağlanmaz.
+İlk denenen model [Ollama Qwen3-VL 2B](https://ollama.com/library/qwen3-vl:2b-instruct-q4_K_M).
+Normal metin sohbeti için seçili model bundan ayrı kalır. Özellik açılmadığında
+veya model kimliği doğrulanmadığında görsel analiz kullanılamaz.
+
+Yetkili `/cihaz` oturumunda PNG/JPEG seç veya işletim sistemi seçicisi
+destekliyorsa tek ürün fotoğrafı çek. Önizleme cihazdan ayrılmaz. Ayrı
+**Fotoğrafı incele** komutundan sonra en fazla 1024×1024 ve 2 MiB PNG geçer;
+sunucu PNG'nin yapısını sınırlar ve metaveriyi çıkarır. Tarayıcı canlı
+kamera akışına veya arka plan çekimine izin vermez. Görsel ve Türkçe nesne
+açıklaması otomatik sohbet, görev veya hafıza kaydı oluşturmaz. Model
+marka/model, kişi veya belge incelemesi için kullanılmaz. Sonuç tahmindir.
+CPU ile ilk inceleme modeli yükleyebilir ve kısa sohbetten daha uzun
+sürebilir; istek tek seferle ve zaman sınırıyla yönetilir.
+İşletim sistemi kamera seçicisi ve fiziksel cihaz davranışı ayrı kabul
+gerektirir. Geri alma: seçeneği kaldırarak önceki doğrulanmış üniteyi kullan;
+anahtar, hafıza ve model deposu yerinde kalır.

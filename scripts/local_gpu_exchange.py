@@ -15,6 +15,7 @@ import re
 import signal
 import ssl
 import stat
+import subprocess
 import sys
 import time
 from types import SimpleNamespace
@@ -444,9 +445,211 @@ def inspect(args, fd):
     return report
 
 
+BATCH_LIMIT = 8192
+BATCH_RECORD_LIMIT = 512
+BATCH_ATTEMPT = "batch-attempt.json"
+BATCH_RECEIPT = "batch-receipt.json"
+BATCH_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", re.ASCII)
+
+
+def batch_int(value, low, high):
+    require(type(value) is int and low <= value <= high, "GPU toplu iş sayı sınırı geçersiz.")
+    return value
+
+
+def batch_pin(value):
+    require(isinstance(value, str), "GPU toplu iş özeti geçersiz.")
+    try:
+        return pin(value)
+    except argparse.ArgumentTypeError:
+        raise WorkerError("GPU toplu iş özeti geçersiz.") from None
+
+
+def batch_name(value):
+    require(isinstance(value, str) and BATCH_NAME.fullmatch(value), "GPU toplu iş yerel adı geçersiz.")
+    return value
+
+
+def batch_record(batch, row):
+    return {"schema": "aura.local-gpu-batch-attempt.v1",
+            "plan_sha256": batch, "request_sha256": row.request_sha256}
+
+
+def decode_batch(path, expected):
+    path = path.absolute()
+    parent = path.parent
+    require(path == path.resolve() and BATCH_NAME.fullmatch(path.name),
+            "Kanal planı özel dizinde bağlantısız bir dosya olmalı.")
+    with directory(parent) as fd:
+        raw = read_at(fd, path.name, BATCH_LIMIT)
+    require(hmac.compare_digest(digest(raw), expected), "Onaylanan toplu iş planı özeti eşleşmedi.")
+    plan = json.loads(raw, object_pairs_hook=unique_pairs)
+    fields = {"version", "model", "model_sha256", "budget", "jobs"}
+    require(isinstance(plan, dict) and set(plan) == fields and type(plan["version"]) is int
+            and plan["version"] == 1, "GPU toplu iş planı sürümü veya biçimi geçersiz.")
+    model = plan["model"]
+    require(isinstance(model, str) and TAG.fullmatch(model) and "cloud" not in re.split(r"[:._-]", model),
+            "Sabit yerel model etiketi gerekli.")
+    model_sha = batch_pin(plan["model_sha256"])
+    budget = plan["budget"]
+    require(isinstance(budget, dict) and set(budget) == set(BUDGETS), "GPU toplu iş bütçesi geçersiz.")
+    profile = SimpleNamespace(
+        model=model, model_sha256=model_sha,
+        context=batch_int(budget["context"], 256, 8192), max_tokens=batch_int(budget["max_tokens"], 1, 1024),
+        min_vram_mib=batch_int(budget["min_vram_mib"], MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB),
+        max_vram_mib=batch_int(budget["max_vram_mib"], MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB),
+        warmup=False,
+    )
+    require(valid_budgets(profile), "GPU toplu iş model kaynak sınırları geçersiz.")
+    require(isinstance(plan["jobs"], list) and 1 <= len(plan["jobs"]) <= 8,
+            "GPU toplu iş planında 1–8 açıkça onaylanmış iş gerekli.")
+    jobs = []
+    fields = {"directory", "channel_key", "channel_port", "offer_host_port", "trust_ca",
+              "server_cert_sha256", "request_sha256"}
+    for row in plan["jobs"]:
+        require(isinstance(row, dict) and set(row) == fields, "GPU toplu iş satırı biçimi geçersiz.")
+        channel = batch_int(row["channel_port"], 1, 65535)
+        host_port = batch_int(row["offer_host_port"], 1, 65535)
+        names = [batch_name(row[key]) for key in ("directory", "channel_key", "trust_ca")]
+        require(len(set([path.name, *names])) == 4, "Plan, iş dizini, kanal anahtarı ve CA ayrı olmalı.")
+        jobs.append(SimpleNamespace(
+            **vars(profile), directory=parent / names[0], channel_key_file=parent / names[1],
+            trust_ca=parent / names[2], channel_port=channel, channel_host=f"{HOST}:{host_port}",
+            server_cert_sha256=batch_pin(row["server_cert_sha256"]), request_sha256=batch_pin(row["request_sha256"]),
+            return_result_sha256=None, alternate_worker=None, gpu_wait_seconds=0,
+        ))
+    for name in ("directory", "channel_key_file", "channel_port", "request_sha256"):
+        require(len({getattr(row, name) for row in jobs}) == len(jobs),
+                "Her toplu iş ayrı dizin, anahtar, yerel kanal ve istek özeti gerektirir.")
+    return parent, jobs
+
+
+def batch_state(pin_value, row, fd):
+    # Report durable local metadata, never input/output content. A local
+    # result by itself cannot attest that the controller accepted it.
+    expected = batch_record(pin_value, row)
+    receipt_exists = present(fd, BATCH_RECEIPT)
+    result_exists = present(fd, RESULT)
+    request_exists = present(fd, REQUEST)
+    attempted = present(fd, BATCH_ATTEMPT)
+    if attempted:
+        require(hmac.compare_digest(read_at(fd, BATCH_ATTEMPT, BATCH_RECORD_LIMIT), encode(expected)),
+                "Toplu iş ayrıldı ancak kayıt bu planla eşleşmiyor; yeniden alınmadı.")
+    result_sha = None
+    status = "attempted_no_result" if attempted else "ready"
+    if result_exists:
+        raw = read_at(fd, RESULT, LIMIT)
+        require(attempted, "Toplu iş dizininde daha önce başka bir iş çalıştırılmış.")
+        approved_input(fd, row.request_sha256)
+        check_result(raw, row)
+        result_sha = digest(raw)
+        status = "local_result_not_confirmed"
+    elif not attempted:
+        require(not request_exists, "Toplu iş dizininde daha önce başka bir istek var.")
+    if receipt_exists:
+        require(result_sha is not None, "Toplu iş teslim fişi amaçlanan yerel sonuçla eşleşmiyor.")
+        receipt = {"schema": "aura.local-gpu-batch-receipt.v1",
+                   "plan_sha256": pin_value, "request_sha256": row.request_sha256, "result_sha256": result_sha}
+        require(hmac.compare_digest(read_at(fd, BATCH_RECEIPT, BATCH_RECORD_LIMIT), encode(receipt)),
+                "Toplu iş teslim fişi amaçlanan yerel sonuçla eşleşmiyor.")
+        status = "delivered"
+    report = {"request_sha256": row.request_sha256, "status": status}
+    if result_sha is not None:
+        report["result_sha256"] = result_sha
+    return report
+
+
+def process_batch(args):
+    parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    def identity(fd):
+        st = os.fstat(fd)
+        return st.st_dev, st.st_ino
+
+    running = args.action == "pull-batch"
+    previous = None
+    if running:
+        require(args.port not in {row.channel_port for row in jobs}, "Kanal ve yerel Ollama portları ayrı olmalı.")
+        previous = signal.signal(signal.SIGALRM, exchange_timeout)
+    try:
+        with ExitStack() as stack:
+            opened = [(row, stack.enter_context(directory(row.directory))) for row in jobs]
+            if running:
+                lease = stack.enter_context(directory(args.gpu_lease_dir))
+                root = stack.enter_context(directory(parent))
+                require(len({identity(fd) for _, fd in opened} | {identity(lease), identity(root)}) == len(opened) + 2,
+                        "Plan, iş ve GPU kira dizinleri ayrı olmalı.")
+            states = [batch_state(args.plan_sha256, row, fd) for row, fd in opened]
+            if not running:
+                return {"plan_sha256": args.plan_sha256, "jobs": states}, 0
+            active = [((row, fd), current) for (row, fd), current in zip(opened, states, strict=True)
+                      if current["status"] == "ready"]
+            if not active:
+                complete = all(row["status"] == "delivered" for row in states)
+                return {"plan_sha256": args.plan_sha256, "jobs": states}, 0 if complete else 3
+            # Validate every remaining job locally before any HEAD/GET. A key
+            # must be explicit, private and one-use across this batch.
+            auths = [private_token(row.channel_key_file) for row, _ in opened]
+            require(len(set(auths)) == len(auths), "Her toplu iş için ayrı kanal anahtarı içeriği gerekli.")
+            for (row, _), _state in active:
+                verified_tls_context(row)
+            auth_by_request = {row.request_sha256: auth for (row, _), auth in zip(opened, auths, strict=True)}
+            deadline = time.monotonic() + args.batch_seconds
+            for (row, fd), current in active:
+                remaining = deadline - time.monotonic()
+                if remaining < 1:
+                    break
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    current["status"] = "busy"
+                    continue
+                try:
+                    updated = batch_state(args.plan_sha256, row, fd)
+                    if updated["status"] != "ready":
+                        current.update(updated)
+                        continue
+                    # Reserve before possible disclosure. Neither failure nor
+                    # a crash allows this plan to fetch the same request again.
+                    write_once(fd, BATCH_ATTEMPT, batch_record(args.plan_sha256, row))
+                    row.gpu_lease_dir = args.gpu_lease_dir
+                    row.port = args.port
+                    row.timeout = args.timeout
+                    available = deadline - time.monotonic()
+                    require(available > 0, "Toplu GPU işi zaman sınırına ulaştı.")
+                    signal.setitimer(signal.ITIMER_REAL, min(available, args.timeout + 42))
+                    delivered = pull(row, fd, auth_by_request[row.request_sha256])
+                    write_once(fd, BATCH_RECEIPT, {"schema": "aura.local-gpu-batch-receipt.v1",
+                               "plan_sha256": args.plan_sha256, "request_sha256": row.request_sha256,
+                               "result_sha256": delivered["result_sha256"]})
+                except (WorkerError, OSError, ValueError, RecursionError, http.client.HTTPException,
+                        subprocess.TimeoutExpired):
+                    # An uncertain exchange is never automatically retried.
+                    # Existing exact-SHA result-only recovery remains separate.
+                    pass
+                finally:
+                    signal.setitimer(signal.ITIMER_REAL, 0)
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                current.update(batch_state(args.plan_sha256, row, fd))
+            complete = all(row["status"] == "delivered" for row in states)
+            return {"plan_sha256": args.plan_sha256, "jobs": states}, 0 if complete else 3
+    finally:
+        if previous is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Tek onaylı GPU işini kapalı HTTPS kanalında taşı.")
     sub = parser.add_subparsers(dest="action", required=True)
+    for name in ("pull-batch", "inspect-batch"):
+        batch = sub.add_parser(name)
+        batch.add_argument("--plan", type=Path, required=True)
+        batch.add_argument("--plan-sha256", type=pin, required=True)
+        if name == "pull-batch":
+            batch.add_argument("--gpu-lease-dir", type=Path, required=True)
+            batch.add_argument("--port", type=number(1, 65535), default=11434)
+            batch.add_argument("--timeout", type=number(1, 120), default=45)
+            batch.add_argument("--batch-seconds", type=number(1, 600), default=180)
     for name in ("offer", "pull", "inspect"):
         p = sub.add_parser(name)
         p.add_argument("--directory", type=Path, required=True)
@@ -487,6 +690,10 @@ def main():
                            help="Ollama çalıştırmadan mevcut ve sabitlenmiş sonucu geri gönder.")
     args = parser.parse_args()
     require(sys.platform == "linux", "Bu işlem Linux ya da WSL2 gerektirir.")
+    if args.action in {"pull-batch", "inspect-batch"}:
+        report, status = process_batch(args)
+        sys.stdout.write(encode(report).decode("utf-8"))
+        return status
     require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model),
             "Sabit yerel model etiketi gerekli.")
     require(valid_budgets(args),

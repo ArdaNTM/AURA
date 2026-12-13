@@ -54,6 +54,7 @@ def main() -> int:
     parser.add_argument("--private-ip")
     parser.add_argument("--device-voice", action="store_true")
     parser.add_argument("--device-transcription", action="store_true")
+    parser.add_argument("--device-vision", action="store_true")
     parser.add_argument("--device-microphone", action="store_true")
     parser.add_argument("--private-network")
     args = parser.parse_args()
@@ -62,6 +63,8 @@ def main() -> int:
         if args.device_microphone and (not args.device_transcription or args.stock_web_bundle is None
                                        or args.stock_web_sha256 is None):
             raise StageBlocked("Mikrofon için doğrulanmış cihaz Web paketi ve Türkçe yazıya çeviri gerekli.")
+        if args.device_vision and (args.stock_web_bundle is None or args.stock_web_sha256 is None):
+            raise StageBlocked("Görsel açıklama için doğrulanmış cihaz Web paketi gerekli.")
         verify(stage, args.commit, args.bundle_manifest_sha256)
         info = stage.lstat()
         if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
@@ -108,6 +111,8 @@ def main() -> int:
             launch.append("--device-voice")
         if args.device_transcription:
             launch.append("--device-transcription")
+        if args.device_vision:
+            launch.append("--device-vision")
         if args.device_microphone:
             launch.append("--device-microphone")
         os.chdir(stage)

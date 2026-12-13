@@ -179,7 +179,7 @@ case "$sub" in
     ;;
   release)
     operation=${1:-}
-    [[ -n "$operation" ]] || fail 'Sürüm işlemi gerekli: init, register, candidate, show, select veya rollback.'
+    [[ -n "$operation" ]] || fail 'Sürüm işlemi gerekli: init, register, candidate, show, select, rollback, stage-ollama, select-staged veya rollback-staged.'
     shift
     for arg in "$@"; do case "$arg" in --registry|--registry=*|--reg*) fail 'Kayıt dizini bu giriş noktasında sabittir.';; esac; done
     exec "$python" -B "$here/release_registry.py" "$operation" "$@" --registry "$root/releases"

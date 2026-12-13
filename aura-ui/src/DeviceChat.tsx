@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { deviceReplyCanBeSpoken, useDeviceReplyAudio } from "./voice/useDeviceReplyAudio";
 import { useDeviceFileTranscription } from "./voice/useDeviceFileTranscription";
+import DeviceVision from "./DeviceVision";
 
 type Turn = { message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
@@ -262,6 +263,7 @@ export default function DeviceChat() {
   const [snippets, setSnippets] = useState<Snippet[] | null>(null);
   const [selectedClips, setSelectedClips] = useState<Snippet[]>([]);
   const [taskSession, setTaskSession] = useState(0);
+  const [visionSession, setVisionSession] = useState(0);
   const [saving, setSaving] = useState(false);
   const savedRequest = useRef<AbortController | null>(null);
   const credential = useRef<HTMLInputElement>(null);
@@ -272,12 +274,14 @@ export default function DeviceChat() {
   useEffect(() => () => { pending.current?.abort(); savedRequest.current?.abort(); pending.current = null; savedRequest.current = null; }, []);
 
   function revokeVoiceAccess() {
+    setVisionSession(previous => previous + 1);
     voice.forget();
     transcription.reset();
   }
 
   function stop(clear: boolean) {
     if (clear) {
+      setVisionSession(previous => previous + 1);
       voice.forget();
       transcription.reset();
     } else {
@@ -307,6 +311,7 @@ export default function DeviceChat() {
   }
 
   function changeCredential() {
+    setVisionSession(previous => previous + 1);
     voice.forget();
     if (available) void transcription.check(credential.current?.value ?? "");
     else transcription.reset();
@@ -618,6 +623,7 @@ export default function DeviceChat() {
           </div>
         </li>)}</ul>}
       </section>
+      <DeviceVision key={"vision-" + visionSession} available={available} getKey={() => credential.current?.value ?? ""} />
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""}
         onInvalidKey={revokeVoiceAccess} />
       <DeviceSessions key={"sessions-" + taskSession} available={available} getKey={() => credential.current?.value ?? ""}

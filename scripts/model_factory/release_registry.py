@@ -5,11 +5,13 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -153,7 +155,30 @@ def details(fd: int, selection: dict) -> dict:
     model = f"aura-qwen3-4b-{quant}.gguf"
     return {**selection, "gguf_sha256": manifest["files"][model]["sha256"],
             "revision": manifest["revision"], "modelfile": str(directory / f"Modelfile.{quant}"),
+            "modelfile_sha256": manifest["files"][f"Modelfile.{quant}"]["sha256"],
             "ollama_tag": f"aura-local:{sha}-{quant.lower()}"}
+
+
+def staged_details(fd, args, chosen, *, create=False):
+    import stage_ollama as runtime
+
+    assert args.store_root is not None
+    root = runtime.folder(args.store_root)
+    registry = args.registry.absolute()
+    require(not (root.is_relative_to(registry) or registry.is_relative_to(root)),
+            "Aday deposu ve seçim kaydı farklı özel dizinlerde olmalı.")
+    receipt = chosen["ollama_tag"].split(":", 1)[1] + ".ollama.json"
+    existing = read_record(fd, receipt)
+    if create:
+        if existing is None:
+            # Do not silently adopt a store after interruption before recording it.
+            prepared = runtime.stage(root, chosen, args.ollama_binary, digest(args.ollama_sha256))
+            publish(fd, receipt, prepared, replace=False)
+            return prepared
+    require(existing is not None, "Aday bu özel Ollama deposuna henüz alınmadı.")
+    actual = runtime.inspect(root, chosen)
+    require(actual == existing, "Aday deposu sabit seçim kaydıyla eşleşmedi.")
+    return actual
 
 
 def run(args) -> dict:
@@ -175,9 +200,13 @@ def run(args) -> dict:
             checked_transfer(directory, sha)
             publish(fd, f"{sha}.json", {"schema": 1, "directory": str(directory)}, replace=False)
             return {"status": "registered_not_model_accepted", "manifest_sha256": sha}
-        if operation == "candidate":
+        if operation in {"candidate", "stage-ollama"}:
             candidate = {"manifest_sha256": digest(args.manifest_sha256), "quantization": args.quantization}
-            return {"status": "registered_candidate_not_model_accepted", "candidate": details(fd, candidate)}
+            chosen = details(fd, candidate)
+            if operation == "stage-ollama":
+                return {"status": "ollama_staged_not_quality_accepted", "candidate": chosen,
+                        "runtime": staged_details(fd, args, chosen, create=True)}
+            return {"status": "registered_candidate_not_model_accepted", "candidate": chosen}
         current = state(fd)
         active = current["active"]
         if operation == "show":
@@ -187,16 +216,20 @@ def run(args) -> dict:
                     "previous": current["previous"]}
         expected = "none" if active is None else selection_id(active)
         require(args.expect_active == expected, "Beklenen aktif sürüm eşleşmedi; önce durumu yeniden oku.")
-        if operation == "rollback":
+        if operation in {"rollback", "rollback-staged"}:
             candidate = current["previous"]
             require(candidate is not None, "Önceki model sürümü yok.")
         else:
             candidate = {"manifest_sha256": digest(args.manifest_sha256), "quantization": args.quantization}
         chosen = details(fd, candidate)
+        runtime = staged_details(fd, args, chosen) if operation in {"select-staged", "rollback-staged"} else None
         if candidate != active:
             publish(fd, STATE, {"schema": 1, "active": candidate, "previous": active}, replace=True)
-        return {"status": "selected_not_model_accepted", "active": chosen,
-                "previous": current["previous"] if candidate == active else active}
+        previous = current["previous"] if candidate == active else active
+        if runtime is not None:
+            return {"status": "selected_staged_runtime_not_quality_accepted", "active": chosen,
+                    "runtime": runtime, "previous": previous}
+        return {"status": "selected_not_model_accepted", "active": chosen, "previous": previous}
 
 
 def selection_id(value: dict) -> str:
@@ -206,17 +239,23 @@ def selection_id(value: dict) -> str:
 def main():
     parser = argparse.ArgumentParser(description="Yerel Model Factory: doğrulanmış GGUF seçimi ve geri alma")
     commands = parser.add_subparsers(dest="operation", required=True)
-    for operation in ("init", "register", "select", "show", "candidate", "rollback"):
+    for operation in ("init", "register", "select", "show", "candidate", "rollback",
+                      "stage-ollama", "select-staged", "rollback-staged"):
         sub = commands.add_parser(operation)
         sub.add_argument("--registry", required=True, type=Path)
-        if operation in ("register", "select", "candidate"):
+        if operation in ("register", "select", "candidate", "stage-ollama", "select-staged"):
             sub.add_argument("--manifest-sha256", required=True)
         if operation == "register":
             sub.add_argument("--directory", required=True, type=Path)
-        if operation in ("select", "candidate"):
+        if operation in ("select", "candidate", "stage-ollama", "select-staged"):
             sub.add_argument("--quantization", required=True, choices=produce.QUANTS)
-        if operation in ("select", "rollback"):
+        if operation in ("select", "rollback", "select-staged", "rollback-staged"):
             sub.add_argument("--expect-active", required=True, help="none veya SHA-256:Q4_K_M/Q5_K_M")
+        if operation in ("stage-ollama", "select-staged", "rollback-staged"):
+            sub.add_argument("--store-root", required=True, type=Path)
+        if operation == "stage-ollama":
+            sub.add_argument("--ollama-binary", required=True, type=Path)
+            sub.add_argument("--ollama-sha256", required=True)
     args = parser.parse_args()
     try:
         require(sys.platform == "linux", "Bu işlem Linux özel dosya ve kilit sınırlarını gerektirir.")
@@ -224,7 +263,7 @@ def main():
     except (produce.Invalid, inspect_gguf.Invalid) as exc:
         print(str(exc), file=sys.stderr)
         return 2
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError, RecursionError, http.client.HTTPException, subprocess.TimeoutExpired):
         print("Model sürümü işlemi reddedildi. Özel dizinleri, sürüm özeti ve etkin seçim bilgilerini kontrol et.",
               file=sys.stderr)
         return 2
