@@ -141,6 +141,26 @@ class GatewayEntry(unittest.TestCase):
                     self.assertEqual(code, 200 if stock else 404)
                     if stock:
                         self.assertIn(b'<div id="root"></div>', device_html)
+                        self.assertIn(b'href="/cihaz.webmanifest"', device_html)
+                        self.assertNotIn(b"/cihaz.webmanifest", html)
+                        status, body = request("GET", "/cihaz.webmanifest")
+                        self.assertEqual(status, 200)
+                        manifest = json.loads(body)
+                        self.assertEqual(
+                            [manifest[key] for key in ("id", "start_url", "scope")],
+                            ["/cihaz"] * 3,
+                        )
+                        self.assertEqual(manifest["display"], "standalone")
+                        for icon in manifest["icons"]:
+                            self.assertEqual(request("GET", icon["src"])[0], 200)
+                        self.assertNotIn("serviceworker", manifest)
+                        self.assertNotIn("shortcuts", manifest)
+                        self.assertEqual(request("GET", "/cihaz/sw.js")[0], 404)
+                        self.assertEqual(request("GET", "/cihaz/owner")[0], 404)
+                        self.assertEqual(json.loads(request("GET", "/aura.webmanifest")[1])["start_url"], "./")
+                    else:
+                        self.assertEqual(request("GET", "/cihaz.webmanifest")[0], 404)
+                    if stock:
                         self.assertEqual(request("GET", "/index.html")[0], 404)
                         self.assertEqual(request("GET", "/AURA-WEB-BUNDLE.json")[0], 404)
                         self.assertEqual(request("GET", "/api/assistant/respond")[0], 404)
@@ -193,6 +213,20 @@ class GatewayEntry(unittest.TestCase):
                                 page.goto(origin + ("/cihaz" if stock else ""))
                                 if stock:
                                     page.get_by_role("heading", name="AURA cihaz sohbeti").wait_for()
+                                    cdp = page.context.new_cdp_session(page)
+                                    app = cdp.send("Page.getAppManifest")
+                                    self.assertEqual(app["url"], origin + "/cihaz.webmanifest")
+                                    self.assertEqual(app["errors"], [])
+                                    self.assertEqual(
+                                        cdp.send("Page.getInstallabilityErrors")["installabilityErrors"],
+                                        [],
+                                    )
+                                    url = json.loads(app["data"])["start_url"]
+                                    page.goto(origin + url)
+                                    page.get_by_role("heading", name="AURA cihaz sohbeti").wait_for()
+                                    self.assertEqual(page.url, origin + "/cihaz")
+                                    self.assertFalse(page.evaluate("Boolean(navigator.serviceWorker.controller)"))
+                                    self.assertEqual(page.evaluate("navigator.serviceWorker.getRegistrations().then(r => r.length)"), 0)
                                 page.get_by_label("Bu cihazın sohbet anahtarı").fill(TWO)
                                 page.get_by_label("Mesajın").fill("Merhaba AURA")
                                 gate.clear()
