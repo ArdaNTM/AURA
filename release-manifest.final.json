@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T10:12:28.513879+00:00",
-  "git_commit": "cd988bc51c5c3f4dd196ef05f0124b992b462e15",
+  "generated_at": "2026-12-13T10:13:16.524998+00:00",
+  "git_commit": "be789c263912afe531ccee1d4a1a2ff778df19d0",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:04a4ddffaf217e2829cc544d639aff7af6f2465c931a9ebec8d7f56998fa5508",
+  "release_digest": "sha256:3d51fca73bfc3fbf9dc6a87f67a6acc6c4830a3c18772caaed22c5b7da960253",
   "file_count": 694,
   "files": [
     {
@@ -2750,7 +2750,7 @@
     },
     {
       "path": "scripts/local_gpu_worker.py",
-      "sha256": "ce3d895d4da38fe1528cd5de690802f476e9c3e6bf3bc02f8076c5578095f2ee"
+      "sha256": "f7c1330831bd3d0bcca54709966ae6dcdde3f6ad79733ed03e33ac4beff28d8f"
     },
     {
       "path": "scripts/offline-hand-asset-pins.json",

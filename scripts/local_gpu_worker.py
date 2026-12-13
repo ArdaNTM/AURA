@@ -114,14 +114,23 @@ class Client:
             conn.close()
 
 
-def running_vram(args, client):
+def running_usage(args, client):
     row = model_row(client.request("GET", "/api/ps"), args.model, args.digest, missing=True)
     if row is None:
-        return 0
+        return 0, None
     size = row.get("size_vram")
     if type(size) is not int or not 0 <= size <= 1024 ** 4:
         raise WorkerError("Ollama GPU bellek miktarı doğrulanamadı.")
-    return size
+    return size, row.get("context_length")
+
+
+def verify_loaded_context(args, context):
+    # A finite ceiling only approves an already-resident runtime profile.
+    # An Ollama num_ctx change can reload a model and invalidate the sampled
+    # VRAM before producing text. Old servers with no effective-context
+    # metadata cannot verify a finite profile.
+    if args.max_vram_mib != UNBOUNDED_VRAM_MIB and (type(context) is not int or context != args.context):
+        raise WorkerError("Sabit VRAM tavanında Ollama'nın yüklü bağlamı onaylanan bağlamla eşleşmeli.")
 
 
 def model_pin(args, client):
@@ -135,18 +144,19 @@ def local_options(args):
 
 def admit(args, client):
     model_pin(args, client)
-    before = running_vram(args, client)
+    before, context = running_usage(args, client)
     if before < args.min_vram_mib * MIB and args.warmup:
         # Never pass actual user content before verifying GPU residency.
         warm = client.request("POST", "/api/chat", {**local_options(args), "messages": []})
         if warm.get("done") is not True or warm.get("model") != args.model or warm.get("done_reason") != "load":
             raise WorkerError("Modelin yükleme yanıtı doğrulanamadı.")
         model_pin(args, client)
-        before = running_vram(args, client)
+        before, context = running_usage(args, client)
     if before < args.min_vram_mib * MIB:
         raise WorkerError("Yeterli GPU belleği bildirilmedi; kullanıcı metni gönderilmedi.")
     if before > args.max_vram_mib * MIB:
         raise WorkerError("GPU bellek üst sınırı aşıldı; kullanıcı metni gönderilmedi.")
+    verify_loaded_context(args, context)
     return before
 
 
@@ -181,9 +191,10 @@ def work(args, text, client):
         raise WorkerError("Modelin tamamlanmış metin yanıtı doğrulanamadı.")
     verify_reported_tokens(result, args)
     model_pin(args, client)
-    after = running_vram(args, client)
+    after, context = running_usage(args, client)
     if not args.min_vram_mib * MIB <= after <= args.max_vram_mib * MIB:
         raise WorkerError("GPU bellek doğrulaması değişti; yanıt yayımlanmadı.")
+    verify_loaded_context(args, context)
     return {"ok": True, "text": message["content"], "finish_reason": result["done_reason"],
             "ollama_reported_gpu_mib": min(before, after) // MIB,
             "ollama_reported_gpu_peak_sample_mib": (max(before, after) + MIB - 1) // MIB}

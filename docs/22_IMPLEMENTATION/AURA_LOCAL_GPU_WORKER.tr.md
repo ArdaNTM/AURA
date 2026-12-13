@@ -220,10 +220,16 @@ token sayaçları varsa sınırları da denetler. Olağan teslim bildiriminde
 onaylanan `resource_limits`, sonuç dosyasında iki VRAM örneğinin küçük
 ve büyük olanı kaydedilir.
 
-Sonlu VRAM tavanıyla önce modeli ayrı ve bilinçli olarak yükle;
-`--warmup` kullanılamaz. Çalışan yalnız yüklenmiş modelin bildirdiği
-giriş/çıkış değerlerini denetleyebilir; GPU sistem genelinde
-rezervasyon yapmaz ve çağrı ortasındaki anlık tepeyi ölçmez. Tavana
+Sonlu VRAM tavanıyla önce modeli ayrı ve bilinçli olarak aynı
+bağlam boyutuyla yükle; `--warmup` kullanılamaz. Yerel Ollama
+[`/api/ps`](https://docs.ollama.com/api/ps) çalışmakta olan model için
+`context_length` bildirmeli ve bu değer işin `--context` değeriyle
+birebir eşleşmeli. Farklı bağlam isteği modeli yeniden yükleyebilir;
+bu yüzden farklı veya bildirilmeyen bağlamda bir kez açılabilen teklif
+çekilmez. İş bittiğinde bağlam yine doğrulanır. Çalışan yalnız
+yüklenmiş modelin bildirdiği giriş/çıkış değerlerini denetleyebilir;
+GPU sistem genelinde rezervasyon yapmaz ve çağrı ortasındaki anlık
+tepeyi ölçmez. Tavana
 sığmayan hazır model için uzak teklif tüketilmez. Eski çıktı üst örnek
 içermiyorsa, sadece kesin dosya özetine bağlı kurtarma yapılabilir;
 yeni bir sonlu üst sınırın karşılandığı iddia edilmez.

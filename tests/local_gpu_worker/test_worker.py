@@ -16,7 +16,7 @@ ANSWER = "Çalışma tamamlandı."
 
 
 @contextmanager
-def endpoint(mode, *, first_chat_release=None, vram_mib=1536):
+def endpoint(mode, *, first_chat_release=None, vram_mib=1536, context_length=2048):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -63,6 +63,9 @@ def endpoint(mode, *, first_chat_release=None, vram_mib=1536):
                 elif mode == "grew" and any(path == "/api/chat" for path, _ in calls):
                     sample *= 2
                 row["size_vram"] = sample
+                if context_length is not None:
+                    row["context_length"] = (context_length * 2 if mode == "context_changed"
+                                             and any(path == "/api/chat" for path, _ in calls) else context_length)
                 self.send_json({"models": [row]})
             else:
                 self.send_json({}, 404)
@@ -181,6 +184,16 @@ class WorkerCLI(unittest.TestCase):
                 self.assertEqual(response.stdout, "")
                 self.assertNotIn(ANSWER, response.stderr)
                 self.assertEqual(any(path == "/api/chat" for path, _ in calls), expected_chat)
+
+
+    def test_finite_budget_checks_loaded_context_again_after_request(self):
+        with endpoint("context_changed") as (port, calls):
+            denied = self.run_worker(port, "--max-vram-mib", "1792")
+            self.assertEqual(denied.returncode, 2, denied.stderr)
+            self.assertEqual(denied.stdout, "")
+            self.assertIn("yüklü bağlamı", denied.stderr)
+            self.assertEqual([url for url, _ in calls],
+                             ["/api/tags", "/api/ps", "/api/chat", "/api/tags", "/api/ps"])
 
 
 if __name__ == "__main__":

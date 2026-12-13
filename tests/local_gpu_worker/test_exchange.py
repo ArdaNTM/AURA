@@ -240,7 +240,7 @@ class LocalHttpsWorker(unittest.TestCase):
     def test_resource_mismatch_and_resident_ceiling_keep_offer_available(self):
         flags = ("--context", "1024", "--max-tokens", "72", "--min-vram-mib", "1024", "--max-vram-mib", "1792")
         with tempfile.TemporaryDirectory() as name, endpoint("warm", vram_mib=2048) as (port, large_calls), \
-                endpoint("warm", vram_mib=1536) as (fitting_port, fitting_calls):
+                endpoint("warm", vram_mib=1536, context_length=1024) as (fitting_port, fitting_calls):
             p = Path(name)
             key, _, cert, cert_sha, _, args, daemon = self.profile(p, resource_limits=flags)
             mismatch = [*args]
@@ -269,6 +269,26 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(json.loads(server_out)["resource_limits"], expected)
             result = json.loads((p / "controller" / "result.json").read_text())["reply"]
             self.assertEqual(result["ollama_reported_gpu_peak_sample_mib"], 1536)
+
+    def test_finite_gpu_offer_requires_exact_resident_context_before_claim(self):
+        profile = ("--context", "1024", "--max-vram-mib", "1792")
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", context_length=1024) as (port, calls):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p, resource_limits=profile)
+            for observed in (None, 2048):
+                with self.subTest(observed=observed), endpoint("warm", context_length=observed) as (mismatch, queried):
+                    denied = self.invoke(p / "reject", key, cert, cert_sha, mismatch, args)
+                    self.assertEqual(denied.returncode, 2, denied.stderr)
+                    self.assertEqual(denied.stdout, "")
+                    self.assertIn("yüklü bağlamı", denied.stderr)
+                    self.assertEqual([url for url, _ in queried], ["/api/tags", "/api/ps"])
+                    self.assertFalse((p / "controller" / "claim.json").exists())
+                    self.assertEqual(list((p / "reject").iterdir()), [])
+            accepted = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0)
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
 
     def test_one_shared_gpu_lease_keeps_second_tls_offer_unclaimed(self):
         with tempfile.TemporaryDirectory() as name, endpoint("timeout") as (port, calls):
