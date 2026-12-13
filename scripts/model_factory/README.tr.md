@@ -45,9 +45,15 @@ bash "$ACT" train \
 ```
 
 Aynı ayarlarla kesilen çalışmayı devam ettirmek için son tamamlanmış
-checkpoint’in adımını `--resume-step N` olarak ekle. Yalnız bu uygulamanın aynı
-özel çalışmada ürettiği yerel checkpoint kullanılmalı. Harici checkpoint
-yükleme. Başarılı GPU kanıtı: iki gerçek optimizer adımı, safetensors adapter,
+checkpoint’in adımını `--resume-step N` olarak ekle. Son eğitim adımı
+tamamlandı ama adapter henüz yayımlanmadıysa aynı son adımla devam etmek
+adapter’i yeniden dışa aktarır; ek optimizer adımı çalıştırmaz. FP16
+koşusunda scaler durumu da checkpoint’in parçasıdır. Çalışan süreç ölürse
+Linux çalışma kilidini bırakır; `.training.lock` dosyasını elle silme.
+Daha yeni fakat yarım kalmış bir checkpoint varsa araç eski adımı seçip
+üzerine yazmaz; yarım dizini inceleyip eğitim alanının dışında korumaya
+aldıktan sonra son tamamlanan adımı seç. Yalnız bu uygulamanın aynı özel
+çalışmada ürettiği yerel checkpoint kullanılmalı. Harici checkpoint yükleme. Başarılı GPU kanıtı: iki gerçek optimizer adımı, safetensors adapter,
 ve çıkıp yeniden aynı koşu altında resume testi. Bağlam sınırını aşan veri
 sessizce kesilmez; onaylı kısa kabul alt kümesi hazırla. GPU sonucu gelmeden
 daha büyük bağlam veya eğitim süresi için garanti verilmez.

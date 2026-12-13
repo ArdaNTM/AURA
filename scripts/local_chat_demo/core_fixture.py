@@ -48,7 +48,11 @@ class ModelFixture(BaseHTTPRequestHandler):
                 result = {"capabilities": ["completion"], "model_info": {"general.architecture": "fixture"}}
             elif self.path == "/api/chat":
                 message = data["messages"][-1]["content"].lower().replace("i\u0307", "i")
-                result = {"done": True, "message": {"content": REPLIES.get(message, DEFAULT_REPLY)}}
+                answer = REPLIES.get(message, DEFAULT_REPLY)
+                if data.get("stream") is True:
+                    self.stream(answer)
+                    return
+                result = {"done": True, "message": {"content": answer}}
             else:
                 raise ValueError()
         except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, RecursionError):
@@ -64,9 +68,26 @@ class ModelFixture(BaseHTTPRequestHandler):
         self.wfile.write(wire)
 
 
+    def stream(self, answer: str):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.end_headers()
+        steps = [(answer[:12], False), (answer[12:], False), ("", True)]
+        for idx, (part, done) in enumerate(steps):
+            if idx == 1 and self.server.stream_gate is not None:
+                self.server.stream_gate.wait(timeout=2)
+            payload = json.dumps({"done": done, "message": {"content": part}}, ensure_ascii=False)
+            try:
+                self.wfile.write((payload + "\n").encode())
+                self.wfile.flush()
+            except OSError:
+                return
+
+
 @contextmanager
-def isolated_reply(*, service_token: str | None = None):
+def isolated_reply(*, service_token: str | None = None, stream_gate: threading.Event | None = None):
     with HTTPServer(("127.0.0.1", 0), ModelFixture) as model, socket.socket() as sock:
+        model.stream_gate = stream_gate
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
