@@ -1,4 +1,5 @@
-﻿from typing import Any
+﻿from contextlib import aclosing
+from typing import Any
 import os
 
 from aura_core.config.backend import BackendConfig
@@ -144,23 +145,46 @@ class AdapterBackend(InferenceBackend):
             payload=payload,
             timeout=self._config.timeout,
         ):
-            if event.get("error"):
-                # The transport already classifies HTTP statuses. Reject malformed
-                # streaming payloads without echoing untrusted backend text.
-                raise BackendInvalidResponseError("Ollama stream returned an error")
-            message = event.get("message")
-            if isinstance(message, dict):
-                fragment = message.get("content", "")
-                if not isinstance(fragment, str):
-                    raise BackendInvalidResponseError("Inference stream contains invalid content")
-                if fragment:
-                    yield {"delta": fragment}
-            if event.get("done") is True:
-                finished = True
-                yield {
-                    "done": True,
-                    "finish_reason": event.get("done_reason", "stop"),
-                }
+            for part in self._stream_parts(event):
+                yield part
+                finished = part.get("done") is True
+            if finished:
                 break
         if not finished:
             raise BackendInvalidResponseError("Inference stream ended before completion")
+
+
+    @staticmethod
+    def _stream_parts(event: dict[str, Any]):
+        if event.get("error"):
+            raise BackendInvalidResponseError("Ollama stream returned an error")
+        message = event.get("message")
+        if isinstance(message, dict):
+            fragment = message.get("content", "")
+            if not isinstance(fragment, str):
+                raise BackendInvalidResponseError("Inference stream contains invalid content")
+            if fragment:
+                yield {"delta": fragment}
+        if event.get("done") is True:
+            yield {"done": True, "finish_reason": event.get("done_reason", "stop")}
+
+    def infer_stream_async(self, request: InferenceRequest):
+        method = getattr(self._transport, "post_stream_json_async", None)
+        if not callable(method):
+            return None
+
+        async def events():
+            payload = self._build_payload(request)
+            payload["stream"] = True
+            async with aclosing(method(
+                endpoint=f"{self._config.endpoint}/api/chat",
+                payload=payload, timeout=self._config.timeout,
+            )) as api_events:
+                async for event in api_events:
+                    for part in self._stream_parts(event):
+                        yield part
+                        if part.get("done") is True:
+                            return
+            raise BackendInvalidResponseError("Inference stream ended before completion")
+
+        return events()

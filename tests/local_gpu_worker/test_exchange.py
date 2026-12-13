@@ -1,0 +1,616 @@
+from contextlib import closing
+import fcntl
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import selectors
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+from test_worker import ANSWER, DIGEST, TAG, endpoint
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
+SCRIPT = SCRIPTS / "local_gpu_exchange.py"
+HANDOFF = SCRIPTS / "local_gpu_handoff.py"
+MESSAGE = '{"message":"Bu sabit Türkçe GPU aktarım testi."}'
+TOKEN = "aura-gpu-" + "x" * 43
+COMPLETED_CALLS = ["/api/tags", "/api/ps", "/api/tags", "/api/ps", "/api/chat", "/api/tags", "/api/ps"]
+DROP = """
+import importlib.util
+import sys
+filename, drop = sys.argv[1:3]
+spec = importlib.util.spec_from_file_location("exchange", filename)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+if drop == "before":
+    module.Exchange.do_POST = lambda handler: None
+elif drop == "hold_post":
+    import pathlib
+    import time
+    handle_post = module.Exchange.do_POST
+    signals = pathlib.Path(sys.argv[sys.argv.index("--directory") + 1]).parent
+    def held_post(handler):
+        (signals / "receiving").touch()
+        until = time.monotonic() + 4
+        while not (signals / "deliver").exists() and time.monotonic() < until:
+            time.sleep(.02)
+        handle_post(handler)
+    module.Exchange.do_POST = held_post
+elif drop == "staged":
+    import os
+    import signal
+    module.run = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
+elif drop == "claimed":
+    import os
+    import signal
+    respond = module.Exchange.respond
+    def stop_after_claim(handler, code, *args):
+        if handler.command == "GET" and code == 200:
+            os.kill(os.getpid(), signal.SIGKILL)
+        return respond(handler, code, *args)
+    module.Exchange.respond = stop_after_claim
+else:
+    respond = module.Exchange.respond
+    def drop_after(handler, code, *args):
+        if handler.command != "POST" or code != 200:
+            return respond(handler, code, *args)
+        handler.close_connection = True
+    module.Exchange.respond = drop_after
+sys.argv = [filename, *sys.argv[3:]]
+sys.exit(module.main())
+"""
+
+
+@unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux and OpenSSL")
+class LocalHttpsWorker(unittest.TestCase):
+    def profile(self, root, *, drop=None, message=MESSAGE, resource_limits=()):
+        for name in ("controller", "worker", "reject", "lease"):
+            (root / name).mkdir(mode=0o700)
+        key = root / "channel-key"
+        key.write_text(TOKEN + "\n", encoding="ascii")
+        key.chmod(0o600)
+        wrong_key = root / "other-key"
+        wrong_key.write_text("aura-gpu-" + "y" * 43 + "\n", encoding="ascii")
+        wrong_key.chmod(0o600)
+        cert, tls_key = root / "tls.crt", root / "tls.key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=fixture", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-out", cert, "-keyout", tls_key], check=True, capture_output=True)
+        tls_key.chmod(0o600)
+        cert_sha = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+        prep = subprocess.run([sys.executable, "-B", HANDOFF, "prepare", "--directory", root / "controller"],
+                              input=message, text=True, capture_output=True, check=True, timeout=5)
+        request_sha = json.loads(prep.stdout)["request_sha256"]
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        args = ["--model", TAG, "--model-sha256", DIGEST, "--request-sha256", request_sha,
+                "--channel-port", str(port), *resource_limits]
+        daemon = self.offer(root, key, cert, args, drop=drop)
+        return key, wrong_key, cert, cert_sha, request_sha, args, daemon
+
+    def offer_command(self, root, key, cert, args, *, drop=None, recover=None):
+        prefix = [SCRIPT] if drop is None else ["-c", DROP, SCRIPT, drop]
+        extra = ["--recover-result-sha256", recover] if recover else []
+        return [sys.executable, "-IB", *prefix, "offer", "--directory", root / "controller",
+                "--channel-key-file", key, "--cert", cert, "--tls-key", root / "tls.key",
+                "--offer-seconds", "20", *args, *extra]
+
+    def offer(self, root, key, cert, args, *, drop=None, recover=None):
+        daemon = subprocess.Popen(self.offer_command(root, key, cert, args, drop=drop, recover=recover),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.close_server, daemon)
+        with selectors.DefaultSelector() as selector:
+            selector.register(daemon.stdout, selectors.EVENT_READ)
+            self.assertTrue(selector.select(timeout=5))
+        status = "local_https_result_only_ready" if recover else "local_https_offer_ready"
+        self.assertEqual(json.loads(daemon.stdout.readline()),
+                         {"status": status, "port": int(args[args.index("--channel-port") + 1])})
+        return daemon
+
+    @staticmethod
+    def close_server(daemon):
+        if daemon.poll() is None:
+            daemon.terminate()
+        daemon.communicate(timeout=5)
+
+    def command(self, directory, key, cert, cert_sha, ollama_port, args, *, lease=None):
+        flags = [] if "--return-result-sha256" in args else ["--gpu-lease-dir", lease or directory.parent / "lease"]
+        return [sys.executable, "-IB", SCRIPT, "pull", "--directory", directory,
+                "--channel-key-file", key, "--trust-ca", cert, "--server-cert-sha256", cert_sha,
+                "--port", str(ollama_port), "--timeout", "8", *flags, *args]
+
+    def invoke(self, directory, key, cert, cert_sha, ollama_port, args, *, lease=None):
+        return subprocess.run(self.command(directory, key, cert, cert_sha, ollama_port, args, lease=lease),
+                              capture_output=True, text=True, timeout=12)
+
+    def test_exact_tls_offer_real_worker_cli_and_authenticated_result_no_replay(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, wrong_key, cert, cert_sha, _, args, daemon = self.profile(p)
+            for credential, pin in ((key, "e" * 64), (wrong_key, cert_sha)):
+                failed = self.invoke(p / "reject", credential, cert, pin, port, args)
+                self.assertEqual(failed.returncode, 2, failed.stderr)
+                self.assertEqual(list((p / "reject").iterdir()), [])
+                self.assertEqual(calls, [])
+            worker = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(worker.returncode, 0, worker.stderr)
+            server_out, server_err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, server_err)
+            one = json.loads(worker.stdout)
+            self.assertEqual(json.loads(server_out)["result_sha256"], one["result_sha256"])
+            self.assertEqual(one["status"], "worker_result_delivered")
+            self.assertEqual([path for path, _ in calls], COMPLETED_CALLS)
+            controller = (p / "controller" / "result.json").read_bytes()
+            self.assertEqual(controller, (p / "worker" / "result.json").read_bytes())
+            self.assertEqual(hashlib.sha256(controller).hexdigest(), one["result_sha256"])
+            self.assertEqual((p / "controller" / "result.json").stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(controller)["reply"]["text"], ANSWER)
+            self.assertNotIn(TOKEN, worker.stdout + worker.stderr + server_out + server_err)
+            self.assertNotIn(ANSWER, worker.stdout + worker.stderr + server_out + server_err)
+            self.assertEqual(self.invoke(p / "worker", key, cert, cert_sha, port, args).returncode, 2)
+            self.assertEqual(len(calls), len(COMPLETED_CALLS))
+
+    def test_unapproved_digest_and_cpu_do_not_send_user_prompt(self):
+        for mismatch in (True, False):
+            with self.subTest(mismatch=mismatch), tempfile.TemporaryDirectory() as name, endpoint("cpu") as (port, calls):
+                p = Path(name)
+                key, _, cert, cert_sha, sha, args, daemon = self.profile(p)
+                approved = list(args)
+                if mismatch:
+                    args = ["e" * 64 if item == sha else item for item in args]
+                proc = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertEqual(proc.stdout, "")
+                self.assertEqual([name for name, _ in calls], [] if mismatch else ["/api/tags", "/api/ps"])
+                self.assertFalse((p / "controller" / "result.json").exists())
+                self.assertFalse((p / "worker" / "result.json").exists())
+                # Neither a mismatched request fingerprint nor rejected
+                # VRAM admission allows user data to reach local inference.
+                replay = self.invoke(p / "reject", key, cert, cert_sha, port, approved)
+                self.assertEqual(replay.returncode, 2, replay.stderr)
+                self.assertEqual(list((p / "reject").iterdir()), [])
+                self.assertNotIn("/api/chat", [name for name, _ in calls])
+                self.close_server(daemon)
+
+    def test_slow_tls_delivery_does_not_keep_local_gpu_lease(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p, drop="hold_post")
+            worker = subprocess.Popen(self.command(p / "worker", key, cert, cert_sha, port, args),
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(self.close_server, worker)
+            try:
+                until = time.monotonic() + 3
+                while not (p / "receiving").exists():
+                    self.assertLess(time.monotonic(), until, "TLS peer did not receive the POST")
+                    time.sleep(.02)
+                self.assertIsNone(worker.poll(), "HTTPS acknowledgement must still be pending")
+                self.assertTrue((p / "worker" / "result.json").is_file())
+                fd = os.open(p / "lease", os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+            finally:
+                (p / "deliver").touch()
+            out, err = worker.communicate(timeout=5)
+            self.assertEqual(worker.returncode, 0, err)
+            remote_out, remote_err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, remote_err)
+            self.assertEqual(json.loads(out)["result_sha256"], json.loads(remote_out)["result_sha256"])
+            self.assertEqual([path for path, _ in calls], COMPLETED_CALLS)
+
+    def test_inspect_pins_exact_recovery_sha_after_lost_tls_ack(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, recovery_key, cert, cert_sha, request_sha, args, offer = self.profile(p, drop="before")
+            flags = args[:args.index("--channel-port")]
+            def inspect(directory, *extra):
+                return subprocess.run([sys.executable, "-IB", SCRIPT, "inspect", "--directory", directory,
+                                       *flags, *extra], capture_output=True, text=True, timeout=5)
+
+            staged = inspect(p / "controller")
+            self.assertEqual(staged.returncode, 0, staged.stderr)
+            self.assertEqual(json.loads(staged.stdout), {"request_sha256": request_sha,
+                             "claim_record_present": False, "result_file_present": False})
+            worker = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(worker.returncode, 2, worker.stderr)
+            self.close_server(offer)
+
+            controller_state = inspect(p / "controller")
+            self.assertEqual(controller_state.returncode, 0, controller_state.stderr)
+            self.assertEqual(json.loads(controller_state.stdout), {"request_sha256": request_sha,
+                             "claim_record_present": True, "result_file_present": False})
+            wrong = inspect(p / "controller", "--context", "768")
+            self.assertEqual(wrong.returncode, 2)
+            self.assertEqual(wrong.stdout, "")
+            worker_state = inspect(p / "worker")
+            self.assertEqual(worker_state.returncode, 0, worker_state.stderr)
+            result_file = p / "worker" / "result.json"
+            expected = hashlib.sha256(result_file.read_bytes()).hexdigest()
+            self.assertEqual(json.loads(worker_state.stdout), {"request_sha256": request_sha,
+                             "claim_record_present": False, "result_file_present": True,
+                             "result_sha256": expected})
+            recovered = self.offer(p, recovery_key, cert, args, recover=expected)
+            returned = self.invoke(p / "worker", recovery_key, cert, cert_sha, port,
+                                   [*args, "--return-result-sha256", expected])
+            self.assertEqual(returned.returncode, 0, returned.stderr)
+            recovered.communicate(timeout=5)
+            controller_state = inspect(p / "controller")
+            self.assertEqual(controller_state.returncode, 0, controller_state.stderr)
+            self.assertEqual(json.loads(controller_state.stdout), {"request_sha256": request_sha,
+                             "claim_record_present": True, "result_file_present": True,
+                             "result_sha256": expected})
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+
+    def test_resume_saved_request_locally_without_redisclosure(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", context_length=512) as (port, calls):
+            p = Path(name)
+            key, recovery_key, cert, cert_sha, request_sha, args, offer = self.profile(
+                p, resource_limits=("--context", "512", "--max-tokens", "24", "--max-vram-mib", "1600"))
+            command = self.command(p / "worker", key, cert, cert_sha, port, args)
+            staged = subprocess.run([*command[:2], "-c", DROP, SCRIPT, "staged", *command[3:]],
+                                    capture_output=True, timeout=12)
+            self.assertEqual(staged.returncode, -9, staged.stderr)
+            request, result = [p / "worker" / f for f in ("request.json", "result.json")]
+            self.assertEqual(hashlib.sha256(request.read_bytes()).hexdigest(), request_sha)
+            self.assertFalse(result.exists())
+            self.assertEqual([url for url, _ in calls], ["/api/tags", "/api/ps"])
+            self.close_server(offer)
+
+            replay = subprocess.run(self.offer_command(p, recovery_key, cert, args),
+                                    capture_output=True, timeout=5)
+            self.assertEqual(replay.returncode, 2, replay.stderr)
+            self.assertIn("daha önce ayrıldı".encode(), replay.stderr)
+            port_arg = args.index("--channel-port")
+            local_flags = [*args[:port_arg], *args[port_arg + 2:]]
+            resumed = subprocess.run([sys.executable, "-B", HANDOFF, "run",
+                                      "--directory", p / "worker", "--gpu-lease-dir", p / "lease",
+                                      "--port", str(port), "--timeout", "8", *local_flags],
+                                     capture_output=True, text=True, timeout=12)
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            result_sha = json.loads(resumed.stdout)["result_sha256"]
+            self.assertEqual(hashlib.sha256(result.read_bytes()).hexdigest(), result_sha)
+
+            recovered = self.offer(p, recovery_key, cert, args, recover=result_sha)
+            sent = self.invoke(p / "worker", recovery_key, cert, cert_sha, port,
+                               [*args, "--return-result-sha256", result_sha])
+            self.assertEqual(sent.returncode, 0, sent.stderr)
+            recovered.communicate(timeout=5)
+            self.assertEqual(recovered.returncode, 0)
+            self.assertEqual((p / "controller" / "result.json").read_bytes(), result.read_bytes())
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+            chat, = [body for url, body in calls if url == "/api/chat"]
+            self.assertEqual(chat["options"]["num_ctx"], 512)
+            self.assertEqual(chat["options"]["num_predict"], 24)
+
+    def test_return_existing_result_over_tls_without_repeating_inference(self):
+        for drop in ("before", "after"):
+            with self.subTest(drop=drop), tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+                p = Path(name)
+                key, recovery_key, cert, cert_sha, _, args, daemon = self.profile(p, drop=drop)
+                worker = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+                self.assertEqual(worker.returncode, 2, worker.stderr)
+                self.assertEqual(worker.stdout, "")
+                self.close_server(daemon)
+                result = p / "worker" / "result.json"
+                marker = p / "controller" / "claim.json"
+                self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+                replay = subprocess.run(self.offer_command(p, recovery_key, cert, args),
+                                        capture_output=True, timeout=5)
+                self.assertEqual(replay.returncode, 2, replay.stderr)
+                self.assertIn("daha önce ayrıldı".encode(), replay.stderr)
+                self.assertEqual(replay.stdout, b"")
+                if drop == "before":
+                    # Simulate an older release's on-disk state; exercise the
+                    # explicit original no-marker result recovery as well.
+                    marker.unlink()
+                    # Existing exact-SHA output from the previous release has
+                    # only a lower VRAM sample and remains recoverable.
+                    legacy = json.loads(result.read_text())
+                    del legacy["reply"]["ollama_reported_gpu_peak_sample_mib"]
+                    result.write_text(json.dumps(legacy, ensure_ascii=False, sort_keys=True,
+                                                 separators=(",", ":")) + "\n")
+                expected = hashlib.sha256(result.read_bytes()).hexdigest()
+                controller = p / "controller" / "result.json"
+                self.assertEqual(controller.exists(), drop == "after")
+                prior = controller.stat().st_ino if controller.exists() else None
+                if prior is not None:
+                    refused = subprocess.run(
+                        [sys.executable, "-IB", SCRIPT, "offer", "--directory", p / "controller",
+                         "--channel-key-file", recovery_key, "--cert", cert, "--tls-key", p / "tls.key",
+                         *args, "--recover-result-sha256", "e" * 64], capture_output=True, timeout=5,
+                    )
+                    self.assertEqual(refused.returncode, 2)
+                    self.assertEqual(refused.stdout, b"")
+                    self.assertEqual(controller.stat().st_ino, prior)
+                if marker.exists():
+                    different = subprocess.run(
+                        self.offer_command(p, recovery_key, cert, [*args, "--context", "768"], recover=expected),
+                        capture_output=True, timeout=5)
+                    self.assertEqual(different.returncode, 2, different.stderr)
+                    self.assertEqual(different.stdout, b"")
+                    self.assertIn("kaynak sınırı".encode(), different.stderr)
+                recovery = self.offer(p, recovery_key, cert, args, recover=expected)
+                remote_port = int(args[args.index("--channel-port") + 1])
+                with closing(http.client.HTTPSConnection("127.0.0.1", remote_port,
+                        context=ssl.create_default_context(cafile=str(cert)), timeout=3)) as client:
+                    client.request("GET", "/v1/job", headers={"Authorization": "Bearer " + recovery_key.read_text().strip()})
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 404)
+                    self.assertNotIn(MESSAGE.encode(), response.read())
+                wrong = self.invoke(p / "worker", recovery_key, cert, cert_sha, port,
+                                    [*args, "--return-result-sha256", "e" * 64])
+                self.assertEqual(wrong.returncode, 2)
+                recovered = self.invoke(p / "worker", recovery_key, cert, cert_sha, port,
+                                        [*args, "--return-result-sha256", expected])
+                self.assertEqual(recovered.returncode, 0, recovered.stderr)
+                server_out, server_err = recovery.communicate(timeout=5)
+                self.assertEqual(recovery.returncode, 0, server_err)
+                self.assertEqual(json.loads(recovered.stdout)["result_sha256"], expected)
+                self.assertEqual(json.loads(server_out)["result_sha256"], expected)
+                self.assertEqual(controller.read_bytes(), result.read_bytes())
+                if prior is not None:
+                    self.assertEqual(controller.stat().st_ino, prior)
+                self.assertEqual([path for path, _ in calls],
+                                 COMPLETED_CALLS)
+
+    def test_resource_mismatch_and_resident_ceiling_keep_offer_available(self):
+        flags = ("--context", "1024", "--max-tokens", "72", "--min-vram-mib", "1024", "--max-vram-mib", "1792")
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", vram_mib=2048) as (port, large_calls), \
+                endpoint("warm", vram_mib=1536, context_length=1024) as (fitting_port, fitting_calls):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p, resource_limits=flags)
+            mismatch = [*args]
+            mismatch[mismatch.index("--max-tokens") + 1] = "73"
+            denied = self.invoke(p / "reject", key, cert, cert_sha, port, mismatch)
+            self.assertEqual(denied.returncode, 2, denied.stderr)
+            self.assertEqual(large_calls, [])
+            self.assertEqual(list((p / "reject").iterdir()), [])
+            warmup = self.invoke(p / "reject", key, cert, cert_sha, port, [*args, "--warmup"])
+            self.assertEqual(warmup.returncode, 2, warmup.stderr)
+            self.assertEqual(large_calls, [])
+            denied = self.invoke(p / "reject", key, cert, cert_sha, port, args)
+            self.assertEqual(denied.returncode, 2, denied.stderr)
+            self.assertIn("üst sınırı", denied.stderr)
+            self.assertEqual(list((p / "reject").iterdir()), [])
+            self.assertEqual([url for url, _ in large_calls], ["/api/tags", "/api/ps"])
+            allowed = self.invoke(p / "worker", key, cert, cert_sha, fitting_port, args)
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual([url for url, _ in fitting_calls], COMPLETED_CALLS)
+            self.assertEqual(next(body for url, body in fitting_calls if url == "/api/chat")["options"],
+                             {"num_ctx": 1024, "num_predict": 72, "temperature": 0.0})
+            server_out, server_err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, server_err)
+            expected = {"context": 1024, "max_tokens": 72, "min_vram_mib": 1024, "max_vram_mib": 1792}
+            self.assertEqual(json.loads(allowed.stdout)["resource_limits"], expected)
+            self.assertEqual(json.loads(server_out)["resource_limits"], expected)
+            result = json.loads((p / "controller" / "result.json").read_text())["reply"]
+            self.assertEqual(result["ollama_reported_gpu_peak_sample_mib"], 1536)
+
+    def test_finite_gpu_offer_requires_exact_resident_context_before_claim(self):
+        profile = ("--context", "1024", "--max-vram-mib", "1792")
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", context_length=1024) as (port, calls):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p, resource_limits=profile)
+            for observed in (None, 2048):
+                with self.subTest(observed=observed), endpoint("warm", context_length=observed) as (mismatch, queried):
+                    denied = self.invoke(p / "reject", key, cert, cert_sha, mismatch, args)
+                    self.assertEqual(denied.returncode, 2, denied.stderr)
+                    self.assertEqual(denied.stdout, "")
+                    self.assertIn("yüklü bağlamı", denied.stderr)
+                    self.assertEqual([url for url, _ in queried], ["/api/tags", "/api/ps"])
+                    self.assertFalse((p / "controller" / "claim.json").exists())
+                    self.assertEqual(list((p / "reject").iterdir()), [])
+            accepted = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(accepted.returncode, 0, accepted.stderr)
+            daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0)
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+
+    def test_one_shared_gpu_lease_keeps_second_tls_offer_unclaimed(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("timeout") as (port, calls):
+            root = Path(name)
+            a, b = root / "a", root / "b"
+            a.mkdir(mode=0o700)
+            b.mkdir(mode=0o700)
+            a_key, _, a_cert, a_sha, _, a_args, a_offer = self.profile(a)
+            b_key, _, b_cert, b_sha, _, b_args, b_offer = self.profile(b, message='{"message":"İkinci açık iş."}')
+            with subprocess.Popen(self.command(a / "worker", a_key, a_cert, a_sha, port, a_args),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+                until = time.monotonic() + 5
+                while not any(url == "/api/chat" for url, _ in calls) and time.monotonic() < until:
+                    time.sleep(.025)
+                self.assertIn("/api/chat", [url for url, _ in calls])
+                before = list(calls)
+                denied = self.invoke(b / "reject", b_key, b_cert, b_sha, port, b_args, lease=a / "lease")
+                self.assertEqual(denied.returncode, 2, denied.stderr)
+                self.assertIn("meşgul", denied.stderr)
+                self.assertEqual(list((b / "reject").iterdir()), [])
+                self.assertEqual(calls, before)
+                _, failure = first.communicate(timeout=6)
+                self.assertEqual(first.returncode, 0, failure)
+            allowed = self.invoke(b / "worker", b_key, b_cert, b_sha, port, b_args, lease=a / "lease")
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            a_offer.communicate(timeout=5)
+            b_offer.communicate(timeout=5)
+            self.assertEqual(a_offer.returncode, 0)
+            self.assertEqual(b_offer.returncode, 0)
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS * 2)
+
+    def test_worker_keeps_gpu_lease_when_pull_parent_is_killed(self):
+        release = threading.Event()
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", first_chat_release=release) as (port, calls):
+            root = Path(name)
+            a, b = root / "a", root / "b"
+            a.mkdir(mode=0o700)
+            b.mkdir(mode=0o700)
+            a_key, _, a_cert, a_sha, _, a_args, a_offer = self.profile(a)
+            b_key, _, b_cert, b_sha, _, b_args, b_offer = self.profile(b, message='{"message":"Sonraki planlı iş."}')
+            with subprocess.Popen(self.command(a / "worker", a_key, a_cert, a_sha, port, a_args),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+                until = time.monotonic() + 5
+                while not any(url == "/api/chat" for url, _ in calls) and time.monotonic() < until:
+                    time.sleep(.025)
+                self.assertIn("/api/chat", [url for url, _ in calls])
+                first.kill()
+                first.communicate(timeout=3)
+                try:
+                    denied = self.invoke(b / "reject", b_key, b_cert, b_sha, port, b_args, lease=a / "lease")
+                    self.assertEqual(denied.returncode, 2, denied.stderr)
+                    self.assertIn("meşgul", denied.stderr)
+                    self.assertEqual(list((b / "reject").iterdir()), [])
+                finally:
+                    release.set()
+            until = time.monotonic() + 5
+            fd = os.open(a / "lease", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        self.assertLess(time.monotonic(), until, "worker did not release inherited lease")
+                        time.sleep(.025)
+            finally:
+                os.close(fd)
+            allowed = self.invoke(b / "worker", b_key, b_cert, b_sha, port, b_args, lease=a / "lease")
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.close_server(a_offer)
+            b_offer.communicate(timeout=5)
+            self.assertEqual(b_offer.returncode, 0)
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS * 2)
+
+    def test_bounded_foreground_wait_keeps_offer_available(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p)
+            fd = os.open(p / "lease", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                started = time.monotonic()
+                timeout = self.invoke(p / "reject", key, cert, cert_sha, port, [*args, "--gpu-wait-seconds", "1"])
+                self.assertEqual(timeout.returncode, 2, timeout.stderr)
+                self.assertIn("bekleme süresi doldu", timeout.stderr)
+                self.assertGreaterEqual(time.monotonic() - started, .95)
+                self.assertEqual(timeout.stdout, "")
+                self.assertEqual(calls, [])
+                self.assertEqual(list((p / "reject").iterdir()), [])
+                with subprocess.Popen(
+                        self.command(p / "worker", key, cert, cert_sha, port, [*args, "--gpu-wait-seconds", "5"]),
+                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as ready:
+                    time.sleep(.45)
+                    self.assertIsNone(ready.poll(), "worker did not wait for lease")
+                    self.assertEqual(calls, [])
+                    self.assertEqual(list((p / "worker").iterdir()), [])
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                    ready_out, ready_err = ready.communicate(timeout=10)
+                    self.assertEqual(ready.returncode, 0, ready_err)
+            finally:
+                os.close(fd)
+            server_out, server_err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, server_err)
+            self.assertEqual(json.loads(ready_out)["result_sha256"], json.loads(server_out)["result_sha256"])
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+
+    def test_wait_refuses_wrong_offer_without_waiting_or_claiming(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, wrong_key, cert, cert_sha, _, args, daemon = self.profile(p)
+            fd = os.open(p / "lease", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                wrong = self.invoke(p / "reject", wrong_key, cert, cert_sha, port,
+                                    [*args, "--gpu-wait-seconds", "6"])
+                self.assertEqual(wrong.returncode, 2, wrong.stderr)
+                self.assertIn("çekilmeye hazır değil", wrong.stderr)
+                self.assertFalse((p / "controller" / "claim.json").exists())
+                self.assertEqual(list((p / "reject").iterdir()), [])
+                self.assertEqual(calls, [])
+            finally:
+                os.close(fd)
+            allowed = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0)
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+
+    def test_wait_rejects_replaced_lease_inode(self):
+        import importlib.util
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location("gpu_wait_contract", SCRIPT)
+        exchange = importlib.util.module_from_spec(spec)
+        with patch.object(sys, "path", list(sys.path)):
+            spec.loader.exec_module(exchange)
+        with tempfile.TemporaryDirectory() as scratch:
+            p = Path(scratch)
+            shared, worker = p / "lease", p / "job"
+            shared.mkdir(mode=0o700)
+            worker.mkdir(mode=0o700)
+            held = os.open(shared, os.O_RDONLY | os.O_DIRECTORY)
+            def change_inode(_seconds):
+                shared.rename(p / "old-lease")
+                shared.mkdir(mode=0o700)
+                fcntl.flock(held, fcntl.LOCK_UN)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with exchange.directory(worker) as job_fd, patch.object(exchange.time, "sleep", change_inode):
+                    with self.assertRaisesRegex(exchange.WorkerError, "beklerken değişti"):
+                        with exchange.worker_lease(shared, job_fd, wait_seconds=2):
+                            self.fail("A detached lease inode must not authorize GPU admission")
+            finally:
+                os.close(held)
+            self.assertEqual(list(worker.iterdir()), [])
+
+    def test_controller_death_after_durable_claim_cannot_reissue_request(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, new_key, cert, cert_sha, request_sha, args, daemon = self.profile(p, drop="claimed")
+            # An authorized HEAD is nonclaiming; worker then actually
+            # negotiates TLS GET, whose response is dropped by server death.
+            failed = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(failed.returncode, 2, failed.stderr)
+            daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, -9)
+            marker_path = p / "controller" / "claim.json"
+            marker = marker_path.read_bytes()
+            self.assertEqual(marker_path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(marker), {
+                "schema": "aura.local-gpu-claim.v1", "request_sha256": request_sha,
+                "model": TAG, "model_sha256": DIGEST, "context": 2048,
+                "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1024 * 1024,
+            })
+            self.assertNotIn(TOKEN.encode(), marker)
+            self.assertNotIn(MESSAGE.encode(), marker)
+            self.assertEqual(list((p / "worker").iterdir()), [])
+            self.assertEqual([url for url, _ in calls], ["/api/tags", "/api/ps"])
+            self.assertFalse((p / "controller" / "result.json").exists())
+            replay = subprocess.run(self.offer_command(p, new_key, cert, args), capture_output=True, timeout=5)
+            self.assertEqual(replay.returncode, 2, replay.stderr)
+            self.assertEqual(replay.stdout, b"")
+            self.assertIn("daha önce ayrıldı".encode(), replay.stderr)
+            self.assertEqual(marker_path.read_bytes(), marker)
+
+    def test_unclaimed_offer_can_be_restarted_with_fresh_channel_key(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            _, new_key, cert, cert_sha, _, args, daemon = self.profile(p)
+            self.close_server(daemon)
+            self.assertFalse((p / "controller" / "claim.json").exists())
+            restarted = self.offer(p, new_key, cert, args)
+            completed = self.invoke(p / "worker", new_key, cert, cert_sha, port, args)
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            send, err = restarted.communicate(timeout=5)
+            self.assertEqual(restarted.returncode, 0, err)
+            self.assertEqual(json.loads(send)["result_sha256"], json.loads(completed.stdout)["result_sha256"])
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
