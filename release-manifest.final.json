@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T03:40:21.807179+00:00",
-  "git_commit": "7a50bb2303eb65eef5a10f177a9df77147077da1",
+  "generated_at": "2026-12-13T04:09:11.895152+00:00",
+  "git_commit": "1473bf92149e3150e16b1236e3c559c1b14e973c",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6303e5c455dd3ff4e66f8d890b2bcd026de9af1d4b568cebd81231a4b18f04f1",
+  "release_digest": "sha256:eaa211e2bfe5861b9ca8b052e21ef4f78e2a9535bf5d98e893e1122d9fc5c462",
   "file_count": 686,
   "files": [
     {
@@ -398,7 +398,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "32e1a357f4ec9d35184a545f705b5f29cf41c20b7a39d82c68cd81bd9c03d37d"
+      "sha256": "fccf4eb523e54e28ff397b8a4fe998e32c835769798279f2bcd55f8db84316fb"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
@@ -778,7 +778,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
-      "sha256": "bc48c4a78d50ad56fcd38c4d6588f7dc1cd25def08600fb782d53c86d5ac412d"
+      "sha256": "84e2c4429a6ba3855bfb91b68d54a79202bac0ff3d56cf3c62415501567ba6c9"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -874,7 +874,7 @@
     },
     {
       "path": "core/scripts/install_nirvana_voice_models.py",
-      "sha256": "8a01731501583846a3bc782bd8e69370f6a8778af2b4d428625dea413d2bf216"
+      "sha256": "dd345f52bad080a6748cfad8f340ffaf7be825629a6df186b01c48b7a3dcc199"
     },
     {
       "path": "core/scripts/kokoro_tts_mcp.py",
@@ -2458,7 +2458,7 @@
     },
     {
       "path": "core/src/aura_core/voice/sherpa_onnx.py",
-      "sha256": "f31a33e4f9923ff6e4e5c4d1565cf550efec3e5142401fe30135f305a1c7742c"
+      "sha256": "3937497510e1978d8ce4c5a2251908e140a3bca8860937b5c1836f89bca8bc25"
     },
     {
       "path": "core/tests/test_astral_hud_contract.py",
@@ -2678,7 +2678,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "14ed3bd3c3d6cdce093d0f62ec2446658297a0c45bb2333148e564844a80b60c"
+      "sha256": "351d3acb71a1cb4ae821a7e3f6cd54d9ff0df167a84ecdde2ed8ddbca7f3d4f9"
     },
     {
       "path": "scripts/https_chat/index.html",
@@ -2686,7 +2686,7 @@
     },
     {
       "path": "scripts/https_chat/README.tr.md",
-      "sha256": "58fb3cda3a76bfb5c2ff5b4fb539379b99436a14bfc7e3b4ff05be72f1ef75da"
+      "sha256": "04af315d2a53b13bd83959971737ec350a027782231a6d605188eef47f62c82f"
     },
     {
       "path": "scripts/Invoke-AuraF27BuildRuntime.ps1",

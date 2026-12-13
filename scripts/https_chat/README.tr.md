@@ -31,7 +31,7 @@ Core’u veya modelini kurmaz, başlatmaz, yeniden yapılandırmaz.
    gerekmez. İptal, Core’a ulaşmış çıkarımı durdurmaz; ağ geçidi yanıtı
    göndermeden önce izni yeniden kontrol eder.
 
-Uç yalnızca metin sohbeti sunar. Ortak hafıza, kalıcı görevler,
+Uç yalnızca metin sohbeti sunar. Otomatik hafıza, kalıcı görevler,
 cihazlar arası erişim, ana AURA arayüzü ve Oracle kurulumu bu sürümde yoktur.
 
 Tarayıcı yanıtı tamamlanmadan metin parçalarını gösterebilir. Akış için cihaz
@@ -41,3 +41,41 @@ edilen anahtara sonraki metin parçası gönderilmez. “Yanıtı durdur” tara
 beklemeyi hemen bırakır; yerel sağlayıcının zaten başlamış işi, bağlantı
 kesildiğini fark etmesine veya zaman aşımına bağlı olarak sürebilir.
 Tamamlanmayan yanıtlar başarılı sayılmaz.
+
+### İsteğe bağlı: hesapta kayıtlı konuşma parçaları
+
+Varsayılan olarak kapalıdır. Yalnızca aynı yerel HTTPS geçidinden, ayrı v1
+hesap cihaz anahtarlarıyla çalışır. Kayıtları açmak istiyorsan çalıştıran
+Linux kullanıcısına ait özel bir dizin oluştur ve doğrulanmış başlatıcıya
+(veya doğrudan `gateway.py serve` komutuna) `--saved-chat-dir` olarak ver:
+
+```bash
+mkdir -m 700 "$HOME/aura-saved-device-chat"
+# Mevcut başlatma komutuna şunu ekle:
+# --saved-chat-dir "$HOME/aura-saved-device-chat"
+```
+
+Derlenmiş `/cihaz` ekranında model yanıtı tamamlandıktan sonra **Bu konuşma
+parçasını kaydet** düğmesi çıkar. Aynı hesaba kayıtlı diğer etkin cihaz
+anahtarlarıyla parçayı **Kayıtlı konuşma parçalarını aç** düğmesinden
+görebilir ve silebilirsin. Hesap başına 24 parça saklanır. Hiçbir sohbet
+kendiliğinden kaydedilmez veya model bağlamına eklenmez. Anahtarı ekrandan
+temizlemek, daha önce açıkça kaydedilmiş parçaları diskten silmez.
+Diskteki parçalar özel dosya izinleriyle korunur, uygulama tarafından
+şifrelenmez; sunucu hesabına erişimi olan kişiler bunları okuyabilir.
+Bu özellik Owner hafızasına, araçlara veya görev yönetimine erişim vermez;
+geçidin loopback sınırı da değişmez.
+
+### Bu bilgisayara cihaz sohbetini kurma
+
+Doğrulanmış statik Web ZIP’i olan kurulumda, `serve` komutuna
+`--stock-web-bundle <zip> --stock-web-sha256 <özet> --stock-web-commit <commit>`
+ekle. Ardından aynı makinede `https://127.0.0.1:8443/cihaz` aç. Tarayıcı
+kurma seçeneği sunuyorsa **AURA Cihaz Sohbeti** olarak ekle. Uygulama yalnız
+`/cihaz` sayfasından açılır; eski ana sayfayı veya Owner arayüzünü açmaz.
+
+Kurulum, çalışır durumdaki yerel geçide ve güvenilen HTTPS sertifikasına
+ihtiyaç duyar. Çevrimdışı sohbet veya arka plan hizmeti içermez. Cihaz
+anahtarı yeni açılışta yeniden girilir; bir servis çalışanına ya da onun
+önbelleğine yazılmaz. Bu yerel paket başka cihazların ağ üzerinden erişimini
+açmaz; iPhone/iPad veya Oracle kabulü yerine geçmez.
