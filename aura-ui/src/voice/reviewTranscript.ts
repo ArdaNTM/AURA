@@ -1,9 +1,31 @@
+import type { CaptureStageTiming } from "./voiceStageTiming";
+
 export type VoiceCaptureSource = "microphone" | "continuous" | "full-duplex";
 export type VoiceHudShortcut = "status" | "capabilities" | "hud";
 
 export interface ReviewedTranscript {
   text: string;
   source: VoiceCaptureSource;
+  originalText?: string;
+  timing?: CaptureStageTiming;
+}
+
+export const MAX_VOICE_REVIEW_EDIT_LENGTH = 4000;
+
+/** Validate a local correction without submitting it or changing capture timing. */
+export function correctedVoiceReview(pending: ReviewedTranscript, input: string): ReviewedTranscript | null {
+  const text = input.trim();
+  if (!text || text.length > MAX_VOICE_REVIEW_EDIT_LENGTH) return null;
+  if (text === pending.text) return pending;
+  if (text === pending.originalText) return originalVoiceReview(pending);
+  return { ...pending, text, originalText: pending.originalText ?? pending.text };
+}
+
+/** Restore the captured text, not the most recent correction. */
+export function originalVoiceReview(pending: ReviewedTranscript): ReviewedTranscript {
+  if (pending.originalText === undefined) return pending;
+  const { originalText, ...capture } = pending;
+  return { ...capture, text: originalText };
 }
 
 const HUD_SHORTCUTS: ReadonlyMap<string, VoiceHudShortcut> = new Map([
@@ -25,7 +47,8 @@ export function stageVoiceReview(
   pending: ReviewedTranscript | null,
   transcript: string,
   source: VoiceCaptureSource,
+  timing?: CaptureStageTiming,
 ): ReviewedTranscript | null {
   const text = transcript.trim();
-  return pending ?? (text ? { text, source } : null);
+  return pending ?? (text ? { text, source, ...(timing ? { timing } : {}) } : null);
 }
