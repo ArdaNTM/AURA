@@ -45,7 +45,9 @@ def main() -> int:
     parser.add_argument("--core-port", type=port, default=8000)
     parser.add_argument("--stock-web-bundle", type=Path)
     parser.add_argument("--stock-web-sha256")
-    parser.add_argument("--saved-chat-dir", type=Path)
+    clip_store = parser.add_mutually_exclusive_group()
+    clip_store.add_argument("--saved-chat-dir", type=Path)
+    clip_store.add_argument("--saved-chat-postgres-config", type=Path)
     task_store = parser.add_mutually_exclusive_group()
     task_store.add_argument("--tasks-dir", type=Path)
     task_store.add_argument("--tasks-postgres-config", type=Path)
@@ -89,8 +91,10 @@ def main() -> int:
             if args.private_ip is None or args.private_network is None:
                 raise StageBlocked("Özel IP ve alt ağ birlikte gerekli.")
             launch.extend(("--private-ip", args.private_ip, "--private-network", args.private_network))
-        if args.tasks_postgres_config is not None:
-            launch.extend(("--tasks-postgres-config", str(regular_input(args.tasks_postgres_config, stage, private=True))))
+        for option, path in (("--tasks-postgres-config", args.tasks_postgres_config),
+                             ("--saved-chat-postgres-config", args.saved_chat_postgres_config)):
+            if path is not None:
+                launch.extend((option, str(regular_input(path, stage, private=True))))
         # -I ignores ambient Python imports. The default gateway uses only
         # stdlib and its verified sibling; opt-in PostgreSQL uses asyncpg from
         # this launcher's already locked Core interpreter.

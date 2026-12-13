@@ -475,3 +475,44 @@ Geri yükleme anahtarı, özet veya hesap uyuşmazsa uygulama veritabanına
 yazmaz; mevcut görevlerin üzerine yazmaz. Bu yalnız yedek dosyasını
 korur. PostgreSQL diski, bellek, varsa işletim sistemi takası,
 cihaz oturumları, kayıtlı sohbet ve tam sistem yedeği ayrı kapsamdadır.
+
+### İsteğe bağlı: açıkça kaydedilen sohbet parçalarını PostgreSQL'de sakla
+
+`start` veya `stage-unit` komutuna
+`--saved-chat-postgres-config /guvenli/aura-clips-pg.json` eklenirse
+`/cihaz` içindeki **Bu konuşma parçasını kaydet** işlemi kayıtları
+aynı v1 hesabının yerel PostgreSQL tablosuna yazar. Bu seçenek
+`--saved-chat-dir` ile birlikte kullanılmaz. Görev deposu ayrıdır.
+Hiçbir sohbet kendiliğinden kaydedilmez veya bir sonraki konuşmaya
+eklenmez. Yalnız açıkça seçilen tek kayıt o istekte alıntı olarak
+kullanılır; aynı hesaba ait farklı geçit ve cihaz anahtarları aynı
+kayıtları görebilir. Başka hesaplar ve iptal edilmiş anahtarlar göremez.
+
+Özel 0600 bağlantı dosyası görev PostgreSQL seçeneğiyle aynı sabit
+`version`, `port`, `database`, `user`, `password` biçimini kullanır.
+Bağlantı yalnız 127.0.0.1'edir. Operatör önceden ayrı SCRAM giriş rolüne
+`CONNECT`, aşağıda tanımlanan tabloya da yalnız okuma/ekleme/silme
+yetkisi vermelidir. Güncelleme/şema oluşturma yetkisi verilmez.
+Veritabanı yöneticisi, hedef veritabanında:
+
+```sql
+CREATE SCHEMA IF NOT EXISTS aura_device;
+REVOKE ALL ON SCHEMA aura_device FROM PUBLIC;
+CREATE TABLE aura_device.saved_clips_v1 (
+    account text NOT NULL CHECK (account ~ '^[a-z0-9][a-z0-9_-]{0,47}$'),
+    id text NOT NULL CHECK (id ~ '^[0-9a-f]{32}$'),
+    message text NOT NULL CHECK (octet_length(message) BETWEEN 1 AND 4000),
+    answer text NOT NULL CHECK (octet_length(answer) BETWEEN 1 AND 12000),
+    created_at timestamptz NOT NULL DEFAULT statement_timestamp(),
+    PRIMARY KEY (account, id)
+);
+REVOKE ALL ON TABLE aura_device.saved_clips_v1 FROM PUBLIC;
+GRANT USAGE ON SCHEMA aura_device TO aura_device_clips;
+GRANT SELECT, INSERT, DELETE ON aura_device.saved_clips_v1 TO aura_device_clips;
+```
+
+Hesap başına en fazla 24 kayıt; alıntı için mevcut 8 KiB sınırı geçerlidir.
+Dosyadan otomatik veri geçişi yoktur. AES-256-GCM komutu yalnız
+PostgreSQL görev yedeğini kapsar; bu kayıtları şifrelemez veya yedeklemez.
+Bu tablo için mevcut JSON yedeği yerine ayrı, onaylı veritabanı
+yedekleme sürecini kullan. Core ve Owner yolları değişmez.

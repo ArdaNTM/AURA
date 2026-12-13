@@ -13,8 +13,11 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+
+from test_gateway import conversation
 
 ROOT = Path(__file__).resolve().parents[2]
 PG_BIN = os.environ.get("AURA_TEST_POSTGRES_BIN")
@@ -77,6 +80,11 @@ class PostgresTaskAcceptance(unittest.TestCase):
                 (ROOT / "core/deployment/oci/CANDIDATE.tr.md").read_text(), re.DOTALL,
             ).group()
 
+            clip_sql = re.search(
+                r"CREATE SCHEMA IF NOT EXISTS aura_device;.*?GRANT SELECT, INSERT, DELETE ON aura_device.saved_clips_v1 TO aura_device_clips;",
+                (ROOT / "core/deployment/oci/CANDIDATE.tr.md").read_text(), re.DOTALL,
+            ).group()
+
             async def setup(initial):
                 deadline = time.monotonic() + 8
                 while True:
@@ -95,6 +103,8 @@ class PostgresTaskAcceptance(unittest.TestCase):
                     if initial:
                         await admin.execute(f"CREATE ROLE aura_device_tasks LOGIN PASSWORD '{DB_PASSWORD}'")
                         await admin.execute(sql)
+                        await admin.execute(f"CREATE ROLE aura_device_clips LOGIN PASSWORD '{DB_PASSWORD}'")
+                        await admin.execute(clip_sql)
                 finally:
                     await admin.close()
                 if initial:
@@ -130,7 +140,9 @@ class PostgresTaskAcceptance(unittest.TestCase):
             target_config.write_text(json.dumps({**json.loads(config.read_bytes()), "database": "aura_restore"}))
             sealed_config = folder / "sealed-pg.json"
             sealed_config.write_text(json.dumps({**json.loads(config.read_bytes()), "database": "aura_restore_sealed"}))
-            for path in (config, target_config, sealed_config, core_key, key):
+            clips_config = folder / "clips-pg.json"
+            clips_config.write_text(json.dumps({**json.loads(config.read_bytes()), "user": "aura_device_clips"}))
+            for path in (config, target_config, sealed_config, clips_config, core_key, key):
                 path.chmod(0o600)
 
             def select(account, keys):
@@ -149,13 +161,17 @@ class PostgresTaskAcceptance(unittest.TestCase):
                        "--tasks-postgres-config", str(config)]
             ctx = ssl.create_default_context(cafile=str(cert))
 
-            def request(token, method, data=None, *, target_port=web_port):
+            def request(token, method, data=None, *, target_port=web_port, category="/chat/tasks/", stream=False):
                 with closing(http.client.HTTPSConnection("127.0.0.1", target_port, context=ctx, timeout=6)) as client:
-                    client.request("POST", "/chat/tasks/" + method, json.dumps({} if data is None else data),
-                                   {"Authorization": "Bearer " + token,
-                                    "Origin": f"https://127.0.0.1:{target_port}", "Content-Type": "application/json"})
+                    headers = {"Authorization": "Bearer " + token,
+                               "Origin": f"https://127.0.0.1:{target_port}", "Content-Type": "application/json"}
+                    if stream:
+                        headers["Accept"] = "application/x-ndjson"
+                    client.request("POST", category + method, json.dumps({} if data is None else data), headers)
                     with client.getresponse() as result:
-                        return result.status, json.loads(result.read())
+                        payload = result.read()
+                        return result.status, ([json.loads(line) for line in payload.splitlines()]
+                                               if stream and result.status == 200 else json.loads(payload))
 
             def await_rows(key, target_port=web_port):
                 deadline = time.monotonic() + 8
@@ -171,6 +187,60 @@ class PostgresTaskAcceptance(unittest.TestCase):
             title = "Yarınki AURA kurulumu"
             with process(postgres):
                 asyncio.run(setup(True))
+                # Real PostgreSQL clip storage over separate TLS and device
+                # sessions. Text inference remains a local fixture.
+                ready = threading.Event()
+                ready.set()
+                sent = []
+                turn = {"message": "Toplantıya hazırlanıyorum", "answer": "Gündemi birlikte gözden geçirelim."}
+                def clips(token, operation, body=None, *, dest=web_port):
+                    return request(token, operation, body, target_port=dest, category="/chat/saved/")
+
+                with conversation(ready, observe=sent.append) as core_port:
+                    clip_gateway = [*gateway, "--core-port", str(core_port),
+                                    "--saved-chat-postgres-config", str(clips_config)]
+                    second_clip_gateway = [str(other_web_port) if value == str(web_port) else value
+                                           for value in clip_gateway]
+                    with process(clip_gateway), process(second_clip_gateway):
+                        self.assertEqual(await_rows(first), (200, {"tasks": []}))
+                        self.assertEqual(await_rows(second, other_web_port), (200, {"tasks": []}))
+                        status, frames = request(first, "reply", {"message": "Yeni oturum"}, category="/chat/", stream=True)
+                        self.assertEqual((status, frames[-1]), (200, {"done": True}))
+                        self.assertEqual(clips(second, "list", dest=other_web_port), (200, {"snippets": []}))
+                        self.assertEqual(clips(first, "save", turn), (200, {"ok": True}))
+                        status, records = clips(second, "list", dest=other_web_port)
+                        self.assertEqual(status, 200)
+                        self.assertEqual(len(records["snippets"]), 1)
+                        clip = records["snippets"][0]
+                        self.assertEqual(clip, {"id": clip["id"], **turn})
+                        selected = {"message": "Bu görüşmeyi özetle", "saved_clip_id": clip["id"]}
+                        response = request(second, "reply", selected, target_port=other_web_port, category="/chat/", stream=True)
+                        self.assertEqual((response[0], response[1][-1]), (200, {"done": True}))
+                        self.assertEqual(json.loads(sent[-1][-2]["content"]), {"alıntı": turn})
+                        self.assertEqual(sent[-1][-1]["content"], selected["message"])
+                        request(second, "reply", {"message": "Alıntısız soru"}, target_port=other_web_port,
+                                category="/chat/", stream=True)
+                        self.assertEqual(len(sent[-1]), 2)
+                        self.assertEqual(len(clips(first, "list")[1]["snippets"]), 1)
+                        prompts = len(sent)
+                        select("other-account", [second])
+                        self.assertEqual(clips(second, "list", dest=other_web_port), (200, {"snippets": []}))
+                        self.assertEqual(clips(second, "delete", {"id": clip["id"]}, dest=other_web_port)[0], 404)
+                        self.assertEqual(request(second, "reply", selected, target_port=other_web_port,
+                                                 category="/chat/", stream=True)[0], 404)
+                        select("my-account", [first])
+                        self.assertEqual(clips(second, "list", dest=other_web_port)[0], 401)
+                        self.assertEqual(request(second, "reply", selected, target_port=other_web_port,
+                                                 category="/chat/", stream=True)[0], 401)
+                        self.assertEqual(len(sent), prompts)
+                        select("my-account", DEVICE_KEYS)
+
+                    with process(clip_gateway):
+                        await_rows(first)
+                        self.assertEqual(clips(first, "list"), (200, {"snippets": [clip]}))
+                        self.assertEqual(clips(second, "delete", {"id": clip["id"]}), (200, {"ok": True}))
+                        self.assertEqual(clips(first, "list"), (200, {"snippets": []}))
+
                 # Simulate the registry changing after SQL was sent but
                 # before COMMIT. The real database must retain no row.
                 sys.path.insert(0, str(ROOT / "scripts" / "https_chat"))

@@ -400,8 +400,8 @@ class TaskSessionRevoked(Exception):
     """Raise inside a write transaction to roll back before commit."""
 
 
-class PostgresTasks:
-    """Optional real PostgreSQL persistence for only the v1-account task list."""
+class DevicePostgres:
+    """Shared bounded, same-host transport for explicit device data."""
     def __init__(self, path, *, check_ready=True):
         import asyncpg  # Uses the existing pinned Core dependency only in this profile.
         self.driver = asyncpg
@@ -413,7 +413,7 @@ class PostgresTasks:
     async def connect(self):
         return await self.driver.connect(
             host="127.0.0.1", ssl=False, timeout=3, command_timeout=4,
-            server_settings={"application_name": "aura_device_tasks", "statement_timeout": "3500",
+            server_settings={"application_name": self.application_name, "statement_timeout": "3500",
                              "lock_timeout": "1500", "idle_in_transaction_session_timeout": "4000"},
             **self.config,
         )
@@ -424,15 +424,30 @@ class PostgresTasks:
             try:
                 # The fixed role may use the table, not create schema objects.
                 if not await connection.fetchval(
-                    "SELECT bool_and(has_table_privilege('aura_device.tasks_v1', permission)) "
-                    "FROM unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE']) AS permission"
+                    "SELECT bool_and(has_table_privilege($1::text, permission)) "
+                    "FROM unnest($2::text[]) AS permission", self.table, self.privileges,
                 ):
-                    raise ValueError("Görev veritabanında gerekli tablo izinleri yok.")
-                await connection.execute("SELECT id, title, completed FROM aura_device.tasks_v1 LIMIT 0")
+                    raise ValueError("Cihaz veritabanında gerekli tablo izinleri yok.")
+                await connection.execute(self.schema_probe)
             finally:
                 await connection.close(timeout=2)
         except (self.driver.PostgresError, self.driver.InterfaceError, OSError, TimeoutError):
-            raise ValueError("Yerel görev veritabanına bağlanılamadı veya tablo hazır değil.") from None
+            raise ValueError("Yerel cihaz veritabanına bağlanılamadı veya tablo hazır değil.") from None
+
+    @classmethod
+    async def lock_account(cls, connection, account):
+        await connection.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+            cls.lock_namespace + account,
+        )
+
+
+class PostgresTasks(DevicePostgres):
+    application_name = "aura_device_tasks"
+    table = "aura_device.tasks_v1"
+    privileges = ["SELECT", "INSERT", "UPDATE", "DELETE"]
+    schema_probe = "SELECT id, title, completed FROM aura_device.tasks_v1 LIMIT 0"
+    lock_namespace = "aura-device-tasks-v1:"
 
     async def snapshot(self, connection, account):
         items = await connection.fetch(
@@ -447,13 +462,6 @@ class PostgresTasks:
         ):
             raise ValueError("Görev kayıtları sınır veya şema dışında.")
         return rows
-
-    @staticmethod
-    async def lock_account(connection, account):
-        await connection.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-            "aura-device-tasks-v1:" + account,
-        )
 
     async def apply(self, account, operation, data, authorized):
         try:
@@ -500,6 +508,78 @@ class PostgresTasks:
                     if not authorized():
                         raise TaskSessionRevoked
                     return 200, rows
+            finally:
+                await connection.close(timeout=2)
+        except TaskSessionRevoked:
+            return 401, None
+        except (self.driver.PostgresError, self.driver.InterfaceError, OSError, TimeoutError, ValueError):
+            return 503, None
+
+
+def valid_pg_clip(row):
+    return (
+        isinstance(row["id"], str) and SNIPPET_ID.fullmatch(row["id"])
+        and snippet_text(row["message"], 4000) and snippet_text(row["answer"], 12000)
+        and not any(DEVICE_KEY.search(row[field]) or _SERVICE_KEY.search(row[field]) for field in ("message", "answer"))
+    )
+
+
+class PostgresClips(DevicePostgres):
+    application_name = "aura_device_clips"
+    table = "aura_device.saved_clips_v1"
+    privileges = ["SELECT", "INSERT", "DELETE"]
+    schema_probe = "SELECT id, message, answer FROM aura_device.saved_clips_v1 LIMIT 0"
+    lock_namespace = "aura-device-clips-v1:"
+
+    async def snapshot(self, connection, account):
+        items = await connection.fetch(
+            "SELECT id, message, answer FROM aura_device.saved_clips_v1 "
+            "WHERE account = $1 ORDER BY created_at, id LIMIT 25", account,
+        )
+        rows = [dict(item) for item in items]
+        if (len(rows) > SAVED_LIMIT or any(not valid_pg_clip(row) for row in rows)
+                or len(json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()) > SAVED_BYTES):
+            raise ValueError("Kayıtlar sınır veya şema dışında.")
+        return rows
+
+    async def apply(self, account, operation, data, authorized):
+        try:
+            connection = await self.connect()
+            try:
+                async with connection.transaction():
+                    if operation in {"save", "delete"}:
+                        await self.lock_account(connection, account)
+                    if not authorized():
+                        return 401, None
+                    rows = await self.snapshot(connection, account)
+                    if not authorized():
+                        return 401, None
+                    if operation == "lookup":
+                        item = next((row for row in rows if row["id"] == data["id"]), None)
+                        return (200, item) if item is not None else (404, None)
+                    if operation == "list":
+                        return 200, rows
+                    if operation == "save":
+                        entry = {"id": secrets.token_hex(16), **data}
+                        serialized = json.dumps([*rows, entry], ensure_ascii=False, separators=(",", ":")).encode()
+                        if len(rows) >= SAVED_LIMIT or len(serialized) > SAVED_BYTES:
+                            return 409, None
+                        await connection.execute(
+                            "INSERT INTO aura_device.saved_clips_v1 (account, id, message, answer) VALUES ($1, $2, $3, $4)",
+                            account, entry["id"], entry["message"], entry["answer"],
+                        )
+                    elif operation == "delete":
+                        if not any(row["id"] == data["id"] for row in rows):
+                            return 404, None
+                        await connection.execute(
+                            "DELETE FROM aura_device.saved_clips_v1 WHERE account = $1 AND id = $2",
+                            account, data["id"],
+                        )
+                    else:
+                        raise ValueError("Geçersiz kayıt işlemi.")
+                    if not authorized():
+                        raise TaskSessionRevoked
+                    return 200, None
             finally:
                 await connection.close(timeout=2)
         except TaskSessionRevoked:
@@ -713,8 +793,8 @@ class Handler(BaseHTTPRequestHandler):
     def saved(self, key, raw):
         tasks = self.path in TASK_ROUTES
         directory = self.server.tasks_directory if tasks else self.server.saved_directory
-        pg_tasks = self.server.pg_tasks if tasks else None
-        if directory is None and pg_tasks is None:
+        pg_store = self.server.pg_tasks if tasks else self.server.pg_clips
+        if directory is None and pg_store is None:
             self.fail(404)
             return
         account = active_account(self.server.devices, key)
@@ -740,21 +820,23 @@ class Handler(BaseHTTPRequestHandler):
                 if (set(data) != {"message", "answer"} or not snippet_text(data["message"], 4000)
                         or not snippet_text(data["answer"], 12000)
                         or any(DEVICE_KEY.search(part) or _SERVICE_KEY.search(part) or self.server.core_key in part
-                               for part in data.values())):
+                               for part in data.values())
+                        or (pg_store is not None and any("\x00" in part for part in data.values()))):
                     raise ValueError()
         except (ValueError, RecursionError):
             self.fail(422)
             return
-        if pg_tasks is not None:
+        if pg_store is not None:
             def authorized():
                 return active_account(self.server.devices, key) == account
-            status, records = asyncio.run(pg_tasks.apply(account, operation, data, authorized))
+            status, records = asyncio.run(pg_store.apply(account, operation, data, authorized))
             if not authorized():
                 self.fail(401)
             elif status != 200:
                 self.fail(status)
             else:
-                self.reply(200, {"tasks": records})
+                self.reply(200, {"tasks": records} if tasks else
+                           {"snippets": records} if operation == "list" else {"ok": True})
             return
         # The operator opts into a dedicated private directory; serialize
         # writes even if two independent gateway processes use that directory.
@@ -814,24 +896,31 @@ class Handler(BaseHTTPRequestHandler):
         account = active_account(self.server.devices, key)
         if account is None:
             return 401, None, None
-        if directory is None:
-            return 404, None, None
-        # A concurrent save, delete or backup may hold the shared directory.
-        # Do not keep it locked while the model replies.
-        with self.server.saved_lock:
-            try:
-                fcntl.flock(directory, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except OSError:
-                return 503, None, None
-            try:
-                if active_account(self.server.devices, key) != account:
-                    return 401, None, None
-                rows = saved_read(directory, sha256(account.encode("ascii")).hexdigest() + ".json")
-                row = next((item for item in rows if item["id"] == clip_id), None)
-            except (OSError, ValueError, RecursionError):
-                return 503, None, None
-            finally:
-                fcntl.flock(directory, fcntl.LOCK_UN)
+        if self.server.pg_clips is not None:
+            def authorized():
+                return active_account(self.server.devices, key) == account
+            status, row = asyncio.run(self.server.pg_clips.apply(account, "lookup", {"id": clip_id}, authorized))
+            if status != 200:
+                return status, None, None
+        else:
+            if directory is None:
+                return 404, None, None
+            # A concurrent save, delete or backup may hold the shared directory.
+            # Do not keep it locked while the model replies.
+            with self.server.saved_lock:
+                try:
+                    fcntl.flock(directory, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                except OSError:
+                    return 503, None, None
+                try:
+                    if active_account(self.server.devices, key) != account:
+                        return 401, None, None
+                    rows = saved_read(directory, sha256(account.encode("ascii")).hexdigest() + ".json")
+                    row = next((item for item in rows if item["id"] == clip_id), None)
+                except (OSError, ValueError, RecursionError):
+                    return 503, None, None
+                finally:
+                    fcntl.flock(directory, fcntl.LOCK_UN)
         if active_account(self.server.devices, key) != account:
             return 401, None, None
         if row is None:
@@ -961,7 +1050,9 @@ def main():
     serve.add_argument("--stock-web-bundle", type=Path)
     serve.add_argument("--stock-web-sha256")
     serve.add_argument("--stock-web-commit")
-    serve.add_argument("--saved-chat-dir", type=Path)
+    clip_store = serve.add_mutually_exclusive_group()
+    clip_store.add_argument("--saved-chat-dir", type=Path)
+    clip_store.add_argument("--saved-chat-postgres-config", type=Path)
     task_store = serve.add_mutually_exclusive_group()
     task_store.add_argument("--tasks-dir", type=Path)
     task_store.add_argument("--tasks-postgres-config", type=Path)
@@ -980,7 +1071,7 @@ def main():
         print("Cihaz anahtarı:", key)
         print("Cihaz izin listesine eklenecek SHA-256:", sha256(key.encode("ascii")).hexdigest())
         return 0
-    directory = tasks_directory = pg_tasks = None
+    directory = tasks_directory = pg_tasks = pg_clips = None
     try:
         if args.saved_chat_dir is not None:
             directory = open_saved_dir(args.saved_chat_dir)
@@ -1008,14 +1099,18 @@ def main():
         stock = load_stock(*identities) if all(identities) else {}
         canonical = bind if args.port == 443 else f"{bind}:{args.port}"
         select_stock_scope(stock, "https://" + canonical if peers is not None else None)
-        if args.tasks_postgres_config is not None:
+        if args.tasks_postgres_config is not None or args.saved_chat_postgres_config is not None:
             session_registry(args.devices)
+        if args.tasks_postgres_config is not None:
             pg_tasks = PostgresTasks(args.tasks_postgres_config)
+        if args.saved_chat_postgres_config is not None:
+            pg_clips = PostgresClips(args.saved_chat_postgres_config)
         with Gateway((bind, args.port), context, peer_network=peers) as gateway:
             gateway.saved_directory = directory
             gateway.saved_lock = threading.Lock()
             gateway.tasks_directory = tasks_directory
             gateway.pg_tasks = pg_tasks
+            gateway.pg_clips = pg_clips
             gateway.tasks_lock = threading.Lock()
             gateway.stock_assets = stock
             gateway.host = canonical

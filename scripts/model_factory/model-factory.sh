@@ -9,7 +9,7 @@ help() {
   cat <<'HELP'
 AURA Model Factory (başka bir WSL dağıtımını değiştirmez)
   model-factory.sh init                           CUDA bağımlılıklarını doğrulayarak kur
-  model-factory.sh cuda-smoke                      Sahip onaylı ufak gerçek NF4 CUDA adımı
+  model-factory.sh cuda-smoke [--gpu-lease-dir DIZIN] Sahip onaylı ufak gerçek NF4 CUDA adımı
   model-factory.sh snapshot                       Sabit Qwen 4B modelini indir
   model-factory.sh train [train_local seçenekleri] Onaylı Parquet ile eğit/devam et
   model-factory.sh gguf [produce_gguf seçenekleri] llama.cpp, birleştirme ve GGUF
@@ -149,8 +149,7 @@ case "$sub" in
     install_locked
     ;;
   cuda-smoke)
-    [[ $# == 0 ]] || fail 'cuda-smoke ek seçenek kabul etmez.'
-    exec "$python" -B "$here/train_local.py" cuda-smoke
+    exec "$python" -B "$here/train_local.py" cuda-smoke "$@"
     ;;
   snapshot)
     [[ $# == 0 ]] || fail 'Sabit model indirmesi ek seçenek kabul etmez.'

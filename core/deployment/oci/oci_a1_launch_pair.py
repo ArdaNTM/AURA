@@ -262,8 +262,10 @@ def run(args, *, staged_pair=None):
         for option, path in (("--saved-chat-dir", args.saved_chat_dir), ("--tasks-dir", args.tasks_dir)):
             if path is not None:
                 launcher.extend((option, str(path.absolute())))
-        if args.tasks_postgres_config is not None:
-            launcher.extend(("--tasks-postgres-config", str(regular_input(args.tasks_postgres_config, stage, private=True))))
+        for option, path in (("--tasks-postgres-config", args.tasks_postgres_config),
+                             ("--saved-chat-postgres-config", args.saved_chat_postgres_config)):
+            if path is not None:
+                launcher.extend((option, str(regular_input(path, stage, private=True))))
         core_entry = LAUNCH_CORE if args.local_chat_preload_sha256 else LEGACY_LAUNCH_CORE
         core = [sys.executable, "-IB", "-c", core_entry, str(stage / "core" / "src")]
         with child(core, work=runtime, env=env) as core_process:
@@ -295,8 +297,10 @@ def runtime_options(parser, *, probes=True):
     parser.add_argument("--model", required=True)
     parser.add_argument("--local-chat-preload-sha256", type=preload_digest,
                         help="İsteğe bağlı: bu yerel model özetiyle açılışta yalnız bir kez yükle.")
-    for name in ("trust-ca", "saved-chat-dir"):
-        parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--trust-ca", type=Path)
+    clip_store = parser.add_mutually_exclusive_group()
+    clip_store.add_argument("--saved-chat-dir", type=Path)
+    clip_store.add_argument("--saved-chat-postgres-config", type=Path)
     task_store = parser.add_mutually_exclusive_group()
     task_store.add_argument("--tasks-dir", type=Path)
     task_store.add_argument("--tasks-postgres-config", type=Path)

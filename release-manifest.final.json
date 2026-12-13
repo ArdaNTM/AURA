@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T08:07:13.601570+00:00",
-  "git_commit": "719d6ed2cd4e022ef06f6ec0d6ba211e4f8faa61",
+  "generated_at": "2026-12-13T08:11:17.514473+00:00",
+  "git_commit": "0617ee0f3ba1199561352c28ce5773f0865e89c3",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:fd8d814734870ead370d0b21064f4a498edbb09e52aa119ed72deb7f274c186b",
+  "release_digest": "sha256:0b3753a546e78bc8b6879600896d46d9401c876f5275f243b83fd69117ab0d28",
   "file_count": 693,
   "files": [
     {
@@ -750,7 +750,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "d08541789bcf7ae6eb87dff4da05f572e94ac8ffa657559390f41f7c3d260d4d"
+      "sha256": "873c5cc0372a6d34a771e95f6ca9524b8a02e3eb254b3d1eed111c7041f0cef0"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -782,15 +782,15 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_install_pair.py",
-      "sha256": "261a289f1196f2d49d7a2f737f4ee50ad4c3e33841b1f30998dcd264e4bc8be8"
+      "sha256": "64e74433edd5d1edf3bd6ca928e70f2439456a9dce8bd85af861ab90dabf96be"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
-      "sha256": "834cf87db792412843c878c1b7ef79aa4067cd97a00d013d5f1194a3d6a00ec1"
+      "sha256": "0a7fdfdd7fe2df865e4d8ef5f3688cb0ea5d00bb1b3feb0321c91d9c36a22338"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_pair.py",
-      "sha256": "b57424ad420e1fb7d67984c9cb426ef1273b97b175f6220cb4139791cd7d54e1"
+      "sha256": "e2c26cf07dcf8632defbf6aa3817ff43360a5f0589bdfc38411a63fa90c5b51f"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -2694,7 +2694,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "dadc303743e95841ec65fb3cc129be78e5fef6d79ae229a76a2bd2a21383a0df"
+      "sha256": "0d8b22a475300cc39f9a92c141c9a3dcbe7378f7856ee879d163804dd03fe599"
     },
     {
       "path": "scripts/https_chat/index.html",

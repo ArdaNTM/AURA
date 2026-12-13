@@ -69,6 +69,48 @@ def private_dir(path):
             "Klasör bu kullanıcıya ait ve 0700 izinli olmalı.")
 
 
+@contextmanager
+def gpu_lease(path):
+    """Optional Model Factory ownership of the same inode as inference pull."""
+    if path is None:
+        yield
+        return
+    require(sys.platform == "linux", "Ortak GPU kira dizini Linux veya WSL2 gerektirir.")
+    import fcntl
+
+    require(path.anchor == "/" and path != Path("/") and ".." not in path.parts
+            and path != Path("/mnt") and Path("/mnt") not in path.parents,
+            "Ortak GPU kira dizini mutlak, bağlantısız bir Linux yolu olmalı.")
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    opened = os.open(path.anchor, os.O_PATH | flags)
+    try:
+        # Open each component relative to its verified parent. No link may
+        # redirect this lease to a different directory while validating it.
+        for index, part in enumerate(path.parts[1:], 2):
+            next_fd = os.open(part, (os.O_RDONLY if index == len(path.parts) else os.O_PATH) | flags,
+                              dir_fd=opened)
+            os.close(opened)
+            opened = next_fd
+        info = os.fstat(opened)
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o700,
+                "Ortak GPU kira dizini bu hesaba ait ve 0700 izinli olmalı.")
+        try:
+            fcntl.flock(opened, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise gate.ValidationError("Ortak GPU kira dizini meşgul; CUDA işlemi başlatılmadı.") from None
+    except OSError:
+        os.close(opened)
+        raise gate.ValidationError("Ortak GPU kira dizini bağlantısız ve erişilebilir olmalı.") from None
+    except BaseException:
+        os.close(opened)
+        raise
+    try:
+        yield
+    finally:
+        os.close(opened)
+
+
 def base_ready(path):
     for name in ("config.json", "tokenizer.json", "tokenizer_config.json"):
         require(file_ready(path / name), "Model yapılandırması veya tokenizer eksik.")
@@ -558,7 +600,7 @@ def main():
     fetch = commands.add_parser("snapshot", help="Sabit Qwen commit’ini yerel modele indir")
     fetch.add_argument("--models-dir", required=True, type=Path)
     fetch.add_argument("--revision", required=True, type=pinned_revision)
-    build = commands.add_parser("train", help="Yerel Parquet ile safetensors adapter eğit")
+    build = commands.add_parser("train", allow_abbrev=False, help="Yerel Parquet ile safetensors adapter eğit")
     for flag in ("base", "dataset", "run-dir"):
         build.add_argument("--" + flag, required=True, type=Path)
     build.add_argument("--revision", required=True, type=pinned_revision)
@@ -574,18 +616,23 @@ def main():
                        help="Toplam eğitim planını değiştirmeden seçilen ara checkpoint tamamlanınca dur")
     info = commands.add_parser("progress", help="Yerel eğitim adımını ve ölçümlerini oku")
     info.add_argument("--run-dir", required=True, type=Path)
-    commands.add_parser("cuda-smoke", help="Veri indirmeden gerçek, küçük NF4 CUDA eğitimi dene")
+    probe = commands.add_parser("cuda-smoke", allow_abbrev=False, help="Veri indirmeden gerçek, küçük NF4 CUDA eğitimi dene")
+    for entry in (build, probe):
+        entry.add_argument("--gpu-lease-dir", type=Path,
+                           help="Yerel GPU çıkarımıyla aynı, mevcut ve 0700 özel kira dizini")
     args = parser.parse_args()
     try:
         if args.command == "cuda-smoke":
-            result = cuda_smoke()
+            with gpu_lease(args.gpu_lease_dir):
+                result = cuda_smoke()
         elif args.command == "progress":
             require(sys.platform == "linux", "Eğitim ilerlemesi Linux veya WSL2 Ubuntu gerektirir.")
             result = read_progress(local(args.run_dir))
         elif args.command == "snapshot":
             result = snapshot(args)
         else:
-            result = train(args)
+            with gpu_lease(args.gpu_lease_dir):
+                result = train(args)
     except ImportError:
         print("Model Factory eğitim bağımlılıkları eksik; ayrı Linux ortamını kur.", file=sys.stderr)
         return 2

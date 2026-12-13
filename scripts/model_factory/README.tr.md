@@ -199,3 +199,30 @@ CPU'ya düşmez ve başarı raporu vermez. Bu, küçük gerçek CUDA işinin kan
 4B modelinin GPU'ya sığdığının, onaylı Parquet ile tamamlandığının veya GGUF
 çıktısının kalitesinin kanıtı değildir. Bundan sonra 4B komutuyla kısa
 planlı checkpoint denemesi ve ayrı değerlendirme yapılır.
+
+### Eğitim ve yerel çıkarım için ortak GPU kilidi
+
+Aynı Linux/WSL2 ortamındaki eğitim ve GPU çalışanı bir kart kullanıyorsa
+yerel dosya sisteminde kendine ait, daha önce oluşturduğun 0700 izinli
+**tek ortak dizini** ikisine de ver. Bu dizini iş ve checkpoint
+dizinlerinden ayrı tut; işlemler sürerken yeniden adlandırma veya değiştirme.
+
+```bash
+./model-factory.sh cuda-smoke --gpu-lease-dir "$ORTAK_GPU_KIRA_DIZINI"
+./model-factory.sh train "${ORTAK[@]}" --gpu-lease-dir "$ORTAK_GPU_KIRA_DIZINI"
+# Aynı kartı kullanan mevcut local_gpu_exchange.py pull komutuna da:
+#   --gpu-lease-dir "$ORTAK_GPU_KIRA_DIZINI"
+```
+
+Dizin meşgulse eğitim veya NF4 denemesi, GPU ve veri bağımlılıklarını
+açmadan başlatılmaz. Eğitim bu seçeneği verdiğinde aynı Linux çekirdek
+kilidini checkpoint ve LoRA kaydı bitene kadar tutar; GPU çalışanı da
+bu sırada yeni isteği çekmez. Bağlantılı, başka hesaba ait, özel olmayan
+veya `/mnt` altındaki dizinler kabul edilmez; komut bu dizini oluşturmaz,
+değiştirmez ve içine dosya yazmaz.
+
+Bu, aynı çekirdek ve yerel dizini paylaşan programlar için isteğe bağlı
+iş birliğidir. Ayrı makinelerdeki veya ayrı WSL ortamlarında aynı görünen
+yollar ortak bir kilit değildir. Doğrudan Ollama çağrıları, kayıtlı boştaki
+modellerin GPU belleği veya bu protokole katılmayan uygulamalar yönetilmez.
+Fiziksel GPU eğitimini ve ölçülen bellek kullanımını ayrıca doğrula.

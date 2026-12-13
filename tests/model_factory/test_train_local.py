@@ -81,6 +81,76 @@ class TrainingContract(unittest.TestCase):
                 self.assertIn("Duraklatma adımı", result.stderr)
                 self.assertEqual(result.stdout, "")
 
+    @unittest.skipUnless(sys.platform == "linux", "Linux GPU lease")
+    def test_model_factory_and_inference_share_actual_gpu_lease_at_cli(self):
+        from unittest.mock import patch
+        with patch.object(sys, "path", [str(SCRIPTS.parent), *sys.path]):
+            from local_gpu_exchange import worker_lease
+            from local_gpu_handoff import directory as open_directory
+        with tempfile.TemporaryDirectory() as scratch:
+            owner = Path(scratch)
+            shared, run, worker = owner / "gpu", owner / "run", owner / "worker"
+            shared.mkdir(mode=0o700)
+            worker.mkdir(mode=0o700)
+            train_entry = [sys.executable, "-B", str(SCRIPTS / "train_local.py")]
+            common = ["--gpu-lease-dir", shared]
+            train_args = ["train", "--base", owner / "no-model", "--dataset", owner / "no-dataset",
+                          "--run-dir", run, "--revision", "a" * 40, "--dataset-sha256", "b" * 64,
+                          "--allow-license", "CC0-1.0", *common]
+            token = owner / "channel-key"
+            token.write_text("aura-gpu-" + "x" * 43)
+            token.chmod(0o600)
+            before = shared.stat()
+            with open_directory(worker) as fd:
+                with worker_lease(shared, fd):
+                    for command in (train_args, ["cuda-smoke", *common]):
+                        blocked = subprocess.run([*train_entry, *command], capture_output=True, timeout=5)
+                        self.assertEqual(blocked.returncode, 2, blocked.stderr)
+                        self.assertEqual(blocked.stdout, b"")
+                        self.assertIn("CUDA işlemi başlatılmadı".encode(), blocked.stderr)
+                        self.assertFalse(run.exists())
+                with train.gpu_lease(shared):
+                    denied = subprocess.run(
+                        [sys.executable, "-IB", str(SCRIPTS.parent / "local_gpu_exchange.py"), "pull",
+                         "--directory", worker, "--channel-key-file", token, "--channel-port", "19494",
+                         "--model", "aura-qwen:q4", "--model-sha256", "a" * 64,
+                         "--request-sha256", "b" * 64, "--server-cert-sha256", "c" * 64,
+                         "--trust-ca", owner / "no-ca", *common], capture_output=True, timeout=5,
+                    )
+                    self.assertEqual(denied.returncode, 2, denied.stderr)
+                    self.assertIn("uzak istek alınmadı".encode(), denied.stderr)
+                    self.assertEqual(list(worker.iterdir()), [])
+                with worker_lease(shared, fd):
+                    pass
+            self.assertEqual(list(shared.iterdir()), [])
+            self.assertEqual(shared.stat().st_ino, before.st_ino)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux GPU lease")
+    def test_gpu_lease_rejects_directory_aliases_bad_modes_and_pin_abbreviation(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            parent = root / "real"
+            parent.mkdir(mode=0o700)
+            actual = parent / "gpu"
+            actual.mkdir(mode=0o700)
+            (root / "alias").symlink_to(parent, target_is_directory=True)
+            (root / "direct").symlink_to(actual, target_is_directory=True)
+            exposed = root / "public"
+            exposed.mkdir(mode=0o755)
+            for path in (root / "alias" / "gpu", root / "direct", exposed, Path("gpu"), Path("/"), Path("/mnt/d")):
+                with self.subTest(path=path), self.assertRaises(train.gate.ValidationError):
+                    with train.gpu_lease(path):
+                        self.fail("unsafe lease acquired")
+            self.assertEqual(list(actual.iterdir()), [])
+            blocked = subprocess.run([
+                sys.executable, "-B", str(SCRIPTS / "train_local.py"), "train",
+                "--base", actual, "--bas", exposed, "--dataset", actual, "--run-dir", root / "run",
+                "--revision", "a" * 40, "--dataset-sha256", "b" * 64, "--allow-license", "CC0-1.0",
+            ], capture_output=True, timeout=5)
+            self.assertEqual(blocked.returncode, 2)
+            self.assertIn(b"unrecognized arguments: --bas", blocked.stderr)
+            self.assertFalse((root / "run").exists())
+
     @unittest.skipUnless(sys.platform == "linux", "Linux run lock")
     def test_lock_excludes_second_process_but_releases_after_kill(self):
         with tempfile.TemporaryDirectory() as scratch:

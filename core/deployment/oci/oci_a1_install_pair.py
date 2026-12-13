@@ -160,13 +160,13 @@ def rendered_unit(args, stage, prefix):
     # symlink to a system Python that does not contain the locked dependencies.
     argv = [str(interpreter), "-IB", str(launcher), "start",
             "--prefix", str(prefix), "--index-sha256", args.index_sha256]
-    for name in ("cert", "tls-key", "devices", "trust-ca", "tasks-postgres-config"):
+    for name in ("cert", "tls-key", "devices", "trust-ca", "tasks-postgres-config", "saved-chat-postgres-config"):
         path = getattr(args, name.replace("-", "_"))
         if path is not None:
-            checked = launch.regular_input(path, stage, private=name in {"tls-key", "devices", "tasks-postgres-config"})
+            checked = launch.regular_input(path, stage, private=name in {"tls-key", "devices", "tasks-postgres-config", "saved-chat-postgres-config"})
             if checked.is_relative_to(prefix):
                 raise launch.LaunchBlocked("TLS ve cihaz girdileri kurulum dizini dışında olmalı.")
-            if name == "tasks-postgres-config":
+            if name in {"tasks-postgres-config", "saved-chat-postgres-config"}:
                 postgres_task_config(checked)  # No database connection or schema write while staging.
             argv.extend(("--" + name, str(checked)))
     # New staging only accepts the revocable per-device registry format;
@@ -298,7 +298,8 @@ def manage(args):
             if args.action == "stage-unit":
                 stage_unit(args, stage, prefix)
                 return summarize("user_service_staged_not_installed_or_started", previous)
-    for name in ("cert", "tls_key", "devices", "trust_ca", "saved_chat_dir", "tasks_dir", "tasks_postgres_config", "accept_device_key_file"):
+    for name in ("cert", "tls_key", "devices", "trust_ca", "saved_chat_dir", "tasks_dir", "tasks_postgres_config",
+                 "saved_chat_postgres_config", "accept_device_key_file"):
         value = getattr(args, name)
         if value is not None and value.resolve(strict=True).is_relative_to(prefix):
             raise launch.LaunchBlocked("TLS, oturum ve veri dosyaları kurulum dizini dışında olmalı.")
