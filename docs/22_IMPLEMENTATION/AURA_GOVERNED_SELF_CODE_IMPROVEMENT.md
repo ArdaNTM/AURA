@@ -22,6 +22,28 @@ metadata, never approval authority. No model tool can execute a patch, invoke
 Git, mint a receipt, update the release lock or promote a release. Existing
 external MCP activation/attestation remains unchanged.
 
+## İsteğe bağlı: yerel modelden tek inceleme taslağı
+
+Linux'ta boşta çalışan döngüyü açmadan, bir insan tek bir sabit araştırma
+yardımcısı için inceleme isteyebilir. Güvenilir kaynak sürümünün özeti,
+mevcut özel inceleme dizini ve operatörün zaten başlattığı loopback Ollama
+gerekir. Sadece sabit stok Qwen3 4B Q4 veya mevcut özet-adlı Model Factory
+etiketi kabul edilir; araç model indirmez veya bir süreç başlatmaz.
+
+~~~sh
+PYTHONPATH="$JAS/core/src" python -B -m aura_core.evolution.operator_patch_proposal \
+  --checkout "$JAS" --review-dir "$OZEL_INCELEME" \
+  --task kaynakca --port 11439 --expected-release "sha256:$KAYNAK_SHA" \
+  --model "$DOGRULANMIS_ETIKET" --expected-model "$OLLAMA_MANIFEST_SHA"
+~~~
+
+İkinci sabit görev `--task aralik`. Yalnız seçilen izinli kaynağın metni
+127.0.0.1 üzerindeki sabit modele gider. Model özeti istekten önce ve sonra
+doğrulanır. Çıktı ya `NO_PROPOSAL` ya da özel dizindeki inceleme dosyasının
+kimliğidir. Model metni komut olarak çalışmaz; aday kaynak, sürüm özeti,
+yetkilendirme ve onay durumu değişmez. Sonraki insan incelemesi ve ayrı PR
+kabulü aşağıdaki gibi devam eder. Taslak kabul edilmiş bir düzeltme değildir.
+
 ## Live Windows proposal verification
 
 From the trusted released JAS checkout, use a Core-account-owned independently
@@ -135,3 +157,38 @@ reviews, malformed model response, idle/opt-in behavior and real Git staging in
 a temporary standalone repository. Model transport is inert in tests, not a
 live Ollama benchmark. The model's proposed improvement is not certified.
 Human testing, PR review, merge and deployment are deliberately independent.
+
+## Optional private review packet and disposition
+
+An independent operator can inspect the exact proposed BEFORE/AFTER lines and
+suggested test plan before any staging. Select both the draft ID and the
+trusted base release digest from an independent release record, not from the
+draft. Use a preprovisioned private operator directory distinct from the
+checkout and the drafts directory. On Windows use the existing private ACL
+provisioning procedure; on POSIX use mode 0700.
+
+~~~powershell
+$Evidence = 'D:\AURA\Private\OperatorReview'
+$TrustedRelease = 'sha256:<independently verified release digest>'
+$ReviewArgs = @('--checkout', $Lab, '--drafts', $Review, '--records', $Evidence,
+                '--expected-draft', $Id, '--expected-release', $TrustedRelease)
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs prepare
+# Inspect <packet-id>.operator-review.json as plain text in the private folder.
+# The displayed test plan comes from the proposal, not the independent reviewer.
+$ReviewedPacket = '<digest of the exact packet inspected>'
+# Optional: render a private, inert HTML view of the exact reviewed packet.
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs render --expected-packet $ReviewedPacket
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs defer --expected-packet $ReviewedPacket --reason 'Independent regression case still required'
+~~~
+
+Open the generated `.operator-review.html` locally. It shows the exact changed
+lines, before/after, input digests, and untrusted proposed tests without scripts
+or external resources. It grants no approval and leaves the checkout unchanged.
+
+Use `reject` instead of `defer` when the selected proposal should not proceed.
+Record one disposition per packet; it will not overwrite a previous record,
+alter the model's draft, or notify Core. These records are local operator
+evidence, not signed Owner approvals and not a substitute for the independent
+release process. Keep both artifacts private; do not enter secrets in the
+reason, execute the suggested plan as a command, or treat a matching digest as
+proof that the proposal is safe or that tests passed.

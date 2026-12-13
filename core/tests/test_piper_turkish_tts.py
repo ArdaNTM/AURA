@@ -89,3 +89,64 @@ def test_piper_requires_explicit_local_model(monkeypatch):
         assert "AURA_PIPER_MODEL_PATH" in str(exc)
     else:
         raise AssertionError("Unconfigured Piper must fail closed")
+
+
+def test_paired_warmup_is_private_and_uses_same_voice(tmp_path, monkeypatch):
+    script = load_script()
+    model = tmp_path / "turkish.onnx"
+    config = tmp_path / "voice.json"
+    model.write_bytes(b"fixture")
+    config.write_text('{"language":{"code":"tr_TR"}}')
+    monkeypatch.setenv("AURA_PIPER_MODEL_PATH", str(model))
+    monkeypatch.setenv("AURA_PIPER_CONFIG_PATH", str(config))
+    monkeypatch.setattr(script, "_paired_low_latency", True)
+    calls = []
+
+    class Voice:
+        def synthesize_wav(self, text, wav, syn_config):
+            calls.append(text)
+            wav.setparams((1, 2, 22050, 0, "NONE", "not compressed"))
+            wav.writeframes(b"\0\0" * 24)
+
+    def construct(model_path, config_path):
+        calls.append((model_path, config_path))
+        return Voice()
+
+    monkeypatch.setattr(script, "_new_voice", construct)
+    monkeypatch.setattr(script, "_synthesis_config", lambda: None)
+    assert script.validate_configuration() is None
+    assert calls == [(model, config), "Merhaba."]
+    result = script.synthesize("Türkiye’nin başkenti neresi?")
+    assert result["mime_type"] == "audio/wav"
+    assert calls == [(model, config), "Merhaba.", "Türkiye’nin başkenti neresi?"]
+    assert {path.name for path in tmp_path.iterdir()} == {"turkish.onnx", "voice.json"}
+
+
+def test_paired_profile_caps_cpu_and_reuses_piper_voice(tmp_path, monkeypatch):
+    script = load_script()
+    monkeypatch.setattr(script, "_paired_low_latency", True)
+    model, config = tmp_path / "voice.onnx", tmp_path / "voice.json"
+    config.write_text('{"language":{"code":"tr_TR"}}')
+    options_seen = {}
+
+    class Options:
+        def add_session_config_entry(self, key, value):
+            options_seen[key] = value
+
+    def session(path, *, sess_options, providers):
+        assert path == str(model)
+        assert sess_options.intra_op_num_threads == 2
+        assert sess_options.inter_op_num_threads == 1
+        assert providers == ["CPUExecutionProvider"]
+        return "bounded-cpu"
+
+    monkeypatch.setitem(sys.modules, "onnxruntime", SimpleNamespace(
+        SessionOptions=Options, InferenceSession=session,
+    ))
+    monkeypatch.setitem(sys.modules, "piper_tts", SimpleNamespace(PiperVoice=SimpleNamespace))
+    monkeypatch.setitem(sys.modules, "piper_tts.config", SimpleNamespace(PiperConfig=SimpleNamespace(
+        from_dict=lambda data: data["language"]["code"],
+    )))
+    result = script._new_voice(model, config)
+    assert vars(result) == {"session": "bounded-cpu", "config": "tr_TR", "use_tashkeel": False}
+    assert options_seen == {"session.intra_op.allow_spinning": "0", "session.inter_op.allow_spinning": "0"}
