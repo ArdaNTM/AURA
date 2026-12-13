@@ -149,3 +149,66 @@ def test_paired_vision_permission_denial_never_contacts_backend(tmp_path, monkey
 def test_product_result_rejects_unexpected_or_ambiguous_shape(content):
     with pytest.raises(ValueError):
         module._description(content)
+
+
+def test_cpu_detector_is_opt_in_authorized_and_offline(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import ModuleType
+    import sys
+
+    detections = []
+    detector_module = ModuleType("aura_core.application.device_product_detector")
+
+    class Fixture:
+        def __init__(self, path, digest):
+            if path != Path("/private/public-model.onnx") or digest != PIN:
+                raise ValueError("Invalid fixture pin")
+
+        def detect(self, image):
+            detections.append(image)
+            return "Olası nesne: fincan."
+
+    detector_module.DeviceProductDetector = Fixture
+    monkeypatch.setitem(sys.modules, detector_module.__name__, detector_module)
+    config = {"version": 2, "model_path": "/private/public-model.onnx", "model_sha256": PIN}
+    make, backend = _setup(tmp_path, monkeypatch, config=config)
+
+    async def run():
+        from aura_core.providers.ollama_vision_mcp import ImageUnderstandingDenied
+        from aura_core.providers.product_detector_mcp import ProductDetectorMCP
+
+        with pytest.raises(ImageUnderstandingDenied):
+            await ProductDetectorMCP(Fixture(Path(config["model_path"]), PIN)).call_tool("describe_image")
+        async with make() as c:
+            assert (await c.post(module.STATUS, headers=AUTH, json={})).json() == {"available": True}
+            assert detections == []
+            assert (await c.post(module.VISION, content=_png())).status_code == 401
+            headers = {**AUTH, "Content-Type": "image/png"}
+            response = await c.post(module.VISION, headers=headers, content=_png())
+            assert response.status_code == 200 and response.json() == {"description": "Olası nesne: fincan."}
+        assert detections == [_png()] and backend == []
+    asyncio.run(run())
+
+
+def test_bad_cpu_model_leaves_device_vision_unavailable(tmp_path, monkeypatch):
+    from types import ModuleType
+    import sys
+
+    detector_module = ModuleType("aura_core.application.device_product_detector")
+
+    def rejected(*args):
+        raise ValueError("Rejected model pin")
+
+    detector_module.DeviceProductDetector = rejected
+    monkeypatch.setitem(sys.modules, detector_module.__name__, detector_module)
+    make, backend = _setup(tmp_path, monkeypatch, config={
+        "version": 2, "model_path": "/private/untrusted.onnx", "model_sha256": PIN,
+    })
+
+    async def run():
+        async with make() as c:
+            assert (await c.post(module.STATUS, headers=AUTH, json={})).json() == {"available": False}
+            headers = {**AUTH, "Content-Type": "image/png"}
+            assert (await c.post(module.VISION, headers=headers, content=_png())).status_code == 503
+    asyncio.run(run())
+    assert backend == []

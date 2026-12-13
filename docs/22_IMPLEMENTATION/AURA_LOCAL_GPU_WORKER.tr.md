@@ -386,12 +386,33 @@ python3 -IB scripts/local_gpu_exchange.py pull-batch \
   --gpu-lease-dir "$AURA_GPU_KIRA" --batch-seconds 180 --timeout 45
 ```
 
-Bir istek çekilebilmeden önce özel dizine tek seferlik giriş kaydı yazılır.
-Kesinti veya reddedilen bağlantı halinde aynı planın aynı satırı kendiliğinden
-tekrar açılmaz. Plan tekrar çalıştırıldığında yalnız henüz denenmemiş satırlar
-ilerler. Durumlar `ready`, `attempted_no_result`, `local_result_not_confirmed`
-ve `delivered`; anlık kilitli satır `busy` olarak raporlanır. Metin, token
-ve özel yollar yazdırılmaz. Henüz teslimi doğrulanmayan iş varsa komut 3,
-plan veya güvenlik kontrolü reddedildiyse 2 ile çıkar. Sadece aynı özetle
-bağımsız doğrulanmış sonuç mevcutsa, eski tekli `--return-result-sha256`
-ve `--recover-result-sha256` adımlarını kullan; yerel fişi elle oluşturma.
+GPU kirası doluysa `waiting_for_gpu`, iş dizini başka süreçte kilitliyse
+`busy` görünür. Teklif veya model ön kontrolü hazır değilse
+`preflight_not_ready` görünür. Bu çalıştırma o satırların içeriğini çekmez.
+Operatör aynı onaylı planı şartlar düzeldiğinde yeniden çalıştırabilir;
+iş kilitliyse önce diğer sürecin sonucunu ağsız incelemeyle kontrol et. Ön kontroller geçtikten sonra
+ve istek için HTTPS GET gönderilmeden hemen önce özel dizine kalıcı giriş
+kaydı yazılır. Bu kayıt varsa, bağlantı düşse veya süreç çökse bile aynı
+satır yeniden çekilmez.
+
+Henüz açıklanmamış, kilitsiz bir işi kendi istek özetiyle yerelde iptal et:
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py inspect-batch \
+  --plan "$GPU_PLAN" --plan-sha256 "$ONAYLI_PLAN_SHA256" \
+  --cancel-request-sha256 "$IPTAL_EDILECEK_ISTEK_SHA256"
+```
+
+Bu seçenek ağ, kanal anahtarı veya GPU kullanmaz. İptal kaydı yeniden
+başlatmada korunur ve `cancelled` satır çalıştırılmaz. Başlamış veya kilitli
+iş iptal edilmez; başka bir makinede açık teklifi bu komut kapatmaz.
+Yerel iş dizininden tekli `pull` ile de bu iptal aşılamaz.
+
+Kalıcı durumlar `ready`, `cancelled`, `attempted_no_result`,
+`local_result_not_confirmed` ve `delivered` olarak gösterilir. İstek ve
+yanıt metni, anahtarlar ve özel yollar yazdırılmaz. `pull-batch` tüm
+satırlar teslim edilmiş veya yerelde iptal edilmişse 0, bitmemiş satır
+varsa 3, plan veya güvenlik kontrolü reddedildiyse 2 ile çıkar. Sadece aynı
+özetle bağımsız doğrulanmış sonuç mevcutsa, eski tekli
+`--return-result-sha256` ve `--recover-result-sha256` adımlarını kullan;
+yerel fişi elle oluşturma.

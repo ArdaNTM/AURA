@@ -98,44 +98,50 @@ class LocalHttpsWorker(unittest.TestCase):
         daemon = self.offer(root, key, cert, args, drop=drop)
         return key, wrong_key, cert, cert_sha, request_sha, args, daemon
 
+    def batch_fixture(self, root, port, jobs):
+        workers = root / "batch"
+        workers.mkdir(mode=0o700)
+        lease = root / "batch-lease"
+        lease.mkdir(mode=0o700)
+        rows = []
+        peers = []
+        for index, drop in jobs:
+            server = root / index
+            server.mkdir(mode=0o700)
+            used = f"aura-gpu-{index * 43}"
+            key, _, cert, cert_sha, request_sha, values, peer = self.profile(
+                server, message=json.dumps({"message": f"Türkçe güvenli ürün özeti {index}."}),
+                token=used, drop=drop,
+            )
+            (workers / f"worker-{index}").mkdir(mode=0o700)
+            shutil.copyfile(key, workers / f"token-{index}")
+            (workers / f"token-{index}").chmod(0o600)
+            shutil.copyfile(cert, workers / f"ca-{index}.crt")
+            channel = int(values[values.index("--channel-port") + 1])
+            rows.append(dict(directory=f"worker-{index}", channel_key=f"token-{index}",
+                             trust_ca=f"ca-{index}.crt", channel_port=channel, offer_host_port=channel,
+                             request_sha256=request_sha, server_cert_sha256=cert_sha))
+            peers.append((server, peer))
+        plan = workers / "approved.json"
+        value = {"version":1, "model":TAG,"model_sha256":DIGEST, "budget": {
+            "context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1048576,
+        }, "jobs": rows}
+        raw = json.dumps(value).encode()
+        plan.write_bytes(raw)
+        plan.chmod(0o600)
+        prefix = [sys.executable, "-IB", SCRIPT]
+        args = ["--plan", plan, "--plan-sha256", hashlib.sha256(raw).hexdigest()]
+        run = [*prefix, "pull-batch", *args, "--gpu-lease-dir", lease, "--port", str(port),
+               "--batch-seconds", "30", "--timeout", "8"]
+        inspect = [*prefix, "inspect-batch", *args]
+
+        return workers, lease, rows, peers, run, inspect
+
     def test_batch_runs_two_independent_tls_approvals_and_does_not_repeat(self):
         with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
-            root = Path(name)
-            workers = root / "batch"
-            workers.mkdir(mode=0o700)
-            lease = root / "batch-lease"
-            lease.mkdir(mode=0o700)
-            rows = []
-            peers = []
-            for index in ("a", "b"):
-                server = root / index
-                server.mkdir(mode=0o700)
-                used = f"aura-gpu-{index * 43}"
-                key, _, cert, cert_sha, request_sha, values, peer = self.profile(
-                    server, message=json.dumps({"message": f"Türkçe güvenli ürün özeti {index}."}),
-                    token=used,
-                )
-                (workers / f"worker-{index}").mkdir(mode=0o700)
-                shutil.copyfile(key, workers / f"token-{index}")
-                (workers / f"token-{index}").chmod(0o600)
-                shutil.copyfile(cert, workers / f"ca-{index}.crt")
-                channel = int(values[values.index("--channel-port") + 1])
-                rows.append(dict(directory=f"worker-{index}", channel_key=f"token-{index}",
-                                 trust_ca=f"ca-{index}.crt", channel_port=channel, offer_host_port=channel,
-                                 request_sha256=request_sha, server_cert_sha256=cert_sha))
-                peers.append((server, peer))
-            plan = workers / "approved.json"
-            value = {"version":1, "model":TAG,"model_sha256":DIGEST, "budget": {
-                "context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1048576,
-            }, "jobs": rows}
-            raw = json.dumps(value).encode()
-            plan.write_bytes(raw)
-            plan.chmod(0o600)
-            prefix = [sys.executable, "-IB", SCRIPT]
-            args = ["--plan", plan, "--plan-sha256", hashlib.sha256(raw).hexdigest()]
-            run = [*prefix, "pull-batch", *args, "--gpu-lease-dir", lease, "--port", str(port),
-                   "--batch-seconds", "30", "--timeout", "8"]
-            inspect = [*prefix, "inspect-batch", *args]
+            workers, lease, _, peers, run, inspect = self.batch_fixture(
+                Path(name), port, (("a", None), ("b", None)),
+            )
 
             def call(argv, code=0):
                 result = subprocess.run(argv, capture_output=True, text=True, timeout=35)
@@ -150,6 +156,29 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(calls, [])
             self.assertFalse(any((server / "controller" / "claim.json").exists() for server, _ in peers))
             self.assertEqual([x["status"] for x in call(inspect)["jobs"]], ["ready", "ready"])
+            held = os.open(lease, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                busy = subprocess.run(run, capture_output=True, text=True, timeout=5)
+                self.assertEqual(busy.returncode, 3, busy.stderr)
+                self.assertEqual([x["status"] for x in json.loads(busy.stdout)["jobs"]],
+                                 ["waiting_for_gpu", "waiting_for_gpu"])
+            finally:
+                os.close(held)
+            self.assertEqual(calls, [])
+            self.assertEqual([x["status"] for x in call(inspect)["jobs"]], ["ready", "ready"])
+            self.assertFalse(any((server / "controller" / "claim.json").exists() for server, _ in peers))
+            self.assertFalse(any(workers.glob("*/batch-attempt.json")))
+            with endpoint("cpu") as (cpu_port, cpu_calls):
+                cpu_run = list(run)
+                cpu_run[cpu_run.index("--port") + 1] = str(cpu_port)
+                unavailable = subprocess.run(cpu_run, capture_output=True, text=True, timeout=5)
+                self.assertEqual(unavailable.returncode, 3, unavailable.stderr)
+                self.assertEqual([x["status"] for x in json.loads(unavailable.stdout)["jobs"]],
+                                 ["preflight_not_ready", "preflight_not_ready"])
+                self.assertNotIn("/api/chat", [route for route, _ in cpu_calls])
+                self.assertFalse(any((server / "controller" / "claim.json").exists() for server, _ in peers))
+                self.assertFalse(any(workers.glob("*/batch-attempt.json")))
             accepted = call(run)
             self.assertEqual([x["status"] for x in accepted["jobs"]], ["delivered", "delivered"])
             for index, (server, peer) in enumerate(peers):
@@ -169,6 +198,55 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(stale.returncode, 3, stale.stderr)
             self.assertEqual(json.loads(stale.stdout)["jobs"][0]["status"], "local_result_not_confirmed")
             self.assertEqual([route for route, _ in calls].count("/api/chat"), 2)
+
+    def test_batch_cancel_and_lost_get_remain_distinct_after_restart(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            workers, lease, rows, peers, run, inspect = self.batch_fixture(
+                Path(name), port, (("a", None), ("b", "claimed")),
+            )
+
+            def statuses(command, code):
+                result = subprocess.run(command, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, code, result.stderr)
+                for text in (ANSWER, "Türkçe güvenli ürün özeti", "aura-gpu-", str(workers)):
+                    self.assertNotIn(text, result.stdout + result.stderr)
+                if code != 2:
+                    return [row["status"] for row in json.loads(result.stdout)["jobs"]]
+
+            cancel = [*inspect, "--cancel-request-sha256"]
+            statuses([*cancel, "f" * 64], 2)
+            cancelled = [*cancel, rows[0]["request_sha256"]]
+            held = os.open(workers / "worker-a", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                statuses(cancelled, 2)
+                self.assertFalse((workers / "worker-a" / "batch-cancel.json").exists())
+            finally:
+                os.close(held)
+            self.assertEqual(statuses(cancelled, 0), ["cancelled", "ready"])
+            self.assertEqual(statuses(cancelled, 0), ["cancelled", "ready"])
+            marker = workers / "worker-a" / "batch-cancel.json"
+            self.assertEqual(marker.stat().st_mode & 0o777, 0o600)
+            row_a = rows[0]
+            direct = self.command(workers / "worker-a", workers / "token-a", workers / "ca-a.crt",
+                                  row_a["server_cert_sha256"], port,
+                                  ["--model", TAG, "--model-sha256", DIGEST, "--request-sha256",
+                                   row_a["request_sha256"], "--channel-port", str(row_a["channel_port"])],
+                                  lease=lease)
+            statuses(direct, 2)
+            self.assertEqual(calls, [])
+            (workers / "token-a").unlink()  # A cancelled row never needs any network credential.
+            self.assertEqual(statuses(run, 3), ["cancelled", "attempted_no_result"])
+            self.assertFalse((peers[0][0] / "controller" / "claim.json").exists())
+            self.assertTrue((peers[1][0] / "controller" / "claim.json").exists())
+            self.assertTrue((workers / "worker-b" / "batch-attempt.json").exists())
+            self.assertFalse((workers / "worker-b" / "request.json").exists())
+            self.assertNotIn("/api/chat", [route for route, _ in calls])
+            calls.clear()
+            statuses([*cancel, rows[1]["request_sha256"]], 2)
+            self.assertEqual(statuses(inspect, 0), ["cancelled", "attempted_no_result"])
+            self.assertEqual(statuses(run, 3), ["cancelled", "attempted_no_result"])
+            self.assertEqual(calls, [])
 
     def offer_command(self, root, key, cert, args, *, drop=None, recover=None):
         prefix = [SCRIPT] if drop is None else ["-c", DROP, SCRIPT, drop]

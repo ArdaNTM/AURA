@@ -5,6 +5,7 @@ import DeviceVision from "./DeviceVision";
 
 type Turn = { message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
+const emptyDraft = { text: "", accountDerived: false };
 const clipBound = (clips: Snippet[]) => {
   const values = clips.map(({ message, answer }) => ({ message, answer }));
   return clips.length <= 3 && new TextEncoder()
@@ -256,7 +257,7 @@ function DeviceSessions({ getKey, available, onLogout, beforeLogout, onInvalidKe
 }
 
 export default function DeviceChat() {
-  const [message, setMessage] = useState("");
+  const [{ text: message }, setDraft] = useState(emptyDraft);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -267,13 +268,25 @@ export default function DeviceChat() {
   const [saving, setSaving] = useState(false);
   const savedRequest = useRef<AbortController | null>(null);
   const credential = useRef<HTMLInputElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
   const pending = useRef<AbortController | null>(null);
   const available = supportedHttpsHost();
   const voice = useDeviceReplyAudio();
   const transcription = useDeviceFileTranscription();
   useEffect(() => () => { pending.current?.abort(); savedRequest.current?.abort(); pending.current = null; savedRequest.current = null; }, []);
 
+  function setMessage(text: string) {
+    setDraft(previous => ({ text, accountDerived: Boolean(text.trim()) && previous.accountDerived }));
+  }
+
+  function clearRestoredDraft() {
+    setDraft(previous => previous.accountDerived ? emptyDraft : previous);
+  }
+
   function revokeVoiceAccess() {
+    clearRestoredDraft();
+    setSelectedClips([]);
+    setSnippets(null);
     setVisionSession(previous => previous + 1);
     voice.forget();
     transcription.reset();
@@ -281,6 +294,7 @@ export default function DeviceChat() {
 
   function stop(clear: boolean) {
     if (clear) {
+      clearRestoredDraft();
       setVisionSession(previous => previous + 1);
       voice.forget();
       transcription.reset();
@@ -311,6 +325,7 @@ export default function DeviceChat() {
   }
 
   function changeCredential() {
+    clearRestoredDraft();
     setVisionSession(previous => previous + 1);
     voice.forget();
     if (available) void transcription.check(credential.current?.value ?? "");
@@ -385,6 +400,22 @@ export default function DeviceChat() {
     }
   }
 
+  function resumeClip(item: Snippet) {
+    if (!available || pending.current || savedRequest.current) return;
+    if (!keyPattern.test(credential.current?.value ?? "") ||
+        !clipBound([item]) || !item.message.trim() || item.message.length > 4000) return;
+    const selection = selectedClips.some(clip => clip.id === item.id) ? selectedClips : [...selectedClips, item];
+    if (!clipBound(selection)) return;
+    if (!message.trim()) {
+      setDraft({ text: item.message, accountDerived: true });
+      setStatus("Önceki mesajın taslağa eklendi. Düzenleyip gönderebilirsin; henüz hiçbir şey gönderilmedi.");
+    } else {
+      setStatus("Taslağın korundu. Kayıt, sonraki mesajına alıntı olarak eklendi.");
+    }
+    setSelectedClips(selection);
+    composer.current?.focus();
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     if (!available || pending.current || savedRequest.current) return;
@@ -444,7 +475,7 @@ export default function DeviceChat() {
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer: current, usedClip }]);
           } else if (part.done === true && answer.trim()) {
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer, complete: true, usedClip }]);
-            setMessage(previous => previous.trim() === text ? "" : previous);
+            setDraft(previous => previous.text.trim() === text ? emptyDraft : previous);
             setStatus("");
             void voice.check(key, autoGeneration === null ? undefined : { answer, generation: autoGeneration });
             return;
@@ -511,7 +542,7 @@ export default function DeviceChat() {
             required className="rounded border border-cyan-900 bg-slate-950 p-2" />
         </label>
         <label className="grid gap-1">Mesajın
-          <textarea value={message} onChange={event => setMessage(event.target.value)} maxLength={4000}
+          <textarea ref={composer} value={message} onChange={event => setMessage(event.target.value)} maxLength={4000}
             required rows={3} className="rounded border border-cyan-900 bg-slate-950 p-2" />
         </label>
         {selectedClips.length > 0 && <section aria-label="Seçilen kayıtlı alıntılar" className="grid gap-2 rounded border border-cyan-900 p-3">
@@ -609,6 +640,10 @@ export default function DeviceChat() {
           className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
           <p>Sen: {item.message}</p><p className="mt-2 text-cyan-200">AURA: {item.answer}</p>
           <div className="mt-2 flex flex-wrap gap-2">
+            {clipBound([item]) && item.message.trim() && item.message.length <= 4000 &&
+              <button type="button" className="astral-pill" disabled={busy || saving || (
+                !selectedClips.some(clip => clip.id === item.id) && !clipBound([...selectedClips, item])
+              )} onClick={() => resumeClip(item)}>Bu kayıttan devam et</button>}
             {clipBound([item]) ? <button type="button" disabled={busy || saving || (
               !selectedClips.some(clip => clip.id === item.id) && !clipBound([...selectedClips, item])
             )} className="astral-pill"

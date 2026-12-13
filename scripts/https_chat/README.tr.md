@@ -61,7 +61,12 @@ Derlenmiş `/cihaz` ekranında model yanıtı tamamlandıktan sonra **Bu konuşm
 parçasını kaydet** düğmesi çıkar. Aynı hesaba kayıtlı diğer etkin cihaz
 anahtarlarıyla parçayı **Kayıtlı konuşma parçalarını aç** düğmesinden
 görebilir ve silebilirsin. Hesap başına 24 parça saklanır. Hiçbir sohbet
-kendiliğinden kaydedilmez veya model bağlamına eklenmez. Anahtarı ekrandan
+kendiliğinden kaydedilmez veya model bağlamına eklenmez. Diğer cihazda
+**Bu kayıttan devam et** düğmesi, mesaj alanı boşsa önceki soruyu
+düzenlenebilir taslağa getirir; doluysa taslağı korur. Kayıt bir sonraki
+mesaj için alıntı olarak seçilir. AURA ancak ayrıca **Gönder**'e basarsan
+yanıtlar. Cihaz anahtarı değiştiğinde kayıttan getirilen taslak temizlenir.
+Anahtarı ekrandan
 temizlemek, daha önce açıkça kaydedilmiş parçaları diskten silmez.
 Diskteki parçalar özel dosya izinleriyle korunur, uygulama tarafından
 şifrelenmez; sunucu hesabına erişimi olan kişiler bunları okuyabilir.

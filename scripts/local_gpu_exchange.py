@@ -377,7 +377,7 @@ def admitted_worker(args, fd, check_offer):
     raise WorkerError("Onaylı yerel GPU profillerinin hiçbiri hazır değil; iş alınmadı.")
 
 
-def pull(args, fd, auth):
+def pull(args, fd, auth, *, reserve_disclosure=None):
     if args.return_result_sha256 is not None:
         approved_input(fd, args.request_sha256)
         return deliver(args, fd, verified_tls_context(args), auth, args.return_result_sha256)
@@ -392,6 +392,8 @@ def pull(args, fd, auth):
         exchange(args, context, auth, "HEAD", JOB)
 
     with admitted_worker(args, fd, check_offer) as (local_args, lease):
+        if reserve_disclosure is not None:
+            reserve_disclosure()
         raw = exchange(args, context, auth, "GET", JOB)
         require(hmac.compare_digest(digest(raw), args.request_sha256), "Uzak iş onaylanan özetle eşleşmedi.")
         request = {"message": job(io.BytesIO(raw))}
@@ -449,6 +451,7 @@ BATCH_LIMIT = 8192
 BATCH_RECORD_LIMIT = 512
 BATCH_ATTEMPT = "batch-attempt.json"
 BATCH_RECEIPT = "batch-receipt.json"
+BATCH_CANCEL = "batch-cancel.json"
 BATCH_NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,62}", re.ASCII)
 
 
@@ -472,6 +475,11 @@ def batch_name(value):
 
 def batch_record(batch, row):
     return {"schema": "aura.local-gpu-batch-attempt.v1",
+            "plan_sha256": batch, "request_sha256": row.request_sha256}
+
+
+def batch_cancel_record(batch, row):
+    return {"schema": "aura.local-gpu-batch-cancel.v1",
             "plan_sha256": batch, "request_sha256": row.request_sha256}
 
 
@@ -532,6 +540,12 @@ def batch_state(pin_value, row, fd):
     result_exists = present(fd, RESULT)
     request_exists = present(fd, REQUEST)
     attempted = present(fd, BATCH_ATTEMPT)
+    if present(fd, BATCH_CANCEL):
+        require(not (attempted or request_exists or result_exists or receipt_exists or present(fd, CLAIM))
+                and hmac.compare_digest(read_at(fd, BATCH_CANCEL, BATCH_RECORD_LIMIT),
+                                        encode(batch_cancel_record(pin_value, row))),
+                "Yerel iptal kaydı plan veya işin geçmişiyle eşleşmedi.")
+        return {"request_sha256": row.request_sha256, "status": "cancelled"}
     if attempted:
         require(hmac.compare_digest(read_at(fd, BATCH_ATTEMPT, BATCH_RECORD_LIMIT), encode(expected)),
                 "Toplu iş ayrıldı ancak kayıt bu planla eşleşmiyor; yeniden alınmadı.")
@@ -545,7 +559,8 @@ def batch_state(pin_value, row, fd):
         result_sha = digest(raw)
         status = "local_result_not_confirmed"
     elif not attempted:
-        require(not request_exists, "Toplu iş dizininde daha önce başka bir istek var.")
+        require(not request_exists and not present(fd, CLAIM),
+                "Toplu iş dizininde daha önce başka bir istek var.")
     if receipt_exists:
         require(result_sha is not None, "Toplu iş teslim fişi amaçlanan yerel sonuçla eşleşmiyor.")
         receipt = {"schema": "aura.local-gpu-batch-receipt.v1",
@@ -557,6 +572,29 @@ def batch_state(pin_value, row, fd):
     if result_sha is not None:
         report["result_sha256"] = result_sha
     return report
+
+
+def cancel_batch_row(args, opened):
+    selected = [(row, fd) for row, fd in opened
+                if hmac.compare_digest(row.request_sha256, args.cancel_request_sha256)]
+    require(len(selected) == 1, "İptal için SHA-256 değeri bu onaylı planın bir isteğine ait olmalı.")
+    row, fd = selected[0]
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise WorkerError("İş kilitli; açıklama durumu belirsizken iptal edilmedi.") from None
+    try:
+        state = batch_state(args.plan_sha256, row, fd)["status"]
+        require(state in {"ready", "cancelled"},
+                "Açıklaması başlatılmış iş artık bu komutla iptal edilemez.")
+        if state == "ready":
+            write_once(fd, BATCH_CANCEL, batch_cancel_record(args.plan_sha256, row))
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def batch_exit(states):
+    return 0 if all(row["status"] in {"delivered", "cancelled"} for row in states) else 3
 
 
 def process_batch(args):
@@ -578,21 +616,24 @@ def process_batch(args):
                 root = stack.enter_context(directory(parent))
                 require(len({identity(fd) for _, fd in opened} | {identity(lease), identity(root)}) == len(opened) + 2,
                         "Plan, iş ve GPU kira dizinleri ayrı olmalı.")
+            if not running and args.cancel_request_sha256 is not None:
+                cancel_batch_row(args, opened)
             states = [batch_state(args.plan_sha256, row, fd) for row, fd in opened]
             if not running:
                 return {"plan_sha256": args.plan_sha256, "jobs": states}, 0
             active = [((row, fd), current) for (row, fd), current in zip(opened, states, strict=True)
                       if current["status"] == "ready"]
             if not active:
-                complete = all(row["status"] == "delivered" for row in states)
-                return {"plan_sha256": args.plan_sha256, "jobs": states}, 0 if complete else 3
+                return {"plan_sha256": args.plan_sha256, "jobs": states}, batch_exit(states)
             # Validate every remaining job locally before any HEAD/GET. A key
             # must be explicit, private and one-use across this batch.
-            auths = [private_token(row.channel_key_file) for row, _ in opened]
-            require(len(set(auths)) == len(auths), "Her toplu iş için ayrı kanal anahtarı içeriği gerekli.")
+            auth_by_request = {row.request_sha256: private_token(row.channel_key_file)
+                               for (row, _), state in zip(opened, states, strict=True)
+                               if state["status"] != "cancelled"}
+            require(len(set(auth_by_request.values())) == len(auth_by_request),
+                    "Her toplu iş için ayrı kanal anahtarı içeriği gerekli.")
             for (row, _), _state in active:
                 verified_tls_context(row)
-            auth_by_request = {row.request_sha256: auth for (row, _), auth in zip(opened, auths, strict=True)}
             deadline = time.monotonic() + args.batch_seconds
             for (row, fd), current in active:
                 remaining = deadline - time.monotonic()
@@ -608,30 +649,38 @@ def process_batch(args):
                     if updated["status"] != "ready":
                         current.update(updated)
                         continue
-                    # Reserve before possible disclosure. Neither failure nor
-                    # a crash allows this plan to fetch the same request again.
-                    write_once(fd, BATCH_ATTEMPT, batch_record(args.plan_sha256, row))
                     row.gpu_lease_dir = args.gpu_lease_dir
                     row.port = args.port
                     row.timeout = args.timeout
                     available = deadline - time.monotonic()
                     require(available > 0, "Toplu GPU işi zaman sınırına ulaştı.")
                     signal.setitimer(signal.ITIMER_REAL, min(available, args.timeout + 42))
-                    delivered = pull(row, fd, auth_by_request[row.request_sha256])
+                    # A blocked lease, rejected HEAD or failed local model
+                    # admission has not requested the prompt. Only reserve
+                    # after those checks, durably and under the job lock,
+                    # immediately before the HTTPS GET can disclose it.
+                    def reserve():
+                        write_once(fd, BATCH_ATTEMPT, batch_record(args.plan_sha256, row))
+
+                    delivered = pull(row, fd, auth_by_request[row.request_sha256],
+                                     reserve_disclosure=reserve)
                     write_once(fd, BATCH_RECEIPT, {"schema": "aura.local-gpu-batch-receipt.v1",
                                "plan_sha256": args.plan_sha256, "request_sha256": row.request_sha256,
                                "result_sha256": delivered["result_sha256"]})
+                except LeaseBusy:
+                    current["status"] = "waiting_for_gpu"
                 except (WorkerError, OSError, ValueError, RecursionError, http.client.HTTPException,
                         subprocess.TimeoutExpired):
-                    # An uncertain exchange is never automatically retried.
-                    # Existing exact-SHA result-only recovery remains separate.
-                    pass
+                    # Preserve a deferred preflight vs. an uncertain, never
+                    # automatically retried, disclosure in the operator report.
+                    current["status"] = "preflight_not_ready"
                 finally:
                     signal.setitimer(signal.ITIMER_REAL, 0)
                     fcntl.flock(fd, fcntl.LOCK_UN)
-                current.update(batch_state(args.plan_sha256, row, fd))
-            complete = all(row["status"] == "delivered" for row in states)
-            return {"plan_sha256": args.plan_sha256, "jobs": states}, 0 if complete else 3
+                updated = batch_state(args.plan_sha256, row, fd)
+                if updated["status"] != "ready":
+                    current.update(updated)
+            return {"plan_sha256": args.plan_sha256, "jobs": states}, batch_exit(states)
     finally:
         if previous is not None:
             signal.setitimer(signal.ITIMER_REAL, 0)
@@ -650,6 +699,9 @@ def main():
             batch.add_argument("--port", type=number(1, 65535), default=11434)
             batch.add_argument("--timeout", type=number(1, 120), default=45)
             batch.add_argument("--batch-seconds", type=number(1, 600), default=180)
+        else:
+            batch.add_argument("--cancel-request-sha256", type=pin,
+                               help="Yalnız açıklama başlamamış, tam özeti verilen işi yerelde iptal et.")
     for name in ("offer", "pull", "inspect"):
         p = sub.add_parser(name)
         p.add_argument("--directory", type=Path, required=True)
@@ -728,7 +780,17 @@ def main():
                    else 10 if args.return_result_sha256 is not None else args.timeout + args.gpu_wait_seconds + 42)
         signal.setitimer(signal.ITIMER_REAL, seconds)
         with directory(args.directory) as fd:
-            result = offer(args, fd, auth) if args.action == "offer" else pull(args, fd, auth)
+            if args.action == "offer":
+                result = offer(args, fd, auth)
+            else:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise WorkerError("İş dizini zaten kullanımda.") from None
+                if args.return_result_sha256 is None:
+                    require(not any(present(fd, name) for name in (BATCH_ATTEMPT, BATCH_CANCEL, BATCH_RECEIPT)),
+                            "Toplu iş geçmişi olan dizinden yeni tekli iş alınmaz.")
+                result = pull(args, fd, auth)
         sys.stdout.write(encode(result).decode("utf-8"))
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)

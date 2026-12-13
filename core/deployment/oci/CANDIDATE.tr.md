@@ -793,14 +793,33 @@ başlatmak sürmekte olan otomatik okumayı keser.
 
 ### İsteğe bağlı: seçilen ürün fotoğrafını yerelde açıkla
 
+GPU olmadan desteklenen gündelik nesneleri Türkçe etiketlemek için
+[OpenCV Zoo NanoDet 416](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/object_detection_nanodet)
+(Apache 2.0) kipini seç. AURA'nın ayrı Python ortamında mevcut kilitli NumPy'yi
+koruyarak [opencv-python-headless 5.1.0.95](https://pypi.org/project/opencv-python-headless/5.1.0.95/#files)
+Linux wheel'ini kur. Paket ve ONNX varlığı AURA dağıtımına gömülmez.
+Sunucunun çalıştırma hesabına ait özel bir dizinde, kaynağı sabitlenmiş
+`object_detection_nanodet_2022nov.onnx` varlığını doğrula:
+
+```text
+OpenCV Zoo commit: 48b10fa505aeb51fbd127fc60a5c660040e823b7
+ONNX SHA-256: 4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186
+```
+
 `start` veya `stage-unit` için `--device-vision-config /guvenli/cihaz-gorsel.json`
-kullan. Aynı çalıştırma hesabına ait 0600 kipli özel dosyada
-`{"version":1,"model":"qwen3-vl:2b-instruct-q4_K_M","manifest_sha256":"<64 küçük hex>"}`
-bulunur. Model operatör tarafından önceden ayrı yerel Ollama deposuna
-kurulmalı; uygulama model indirmez veya bulut sağlayıcısına bağlanmaz.
-İlk denenen model [Ollama Qwen3-VL 2B](https://ollama.com/library/qwen3-vl:2b-instruct-q4_K_M).
-Normal metin sohbeti için seçili model bundan ayrı kalır. Özellik açılmadığında
-veya model kimliği doğrulanmadığında görsel analiz kullanılamaz.
+kullan. Aynı çalıştırma hesabına ait 0600 kipli özel dosya:
+
+```json
+{"version":2,"model_path":"/guvenli/object_detection_nanodet_2022nov.onnx","model_sha256":"4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186"}
+```
+
+CPU kipi serbest metin üretmez, görseli Ollama'ya göndermez ve desteklenmeyen
+veya düşük güvenli bir nesneye etiket vermez. Önceki Ollama görsel kipi
+`{"version":1,"model":"<yerel model>","manifest_sha256":"<64 küçük hex>"}`
+ile ayrıca seçilebilir; CPU kipi çalışmazsa Ollama'ya kendiliğinden
+geçilmez. Genel metin sohbetinin yerel modeli iki kipte de ayrı kalır.
+Özellik açılmadığında veya model kimliği doğrulanmadığında görsel analiz
+kullanılamaz.
 
 Yetkili `/cihaz` oturumunda PNG/JPEG seç veya işletim sistemi seçicisi
 destekliyorsa tek ürün fotoğrafı çek. Önizleme cihazdan ayrılmaz. Ayrı
@@ -809,8 +828,8 @@ sunucu PNG'nin yapısını sınırlar ve metaveriyi çıkarır. Tarayıcı canl�
 kamera akışına veya arka plan çekimine izin vermez. Görsel ve Türkçe nesne
 açıklaması otomatik sohbet, görev veya hafıza kaydı oluşturmaz. Model
 marka/model, kişi veya belge incelemesi için kullanılmaz. Sonuç tahmindir.
-CPU ile ilk inceleme modeli yükleyebilir ve kısa sohbetten daha uzun
-sürebilir; istek tek seferle ve zaman sınırıyla yönetilir.
+İlk incelemenin süresi seçilen kip ve CPU kapasitesine bağlıdır;
+istek tek fotoğrafla ve zaman sınırıyla yönetilir.
 İşletim sistemi kamera seçicisi ve fiziksel cihaz davranışı ayrı kabul
 gerektirir. Geri alma: seçeneği kaldırarak önceki doğrulanmış üniteyi kullan;
 anahtar, hafıza ve model deposu yerinde kalır.

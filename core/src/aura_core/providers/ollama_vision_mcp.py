@@ -33,6 +33,7 @@ _OPERATION = "vision.image.describe"
 _TOOL = "describe_image"
 _PROVIDER = "vision.ollama.local"
 _SCOPE = "vision/consented/image"
+PRODUCT_DETECTOR_PROVIDER = "vision.product.cpu"
 _MAX_IMAGE = 8 * 1024 * 1024
 _MAX_B64 = ((_MAX_IMAGE + 2) // 3) * 4
 _SHA = re.compile(r"[0-9a-f]{64}\Z")
@@ -192,30 +193,35 @@ def register_local_ollama_vision(
     timeout: float = 60.0, manifest_sha256: str | None = None,
 ) -> LocalOllamaVisionMCP:
     """Opt-in local provider registration; never installs a permission policy."""
+    instance = LocalOllamaVisionMCP(model=model, base_url=base_url, timeout=timeout, manifest_sha256=manifest_sha256)
+    _register_local_vision(services, providers, capabilities, instance,
+                           provider_id=_PROVIDER, name="Local Ollama vision", service_name="aura-local-vision-mcp")
+    return instance
+
+
+def _register_local_vision(services, providers, capabilities, instance, *, provider_id, name, service_name):
     if not (isinstance(services, ServiceRegistry)
             and isinstance(providers, ProviderRegistry)
             and isinstance(capabilities, CapabilityRegistry)):
         raise TypeError("Existing authoritative AURA Core registries are required")
-    instance = LocalOllamaVisionMCP(model=model, base_url=base_url, timeout=timeout, manifest_sha256=manifest_sha256)
-    if any(x.definition.provider_id == _PROVIDER for x in providers.records()):
+    if any(x.definition.provider_id == provider_id for x in providers.records()):
         raise ValueError("Local vision provider already registered")
     if capabilities.providers(_CAPABILITY):
         raise ValueError("Vision capability already has an authoritative provider")
     service = services.register(ServiceDefinition(
-        name="aura-local-vision-mcp", version="1.0.0", provider="mcp",
+        name=service_name, version="1.0.0", provider="mcp",
         category=ServiceCategory.MCP,
     ), object())
     providers.register(ProviderDefinition(
-        provider_id=_PROVIDER, name="Local Ollama vision",
+        provider_id=provider_id, name=name,
         version="1.0.0", service_id=service.service_id,
     ), instance)
     capabilities.register(CapabilityDefinition(
         capability_id=_CAPABILITY, name="Consented local image description",
         version="1.0.0", description="Local on-device image understanding through MCP Gateway",
-        provider_id=_PROVIDER, provider_type=ProviderType.MCP,
+        provider_id=provider_id, provider_type=ProviderType.MCP,
         category=CapabilityCategory.VISION, risk_level="medium", tool_name=_TOOL,
     ))
-    return instance
 
 
 class GovernedImageUnderstanding:
@@ -223,10 +229,13 @@ class GovernedImageUnderstanding:
 
     def __init__(
         self, gateway: MCPGateway, *,
-        authenticated_principal_id: str,
+        authenticated_principal_id: str, expected_provider_id: str = _PROVIDER,
     ) -> None:
         if not isinstance(gateway, MCPGateway):
             raise TypeError("Existing MCP Gateway is required")
+        if expected_provider_id not in (_PROVIDER, PRODUCT_DETECTOR_PROVIDER):
+            raise ValueError("Unsupported local vision provider")
+        self._expected_provider_id = expected_provider_id
         self._gateway = gateway
         self._principal = _validate_identity(authenticated_principal_id)
 
@@ -264,11 +273,11 @@ class GovernedImageUnderstanding:
             or not isinstance(result.get("image_sha256"), str)
             or not _SHA.fullmatch(result["image_sha256"])
             or result["image_sha256"] != hashlib.sha256(image).hexdigest()
-            or response.provider_id != _PROVIDER
+            or response.provider_id != self._expected_provider_id
         ):
             raise ImageUnderstandingUnavailable("Local vision result was not verified")
         return ImageUnderstandingEvidence(
             description=result["description"].strip(),
             image_sha256=result["image_sha256"],
-            provider_id=_PROVIDER,
+            provider_id=self._expected_provider_id,
         )

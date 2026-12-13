@@ -7,6 +7,7 @@ import json
 import os
 import struct
 import unicodedata
+from pathlib import Path
 
 import httpx
 from fastapi import Request
@@ -23,9 +24,11 @@ from aura_core.kernel.services import ServiceRegistry
 from aura_core.mcp.gateway import MCPGateway
 from aura_core.mcp.provider import ProviderRegistry
 from aura_core.providers.ollama_vision_mcp import (
-    GovernedImageUnderstanding, ImageUnderstandingDenied, ImageUnderstandingUnavailable,
+    PRODUCT_DETECTOR_PROVIDER, GovernedImageUnderstanding, ImageUnderstandingDenied, ImageUnderstandingUnavailable,
     register_local_ollama_vision,
 )
+
+from aura_core.providers.product_detector_mcp import register_product_detector
 
 STATUS = "/api/device/vision/status"
 VISION = "/api/device/vision"
@@ -65,22 +68,31 @@ def _description(text):
 
 def _provider(filename, endpoint):
     config = json.loads(_local_file(filename, 4096, private=True), object_pairs_hook=_pairs)
-    if (not isinstance(config, dict) or set(config) != {"version", "model", "manifest_sha256"}
-            or type(config["version"]) is not int or config["version"] != 1
-            or not isinstance(config["model"], str) or not isinstance(config["manifest_sha256"], str)):
+    if not isinstance(config, dict) or type(config.get("version")) is not int:
         raise ValueError("Invalid paired vision configuration")
     services = ServiceRegistry()
     capabilities = CapabilityRegistry(services)
     providers = ProviderRegistry(services)
-    provider = register_local_ollama_vision(
-        services=services, providers=providers, capabilities=capabilities,
-        model=config["model"], base_url=endpoint, timeout=105,
-        manifest_sha256=config["manifest_sha256"],
-    )
-    return provider, providers, capabilities
+    if (config["version"] == 2 and set(config) == {"version", "model_path", "model_sha256"}
+            and isinstance(config["model_path"], str) and isinstance(config["model_sha256"], str)):
+        from aura_core.application.device_product_detector import DeviceProductDetector
+
+        provider = register_product_detector(services, providers, capabilities, DeviceProductDetector(
+            Path(config["model_path"]), config["model_sha256"],
+        ))
+        return provider, providers, capabilities, PRODUCT_DETECTOR_PROVIDER
+    if (config["version"] == 1 and set(config) == {"version", "model", "manifest_sha256"}
+            and isinstance(config["model"], str) and isinstance(config["manifest_sha256"], str)):
+        provider = register_local_ollama_vision(
+            services=services, providers=providers, capabilities=capabilities,
+            model=config["model"], base_url=endpoint, timeout=105,
+            manifest_sha256=config["manifest_sha256"],
+        )
+        return provider, providers, capabilities, None
+    raise ValueError("Invalid paired vision configuration")
 
 
-def _scoped_reader(providers, capabilities):
+def _scoped_reader(providers, capabilities, provider_id=None):
     # One per request, so authorization telemetry stays bounded and private.
     engine = PermissionEngine(capabilities)
     engine.add_policy(PermissionPolicy(
@@ -88,7 +100,11 @@ def _scoped_reader(providers, capabilities):
         principal_id=PRINCIPAL, capability_id=CAPABILITY, operation_id=CAPABILITY, resource_scope=SCOPE,
         authorization_level=AuthorizationLevel.READ, decision=AuthorizationDecision.ALLOW,
     ))
-    return GovernedImageUnderstanding(MCPGateway(capabilities, providers, engine), authenticated_principal_id=PRINCIPAL)
+    gateway = MCPGateway(capabilities, providers, engine)
+    if provider_id is None:
+        return GovernedImageUnderstanding(gateway, authenticated_principal_id=PRINCIPAL)
+    return GovernedImageUnderstanding(gateway, authenticated_principal_id=PRINCIPAL,
+                                      expected_provider_id=provider_id)
 
 
 async def _body(request, limit):
@@ -105,7 +121,7 @@ def install(app, filename, token, endpoint):
     """Attach no public route on plain Core; only paired startup can opt in."""
     try:
         model = _provider(filename, endpoint)
-    except (OSError, ValueError, RecursionError):
+    except (OSError, ValueError, RuntimeError, ImportError):
         model = None  # Text chat and other capabilities remain independent.
     busy = asyncio.Lock()
 
@@ -153,7 +169,7 @@ def install(app, filename, token, endpoint):
             except (ValueError, TimeoutError):
                 return Response(status_code=422, headers=_HEADERS)
             try:
-                proof = await _scoped_reader(model[1], model[2]).describe(
+                proof = await _scoped_reader(*model[1:]).describe(
                     image, prompt=PRODUCT_FRAME_OBSERVATION_PROMPT, capture_confirmed=True,
                 )
                 description = _description(proof.description)
