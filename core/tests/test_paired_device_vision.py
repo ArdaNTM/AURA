@@ -151,7 +151,9 @@ def test_product_result_rejects_unexpected_or_ambiguous_shape(content):
         module._description(content)
 
 
-def test_cpu_detector_is_opt_in_authorized_and_offline(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("version", "detector_name"),
+                         [(2, "DeviceProductDetector"), (3, "DeviceProductDetectorYoloX")])
+def test_cpu_detector_is_opt_in_authorized_and_offline(tmp_path, monkeypatch, version, detector_name):
     from pathlib import Path
     from types import ModuleType
     import sys
@@ -168,9 +170,9 @@ def test_cpu_detector_is_opt_in_authorized_and_offline(tmp_path, monkeypatch):
             detections.append(image)
             return "Olası nesne: fincan."
 
-    detector_module.DeviceProductDetector = Fixture
+    setattr(detector_module, detector_name, Fixture)
     monkeypatch.setitem(sys.modules, detector_module.__name__, detector_module)
-    config = {"version": 2, "model_path": "/private/public-model.onnx", "model_sha256": PIN}
+    config = {"version": version, "model_path": "/private/public-model.onnx", "model_sha256": PIN}
     make, backend = _setup(tmp_path, monkeypatch, config=config)
 
     async def run():

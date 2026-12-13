@@ -75,9 +75,11 @@ def _provider(filename, endpoint):
     providers = ProviderRegistry(services)
     if (config["version"] in (2, 3) and set(config) == {"version", "model_path", "model_sha256"}
             and isinstance(config["model_path"], str) and isinstance(config["model_sha256"], str)):
-        from aura_core.application.device_product_detector import DeviceProductDetector, DeviceProductDetectorYoloX
+        if config["version"] == 2:
+            from aura_core.application.device_product_detector import DeviceProductDetector as detector
+        else:
+            from aura_core.application.device_product_detector import DeviceProductDetectorYoloX as detector
 
-        detector = DeviceProductDetector if config["version"] == 2 else DeviceProductDetectorYoloX
         provider = register_product_detector(services, providers, capabilities, detector(
             Path(config["model_path"]), config["model_sha256"],
         ))

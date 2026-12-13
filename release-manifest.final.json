@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T20:04:17.386051+00:00",
-  "git_commit": "c6d318baf0106839e1e6651a32d9d7cdf8044eed",
+  "generated_at": "2026-12-13T20:12:03.564378+00:00",
+  "git_commit": "9ee57762727aed68128644027feae0973f04a477",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:d77f33a503aa9a43868972dd9a6af141c1def58deed45a7485f2c37c421a8a7a",
+  "release_digest": "sha256:f1fde1d88b7bf48320719a072bcf5ecee30e294ec0aaf7e627ea03e16092aa68",
   "file_count": 707,
   "files": [
     {
@@ -1302,7 +1302,7 @@
     },
     {
       "path": "core/src/aura_core/application/paired_device_vision.py",
-      "sha256": "39d452c3119b2629057ca085615a8377be710d963343e9eba4ff592ee0283303"
+      "sha256": "294fa6a6e1e8c5c2527cc99dc38e41b563fc68b10b08b6df4455db5a84fc50ad"
     },
     {
       "path": "core/src/aura_core/application/paired_device_voice.py",
