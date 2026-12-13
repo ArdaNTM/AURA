@@ -41,3 +41,17 @@ edilen anahtara sonraki metin parçası gönderilmez. “Yanıtı durdur” tara
 beklemeyi hemen bırakır; yerel sağlayıcının zaten başlamış işi, bağlantı
 kesildiğini fark etmesine veya zaman aşımına bağlı olarak sürebilir.
 Tamamlanmayan yanıtlar başarılı sayılmaz.
+
+### Bu bilgisayara cihaz sohbetini kurma
+
+Doğrulanmış statik Web ZIP’i olan kurulumda, `serve` komutuna
+`--stock-web-bundle <zip> --stock-web-sha256 <özet> --stock-web-commit <commit>`
+ekle. Ardından aynı makinede `https://127.0.0.1:8443/cihaz` aç. Tarayıcı
+kurma seçeneği sunuyorsa **AURA Cihaz Sohbeti** olarak ekle. Uygulama yalnız
+`/cihaz` sayfasından açılır; eski ana sayfayı veya Owner arayüzünü açmaz.
+
+Kurulum, çalışır durumdaki yerel geçide ve güvenilen HTTPS sertifikasına
+ihtiyaç duyar. Çevrimdışı sohbet veya arka plan hizmeti içermez. Cihaz
+anahtarı yeni açılışta yeniden girilir; bir servis çalışanına ya da onun
+önbelleğine yazılmaz. Bu yerel paket başka cihazların ağ üzerinden erişimini
+açmaz; iPhone/iPad veya Oracle kabulü yerine geçmez.

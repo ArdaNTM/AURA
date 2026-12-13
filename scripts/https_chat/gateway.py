@@ -29,6 +29,44 @@ ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javasc
 MAX_BODY = 17000
 
 
+DEVICE_PATH = "/cihaz"
+DEVICE_MANIFEST_PATH = "/cihaz.webmanifest"
+_STOCK_MANIFEST_LINK = re.compile(rb'<link rel="manifest" href="(?:\./|/)?aura\.webmanifest"\s*/?>')
+
+
+def device_app_assets(index: bytes):
+    """Give the device app a separate identity; never install the legacy root."""
+    index, count = _STOCK_MANIFEST_LINK.subn(
+        b'<link rel="manifest" href="/cihaz.webmanifest" />', index
+    )
+    if count != 1:
+        raise ValueError("Web paketinin manifest bağlantısı doğrulanamadı.")
+    manifest = {
+        "id": DEVICE_PATH,
+        "start_url": DEVICE_PATH,
+        "scope": DEVICE_PATH,
+        "name": "AURA Cihaz Sohbeti",
+        "short_name": "AURA Cihaz",
+        "lang": "tr",
+        "display": "standalone",
+        "background_color": "#080d16",
+        "theme_color": "#080d16",
+        "icons": [
+            {
+                "src": f"/app-icons/aura-{size}.png",
+                "sizes": f"{size}x{size}",
+                "type": "image/png",
+                "purpose": "any maskable",
+            }
+            for size in (192, 512)
+        ],
+    }
+    return {
+        DEVICE_PATH: (index, "text/html"),
+        DEVICE_MANIFEST_PATH: (json.dumps(manifest, ensure_ascii=False).encode(), "application/manifest+json"),
+    }
+
+
 def load_stock(bundle: Path, expected_digest: str, expected_commit: str):
     """Reuse the paired Web artifact verifier and serve an immutable snapshot."""
     sys.path.insert(0, str(ROOT.parents[1] / "core" / "deployment" / "oci"))
@@ -53,8 +91,8 @@ def load_stock(bundle: Path, expected_digest: str, expected_commit: str):
         raise ValueError("Web arşivi doğrulanamadı.") from error
     if not any(re.fullmatch(r"assets/DeviceChat-[A-Za-z0-9_-]+\.js", name) for name in files):
         raise ValueError("Derlenmiş AURA cihaz görünümü bulunamadı.")
-    result = {"/cihaz": (files["index.html"], "text/html"),
-              "/aura.webmanifest": (files["aura.webmanifest"], "application/manifest+json")}
+    result = device_app_assets(files["index.html"])
+    result["/aura.webmanifest"] = (files["aura.webmanifest"], "application/manifest+json")
     for name, body in files.items():
         if not name.startswith(("assets/", "app-icons/")):
             continue

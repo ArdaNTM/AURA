@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T03:40:21.807179+00:00",
-  "git_commit": "7a50bb2303eb65eef5a10f177a9df77147077da1",
+  "generated_at": "2026-12-13T04:09:12.307584+00:00",
+  "git_commit": "1473bf92149e3150e16b1236e3c559c1b14e973c",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6303e5c455dd3ff4e66f8d890b2bcd026de9af1d4b568cebd81231a4b18f04f1",
+  "release_digest": "sha256:83c02a7ba2ee455b2764bcd27f0de9908e25181938551823d0ca3d623b75daa0",
   "file_count": 686,
   "files": [
     {
@@ -2678,7 +2678,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "14ed3bd3c3d6cdce093d0f62ec2446658297a0c45bb2333148e564844a80b60c"
+      "sha256": "c096a193a3b30fe4bd2c48df6c67d71ecbcaacc8a4475b3f75eef7fb5e13ff90"
     },
     {
       "path": "scripts/https_chat/index.html",
@@ -2686,7 +2686,7 @@
     },
     {
       "path": "scripts/https_chat/README.tr.md",
-      "sha256": "58fb3cda3a76bfb5c2ff5b4fb539379b99436a14bfc7e3b4ff05be72f1ef75da"
+      "sha256": "8c266489ee0d679d76b531f55f0fd748eb95d7924062439ab88f56c73cf4d04e"
     },
     {
       "path": "scripts/Invoke-AuraF27BuildRuntime.ps1",
