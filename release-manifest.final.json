@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T06:16:06.883802+00:00",
-  "git_commit": "a07484ce9d5b2a43de22b9142e59dd26df662e07",
+  "generated_at": "2026-12-13T06:42:22.909571+00:00",
+  "git_commit": "57034d50ea1de0908936721de61c3d46c5ee5ed3",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:f3ec055d9361b83b0b951651dd25090a38ae497047ab80f3a1104afa18298923",
+  "release_digest": "sha256:a3907fdfad0df872dff77b0d84ecbedc79f2a96aea3f199ccdc152f4e2183428",
   "file_count": 689,
   "files": [
     {
@@ -750,7 +750,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "c58ded444dfc9a6ae052926c5bc4a5af254755f3a429ac095623a3d4fffccaf6"
+      "sha256": "cb009446e3e093a0c7dfde6977515984b0794be7a888022e778d4785e1051ca0"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -782,7 +782,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_install_pair.py",
-      "sha256": "ba93763a7dc704f93e2d078271feadd2a92ef5de50ded3b5c545040fa92316cb"
+      "sha256": "2193e36b629897136eed33c54308726348942c21751392403e50dad0b700a164"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
@@ -790,7 +790,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_pair.py",
-      "sha256": "1f0a3176c196fd1c130dc63fc0c0a776c95bfff94346e53259a5270f6758f424"
+      "sha256": "b8d470d827577f07c7ed7acd658757fa1b62971c48a9a2280bba760507e2dba7"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "f89cef3f8ebf8c5204ca7a3b328b0bc010cf5f228f1ea897b420894430791477"
+      "sha256": "932dae5ff56e86c4563e125e4bf4de578709720f7771ce26c8dc9d3f4cae221d"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -1354,7 +1354,7 @@
     },
     {
       "path": "core/src/aura_core/application/service.py",
-      "sha256": "ad5f2173820f2b4fc14e92acea7f0a4eb1ae8253398f4bfb22f3760f60f4d2fc"
+      "sha256": "fd38827998c22d5df654878f1aa4fd71f9f2e1dc769fabfaae3b8bc0591014d6"
     },
     {
       "path": "core/src/aura_core/application/speaker_recognition.py",
@@ -2338,7 +2338,7 @@
     },
     {
       "path": "core/src/aura_core/runtime/adapter.py",
-      "sha256": "a0ce9f43ed51ab884b30dbf25bd03c03ee88400542e6ccaface74a89ca3eaf0d"
+      "sha256": "1509e60d3572535728767fab6834e4b89001083429677cb62f0dc79a116e4011"
     },
     {
       "path": "core/src/aura_core/runtime/backend.py",
@@ -2362,7 +2362,7 @@
     },
     {
       "path": "core/src/aura_core/runtime/ollama.py",
-      "sha256": "7c13c6bceb7b941094861157d7633cdf5d7a3fb80231dc38c4cbbd82424eca99"
+      "sha256": "fc12df5e2d9dfdca152e38da89a17e686b152e56a652a8c05673dd9893c6714e"
     },
     {
       "path": "core/src/aura_core/runtime/protocol.py",
@@ -2370,7 +2370,7 @@
     },
     {
       "path": "core/src/aura_core/runtime/transport.py",
-      "sha256": "6000ac69d714293f68c38857595fab73a230a1ac341611975aa800c863dc94ce"
+      "sha256": "ca1a4e4ccc7511c6781902d607da4d1d905b862163bfd50451082028d00e3262"
     },
     {
       "path": "core/src/aura_core/science/analysis.py",

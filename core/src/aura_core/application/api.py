@@ -616,6 +616,7 @@ def create_api(
             ),
         )
     )
+    app.state.assistant_stream_cleanups = set()
     app.state.last_user_activity = time.monotonic()
     reflection_enabled = os.getenv("AURA_BACKGROUND_THINKING_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
     app.state.background_thinking = (
@@ -2028,44 +2029,53 @@ def create_api(
 
         async def response_stream():
             iterator = None
+            pending = None
+            native_async = False
+            gate_acquired = False
             total = 0
             completed = False
             fragments: list[str] | None = [] if memory_enabled else None
             try:
-                async with gate:
+                await gate.acquire()
+                gate_acquired = True
+                iterator = application.infer_stream_async(prepared)
+                native_async = iterator is not None
+                if not native_async:
                     iterator = application.infer_stream(prepared)
+                while True:
+                    # Keep the SSE/NDJSON socket alive during cold model
+                    # loading and thinking-only Ollama chunks. Never
+                    # launch a second iterator read while one is pending.
+                    pending = asyncio.create_task(
+                        anext(iterator, None) if native_async else asyncio.to_thread(next_event, iterator)
+                    )
                     while True:
-                        # Keep the SSE/NDJSON socket alive during cold model
-                        # loading and thinking-only Ollama chunks. Never
-                        # launch a second iterator read while one is pending.
-                        pending = asyncio.create_task(asyncio.to_thread(next_event, iterator))
-                        while True:
-                            try:
-                                item = await asyncio.wait_for(asyncio.shield(pending), timeout=12.0)
-                                break
-                            except asyncio.TimeoutError:
-                                yield '{"status":"waiting"}\n'
-                        if item is None:
+                        try:
+                            item = await asyncio.wait_for(asyncio.shield(pending), timeout=12.0)
                             break
-                        fragment = item.get("delta", "")
-                        if isinstance(fragment, str) and fragment:
-                            total += len(fragment)
-                            if total > 24000:
-                                raise ValueError("Inference response exceeded stream budget")
-                            if fragments is not None:
-                                fragments.append(fragment)
-                            yield json.dumps({"delta": fragment}, ensure_ascii=False) + "\n"
-                        if item.get("done") is True:
-                            completed = True
-                            finish_reason = item.get("finish_reason", "stop")
-                            yield json.dumps({
-                                "done": True,
-                                "finish_reason": finish_reason,
-                                "model": prepared.model,
-                            }) + "\n"
-                            break
-                    if not completed:
-                        raise ValueError("Inference stream did not complete")
+                        except asyncio.TimeoutError:
+                            yield '{"status":"waiting"}\n'
+                    if item is None:
+                        break
+                    fragment = item.get("delta", "")
+                    if isinstance(fragment, str) and fragment:
+                        total += len(fragment)
+                        if total > 24000:
+                            raise ValueError("Inference response exceeded stream budget")
+                        if fragments is not None:
+                            fragments.append(fragment)
+                        yield json.dumps({"delta": fragment}, ensure_ascii=False) + "\n"
+                    if item.get("done") is True:
+                        completed = True
+                        finish_reason = item.get("finish_reason", "stop")
+                        yield json.dumps({
+                            "done": True,
+                            "finish_reason": finish_reason,
+                            "model": prepared.model,
+                        }) + "\n"
+                        break
+                if not completed:
+                    raise ValueError("Inference stream did not complete")
 
                 # Stage a normal, non-empty turn only. The outer HTTP
                 # iterator commits it after the terminal chunk is delivered.
@@ -2104,8 +2114,34 @@ def create_api(
                     "request_id": request_id,
                 }, ensure_ascii=False) + "\n"
             finally:
-                if iterator is not None:
-                    await asyncio.to_thread(iterator.close)
+                if gate_acquired:
+                    async def finish_read_then_close():
+                        try:
+                            if pending is not None:
+                                if native_async and not pending.done():
+                                    pending.cancel()
+                                await asyncio.gather(pending, return_exceptions=True)
+                            if iterator is not None:
+                                if native_async:
+                                    await iterator.aclose()
+                                else:
+                                    await asyncio.to_thread(iterator.close)
+                        finally:
+                            gate.release()
+
+                    # A synchronous transport cannot interrupt its native
+                    # read. Hold the capacity slot until it exits and only
+                    # then close the iterator; never close concurrently.
+                    cleanup = asyncio.create_task(finish_read_then_close())
+                    app.state.assistant_stream_cleanups.add(cleanup)
+
+                    def reaped(task):
+                        app.state.assistant_stream_cleanups.discard(task)
+                        if not task.cancelled() and task.exception() is not None:
+                            logger.warning("Assistant stream cleanup failed")
+
+                    cleanup.add_done_callback(reaped)
+                    await asyncio.shield(cleanup)
 
         return StreamingResponse(
             response_stream(),

@@ -5,6 +5,8 @@ import fcntl
 import hmac
 import json
 import os
+import re
+import ssl
 from pathlib import Path
 import stat
 import sys
@@ -18,11 +20,13 @@ from oci_a1_device_state import checked_dir, private_directory, publish
 from oci_a1_source_bundle import COMMIT, SHA256
 from oci_a1_verify_stage import verify
 import oci_a1_launch_pair as launch
-from gateway import _unique_pairs, load_stock
+from gateway import _unique_pairs, load_stock, session_registry
 
 ACTIVE = "active.json"
 RELEASES = "releases"
 SCHEMA = "aura.pinned-pair-prefix.v1"
+UNIT = "aura-paired.service"
+UNIT_VALUE = re.compile(r"[A-Za-z0-9._:/-]+")
 
 
 def identity(commit, digest):
@@ -145,6 +149,96 @@ def install(args, chosen):
     return 0
 
 
+def rendered_unit(args, stage, prefix):
+    launch.check_profile(args)
+    interpreter = Path(sys.executable).absolute()
+    launcher = Path(__file__).resolve()
+    if not interpreter.is_file() or not os.access(interpreter, os.X_OK):
+        raise launch.LaunchBlocked("Core bağımlılıkları bulunan güvenilir Python çalıştırıcısı gerekli.")
+    # In particular, keep the venv interpreter path rather than resolving its
+    # symlink to a system Python that does not contain the locked dependencies.
+    argv = [str(interpreter), "-IB", str(launcher), "start",
+            "--prefix", str(prefix), "--index-sha256", args.index_sha256]
+    for name in ("cert", "tls-key", "devices", "trust-ca"):
+        path = getattr(args, name.replace("-", "_"))
+        if path is not None:
+            checked = launch.regular_input(path, stage, private=name in {"tls-key", "devices"})
+            if checked.is_relative_to(prefix):
+                raise launch.LaunchBlocked("TLS ve cihaz girdileri kurulum dizini dışında olmalı.")
+            argv.extend(("--" + name, str(checked)))
+    # New staging only accepts the revocable per-device registry format;
+    # there is no need to have issued a key before preparing the unit.
+    session_registry(args.devices)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(args.cert, args.tls_key)
+    ssl.create_default_context(cafile=str(args.trust_ca or args.cert))
+    folders = set()
+    for name in ("saved-chat-dir", "tasks-dir"):
+        path = getattr(args, name.replace("-", "_"))
+        if path is None:
+            continue
+        checked = checked_dir(path)
+        if (checked.is_relative_to(prefix) or prefix.is_relative_to(checked)
+                or any(checked.is_relative_to(folder) or folder.is_relative_to(checked) for folder in folders)):
+            raise launch.LaunchBlocked("Görev ve sohbet dizinleri ayrı olmalı ve kurulumu kapsamamalı.")
+        with private_directory(checked):
+            pass
+        argv.extend(("--" + name, str(checked)))
+        folders.add(checked)
+    argv.extend(("--model", args.model))
+    for name in ("port", "core-port", "ollama-port", "timeout"):
+        argv.extend(("--" + name, str(getattr(args, name.replace("-", "_")))))
+    # Do not let path input become a shell word, systemd specifier, directive,
+    # environment expansion or new command. Every argument is a literal token.
+    if not all(UNIT_VALUE.fullmatch(value) for value in argv):
+        raise launch.LaunchBlocked("Servis yollarında yalnız düz ASCII harf, sayı, nokta, alt çizgi, tire ve eğik çizgi kullan.")
+    return (
+        "[Unit]\n"
+        "Description=AURA authenticated local paired product\n"
+        "After=network.target\n"
+        "StartLimitIntervalSec=180s\n"
+        "StartLimitBurst=3\n\n"
+        "[Service]\n"
+        "Type=exec\n"
+        f"WorkingDirectory={prefix}\n"
+        f"ExecStart={' '.join(argv)}\n"
+        "UMask=0077\n"
+        "NoNewPrivileges=yes\n"
+        "KillMode=control-group\n"
+        "TimeoutStopSec=30s\n"
+        "Restart=on-failure\n"
+        "RestartSec=5s\n"
+        "SuccessExitStatus=130 143\n"
+        "RestartPreventExitStatus=2\n\n"
+        "[Install]\n"
+        "WantedBy=default.target\n"
+    ).encode("ascii")
+
+
+def stage_unit(args, stage, prefix):
+    target = args.target.absolute()
+    parent = checked_dir(target.parent)
+    if (target.name != UNIT or target.is_relative_to(prefix)
+            or target.exists() or target.is_symlink()):
+        raise launch.LaunchBlocked("Hedef kurulum dışında yeni bir aura-paired.service dosyası olmalı.")
+    body = rendered_unit(args, stage, prefix)
+    with private_directory(parent) as fd:
+        unit_fd, temp_path = tempfile.mkstemp(prefix=".aura-unit-", dir=parent)
+        temp_name = Path(temp_path).name
+        try:
+            with os.fdopen(unit_fd, "wb") as file:
+                file.write(body)
+                file.flush()
+                os.fsync(file.fileno())
+            publish(temp_name, UNIT, fd)
+            os.fsync(fd)
+        finally:
+            try:
+                os.unlink(temp_name, dir_fd=fd)
+            except FileNotFoundError:
+                pass
+
+
 def manage(args):
     chosen = identity(args.commit, args.index_sha256) if args.action in {"install", "add", "activate"} else None
     if args.action == "install":
@@ -185,12 +279,15 @@ def manage(args):
                 installed(prefix, chosen)
                 select(prefix, prefix_fd, chosen)
                 return summarize("selected_for_next_start", chosen)
-            if args.action == "start" and (not SHA256.fullmatch(args.index_sha256)
+            if args.action in {"start", "stage-unit"} and (not SHA256.fullmatch(args.index_sha256)
                     or not hmac.compare_digest(previous["index_sha256"], args.index_sha256)):
                 raise launch.LaunchBlocked("Etkin paket güvenilen başlangıç özetiyle eşleşmiyor.")
             stage, web, report = installed(prefix, previous)
             if args.action == "status":
                 return summarize("selected_verified_runtime_not_checked", previous)
+            if args.action == "stage-unit":
+                stage_unit(args, stage, prefix)
+                return summarize("user_service_staged_not_installed_or_started", previous)
     for name in ("cert", "tls_key", "devices", "trust_ca", "saved_chat_dir", "tasks_dir", "accept_device_key_file"):
         value = getattr(args, name)
         if value is not None and value.resolve(strict=True).is_relative_to(prefix):
@@ -208,7 +305,7 @@ def summarize(status, chosen):
 def main():
     root = launch.Parser(description=__doc__)
     commands = root.add_subparsers(dest="action", required=True)
-    for name in ("install", "add", "activate", "status", "start"):
+    for name in ("install", "add", "activate", "status", "start", "stage-unit"):
         command = commands.add_parser(name)
         command.add_argument("--prefix", type=Path, required=True)
         if name in {"install", "add"}:
@@ -219,8 +316,10 @@ def main():
             command.add_argument("--index-sha256", required=True)
         if name == "activate":
             command.add_argument("--expect-active", required=True)
-        if name == "start":
-            launch.runtime_options(command)
+        if name in {"start", "stage-unit"}:
+            launch.runtime_options(command, probes=(name == "start"))
+        if name == "stage-unit":
+            command.add_argument("--target", type=Path, required=True)
     args = root.parse_args()
     if sys.platform != "linux" or getattr(args, "timeout", 30) > 120:
         root.error("Linux/time")

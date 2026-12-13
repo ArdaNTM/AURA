@@ -42,6 +42,10 @@ class LaunchBlocked(ValueError):
     """Only fixed safe operator errors may be printed."""
 
 
+class RuntimeExited(RuntimeError):
+    """An already-ready paired process unexpectedly exited."""
+
+
 class Stop(Exception):
     pass
 
@@ -174,11 +178,15 @@ def accept(port, context, key):
     raise LaunchBlocked("HTTPS sohbet akışı tamamlanmadı.")
 
 
-def run(args, *, staged_pair=None):
+def check_profile(args):
     if (sys.platform != "linux" or not MODEL.fullmatch(args.model)
             or args.model.lower().endswith(("-cloud", ":cloud"))
             or len({args.core_port, args.port, args.ollama_port}) != 3):
         raise LaunchBlocked("Linux, yerel etiketli Ollama modeli ve birbirinden ayrı portlar gerekli.")
+
+
+def run(args, *, staged_pair=None):
+    check_profile(args)
     with tempfile.TemporaryDirectory(prefix="aura-a1-pair-") as root:
         work = Path(root).resolve()
         if staged_pair is None:
@@ -255,18 +263,21 @@ def run(args, *, staged_pair=None):
                     return 0
                 while core_process.poll() is None and gateway.poll() is None:
                     time.sleep(0.25)
-                raise LaunchBlocked("Core veya HTTPS geçidi kapandı; paket çifti birlikte durduruldu.")
+                raise RuntimeExited("Core veya HTTPS geçidi kapandı; paket çifti birlikte durduruldu.")
 
 
-def runtime_options(parser):
+def runtime_options(parser, *, probes=True):
     for name in ("cert", "tls-key", "devices"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--model", required=True)
-    for name in ("trust-ca", "saved-chat-dir", "tasks-dir", "accept-device-key-file"):
+    for name in ("trust-ca", "saved-chat-dir", "tasks-dir"):
         parser.add_argument("--" + name, type=Path)
+    if probes:
+        parser.add_argument("--accept-device-key-file", type=Path)
     for name, default in (("port", 8443), ("core-port", 8000), ("ollama-port", 11434), ("timeout", 30)):
         parser.add_argument("--" + name, type=port, default=default)
-    parser.add_argument("--check", action="store_true", help="Başlama kontrolünden sonra iki süreci kapat.")
+    if probes:
+        parser.add_argument("--check", action="store_true", help="Başlama kontrolünden sonra iki süreci kapat.")
 
 
 def guarded(operation):
@@ -280,6 +291,9 @@ def guarded(operation):
         return operation()
     except Stop as stop_request:
         return 128 + stop_request.args[0]
+    except RuntimeExited as exited:
+        print(str(exited), file=sys.stderr)
+        return 1
     except LaunchBlocked as blocked:
         print(str(blocked), file=sys.stderr)
         return 2

@@ -1,5 +1,7 @@
 """Product entrypoint with verified archives, actual Core and a synthetic local model."""
+from contextlib import closing
 import hashlib
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -8,10 +10,12 @@ import selectors
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -126,6 +130,91 @@ class LaunchPair(unittest.TestCase):
                         pair_process.wait(timeout=12)
             self.assertEqual(len(server.sent), 1, "launch without explicit acceptance must not prompt the model")
             assert_stopped()
+            # Stage the managed user unit without loading it into systemd.
+            # Exercise the exact literal ExecStart instead.
+            install_cli = [sys.executable, "-IB", str(ROOT / "core/deployment/oci/oci_a1_install_pair.py")]
+            prefix = d / "installed"
+            location = ["--prefix", str(prefix), "--index-sha256", identity]
+            install = subprocess.run(
+                [*install_cli, "install", *location, "--directory", str(pair), "--commit", COMMIT],
+                env=env, capture_output=True, timeout=20,
+            )
+            self.assertEqual(install.returncode, 0, install.stderr)
+            devices.write_text(json.dumps({"version": 1, "account": "aura-unit-fixture", "sessions": [{
+                "device": "browser", "digest": hashlib.sha256(KEY.encode()).hexdigest(),
+                "expires": int(time.time()) + 3600,
+            }]}))
+            script = d / "aura-paired.service"
+            stage = [*install_cli, "stage-unit", *location, "--target", str(script), *cmd[9:]]
+            result = subprocess.run(stage, env=env, capture_output=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)["status"], "user_service_staged_not_installed_or_started")
+            self.assertEqual(script.stat().st_mode & 0o777, 0o600)
+            unit = script.read_bytes()
+            self.assertNotIn(KEY.encode(), unit)
+            self.assertNotIn(b"PRIVATE KEY", unit)
+            self.assertNotIn(b"--accept-device-key-file", unit)
+            self.assertIn(b"RestartPreventExitStatus=2", unit)
+            self.assertIn(b"[Install]\nWantedBy=default.target", unit)
+            self.assertEqual(subprocess.run(stage, env=env, capture_output=True, timeout=20).returncode, 2)
+            self.assertEqual(script.read_bytes(), unit)
+            self.assertEqual(len(server.sent), 1)
+            assert_stopped()
+            if analyzer := shutil.which("systemd-analyze"):
+                result = subprocess.run([analyzer, "--user", "verify", str(script)], env={**env, "XDG_RUNTIME_DIR": td},
+                                        capture_output=True, timeout=20)
+                self.assertEqual(result.returncode, 0, result.stderr)
+            exec_start = next(line.split("=", 1)[1].split()
+                              for line in unit.decode().splitlines() if line.startswith("ExecStart="))
+            with subprocess.Popen(exec_start, env=env, cwd=prefix, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE) as pair_process:
+                try:
+                    with selectors.DefaultSelector() as selector:
+                        selector.register(pair_process.stdout, selectors.EVENT_READ)
+                        self.assertTrue(selector.select(timeout=45), "staged ExecStart did not become ready")
+                    line = pair_process.stdout.readline()
+                    self.assertTrue(line, pair_process.stderr.read().decode() if not line else "")
+                    self.assertEqual(json.loads(line)["model_acceptance"], "not_run")
+                    context = ssl.create_default_context(cafile=str(cert))
+                    with closing(http.client.HTTPSConnection("127.0.0.1", web_port, context=context, timeout=6)) as connection:
+                        connection.request("POST", "/chat/reply", json.dumps({"message": "Staged ExecStart testi"}),
+                                           {"Content-Type": "application/json", "Accept": "application/x-ndjson",
+                                            "Origin": f"https://127.0.0.1:{web_port}", "Authorization": "Bearer " + KEY})
+                        with connection.getresponse() as response:
+                            self.assertEqual(response.status, 200)
+                            frames = [json.loads(part) for part in response.read().splitlines()]
+                    self.assertEqual(frames[-1], {"done": True})
+                    self.assertEqual("".join(part.get("delta", "") for part in frames), REPLY)
+                    if process_table := shutil.which("ps"):
+                        children = subprocess.check_output(
+                            [process_table, "--no-headers", "-o", "pid=", "--ppid", str(pair_process.pid)],
+                            timeout=5,
+                        )
+                        child_pids = [int(pid) for pid in children.split()]
+                        self.assertEqual(len(child_pids), 2)
+                        os.kill(child_pids[-1], signal.SIGTERM)
+                        self.assertEqual(pair_process.wait(timeout=12), 1)
+                    else:
+                        pair_process.terminate()
+                        self.assertEqual(pair_process.wait(timeout=12), 143)
+                finally:
+                    if pair_process.poll() is None:
+                        pair_process.terminate()
+                        pair_process.wait(timeout=12)
+            self.assertEqual(server.sent[-1], "Staged ExecStart testi")
+            self.assertEqual(len(server.sent), 2)
+            assert_stopped()
+            # Simulate the already-tested product selector changing after a
+            # unit was generated; the stale unit cannot choose a new release.
+            account_state = prefix / "active.json"
+            selected = json.loads(account_state.read_bytes())
+            selected["index_sha256"] = "0" * 64
+            account_state.write_text(json.dumps(selected))
+            result = subprocess.run(exec_start, env=env, capture_output=True, timeout=12)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(len(server.sent), 2)
+            assert_stopped()
+
             cmd[cmd.index(identity)] = "0" * 64
             result = subprocess.run(cmd + ["--check"], env=env, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 2)

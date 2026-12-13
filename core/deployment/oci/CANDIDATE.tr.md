@@ -273,3 +273,39 @@ yeni özeti `--expect-active` olarak ver. Ardından eski bağımsız özetle
 atomik geçiş yapılmaz. Bu yalnız uygulama paketinin geri alınmasıdır:
 Core geçici çalışma alanı kapanınca temizlenir. Ayrı cihaz verisini,
 Ollama modelini, PostgreSQL'i ve canlı Oracle servisini değiştirmez.
+
+### Hizmeti sisteme dokunmadan hazırlama
+
+`stage-unit`, seçili özel kurulumun bağımsız paket özetini yeniden doğrular
+ve bir **kullanıcı servisi** dosyası hazırlar. Dosyayı aynı Linux servis
+hesabına ait 0700 izinli ayrı bir dizinde, önceden yokken üret. Kullanılan
+güvenilir Python ortamı, Core bağımlılıkları, yerel Ollama ve iptal edilebilir
+v1 cihaz kayıt dosyası hazır olmalı. Servis yollarını boşluksuz düz ASCII adlarla oluştur.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py stage-unit \
+  --prefix "$OZEL_UST_DIZIN/aura" --index-sha256 "$ADAY_SHA256" \
+  --target "$OZEL_SERVIS_DIZINI/aura-paired.service" \
+  --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+  --devices /guvenli/devices.json --model qwen3:4b-instruct-2507-q4_K_M
+
+systemd-analyze --user verify "$OZEL_SERVIS_DIZINI/aura-paired.service"
+```
+
+Araç dosyayı sisteme kopyalamaz, systemd'yi çağırmaz, servisi etkinleştirmez
+ve başlatmaz. Onaylı elle kurulumdan sonra kullanıcı servisi elle
+başlatılabilir; oturum açılışında başlatma ayrıca etkinleştirilirse
+`default.target` kullanılır. Doğrulama gerçek servis başlatması değildir. Dosya özel
+TLS ve oturum dosyalarının yalnız yollarını içerir; anahtar değeri veya
+kabul isteği eklemez. Masaüstü sunucusu gibi dışa açmaz: Core, HTTPS cihaz
+geçidi ve Ollama 127.0.0.1 sınırında kalır. Onaylı elle kurulumdan önce
+`start --check` ile gerçek yerel modeli ayrı ayrı sına.
+
+Hazır olduktan sonra alt süreç beklenmeden kapanırsa servis hata
+kodu 1 ile çıkar ve sınırlı sayıda yeniden başlatılabilir. Yönetilen
+kurulumun seçili kimliği değişirse eski servis kaydı yeni sürüme dönmez;
+başlangıç reddedilir ve otomatik tekrar yapılmaz. Sürüm seçimini onaylı
+olarak değiştirince doğru özetle başka özel bir dizinde yeni dosya üret.
+Geri dönüş için önce eski kurulu sürümü tekrar seç, sonra o sürüme
+sabitlenmiş servis dosyasını kullan. Canlı servis geçişi ve AURA verisinin
+geri yüklenmesi bu komutun dışında kalır.
