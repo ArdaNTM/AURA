@@ -33,6 +33,11 @@ SOURCES = {
 }
 
 
+PREVIEW = {"scripts/local_chat_demo/" + name for name in (
+    "preview.py", "local_http.py", "preview.html", "demo.css", "demo.js",
+)}
+
+
 @unittest.skipUnless(shutil.which("git"), "Git is needed for fixture commits")
 class A1SourceBundleTest(unittest.TestCase):
     def setUp(self):
@@ -124,6 +129,36 @@ class A1SourceBundleTest(unittest.TestCase):
             archive.extractall(self.root / "source", filter="data")
         self.assertEqual((self.root / "source" / ENTRY).read_bytes(), f"source fixture:{ENTRY}\n".encode())
         self.assertEqual(list((self.root / "source/test-data").iterdir()), [])
+
+    def test_preview_group_is_exact_and_demo_entrypoints_are_never_shipped(self):
+        for path in PREVIEW:
+            self.write(path, b"local opt-in fixture")
+        for path in ("serve.py", "index.html", "core_fixture.py", "test-secret.txt"):
+            self.write("scripts/local_chat_demo/" + path, b"must not ship")
+        self.lock(self.files | PREVIEW)
+        output = self.root / "preview.tar.gz"
+        report = self.pack(self.commit(), output)
+        self.assertEqual(report["file_count"], len(SOURCES | PREVIEW))
+        with tarfile.open(output, "r:gz") as archive:
+            self.assertEqual(set(archive.getnames()), SOURCES | PREVIEW | {METADATA, "test-data"})
+
+    def test_old_development_preview_rows_do_not_enter_historical_archives(self):
+        for path in PREVIEW - {"scripts/local_chat_demo/local_http.py"}:
+            self.write(path, b"old development asset")
+        self.lock()
+        output = self.root / "historical.tar.gz"
+        report = self.pack(self.commit(), output)
+        self.assertEqual(report["file_count"], len(SOURCES))
+        with tarfile.open(output, "r:gz") as archive:
+            self.assertFalse(PREVIEW.intersection(archive.getnames()))
+
+    def test_partial_preview_group_cannot_build(self):
+        path = "scripts/local_chat_demo/preview.py"
+        self.write(path, b"partial")
+        self.lock(self.files | {path})
+        output = self.root / "partial.tar.gz"
+        self.assertIn("dosya grubu eksik", self.pack(self.commit(), output, expected=1)["reason"])
+        self.assertFalse(output.exists())
 
     def test_full_lock_payload_must_match_even_outside_packaged_paths(self):
         self.lock()
