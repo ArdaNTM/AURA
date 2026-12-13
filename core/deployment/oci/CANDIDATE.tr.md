@@ -90,3 +90,24 @@ aşamasında yapay bir hata canlandırır; başarılı geri dönüşü
 Bu geçici sürüm seçimi provasıdır; çalışan servisi, veritabanını veya
 Oracle hesabını değiştirmez. Gerçek trafik yönlendirme, kesintisiz geçiş,
 veri şeması uyumluluğu veya canlı Oracle geri dönüşü doğrulanmış sayılmaz.
+
+### Doğrulanmış Core kaynaklarından yerel sohbet önizlemesi
+
+Sabit yanıtlı geliştirme demosu pakette yoktur. Doğrulanmış A1 Core kaynak
+arşivindeki ayrı metin önizlemesi yalnızca tek kullanıcılı, güvenilen ve
+Core ile tarayıcının **aynı makinede** olduğu bir ortam içindir. Bu arayüzü
+telefon, başka bir cihaz, LAN, ters vekil veya tünel üzerinden sunma. Uzak/headless A1 sunucusunda yerel tarayıcı yoksa bunun
+yerine uygun olduğunda terminal sohbet istemcisini kullan.
+
+Core’u bu komut kurmaz, başlatmaz veya yapılandırmaz. Core’un ayrı, yerel
+sohbet kanalı önceden yetkili olarak çalışıyor olmalı. Açılmış ve bağımsız
+özetle doğrulanmış kaynak ağacının kökünde:
+
+```sh
+python3.13 -B scripts/local_chat_demo/preview.py --preview --core-port 8000
+```
+
+Ayrı `aura-chat-` sohbet anahtarını yalnızca gizli terminal istemine gir.
+Owner anahtarını kullanma; anahtarı komuta veya tarayıcıya yazma. Terminalde
+görünen rastgele `http://127.0.0.1:PORT/` adresini aynı makinede aç.
+Bu önizleme paket kurulurken otomatik başlamaz. İşin bitince Ctrl+C.

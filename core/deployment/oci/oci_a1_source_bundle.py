@@ -50,6 +50,13 @@ OPTIONAL = {OCI_PREFIX + name for name in (
 )}
 
 
+# Fixed, all-or-none helper set. No test provider, assets outside this list,
+# model weights or service setup are added. Older source commits stay valid.
+PREVIEW = {"scripts/local_chat_demo/" + name for name in (
+    "preview.py", "local_http.py", "preview.html", "demo.css", "demo.js",
+)}
+
+
 class BundleError(ValueError):
     """Report a safe packaging error without exposing file contents."""
 
@@ -158,7 +165,14 @@ def _release_lock(raw: bytes) -> tuple[str, dict[str, str]]:
 
 
 def _selected_paths(entries: dict[str, GitEntry], locked: dict[str, str]) -> list[str]:
-    paths = REQUIRED | OPTIONAL.intersection(entries)
+    preview = set()
+    # Older commits carry development-only preview assets but have neither
+    # the shared module nor a release-lock entry for any preview member.
+    if "scripts/local_chat_demo/local_http.py" in entries or PREVIEW.intersection(locked):
+        if not PREVIEW.issubset(entries) or not PREVIEW.issubset(locked):
+            raise BundleError("Yerel sohbet önizlemesinin dosya grubu eksik.")
+        preview = PREVIEW
+    paths = REQUIRED | OPTIONAL.intersection(entries) | preview
     runtime = {path for path in entries if path.startswith(CORE_PREFIX)}
     if CORE_PREFIX + "__main__.py" not in runtime:
         raise BundleError("Temel AURA Core giriş dosyası eksik.")
