@@ -1,0 +1,43 @@
+# Oracle A1 adayının iki paketini birlikte hazırla
+
+Bir aday, aynı Git commit’inden üretilen **AURA Core kaynak arşivi** ve
+**Core’a bağlı olmayan statik web ZIP’i** içerir. Bu araç Oracle’a yükleme,
+ağ servisi açma veya hesap işlemi yapmaz. Web ZIP’i oturum, konuşma veya
+cihaz eşleştirme sağlamaz.
+
+Güvendiğin aday commit’ini yerel depoda seç. Python 3.13, Git, Node.js 24
+ve npm olan bir Linux hazırlama makinesinde, repo kökünden:
+
+```sh
+COMMIT="$(git rev-parse HEAD)"
+python3.13 core/deployment/oci/oci_a1_candidate.py build \
+  --repo . --commit "$COMMIT" --output-dir ./aura-a1-aday
+```
+
+Hedef dizin daha önce bulunmamalı. Komut kilitli npm bağımlılıklarına
+erişir; tamamen çevrimdışı bir derleme değildir. Tekrarlanabilirliği
+karşılaştırırken Node.js ve npm’in **tam sürümlerini** sabit tut; bunlar
+web paketinde kayıtlıdır. Çıkışın son satırı makinece okunabilir JSON’dur.
+`index_sha256` ve tam commit’i aday dizininden bağımsız, güvenilir bir
+yerde sakla. Hazır dizinde tam üç dosya olmalı:
+
+- `AURA-A1-CANDIDATE.json` (tamamlanma işareti ve iki arşivin özetleri)
+- `AURA-A1-CORE.tar.gz` (Core kaynak arşivi)
+- `AURA-A1-WEB.zip` (statik web arayüzü)
+
+Kopyalama ya da teslimden sonra **güvenilen araç klasöründen** (bu betik
+ve beraberindeki Core ve web paketleme betikleri) ve bağımsız
+kaydettiğin commit ve özetle doğrula:
+
+```sh
+python3.13 /YOL/GUVENILIR/oci_a1_candidate.py verify \
+  --directory ./aura-a1-aday --commit "$COMMIT" \
+  --index-sha256 "$EXPECTED_INDEX_SHA256"
+```
+
+Doğrulama internete çıkmaz, arşiv açmaz, dosya çalıştırmaz. Beklenen
+bildirim ve iki arşivin özeti, tam dosya seti veya commit eşleşmezse durur.
+Bu kriptografik imza veya Oracle çalışırlık kanıtı değildir; bağımsız özet
+olmadan kaynağı doğrulanmış sayma. Core’u hazırlamadan önce
+[Oracle A1 kurulum reçetesindeki](README.tr.md) mevcut arşiv ve açılan
+kaynak ağacı doğrulamasını da uygula. Kurulum yetkisi ayrıca gerekir.

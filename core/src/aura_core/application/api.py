@@ -22,6 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from aura_core.agent.runtime import Plan, PlanStep, Task
 from aura_core.application.bootstrap import create_application
+from aura_core.application.device_sessions import ConversationDeviceSessions
 from aura_core.application.live_events import LiveEventBroker
 from aura_core.application.readiness import ReadinessService
 from aura_core.application.service import InferenceService
@@ -444,6 +445,8 @@ def create_api(
     task_service: AgentTaskService | None = None,
     live_events: LiveEventBroker | None = None,
     storage_mode: object | None = None,
+    *,
+    trusted_device_sessions: ConversationDeviceSessions | None = None,
 ) -> FastAPI:
 
     resolved_backend_config = (
@@ -2911,7 +2914,9 @@ def create_api(
 
     from aura_core.application.device_conversation import install_device_conversation
 
-    install_device_conversation(app, config, resolved_backend_config)
+    install_device_conversation(
+        app, config, resolved_backend_config, trusted_sessions=trusted_device_sessions,
+    )
 
     app.include_router(continuous_router)
     app.include_router(jarvis_router)
