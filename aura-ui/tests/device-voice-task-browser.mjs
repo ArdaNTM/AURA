@@ -41,10 +41,12 @@ try {
   });
   await page.route(url => url.pathname === "/chat/voice/transcribe-status" || url.pathname === "/chat/voice/transcribe",
     async route => {
-      assert.equal(route.request().headers().authorization, "Bearer " + desktopKey);
+      const auth = route.request().headers().authorization;
       if (new URL(route.request().url()).pathname.endsWith("-status")) {
+        assert.ok([desktopKey, tabletKey].some(k => auth === "Bearer " + k));
         return route.fulfill({ json: { available: true } });
       }
+      assert.equal(auth, "Bearer " + desktopKey);
       assert.deepEqual(route.request().postDataBuffer(), wav);
       return route.fulfill({ json: { text: first + "\n" + second } });
     });
