@@ -60,3 +60,33 @@ Core'u gerçek giriş noktasıyla başlatır ve yalnızca yerel sentetik
 sağlayıcıyla Türkçe yanıtı sınar. Bittiğinde süreçler ve geçici dizin
 kapanır. Tarayıcı ile Core birbirine bağlanmaz; OCI, cihaz eşleme,
 mikrofon, kamera veya gerçek model performansı sınanmaz.
+
+### İki sürüm arasında yerel geri dönüş provası
+
+Önceki ve yeni sürüm için iki ayrı doğrulanmış paket çifti kullan. Commit ve
+dizin özeti değerlerini güvenilir yayın kaydından ayrı ayrı al; paketin
+içindeki dizin dosyasını tek başına güven kaynağı sayma. Core test
+bağımlılıkları bulunan Linux ortamında:
+
+```bash
+python -B core/deployment/oci/oci_a1_candidate_rollout_rehearse.py \
+  --baseline-directory "$ESKI_PAKET" \
+  --baseline-commit "$ESKI_COMMIT" \
+  --baseline-index-sha256 "$ESKI_DIZIN_SHA256" \
+  --candidate-directory "$YENI_PAKET" \
+  --candidate-commit "$YENI_COMMIT" \
+  --candidate-index-sha256 "$YENI_DIZIN_SHA256"
+```
+
+Her iki çift özel bir geçici dizine doğrulanarak kopyalanır. Prova; önceki
+sürümü, yeni sürümü, sonra yeniden önceki sürümü seçip aynı statik Web ve
+test yanıtlı Core kontrollerini üç kez çalıştırır. Yeni sürümün kontrolü
+başarısız ama geri dönüş doğrulanmışsa çıkış kodu 3; paketin kimliği,
+başlangıç kontrolü veya geri dönüş doğrulanamazsa kod 2. Sağlıklı yürüyüşte
+kod 0. `--simulate-candidate-health-failure` aynı kontrolleri uygulayıp karar
+aşamasında yapay bir hata canlandırır; başarılı geri dönüşü
+`candidate_check: simulated_failure` ile gösterir.
+
+Bu geçici sürüm seçimi provasıdır; çalışan servisi, veritabanını veya
+Oracle hesabını değiştirmez. Gerçek trafik yönlendirme, kesintisiz geçiş,
+veri şeması uyumluluğu veya canlı Oracle geri dönüşü doğrulanmış sayılmaz.
