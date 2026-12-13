@@ -726,7 +726,13 @@ def from_run(args) -> dict:
             calibrated = write_calibration(argparse.Namespace(
                 merged=base, dataset=args.dataset, dataset_sha256=digest, allow_license=licenses,
             ), corpus)
-            merge(argparse.Namespace(base=base, adapter=adapter, output=merged))
+            # End the model-owning process before starting conversion/imatrix.
+            # Unloading a Python object alone does not guarantee that Torch's
+            # allocations and tensor-backed mappings are returned to the OS.
+            invoke("BF16 birleştirme", [
+                sys.executable, "-B", str(Path(__file__).resolve()), "merge",
+                "--base", str(base), "--adapter", str(adapter), "--output", str(merged),
+            ], Path(work))
             if file_summary(adapter / "adapter_model.safetensors") != trained:
                 raise Invalid("Adapter BF16 birleştirme sırasında değişti.")
             transform = prepare if getattr(args, "prepare_only", False) else quantize

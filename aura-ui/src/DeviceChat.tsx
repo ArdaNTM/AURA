@@ -272,14 +272,18 @@ export default function DeviceChat() {
   useEffect(() => () => { pending.current?.abort(); savedRequest.current?.abort(); pending.current = null; savedRequest.current = null; }, []);
 
   function revokeVoiceAccess() {
-    voice.reset();
+    voice.forget();
     transcription.reset();
   }
 
   function stop(clear: boolean) {
-    voice.reset();
-    if (clear) transcription.reset();
-    else transcription.stop();
+    if (clear) {
+      voice.forget();
+      transcription.reset();
+    } else {
+      voice.stop();
+      transcription.stop();
+    }
     pending.current?.abort();
     pending.current = null;
     setBusy(false);
@@ -303,7 +307,7 @@ export default function DeviceChat() {
   }
 
   function changeCredential() {
-    voice.reset();
+    voice.forget();
     if (available) void transcription.check(credential.current?.value ?? "");
     else transcription.reset();
     pending.current?.abort();
@@ -385,7 +389,7 @@ export default function DeviceChat() {
       setStatus("Geçerli cihaz anahtarını ayrı alana, mesajını mesaj alanına gir.");
       return;
     }
-    voice.reset();
+    const autoGeneration = voice.beginReply();
     const controller = new AbortController();
     pending.current = controller;
     const clipIds = selectedClips.map(clip => clip.id);
@@ -404,6 +408,7 @@ export default function DeviceChat() {
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key, "Accept": "application/x-ndjson" },
         body: JSON.stringify(request), signal: controller.signal,
       });
+      if (pending.current !== controller || controller.signal.aborted) return;
       if (response.status === 401) {
         revokeVoiceAccess();
         throw new Error("Cihaz anahtarı geçersiz veya iptal edilmiş.");
@@ -436,7 +441,7 @@ export default function DeviceChat() {
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer, complete: true, usedClip }]);
             setMessage(previous => previous.trim() === text ? "" : previous);
             setStatus("");
-            void voice.check(key);
+            void voice.check(key, autoGeneration === null ? undefined : { answer, generation: autoGeneration });
             return;
           } else if (part.error === "response_truncated") {
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer, truncated: true, usedClip }]);
@@ -467,6 +472,13 @@ export default function DeviceChat() {
       <h1 className="mb-2 text-2xl font-semibold">AURA cihaz sohbeti</h1>
       <p className="mb-5 text-sm text-cyan-200/80">Doğrulanmış yerel veya özel ağ HTTPS metin sohbeti. Araç, kamera, mikrofon veya Owner yetkisi verilmez.</p>
       {!available && <p role="alert">Bu sayfayı doğrulanmış HTTPS geçidinden aç.</p>}
+      {available && <label className="mb-3 flex items-start gap-2 text-sm text-cyan-100">
+        <input type="checkbox" className="mt-1" checked={voice.autoRead}
+          onChange={event => voice.setAutomatic(event.target.checked)} />
+        <span>Yeni yanıtları sesli oku
+          <span className="block text-cyan-200/80">Yalnız bu sayfada ve ses hizmeti açıksa, gönderdiğin yeni mesajların tamamlanan kısa yanıtları okunur.</span>
+        </span>
+      </label>}
       <ol role="log" aria-label="Sohbet" className="my-4 space-y-3">
         {turns.map((turn, i) => <li key={i} className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
           <p>Sen: {turn.message}</p>{turn.answer && <p className="mt-2 text-cyan-200">AURA: {turn.answer}</p>}
@@ -530,7 +542,10 @@ export default function DeviceChat() {
             <div className="flex flex-wrap gap-2">
               {transcription.microphone.phase === "idle" && !transcription.file &&
                 <button type="button" className="astral-pill"
-                  onClick={() => transcription.startMicrophone(credential.current?.value ?? "")}>Mikrofonu başlat</button>}
+                  onClick={() => {
+                    voice.stop();
+                    transcription.startMicrophone(credential.current?.value ?? "");
+                  }}>Mikrofonu başlat</button>}
               {transcription.microphone.phase === "recording" &&
                 <button type="button" className="astral-pill"
                   onClick={transcription.microphone.stop}>Kaydı durdur</button>}

@@ -60,6 +60,8 @@ export function useDeviceReplyAudio() {
   const [available, setAvailable] = useState(false);
   const [state, setState] = useState<State>("idle");
   const [notice, setNotice] = useState("");
+  const [autoRead, setAutoRead] = useState(false);
+  const automatic = useRef({ enabled: false, generation: 0 });
   const request = useRef<AbortController | null>(null);
   const availability = useRef<AbortController | null>(null);
   const output = useRef<Output | null>(null);
@@ -87,16 +89,29 @@ export function useDeviceReplyAudio() {
   }, []);
 
   const stop = useCallback(() => {
+    ++automatic.current.generation;
     release();
     setState("idle");
     setNotice("");
   }, [release]);
+
+  const setAutomatic = useCallback((enabled: boolean) => {
+    automatic.current.enabled = enabled;
+    setAutoRead(enabled);
+    stop();
+  }, [stop]);
 
   const reset = useCallback(() => {
     stop();
     clearAvailability();
     setAvailable(false);
   }, [clearAvailability, stop]);
+
+  const forget = useCallback(() => {
+    setAutomatic(false);
+    clearAvailability();
+    setAvailable(false);
+  }, [clearAvailability, setAutomatic]);
 
   useEffect(() => {
     const onVisibilityChange = () => { if (document.hidden) stop(); };
@@ -110,7 +125,7 @@ export function useDeviceReplyAudio() {
     };
   }, [clearAvailability, release, stop]);
 
-  async function check(key: string) {
+  async function check(key: string, auto?: { answer: string; generation: number }) {
     clearAvailability();
     setAvailable(false);
     if (!keyPattern.test(key)) return;
@@ -119,11 +134,20 @@ export function useDeviceReplyAudio() {
     const deadline = setTimeout(() => controller.abort(), 5000);
     try {
       const response = await post("/chat/voice/status", key, {}, controller.signal);
+      if (availability.current !== controller || controller.signal.aborted) return;
+      if (response.status === 401) {
+        forget();
+        return;
+      }
       if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/json") return;
       const data: unknown = await response.json();
       if (availability.current === controller && data && typeof data === "object"
           && Object.keys(data).length === 1 && "available" in data && data.available === true) {
         setAvailable(true);
+        if (auto && automatic.current.enabled && automatic.current.generation === auto.generation
+            && !controller.signal.aborted) {
+          void synthesize(key, auto.answer);
+        }
       }
     } catch {
       // Text chat remains usable even on an earlier or text-only gateway.
@@ -154,9 +178,9 @@ export function useDeviceReplyAudio() {
     }
   }
 
-  async function listen(key: string, answer: string) {
+  async function synthesize(key: string, answer: string) {
     const text = answer.trim();
-    if (request.current || output.current || document.hidden || !available
+    if (request.current || output.current || document.hidden
         || !keyPattern.test(key) || !deviceReplyCanBeSpoken(text) || text.includes(key)) return;
     const controller = new AbortController();
     request.current = controller;
@@ -167,7 +191,7 @@ export function useDeviceReplyAudio() {
       const response = await post("/chat/voice/synthesize", key, { text }, controller.signal);
       if (request.current !== controller) return;
       if (response.status === 401) {
-        reset();
+        forget();
         setNotice("Cihaz anahtarı geçersiz veya iptal edilmiş.");
         return;
       }
@@ -201,7 +225,13 @@ export function useDeviceReplyAudio() {
     }
   }
 
-  return { available, state, notice, check, listen, stop, reset,
+  function beginReply() {
+    reset();
+    return automatic.current.enabled ? automatic.current.generation : null;
+  }
+
+  return { available, state, notice, check, stop, forget, beginReply, autoRead, setAutomatic,
+    listen: (key: string, answer: string) => available ? synthesize(key, answer) : undefined,
     playReady: () => {
       if (state === "ready" && !document.hidden && output.current) {
         setState("loading");

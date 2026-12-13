@@ -376,7 +376,7 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
                     self.write_fixture_calibration(call, path)
                     raise produce.Invalid("Importance Matrix için en az sekiz onaylı calibration kaydı gerekli.")
                 with patch.object(produce, "llama_source", return_value=args.llama_src), \
-                        patch.object(produce, "build_tools"), patch.object(produce, "merge") as merger, \
+                        patch.object(produce, "build_tools"), patch.object(produce, "invoke") as merger, \
                         patch.object(produce, "write_calibration", side_effect=reject) as calibrator:
                     with self.assertRaisesRegex(produce.Invalid, "sekiz"):
                         produce.from_run(args)
@@ -414,12 +414,16 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
         args, identity = self.completed_training()
         private = []
 
-        def merge(call):
-            self.assertEqual(call.adapter, args.run_dir / "adapter")
-            self.assertEqual(call.base, args.base)
-            call.output.mkdir(mode=0o700)
-            private.append(call.output.parent)
-            self.assertEqual(call.output.parent.stat().st_mode & 0o777, 0o700)
+        def merge(label, command, folder):
+            self.assertEqual(label, "BF16 birleştirme")
+            self.assertEqual(command, [
+                sys.executable, "-B", str(SCRIPTS / "produce_gguf.py"), "merge",
+                "--base", str(args.base), "--adapter", str(args.run_dir / "adapter"),
+                "--output", str(folder / "merged"),
+            ])
+            (folder / "merged").mkdir(mode=0o700)
+            private.append(folder)
+            self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
 
         def quantize(call):
             self.assertEqual(call.dataset_sha256, identity["dataset_sha256"])
@@ -431,7 +435,7 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
             return {"status": "generated_not_model_accepted"}
 
         with patch.object(produce, "llama_source", return_value=args.llama_src), \
-                patch.object(produce, "build_tools"), patch.object(produce, "merge", side_effect=merge), \
+                patch.object(produce, "build_tools"), patch.object(produce, "invoke", side_effect=merge), \
                 patch.object(produce, "quantize", side_effect=quantize), \
                 patch.object(produce, "write_calibration", side_effect=self.write_fixture_calibration) as calibrator:
             receipt = produce.from_run(args)
@@ -449,13 +453,16 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
         args.output = self.root / "private-bf16"
         merged_dirs = []
 
-        def merge(call):
-            call.output.mkdir(mode=0o700)
-            merged_dirs.append(call.output)
-            produce.write_json(call.output / ".aura-merge.json", {
+        def merge(label, command, folder):
+            self.assertEqual(label, "BF16 birleştirme")
+            merged = Path(command[-1])
+            self.assertEqual(merged.parent, folder)
+            merged.mkdir(mode=0o700)
+            merged_dirs.append(merged)
+            produce.write_json(merged / ".aura-merge.json", {
                 "schema": 1, "model": produce.MODEL_ID, "revision": identity["revision"], "dtype": "BF16",
             })
-            (call.output / "LICENSE").write_bytes(b"Apache License\nVersion 2.0\n")
+            (merged / "LICENSE").write_bytes(b"Apache License\nVersion 2.0\n")
 
         def convert(call, _source, _imatrix, stage, *, bf16_name, matrix_name):
             self.assertEqual(call.dataset_sha256, identity["dataset_sha256"])
@@ -474,7 +481,7 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
 
         with patch.object(produce, "llama_source", return_value=args.llama_src), \
                 patch.object(produce, "build_tools", return_value=("imatrix", "quant")), \
-                patch.object(produce, "merge", side_effect=merge) as merger, \
+                patch.object(produce, "invoke", side_effect=merge) as merger, \
                 patch.object(produce, "conversion", side_effect=convert) as converter, \
                 patch.object(produce, "write_calibration", side_effect=self.write_fixture_calibration), \
                 patch.object(produce, "imatrix_chunks", return_value=4), \
@@ -514,6 +521,22 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
         self.assertEqual(result.returncode, 2)
         self.assertIn("Devam noktası eksik", result.stderr)
         self.assertFalse(args.output.exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "The production training lock is Linux-only")
+    def test_from_run_failed_merge_child_never_starts_conversion(self):
+        args, _ = self.completed_training()
+        # Launch the real merge CLI. This fixture has no adapter configuration,
+        # so the child's existing checks fail before opening weights.
+        with patch.object(produce, "llama_source", return_value=args.llama_src), \
+                patch.object(produce, "build_tools"), \
+                patch.object(produce, "quantize") as quantize, \
+                patch.object(produce, "write_calibration", side_effect=self.write_fixture_calibration):
+            with self.assertRaisesRegex(produce.Invalid, "BF16 birleştirme başarısız"):
+                produce.from_run(args)
+        quantize.assert_not_called()
+        self.assertFalse(args.output.exists())
+        self.assertFalse(list(self.root.glob(".aura-run-merge-*")))
+        self.assertTrue((args.run_dir / "adapter/adapter_model.safetensors").exists())
 
     @unittest.skipUnless(sys.platform == "linux", "Atomic checkpoint requires Linux")
     def test_interrupted_q5_reuses_verified_q4_without_publish_or_aliasing(self):

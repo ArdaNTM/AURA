@@ -782,3 +782,11 @@ ayrıca seçmedikçe geçide ses gönderilmez; metin kendiliğinden sohbete
 gönderilmez veya kaydedilmez. Arka planda dinleme ve “Hey AURA” uyandırma
 bu seçeneğe dahil değildir. Fiziksel telefon ve canlı Oracle kurulumu
 ayrıca doğrulanmalıdır.
+
+Piper ile sesli yanıt etkinse, `/cihaz` sayfasında **Yeni yanıtları sesli
+oku** seçeneği kullanılabilir. Varsayılan olarak kapalıdır; yeniden yükleme
+veya cihaz anahtarı değişikliği seçimi sıfırlar. Yalnız açıkça gönderilen
+yeni mesajın tamamlanmış kısa yanıtı okunur; taslak, eski konuşma veya yarım
+yanıt okunmaz. Tarayıcı otomatik oynatmayı engellerse kullanıcı hazır sesi
+elle başlatabilir. Sesli okumayı kapatmak, durdurmak veya mikrofon kaydını
+başlatmak sürmekte olan otomatik okumayı keser.

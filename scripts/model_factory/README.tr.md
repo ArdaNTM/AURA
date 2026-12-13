@@ -295,6 +295,11 @@ Asıl eğitim kilitliyken işlem başlamaz. Son checkpoint ve yayımlanmış
 safetensors adapter, sabit temel model, onaylı Parquet özeti ve eğitimdeki
 lisanslar birlikte kontrol edilir. Optimizer veya RNG durumunu açmaz.
 BF16 birleştirme geçicidir; mevcut eğitim, model ve veri değiştirilmez.
+Tam modeli yükleyen BF16 işlemi ayrı, çevrimdışı bir alt süreçte çalışır.
+Alt süreç sonlanmadan dönüştürme veya imatrix başlamaz; böylece BF16
+birleştirmesindeki bellek tahsisleri sonraki aşamaya taşınmaz. Birleştirmenin
+kendi tepe RAM gereksinimi değişmez. Birleştirme başarısız olursa sonraki
+aşama çalışmaz ve aktarım yayımlanmaz.
 Q4_K_M/Q5_K_M, Modelfile'lar ve doğrulanabilir aktarım manifesti üretilir.
 Uzun işlerde birleşim ve kalibrasyonu nicemlemeden ayırmak için aynı
 komuta `--prepare-only` ekle ve `--output` olarak yeni bir özel hazırlık

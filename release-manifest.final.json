@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T16:40:02.298134+00:00",
-  "git_commit": "d5ba4042bdacb5cb128489e4876d9b2cba62dd84",
+  "generated_at": "2026-12-13T17:10:52.993538+00:00",
+  "git_commit": "1318bc38d25f8d2f6db48e0d520efc002467934f",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:68d6a296b0d238a6a986379d11645d8a93df5a9b29fb8e6eac359121f3115229",
+  "release_digest": "sha256:e57d8ebdf3d39d296bd189024c17ee674c3c9c4a63979f4c9c92884ac8d875cf",
   "file_count": 702,
   "files": [
     {
@@ -398,7 +398,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "302f1a4882890c0f221df1157d5fb9ed904f210be33072fe9329fcbe2bb078c9"
+      "sha256": "5f1483cb05d4230e47e409dcbb09badfc22b5925d71270e6d9648a1af5946d2a"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
@@ -646,7 +646,7 @@
     },
     {
       "path": "aura-ui/src/voice/useDeviceReplyAudio.ts",
-      "sha256": "2db6d038a1551e2e2704f312c1a5296dc850c4e349b06778d0db7262e66b2119"
+      "sha256": "83cfbced1de8fa767fed0236f270139c24c90e665c8f2e089eee43ae77178390"
     },
     {
       "path": "aura-ui/src/voice/useEventAnnouncements.ts",
@@ -766,7 +766,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "5d9f45d0d978334bf5a99faa561ab230edb8c904d926cc849d3f70c8e45150a4"
+      "sha256": "8713b653480db39f4aa6255fc8b0f276db6f342102cdc4a40d1738f886a1d675"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
