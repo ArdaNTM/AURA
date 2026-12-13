@@ -322,3 +322,47 @@ kaydı ya da imza değildir: Temel model dosyasını, runner'ı veya istem şabl
 açmaz; profildeki ayarların gerçekten kullanıldığını doğrulamaz. Gerçek
 yükleme, performans, lisans, model kalitesi ve dağıtım onayı için ayrı
 doğrulamalar gerekir.
+
+### İki kurulu modeli aynı Türkçe vakalarda çalıştır
+
+`run_ollama_evaluation.py`, hazırlanmış hükümleri okumakla yetinmez; yerel
+Ollama'da kurulu iki GGUF modeli aynı bağımsız, onaylı Türkçe test istemlerinde
+çalıştırır. Önce güvenilen tek kullanıcılı makinede Ollama'nın bulut özelliğini
+devre dışı bıraktığından ve sunucunun yalnızca loopback dinlediğinden emin
+ol. Komut servis açmaz, model indirmez veya kaydetmez. Yalnız
+[model listesi](https://docs.ollama.com/api/tags) ve
+[sohbet](https://docs.ollama.com/api/chat) uçlarına `127.0.0.1` üzerinden
+bağlanır. Bilinen uzak model alanı doluysa, biçim GGUF değilse veya model
+etiketi ve özeti eşleşmezse istem göndermez.
+
+Ayrı ve güvenilen kayıtlarından iki **Ollama manifest özetini** ve onaylı
+test dosyasının tam SHA-256 değerini al. Ollama özeti GGUF dosyasının
+SHA-256 değeriyle aynı şey değildir. Her JSONL satırı şu alanları taşır;
+bu yalnızca yapay bir biçim örneğidir:
+
+```json
+{"id":"ornek-1","lang":"tr","split":"test","approved":true,"privacy_reviewed":true,"critical":true,"prompt":"Yalnızca dört yaz.","accepted_answers":["dört","4"]}
+```
+
+```sh
+python3 -B scripts/model_factory/run_ollama_evaluation.py \
+  --cases "$ONAYLI_TEST_JSONL" --cases-sha256 "$TEST_SHA256" \
+  --baseline-tag "$TEMEL_ETIKET" --baseline-digest "$TEMEL_OLLAMA_SHA256" \
+  --candidate-tag "$ADAY_ETIKET" --candidate-digest "$ADAY_OLLAMA_SHA256"
+```
+
+Küme 1–256 vaka olmalı ve en az bir kritik vaka içermeli. Kabul edilen
+cevaplarla Unicode NFC, Türkçe harf ve boşluk farkını kaldırarak **tam
+eşleşme** aranır. Varsayılan sıcaklık 0, ortak seed 42, bağlam 2048, azami
+çıktı 128 tokendir; bunlar bit düzeyinde tekrar garantisi vermez. Model ve
+vaka değiştirme, doğrulanmamış yanıt ve taşıma hatası 2; kritik hata, temel
+modele karşı herhangi bir gerileme veya adayda yüzde 90'dan düşük geçiş
+(`--min-candidate-pass-percent`) 3 döndürür. Raporda yalnızca toplamlar,
+girdi özetleri ve istek süresi medyanı/P95 bulunur; istemler, yanıtlar ve
+vaka kimlikleri yazılmaz. Süre ilk token ölçümü değildir; olası yükleme
+süresini de içerir. Sunucunun kendi log politikasını bu araç değiştirmez.
+
+Geçiş, yalnızca seçilen bilinen-yanıt kümesinde gerileme görülmediğini
+gösterir. Serbest Türkçe yazım, güvenlik, konuşma kalitesi ve gerçek
+donanım kabulü ayrıca gerekir. Yerel istemci Ollama'nın bildirdiği kurulu
+model özetine güvenir; çalıştırılan ağırlıkların kriptografik kanıtı değildir.
