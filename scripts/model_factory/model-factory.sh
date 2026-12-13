@@ -13,6 +13,7 @@ AURA Model Factory (başka bir WSL dağıtımını değiştirmez)
   model-factory.sh train [train_local seçenekleri] Onaylı Parquet ile eğit/devam et
   model-factory.sh gguf [produce_gguf seçenekleri] llama.cpp, birleştirme ve GGUF
   model-factory.sh evaluate [değerlendirme seçenekleri]
+  model-factory.sh release init|register|show|select|rollback [seçenekler]
 İşlem kendiliğinden başlamaz. Windows kurulumu ayrı, açık onay gerektirir.
 Ayrıntılar: README.tr.md
 HELP
@@ -159,6 +160,13 @@ case "$sub" in
     ;;
   evaluate)
     exec "$python" -B "$here/run_ollama_evaluation.py" "$@"
+    ;;
+  release)
+    operation=${1:-}
+    [[ -n "$operation" ]] || fail 'Sürüm işlemi gerekli: init, register, show, select veya rollback.'
+    shift
+    for arg in "$@"; do case "$arg" in --registry|--registry=*|--reg*) fail 'Kayıt dizini bu giriş noktasında sabittir.';; esac; done
+    exec "$python" -B "$here/release_registry.py" "$operation" "$@" --registry "$root/releases"
     ;;
   *) fail 'Bilinmeyen komut; --help kullan.';;
 esac

@@ -143,6 +143,31 @@ class SherpaOnnxRecognizer:
 
         self._kws = kws
 
+    def _prepare_turkish(self) -> bool:
+        if self._kws is None:
+            self._load()
+        self._whisper.prepare_offline()
+        return True
+
+    async def prepare_session(self) -> bool:
+        """Only the opted-in Turkish wake profile loads eagerly."""
+        if self._config.asr_profile != "whisper-tr":
+            return False
+        from aura_core.application.full_duplex_session import SpeechPreparationError
+
+        async with self._lock:
+            work = asyncio.create_task(asyncio.to_thread(self._prepare_turkish))
+            try:
+                return await asyncio.shield(work)
+            except asyncio.CancelledError:
+                # The native loader may still be using the shared provider.
+                await asyncio.gather(work, return_exceptions=True)
+                raise
+            except Exception:
+                raise SpeechPreparationError(
+                    "Yerel Türkçe ses modeli hazırlanamadı; mikrofon oturumu açılmadı."
+                ) from None
+
     def _finish_turkish(self, samples: list[np.ndarray]) -> str:
         # Whisper accepts a WAV container through the existing guarded STT
         # runtime. These are command frames only, never the wake frame.
@@ -173,6 +198,7 @@ class SherpaOnnxRecognizer:
             self._sessions[session_id] = state
         turkish = getattr(self, "_whisper", None) is not None
         wake_detected = False
+        command_decoded = False
         transcript = ""
         if not state["wake"]:
             kws_stream = state["kws_stream"]
@@ -201,6 +227,7 @@ class SherpaOnnxRecognizer:
                 state.update(command_frames=[], command_samples=0)
                 try:
                     transcript = self._finish_turkish(frames)
+                    command_decoded = True
                 except Exception:
                     self._sessions.pop(session_id, None)
                     raise RuntimeError("Yerel Türkçe konuşma modeli çalıştırılamadı.") from None
@@ -208,11 +235,13 @@ class SherpaOnnxRecognizer:
             asr_stream = state["asr_stream"]
             if samples.size:
                 asr_stream.accept_waveform(16000, samples)
+                state["asr_received_pcm"] = True
             if end:
                 asr_stream.input_finished()
             while self._asr.is_ready(asr_stream):
                 self._asr.decode_stream(asr_stream)
             transcript = self._asr.get_result(asr_stream).strip()[:8000]
+            command_decoded = end and state.get("asr_received_pcm", False)
         if wake_detected:
             state["armed_until"] = time.monotonic() + 10
         if end:
@@ -221,11 +250,13 @@ class SherpaOnnxRecognizer:
                 # bounded time, but use a fresh ASR stream for the next phrase.
                 if not turkish:
                     state["asr_stream"] = self._asr.create_stream()
+                    state["asr_received_pcm"] = False
             else:
                 self._sessions.pop(session_id, None)
                 state["wake"] = False
         return {"wake_detected": wake_detected, "transcript": transcript,
-                "listening": bool(state["wake"]), "complete": end}
+                "listening": bool(state["wake"]), "complete": end,
+                "command_decoded": command_decoded}
 
     async def consume_pcm(self, payload: bytes, *, session_id: str, end: bool = False) -> dict[str, object]:
         if not session_id or len(session_id) > 128 or len(payload) > 6400 or len(payload) % 4:

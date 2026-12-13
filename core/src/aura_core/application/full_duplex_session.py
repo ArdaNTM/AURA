@@ -14,7 +14,7 @@ import threading
 import time as clock
 from dataclasses import dataclass
 from datetime import datetime, time
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Awaitable, Callable, Mapping, Protocol
 from uuid import uuid4
 
 from aura_core.kernel.events import EventBus, KernelEvent
@@ -42,6 +42,10 @@ logger = logging.getLogger(__name__)
 
 class SpeechModelLoadError(RuntimeError):
     """The configured local faster-whisper model could not be initialized."""
+
+
+class SpeechPreparationError(RuntimeError):
+    """The opted-in local voice profile could not safely start."""
 
 
 class SpeechTranscriptionError(RuntimeError):
@@ -190,6 +194,30 @@ class FasterWhisperRecognizer:
         self._active_device = None
         self._load("cpu", "int8", **({"local_files_only": True} if local_files_only else {}))
 
+    def _ensure_model(self, *, local_files_only: bool = False) -> bool:
+        """Caller owns the native worker lock. True means loading fell back to CPU."""
+        if self._model is not None:
+            return False
+        policy = {"local_files_only": True} if local_files_only else {}
+        device, precision = self._runtime()
+        try:
+            self._load(device, precision, **policy)
+        except SpeechModelLoadError:
+            if device != "cuda":
+                raise
+            logger.warning("STT CUDA model load failed; using CPU INT8", exc_info=True)
+            self._fallback(**policy)
+            return True
+        return False
+
+    def prepare_offline(self) -> None:
+        """Initialize local weights and the shipped Silero VAD, without processing audio."""
+        with self._worker_lock:
+            self._ensure_model(local_files_only=True)
+            from faster_whisper.vad import get_vad_model
+
+            get_vad_model()
+
     def transcribe_bytes(self, audio: bytes, *, language: str, options: Mapping[str, Any],
                          force_cpu: bool = False, local_files_only: bool = False) -> tuple[str, str]:
         if not audio or len(audio) > 20_000_000:
@@ -224,15 +252,7 @@ class FasterWhisperRecognizer:
                 self._model = None
                 self._active_device = None
             if self._model is None:
-                device, precision = self._runtime()
-                try:
-                    timed("model", self._load, device, precision, **load_policy)
-                except SpeechModelLoadError:
-                    if device != "cuda":
-                        raise
-                    logger.warning("STT CUDA model load failed; using CPU INT8", exc_info=True)
-                    fallback_attempted = True
-                    timed("model", self._fallback, **load_policy)
+                fallback_attempted = timed("model", self._ensure_model, **load_policy)
 
             def infer() -> tuple[str, str]:
                 try:
@@ -406,12 +426,24 @@ class FullDuplexSessionManager:
         self._playback: asyncio.Task | None = None
         self._lock = asyncio.Lock()
 
-    async def start(self, session_id: str) -> SpeechSnapshot:
+    async def start(self, session_id: str, *,
+                    disconnected: Callable[[], Awaitable[bool]] | None = None) -> SpeechSnapshot:
         if not session_id.strip():
             raise ValueError("session_id is required")
         async with self._lock:
             if self._state != "idle" and self._session_id != session_id:
                 raise RuntimeError("A different speech session is already active")
+            # No session can consume audio before preparation succeeds.
+            # A repeated start on an active session must not reset playback.
+            if self._state != "idle":
+                return self.snapshot()
+            prepare = getattr(self._recognizer, "prepare_session", None)
+            if prepare is not None:
+                started = clock.perf_counter()
+                if await prepare():
+                    self._latency_metrics.record("stt_prepare", (clock.perf_counter() - started) * 1000)
+            if disconnected is not None and await disconnected():
+                raise RuntimeError("Ses oturumu başlamadan bağlantı kapandı.")
             self._session_id = session_id
             self._state = "listening"
             self._emit("SpeechSessionStarted", {})
@@ -493,7 +525,7 @@ class FullDuplexSessionManager:
             raise RuntimeError("Streaming PCM provider is unavailable")
         started = clock.perf_counter()
         result = await self._recognizer.consume_pcm(payload, session_id=sid, end=end)
-        if end:
+        if end and result.get("command_decoded"):
             self._latency_metrics.record("stt_complete", (clock.perf_counter() - started) * 1000)
         if result.get("wake_detected"):
             self._emit("SpeechWakeDetected", {"provider": "sherpa-onnx"})

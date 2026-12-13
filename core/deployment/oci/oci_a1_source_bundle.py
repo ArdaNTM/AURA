@@ -47,6 +47,7 @@ REQUIRED = {
 }
 OPTIONAL = {OCI_PREFIX + name for name in (
     "oci_a1_source_bundle.py", "oci_a1_verify_stage.py", "oci_a1_verify_runtime.py",
+    "oci_a1_device_state.py",
 )}
 
 

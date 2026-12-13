@@ -77,6 +77,7 @@ export function useFullDuplexAura(
   const [autonomyResult, setAutonomyResult] = useState("");
 
   const sessionIdRef = useRef<string | null>(null);
+  const startingRef = useRef(false);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderBoundariesRef = useRef(new WeakMap<MediaRecorder, CaptureBoundary>());
@@ -238,13 +239,14 @@ export function useFullDuplexAura(
   }, [stopPlayer]);
 
   const start = useCallback(async (allowWake = false) => {
-    if (sessionIdRef.current || document.hidden) return;
+    if (sessionIdRef.current || startingRef.current || document.hidden) return;
     let createdSessionId: string | null = null;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setMessage("FULL-DUPLEX SES İÇİN MEDİADEVICES VE MEDIARRECORDER GEREKLİ");
       return;
     }
     let stream: MediaStream | null = null;
+    startingRef.current = true;
     try {
       const health = await getVoiceReadiness();
       if (health.sherpa_onnx.enabled && !health.sherpa_onnx.available) {
@@ -257,7 +259,11 @@ export function useFullDuplexAura(
       setWakeDetected(false);
       const id = crypto.randomUUID();
       createdSessionId = id;
+      if (health.sherpa_onnx.asr_profile === "whisper-tr") {
+        setMessage("Yerel Türkçe ses hazırlanıyor. Mikrofon henüz açık değil.");
+      }
       await postJson("/api/speech/sessions", { session_id: id, confirmed: true });
+      if (document.hidden) throw new Error("Mikrofon için AURA açık sekmede olmalı.");
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
@@ -467,6 +473,8 @@ export function useFullDuplexAura(
       }
       setMessage(error instanceof Error ? `OTURUM BAŞLATILAMADI: ${error.message}` : "OTURUM BAŞLATILAMADI");
       onSpeechStateRef.current?.("error");
+    } finally {
+      startingRef.current = false;
     }
   }, [interrupt]);
 

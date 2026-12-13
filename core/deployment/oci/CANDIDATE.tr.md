@@ -192,3 +192,41 @@ hesaba ait 0600 kipli **cihaz** anahtarı dosyasını belirt. Sonuçta yalnız
 ilk metin ve toplam süre yazılır; anahtar veya yanıt metni yazılmaz.
 Kontrol yalnızca tamamlanan metin akışını doğrular; model kalitesi,
 ses, uzaktan erişim, gerçek OCI kurulumu veya cihaz kabulü değildir.
+
+### Cihaz sohbet kayıtlarını ve kişisel görevleri geri al
+
+Bu işlem `/cihaz` görüşme parçalarının ve görev listesinin isteğe bağlı
+JSON depolarına özeldir. Core SQLite, PostgreSQL, model, TLS anahtarı,
+Owner anahtarı, cihaz oturum kaydı veya cihaz anahtarını taşımaz.
+Bu veriler silinmedikçe yeni oturumlar, aynı sunucu hesap kimliğine
+yetkilendirildiklerinde ancak listeyi açıkça açarlarsa geri yüklenen
+kayıtları görebilirler. Başka hesaplara otomatik açma veya eşitleme yoktur.
+
+Aynı Linux servis kullanıcısıyla, kaynaklardan ayrı 0700 izinli bir üst
+dizin hazırla. Yedekleme her depoda geçitle aynı kilidi kullanır; meşgul
+bir depoyu kısmen kopyalamaz. İki bayrağı birden veya sadece kullandığın
+tek depoyu sağlayabilirsin. Geçitte bu dizinler yalnız kendi kayıtlarına
+ayrılmış olmalı:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py backup \
+  --tasks-dir "$TASKS_DIR" --saved-chat-dir "$SAVED_CHAT_DIR" \
+  --target "$OZEL_UST_DIZIN/cihaz-yedegi"
+```
+
+Çıktıdaki `fingerprint` değerini bağımsız, güvenilir bir kayda al.
+Yedek içerikleri şifreli değildir; onları ve özet kaydını özel tut.
+Geri yükleme ne var olan geçidi değiştirir ne de dosyaların üzerine yazar:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py restore \
+  --source "$OZEL_UST_DIZIN/cihaz-yedegi" \
+  --expected-fingerprint "$GUVENILEN_CIHAZ_YEDEK_OZETI" \
+  --target "$OZEL_UST_DIZIN/cihaz-geri-alinan"
+```
+
+Sonucu kullanmak için, onaylı yerel başlatmada varsa
+`cihaz-geri-alinan/tasks` ve `cihaz-geri-alinan/saved-chat` dizinlerini
+seç; eski dizinleri sakla ve geri dönmek istersen sonraki başlatmada
+onları seç. Komut canlı bir geçidi yönlendirmez. Bu, uygulama sürümünün
+ve Core veritabanının birlikte geri alınması değildir.

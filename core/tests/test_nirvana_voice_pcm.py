@@ -147,13 +147,14 @@ def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkey
     kws.label = "AURA"
     monkeypatch.setitem(sys.modules, "sherpa_onnx",
                         SimpleNamespace(KeywordSpotter=lambda **kwargs: kws))
-    frames = []
+    frames, preparation = [], []
 
     class FakeWhisperModel:
         def __init__(self, path, *, device, compute_type, cpu_threads, local_files_only):
             assert path == str(turkish_config.whisper_model_path)
             assert device == "cpu" and local_files_only
             self.model = SimpleNamespace(is_multilingual=True)
+            preparation.append("model")
 
         def transcribe(self, samples, *, language, vad_filter, **kwargs):
             assert language == "tr" and vad_filter
@@ -161,6 +162,8 @@ def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkey
             return [SimpleNamespace(text="Bugün hava nasıl?")], SimpleNamespace(language="tr")
 
     monkeypatch.setitem(sys.modules, "faster_whisper", SimpleNamespace(WhisperModel=FakeWhisperModel))
+    monkeypatch.setitem(sys.modules, "faster_whisper.vad",
+                        SimpleNamespace(get_vad_model=lambda: preparation.append("vad")))
     monkeypatch.setenv("AURA_STT_DEVICE", "cpu")
     app = FastAPI()
     app.include_router(router)
@@ -171,8 +174,12 @@ def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkey
     )
     sid = {"session_id": "consented"}
     with TestClient(app) as client:
+        assert client.get("/api/speech/health").status_code == 200
         assert client.post("/api/speech/sessions", json=sid).status_code == 409
+        assert preparation == []
         assert client.post("/api/speech/sessions", json={**sid, "confirmed": True}).status_code == 200
+        assert preparation == ["model", "vad"] and frames == []
+        assert client.get("/api/speech/health").json()["latency"]["stt_prepare"]["count"] == 1
 
         def send(value=None, end=False):
             pcm = b"" if value is None else np.full(1600, value, dtype="<f4").tobytes()
@@ -187,6 +194,7 @@ def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkey
         kws.label = "HEY_AURA"
         assert send(0.2)["wake_detected"]
         assert send(end=True)["listening"]
+        assert "stt_complete" not in client.get("/api/speech/health").json()["latency"]
         assert send(0.5)["transcript"] == "" and frames == []
         final = send(end=True)
         assert final["transcript"] == "Bugün hava nasıl?"
@@ -195,6 +203,7 @@ def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkey
         assert np.allclose(frames[0], 0.5)
         assert send(end=True)["transcript"] == ""
         assert len(frames) == 1
+        assert client.get("/api/speech/health").json()["latency"]["stt_complete"]["count"] == 1
 
         (turkish_config.whisper_model_path / "tokenizer.json").unlink()
         assert client.post("/api/speech/sessions", json={**sid, "confirmed": True}).status_code == 503

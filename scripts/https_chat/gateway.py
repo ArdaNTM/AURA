@@ -192,8 +192,8 @@ def active_account(path: Path, key: str):
     return None
 
 
-def open_saved_dir(path):
-    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+def open_saved_dir(path, *, dir_fd=None):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
     metadata = os.fstat(fd)
     if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o700:
         os.close(fd)
@@ -202,17 +202,26 @@ def open_saved_dir(path):
 
 
 def saved_read(directory, name, *, tasks=False):
-    byte_limit, row_limit = (TASK_BYTES, TASK_LIMIT) if tasks else (SAVED_BYTES, SAVED_LIMIT)
     try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        raw = saved_raw(directory, name, tasks=tasks)
     except FileNotFoundError:
         return []
+    return saved_decode(raw, tasks=tasks)
+
+
+def saved_raw(directory, name, *, tasks=False):
+    byte_limit = TASK_BYTES if tasks else SAVED_BYTES
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
     with os.fdopen(fd, "rb") as source:
         info = os.fstat(source.fileno())
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
             raise ValueError("Özel kayıt dosyası gerekli.")
-        raw = source.read(byte_limit + 1)
+        return source.read(byte_limit + 1)
+
+
+def saved_decode(raw, *, tasks=False):
+    byte_limit, row_limit = (TASK_BYTES, TASK_LIMIT) if tasks else (SAVED_BYTES, SAVED_LIMIT)
     if len(raw) > byte_limit:
         raise ValueError("Kayıt çok büyük.")
     rows = json.loads(raw, object_pairs_hook=_unique_pairs)

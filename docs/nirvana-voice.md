@@ -142,3 +142,12 @@ beklemesi, hoparlörün fiziksel çıkışı veya kullanıcı tarafından duyula
 gecikme değildir. `browser_first_audio` yalnızca ses yanıtının tarayıcıya
 varışından ilk analizör sinyaline kadar olan süreyi gösterir. Web ve Core'u aynı
 sürümden kullanın; eski Core'da sesli oturumun doğrudan yanıtı bulunmaz.
+
+Türkçe profilde KWS, Whisper ve konuşma/sessizlik modeli, ilk **onaylı**
+ses oturumu açılırken hazırlanır. Hazırlıkta ses alınmaz veya üretilmez.
+Tarayıcı mikrofonu ancak sunucu hazır dediğinde açar; model açılamazsa
+işlem durur. Hazırlanan ağırlıklar Core çalıştığı sürece sonraki oturumlarda
+yeniden kullanılır. `stt_prepare` ilk hazırlık süresini ve sonraki hazır
+başlatmaları gösterir. `stt_complete` yalnızca son PCM çağrısındaki çözümleme
+süresidir; uyandırma veya boş PCM kapanışları, tarayıcı VAD beklemesi, model
+yanıtı ve ses oynatımı bu sayıya dahil değildir.

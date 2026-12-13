@@ -73,3 +73,36 @@ Sonra iki kurulmuş yerel model ve ayrı onaylı Türkçe test kümesiyle
 `bash "$ACT" evaluate --help` üzerinden gerçek model kıyasını çalıştır.
 Ne paket oluşturmak ne de aktarım özetini doğrulamak kendi başına model
 kalitesi ya da Oracle kurulum kabulü değildir.
+
+### Yerel GGUF sürüm seçimi ve geri alma
+
+Aşağıdaki komutlar yalnız yerel **sürüm seçimini** değiştirir. Model Factory'nin
+hazır GGUF aktarım dizinlerini kullanır, dosyaları kopyalamaz veya Ollama servisine
+istek göndermez. Her aktarım dizini bu Linux hesabına ait ve 0700 kipli olmalıdır.
+İki sürümün dizinini de sakla; taşınmış/değiştirilmiş sürüm seçilemez. Beklenen
+SHA-256 değerini üretim kaydından al; teslim edilen dosyadan yeni güven kökü türetme.
+
+```bash
+./model-factory.sh release init
+./model-factory.sh release register --directory "$ILK_AKTARIM" --manifest-sha256 "$ILK_SHA"
+./model-factory.sh release select --manifest-sha256 "$ILK_SHA" --quantization Q4_K_M --expect-active none
+./model-factory.sh release register --directory "$YENI_AKTARIM" --manifest-sha256 "$YENI_SHA"
+./model-factory.sh release select --manifest-sha256 "$YENI_SHA" --quantization Q5_K_M --expect-active "${ILK_SHA}:Q4_K_M"
+./model-factory.sh release show
+./model-factory.sh release rollback --expect-active "${YENI_SHA}:Q5_K_M"
+```
+
+`show` aktif sürümün doğrulanmış Modelfile yolunu, GGUF özetini ve ayrı Ollama
+etiketini döndürür; etiket bir çalışma ortamının aktif modeli değildir. İncelenmiş
+sürümü **yerel değerlendirmeye almak** için aşağıdaki komutu ayrı ve açık bir adım
+olarak çalıştır. Var olan aktif model etiketini hedefleme. Sonra mevcut
+`evaluate` komutuyla temel model ve yeni etiketi karşılaştır; kalıcı sunucu
+ayarlarını yalnız kabulden sonra ayrıca değiştir.
+
+```bash
+# TAG ve MODELFILE: release show çıktısındaki ollama_tag ve modelfile.
+ollama create "$TAG" -f "$MODELFILE"
+```
+
+Windows kurulumu, canlı Oracle aktarımı, servis geçişi ve gerçek model kalitesi
+bu sürüm seçimi ve geri alma işlemiyle doğrulanmış sayılmaz.

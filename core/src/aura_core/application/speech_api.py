@@ -9,6 +9,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, StrictBool
 
+from aura_core.application.full_duplex_session import SpeechPreparationError
 from aura_core.security.http_auth import authenticated_principal
 from aura_core.tts.offline_voice import OfflineVoiceConfig
 
@@ -71,7 +72,9 @@ async def start_session(
         # opening a wake-free legacy recorder/inference session.
         raise HTTPException(status_code=503, detail="Seçilen yerel uyandırma ve konuşma profili hazır değil.")
     try:
-        snapshot = await _manager(request).start(body.session_id)
+        snapshot = await _manager(request).start(body.session_id, disconnected=request.is_disconnected)
+    except SpeechPreparationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"session_id": snapshot.session_id, "state": snapshot.state}

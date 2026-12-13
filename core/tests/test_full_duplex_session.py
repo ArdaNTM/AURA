@@ -420,3 +420,32 @@ def test_speech_inline_returns_only_to_requester_without_legacy_event():
         assert broadcasts == [{"session_id": "valid", **audio}]
         audio["audio_base64"] = "!" * 16_000_001
         assert client.post("/api/speech/sessions/speak", json=inline).status_code == 502
+
+
+def test_session_preparation_cannot_leave_microphone_session_after_disconnect():
+    class WarmingRecognizer:
+        def __init__(self):
+            self.calls = 0
+
+        async def prepare_session(self):
+            self.calls += 1
+            return True
+
+    async def scenario():
+        recognizer = WarmingRecognizer()
+        session = FullDuplexSessionManager(
+            recognizer=recognizer, synthesizer=Synthesizer(), player=Player(),
+        )
+
+        async def disconnected():
+            return True
+
+        with pytest.raises(RuntimeError, match="bağlantı kapandı"):
+            await session.start("old", disconnected=disconnected)
+        assert session.snapshot().state == "idle"
+        assert not session.snapshot().session_id
+        assert (await session.start("new")).session_id == "new"
+        assert (await session.start("new")).session_id == "new"
+        assert recognizer.calls == 2
+
+    asyncio.run(scenario())

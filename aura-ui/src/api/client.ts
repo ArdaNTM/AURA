@@ -686,7 +686,7 @@ export function requestLocalBenchmarkStt(audio: { audio_base64: string; mime_typ
 
 export type VoiceReadiness = {
   full_duplex_available: boolean;
-  sherpa_onnx: { enabled: boolean; available: boolean; reason: string };
+  sherpa_onnx: { enabled: boolean; available: boolean; reason: string; asr_profile?: string };
   tts_readiness: { provider: "piper" | "kokoro" | null; registered: boolean; turkish_config_validated: boolean };
 };
 export function getVoiceReadiness(signal?: AbortSignal): Promise<VoiceReadiness> {
