@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { deviceReplyCanBeSpoken, useDeviceReplyAudio } from "./voice/useDeviceReplyAudio";
 import { DeviceTranscriptRetry } from "./voice/DeviceTranscriptRetry";
 import { useDeviceFileTranscription } from "./voice/useDeviceFileTranscription";
+import { selectedVoiceTaskTitle, validVoiceTaskTitle } from "./voice/voiceTaskTitle";
 import DeviceVision from "./DeviceVision";
 import DeviceDataExport from "./DeviceDataExport";
 
@@ -31,9 +32,10 @@ const keyPattern = /^aura-web-[A-Za-z0-9_-]{43}$/;
 
 type PersonalTask = { id: string; title: string; completed: boolean };
 
-function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk }: {
+function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voiceDraft, onVoiceDraft }: {
   getKey: () => string; available: boolean; onInvalidKey: () => void;
   onAsk: (title: string) => void; allowAsk: boolean;
+  voiceDraft: string | null; onVoiceDraft: (title: string | null) => void;
 }) {
   const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
   const [title, setTitle] = useState("");
@@ -41,12 +43,18 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk }: {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
+  const voiceInput = useRef<HTMLInputElement>(null);
+  const voiceDraftReady = voiceDraft !== null;
+  useEffect(() => {
+    if (voiceDraftReady) voiceInput.current?.focus();
+  }, [voiceDraftReady]);
   useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
 
-  async function update(operation: "list" | "create" | "complete" | "reopen" | "rename" | "delete", payload: Record<string, string>) {
+  async function update(operation: "list" | "create" | "complete" | "reopen" | "rename" | "delete", payload: Record<string, string>, fromVoice = false) {
     if (!available || active.current) return;
     const key = getKey();
     if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
+    if (fromVoice && (operation !== "create" || !validVoiceTaskTitle(payload.title ?? "", key))) return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
@@ -57,7 +65,7 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk }: {
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
         body: JSON.stringify(payload),
       });
-      if (active.current !== controller) return;
+      if (active.current !== controller || getKey() !== key) return;
       if (!result.ok) {
         if (result.status === 401) onInvalidKey();
         if (result.status === 401 || result.status === 404 || (result.status === 409 && operation === "rename")) {
@@ -73,12 +81,15 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk }: {
         return;
       }
       const body = await result.json();
-      if (active.current !== controller) return;
+      if (active.current !== controller || getKey() !== key) return;
       if (!Array.isArray(body.tasks) || body.tasks.length > 64 || body.tasks.some((row: PersonalTask) =>
         !row || !/^[0-9a-f]{32}$/.test(row.id) || typeof row.title !== "string" ||
         row.title.length > 320 || typeof row.completed !== "boolean")) throw new Error();
       setTasks(body.tasks);
-      if (operation === "create") setTitle("");
+      if (operation === "create") {
+        if (fromVoice) onVoiceDraft(null);
+        else setTitle("");
+      }
       if (operation === "rename" || operation === "list") setEdit(null);
       setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", complete: "Görev tamamlandı.", reopen: "Görev yeniden açıldı.", rename: "Görev başlığı güncellendi.", delete: "Görev silindi." }[operation]);
     } catch {
@@ -98,6 +109,19 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk }: {
     <p className="text-sm text-cyan-200/80">Bu liste yalnızca sana hatırlatmak içindir. AURA görevleri çalıştırmaz veya bildirim göndermez. Açık bir görev için sohbet alanı boşken yardım taslağı hazırlayabilirsin.</p>
     <button type="button" disabled={!available || busy} className="astral-pill"
       onClick={() => void update("list", {})}>{tasks === null ? "Görev listesini aç" : "Görev listesini yenile"}</button>
+    {voiceDraft !== null && <section className="space-y-2 rounded-lg border border-cyan-900/70 p-3"
+      aria-label="Ses kaydından görev taslağı">
+      <p className="text-sm text-cyan-200/80">Bu başlığı kontrol et. Yalnızca aşağıdaki düğmeye basarsan aynı hesabın
+        görev listesine eklenir. Görevi çalıştırmaz veya sohbete göndermez.</p>
+      <label className="grid gap-1">Ses kaydından görev başlığı
+        <input ref={voiceInput} value={voiceDraft} maxLength={160} disabled={busy}
+          onChange={event => onVoiceDraft(event.target.value)} className="rounded border border-cyan-900 bg-slate-950 p-2" />
+      </label>
+      <button type="button" className="astral-pill" disabled={!available || busy || !validVoiceTaskTitle(voiceDraft.trim(), getKey())}
+        onClick={() => void update("create", { title: voiceDraft.trim() }, true)}>İncelenen görevi listeye ekle</button>{" "}
+      <button type="button" className="astral-pill" disabled={busy}
+        onClick={() => onVoiceDraft(null)}>Görev taslağından vazgeç</button>
+    </section>}
     {tasks !== null && <>
       <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
         event.preventDefault();
@@ -277,6 +301,9 @@ export default function DeviceChat() {
   });
   const [selectedClips, setSelectedClips] = useState<Snippet[]>([]);
   const [taskSession, setTaskSession] = useState(0);
+  const [voiceTaskDraft, setVoiceTaskDraft] = useState<string | null>(null);
+  const [voiceTaskNotice, setVoiceTaskNotice] = useState("");
+  const transcriptInput = useRef<HTMLTextAreaElement>(null);
   const [visionSession, setVisionSession] = useState(0);
   const [exportSession, setExportSession] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -339,6 +366,8 @@ export default function DeviceChat() {
   }
 
   function revokeVoiceAccess() {
+    setVoiceTaskDraft(null);
+    setVoiceTaskNotice("");
     forgetDirectConsent();
     clearRestoredDraft();
     setSelectedClips([]);
@@ -354,6 +383,8 @@ export default function DeviceChat() {
     const beforeVoiceSubmission = voiceTurn.current?.sending === false;
     finishVoiceTurn();
     if (clear) {
+      setVoiceTaskDraft(null);
+      setVoiceTaskNotice("");
       directConsent.current = false;
       setDirectOptIn(false);
       clearRestoredDraft();
@@ -391,6 +422,8 @@ export default function DeviceChat() {
   }
 
   function changeCredential() {
+    setVoiceTaskDraft(null);
+    setVoiceTaskNotice("");
     forgetDirectConsent();
     clearRestoredDraft();
     setVisionSession(previous => previous + 1);
@@ -744,7 +777,9 @@ export default function DeviceChat() {
               onClick={() => void transcription.convert(credential.current?.value ?? "")}>Yazıya çevir</button>}
         </> : <>
           <label className="grid gap-1">Yazıya çevrilen kayıt
-            <textarea value={transcription.review} onChange={event => transcription.setReview(event.target.value)}
+            <textarea ref={transcriptInput} value={transcription.review} onChange={event => {
+              setVoiceTaskNotice(""); transcription.setReview(event.target.value);
+            }}
               maxLength={4000} rows={3} className="rounded border border-cyan-900 bg-slate-950 p-2" />
           </label>
           {transcription.reviewAudio && <DeviceTranscriptRetry recording={transcription.reviewAudio}
@@ -767,8 +802,24 @@ export default function DeviceChat() {
                 transcription.clearReview();
                 setStatus("Metin taslağa eklendi. Henüz gönderilmedi.");
               }}>{message ? "Mevcut taslağın sonuna ekle" : "Mesaj taslağına ekle"}</button>
+            <button type="button" className="astral-pill"
+              disabled={busy || transcription.working || voiceTaskDraft !== null || !transcription.review.trim()}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                const input = transcriptInput.current;
+                const currentKey = credential.current?.value ?? "";
+                if (!input || input.value !== transcription.review || !keyPattern.test(currentKey)) return;
+                const title = selectedVoiceTaskTitle(input.value, input.selectionStart, input.selectionEnd, currentKey);
+                if (!title) {
+                  setVoiceTaskNotice("Görev başlığı için en fazla 160 karakterlik tek bir satır seç ve gizli anahtarları çıkar.");
+                  return;
+                }
+                setVoiceTaskDraft(title);
+                setVoiceTaskNotice("");
+              }}>Görev taslağı hazırla</button>
             <button type="button" className="astral-pill" onClick={transcription.clearReview}>Dönüştürülen metni sil</button>
           </div>
+          {voiceTaskNotice && <p role="status" className="text-sm text-cyan-200">{voiceTaskNotice}</p>}
         </>}
         <p aria-live="polite" className="text-sm text-cyan-200">{transcription.notice}</p>
       </details>}
@@ -814,7 +865,7 @@ export default function DeviceChat() {
       </section>
       <DeviceVision key={"vision-" + visionSession} available={available} getKey={() => credential.current?.value ?? ""} />
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""}
-        onInvalidKey={revokeVoiceAccess} onAsk={draftTaskHelp}
+        onInvalidKey={revokeVoiceAccess} onAsk={draftTaskHelp} voiceDraft={voiceTaskDraft} onVoiceDraft={setVoiceTaskDraft}
         allowAsk={!busy && !saving && !voiceTurnBusy && !message.trim() && selectedClips.length === 0} />
       <DeviceDataExport key={exportSession + "-export"} available={available}
         getKey={() => credential.current?.value ?? ""} onInvalidKey={() => {

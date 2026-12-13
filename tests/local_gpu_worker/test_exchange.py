@@ -382,6 +382,48 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
             self.assertEqual(set(x.name for x in output.iterdir()), {"request.json", "follow-up.json"})
 
+            partition_output = controller / "partition-comparison"
+            strict = ["prepare-partition-follow-up", "--controller-plan", controller / plan.name,
+                      "--plan-sha256", data["plan_sha256"], "--partition", index,
+                      "--partition-sha256", placed["partition_sha256"], "--operation", "compare-tr",
+                      "--output", partition_output, "--include-result", approvals[1]]
+            run(*strict, code=2)
+            run(*strict, "--include-result", approvals[1], code=2)
+            run(*strict, "--include-result", rejected.replace(approvals[1].split(":")[0],
+                                                             approvals[0].split(":")[0]), code=2)
+            first_result.write_bytes(original + b" ")
+            run(*strict, "--include-result", approvals[0], code=2)
+            first_result.write_bytes(original)
+            receipt.unlink()  # A local result without acknowledged delivery is not eligible.
+            run(*strict, "--include-result", approvals[0], code=2)
+            receipt.write_bytes(saved_receipt)
+            receipt.chmod(0o600)
+            self.assertFalse(partition_output.exists())
+
+            combined = run(*strict, "--include-result", approvals[0])
+            self.assertNotIn(ANSWER, combined.stdout + combined.stderr)
+            prepared_follow = json.loads(combined.stdout)
+            self.assertEqual(prepared_follow["status"], "private_follow_up_prepared_not_started")
+            self.assertEqual(prepared_follow["source_count"], 2)
+            review_bytes = (partition_output / "follow-up.json").read_bytes()
+            prepared_request = (partition_output / "request.json").read_bytes()
+            self.assertEqual(prepared_follow["review_sha256"], hashlib.sha256(review_bytes).hexdigest())
+            self.assertEqual(prepared_follow["request_sha256"], hashlib.sha256(prepared_request).hexdigest())
+            self.assertEqual(prepared_request, request_new.read_bytes())
+            proof = json.loads(review_bytes)
+            self.assertEqual(proof["schema"], "aura.local-gpu-partition-follow-up.v1")
+            self.assertEqual(proof["partition_sha256"], placed["partition_sha256"])
+            self.assertEqual([x["worker"] for x in proof["sources"]], ["worker-1", "worker-0"])
+            self.assertEqual([x["worker_plan_sha256"] for x in proof["sources"]],
+                             [x["plan_sha256"] for x in reversed(placed["workers"])])
+            self.assertEqual([x["result_sha256"] for x in proof["sources"]],
+                             [x.split(":")[1] for x in reversed(approvals)])
+            self.assertEqual({x.name for x in partition_output.iterdir()}, {"follow-up.json", "request.json"})
+            run(*strict, "--include-result", approvals[0], code=2)
+            self.assertEqual((partition_output / "follow-up.json").read_bytes(), review_bytes)
+            self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
+            output = partition_output  # The separately authorized TLS follow-up uses this exact request.
+
             # Only a new explicit offer and pull with the NEW request digest
             # may send this text to the worker. Use a distinct test credential.
             fresh_key = root / "follow-up.key"

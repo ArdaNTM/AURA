@@ -135,3 +135,73 @@ def test_render_requires_identical_verified_packet_and_current_source(operation)
     with pytest.raises(PatchRejected, match="does not match"):
         op.render(draft, **cmd)
     assert not list(op.records.glob("*.html"))
+
+
+def test_handoff_reconstructs_without_draft_queue_and_preserves_exact_html(operation, tmp_path):
+    import shutil
+    from aura_core.evolution.operator_patch_review import inspect_handoff
+
+    op, base, draft = operation
+    verified = tmp_path / "verified-release"
+    shutil.copytree(op._queue.checkout, verified)
+    inbox = tmp_path / "inbox"
+    out = tmp_path / "out"
+    inbox.mkdir(mode=0o700)
+    out.mkdir(mode=0o700)
+    packet = op.prepare(draft, expected_release=base.release_digest)
+    original = op.render(draft, expected_release=base.release_digest, expected_packet=packet)
+    checksum = op.handoff(draft, expected_release=base.release_digest, expected_packet=packet)
+    source = op.records / f"{checksum}.operator-handoff.json"
+    imported = inbox / source.name
+    imported.write_bytes(source.read_bytes())
+    imported.chmod(0o600)
+    shutil.rmtree(op._queue.directory)
+    params = dict(expected_digest=checksum, expected_draft=draft, expected_release=base.release_digest,
+                  expected_packet=packet)
+    assert inspect_handoff(verified, out, imported, **params) == original
+    assert (out / f"{checksum}.operator-handoff.html").read_bytes() == (
+        op.records / f"{packet}.operator-review.html").read_bytes()
+    assert [p.suffix for p in out.iterdir()] == [".html"]
+    assert (verified / REL).read_text() == SOURCE
+    with pytest.raises(FileExistsError):
+        inspect_handoff(verified, out, imported, **params)
+
+
+def test_handoff_tamper_unsafe_destination_and_stale_release_never_render(operation, tmp_path):
+    from aura_core.evolution.operator_patch_review import inspect_handoff
+
+    op, base, draft = operation
+    inbox = tmp_path / "inbox"
+    out = tmp_path / "out"
+    inbox.mkdir(mode=0o700)
+    out.mkdir(mode=0o700)
+    packet = op.prepare(draft, expected_release=base.release_digest)
+    checksum = op.handoff(draft, expected_release=base.release_digest, expected_packet=packet)
+    existing = (op.records / f"{checksum}.operator-handoff.json").read_bytes()
+    incoming = inbox / f"{checksum}.operator-handoff.json"
+    incoming.write_bytes(existing + b" ")
+    incoming.chmod(0o600)
+    params = dict(expected_digest=checksum, expected_draft=draft, expected_release=base.release_digest,
+                  expected_packet=packet)
+    with pytest.raises(PatchRejected, match="checksum differs"):
+        inspect_handoff(op._queue.checkout, out, incoming, **params)
+
+    tampered = json.loads(existing)
+    tampered["packet"]["authorization_granted"] = True
+    payload = _canonical(tampered) + b"\n"
+    wrong = hashlib.sha256(payload).hexdigest()
+    forged = inbox / f"{wrong}.operator-handoff.json"
+    forged.write_bytes(payload)
+    forged.chmod(0o600)
+    with pytest.raises(PatchRejected, match="reconstructed review"):
+        inspect_handoff(op._queue.checkout, out, forged, **{**params, "expected_digest": wrong})
+
+    incoming.write_bytes(existing)
+    with pytest.raises(PatchRejected, match="must be separate"):
+        inspect_handoff(op._queue.checkout, inbox, incoming, **params)
+    with pytest.raises(PatchRejected, match="identities differ"):
+        inspect_handoff(op._queue.checkout, out, incoming, **{**params, "expected_packet": "f" * 64})
+    (op._queue.checkout / REL).write_text(SOURCE + "\n")
+    with pytest.raises(PatchRejected, match="differs from release inventory"):
+        inspect_handoff(op._queue.checkout, out, incoming, **params)
+    assert not list(out.iterdir())

@@ -6,6 +6,7 @@ are untrusted data; inspecting/recording a packet never executes the proposal.
 from __future__ import annotations
 
 import argparse
+import json
 from base64 import b64encode
 from difflib import unified_diff
 from hashlib import sha256
@@ -16,6 +17,7 @@ import unicodedata
 from aura_core.evolution.self_patch_review import (
     PatchRejected,
     SelfPatchReview,
+    SourceSnapshot,
     _canonical,
     _checked,
     _create,
@@ -26,6 +28,7 @@ from aura_core.evolution.self_patch_review import (
     _parse_document,
     _private,
     _read,
+    _snapshot,
 )
 
 _NO_AUTHORITY = {
@@ -87,6 +90,77 @@ def _html(packet: dict) -> bytes:
             "</body></html>\n").encode("utf-8")
 
 
+def _from_document(base: SourceSnapshot, doc: dict, draft_id: str) -> dict:
+    change = doc["change"]
+    body = {
+        "schema": "aura.operator-patch-review.v1",
+        "draft_id": draft_id,
+        "path": base.path,
+        "base_release_digest": base.release_digest,
+        "base_source_sha256": base.source_sha256,
+        "candidate_sha256": doc["candidate_sha256"],
+        # Treat all four fields as untrusted text, not Markdown, shell or Python.
+        "untrusted_proposal": {
+            "summary": change["summary"],
+            "before": change["old"],
+            "after": change["new"],
+            "suggested_test_plan": change["test_plan"],
+        },
+        "state": "NEEDS_OWNER_REVIEW",
+        **_NO_AUTHORITY,
+    }
+    return {**body, "packet_id": _hash(_canonical(body))}
+
+_HANDOFF_SCHEMA = "aura.operator-patch-handoff.v1"
+_HANDOFF_LIMIT = _MAX_DRAFT + 128
+_HTML_LIMIT = 96_000
+
+
+def inspect_handoff(checkout: Path, records: Path, incoming: Path, *, expected_digest: str,
+                    expected_draft: str, expected_release: str, expected_packet: str) -> str:
+    """Reconstruct review against a verifier's own pinned release, without a draft queue."""
+    if (not all(_HEX.fullmatch(pin) for pin in (expected_digest, expected_draft, expected_packet))
+            or not expected_release.startswith("sha256:") or not _HEX.fullmatch(expected_release[7:])):
+        raise PatchRejected("Full out-of-band review identities are required")
+    if (not incoming.is_absolute() or not records.is_absolute()
+            or incoming.name != expected_digest + ".operator-handoff.json"):
+        raise PatchRejected("Expected an absolute digest-named private handoff")
+    tree, inbox, out = _checked(checkout), _checked(incoming.parent), _checked(records)
+    roots = (tree, inbox, out)
+    if any(a.is_relative_to(b) or b.is_relative_to(a)
+           for i, a in enumerate(roots) for b in roots[i + 1:]):
+        raise PatchRejected("Handoff input, output and checkout must be separate")
+    _private(inbox, directory=True)
+    _private(incoming, directory=False)
+    _private(out, directory=True)
+    payload = _read(incoming, _HANDOFF_LIMIT)
+    if _hash(payload) != expected_digest:
+        raise PatchRejected("Selected handoff checksum differs")
+    envelope = json.loads(payload)
+    if (type(envelope) is not dict or set(envelope) != {"schema", "packet"}
+            or envelope["schema"] != _HANDOFF_SCHEMA
+            or payload != _canonical(envelope) + b"\n"):
+        raise PatchRejected("Invalid handoff document")
+    packet = envelope["packet"]
+    if (type(packet) is not dict or packet.get("packet_id") != expected_packet
+            or packet.get("draft_id") != expected_draft or packet.get("base_release_digest") != expected_release):
+        raise PatchRejected("Selected review identities differ")
+    base = _snapshot(tree, packet["path"])
+    if base.release_digest != expected_release:
+        raise PatchRejected("Independent release differs")
+    proposal = packet["untrusted_proposal"]
+    if type(proposal) is not dict or set(proposal) != {"summary", "before", "after", "suggested_test_plan"}:
+        raise PatchRejected("Invalid untrusted proposal fields")
+    doc, _ = _document(base, {"summary": proposal["summary"], "old": proposal["before"],
+                             "new": proposal["after"], "test_plan": proposal["suggested_test_plan"]})
+    verified = _from_document(base, doc, doc["draft_id"])
+    if _canonical(packet) != _canonical(verified):
+        raise PatchRejected("Handoff does not match reconstructed review")
+    html = _html(verified)
+    _create(out / (expected_digest + ".operator-handoff.html"), html, limit=_HTML_LIMIT)
+    return _hash(html)
+
+
 class OperatorPatchReview:
     def __init__(self, checkout: Path, drafts: Path, records: Path):
         self._queue = SelfPatchReview(checkout, drafts)
@@ -111,25 +185,7 @@ class OperatorPatchReview:
         checked, _ = _document(base, doc["change"])
         if checked != doc:
             raise PatchRejected("Review is stale or candidate identity changed")
-        change = doc["change"]
-        body = {
-            "schema": "aura.operator-patch-review.v1",
-            "draft_id": draft_id,
-            "path": base.path,
-            "base_release_digest": base.release_digest,
-            "base_source_sha256": base.source_sha256,
-            "candidate_sha256": doc["candidate_sha256"],
-            # Treat all four fields as untrusted text, not Markdown, shell or Python.
-            "untrusted_proposal": {
-                "summary": change["summary"],
-                "before": change["old"],
-                "after": change["new"],
-                "suggested_test_plan": change["test_plan"],
-            },
-            "state": "NEEDS_OWNER_REVIEW",
-            **_NO_AUTHORITY,
-        }
-        return {**body, "packet_id": _hash(_canonical(body))}
+        return _from_document(base, doc, draft_id)
 
     def prepare(self, draft_id: str, *, expected_release: str) -> str:
         packet = self._packet(draft_id, expected_release)
@@ -155,8 +211,16 @@ class OperatorPatchReview:
         packet = self._checked_packet(draft_id, expected_release, expected_packet)
         payload = _html(packet)
         _private(self.records, directory=True)
-        _create(self.records / (expected_packet + ".operator-review.html"), payload, limit=96_000)
+        _create(self.records / (expected_packet + ".operator-review.html"), payload, limit=_HTML_LIMIT)
         return _hash(payload)
+
+    def handoff(self, draft_id: str, *, expected_release: str, expected_packet: str) -> str:
+        packet = self._checked_packet(draft_id, expected_release, expected_packet)
+        payload = _canonical({"schema": _HANDOFF_SCHEMA, "packet": packet}) + b"\n"
+        identity = _hash(payload)
+        _private(self.records, directory=True)
+        _create(self.records / (identity + ".operator-handoff.json"), payload, limit=_HANDOFF_LIMIT)
+        return identity
 
     def record(
         self, draft_id: str, *, expected_release: str, expected_packet: str,
@@ -186,19 +250,36 @@ class OperatorPatchReview:
 def main() -> int:
     parser = argparse.ArgumentParser(description="Review a model proposal without applying it")
     parser.add_argument("--checkout", type=Path, required=True)
-    parser.add_argument("--drafts", type=Path, required=True)
+    parser.add_argument("--drafts", type=Path)
     parser.add_argument("--records", type=Path, required=True)
     parser.add_argument("--expected-draft", required=True)
     parser.add_argument("--expected-release", required=True)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("prepare")
     actions.add_parser("render").add_argument("--expected-packet", required=True)
+    actions.add_parser("handoff").add_argument("--expected-packet", required=True)
+    inspect = actions.add_parser("inspect-handoff")
+    inspect.add_argument("--incoming", type=Path, required=True)
+    inspect.add_argument("--expected-digest", required=True)
+    inspect.add_argument("--expected-packet", required=True)
     for action in ("reject", "defer"):
         decision = actions.add_parser(action)
         decision.add_argument("--expected-packet", required=True)
         decision.add_argument("--reason", required=True)
     args = parser.parse_args()
     try:
+        if args.action == "inspect-handoff":
+            if args.drafts is not None:
+                parser.error("Teslim incelemesinde --drafts kullanılmaz.")
+            digest = inspect_handoff(
+                args.checkout, args.records, args.incoming, expected_digest=args.expected_digest,
+                expected_draft=args.expected_draft, expected_release=args.expected_release,
+                expected_packet=args.expected_packet,
+            )
+            print(f"Yerel teslim incelemesi: {args.expected_digest}.operator-handoff.html | SHA-256: {digest}")
+            return 0
+        if args.drafts is None:
+            parser.error("Bu işlem için --drafts gerekli.")
         workflow = OperatorPatchReview(args.checkout, args.drafts, args.records)
         if args.action == "prepare":
             packet_id = workflow.prepare(args.expected_draft, expected_release=args.expected_release)
@@ -207,6 +288,10 @@ def main() -> int:
             digest = workflow.render(args.expected_draft, expected_release=args.expected_release,
                                      expected_packet=args.expected_packet)
             print(f"Yerel HTML incelemesi: {args.expected_packet}.operator-review.html | SHA-256: {digest}")
+        elif args.action == "handoff":
+            digest = workflow.handoff(args.expected_draft, expected_release=args.expected_release,
+                                       expected_packet=args.expected_packet)
+            print(f"Özel teslim dosyası: {digest}.operator-handoff.json | SHA-256: {digest}. Onay değildir.")
         else:
             state = "REJECTED" if args.action == "reject" else "DEFERRED"
             record_id = workflow.record(
@@ -214,7 +299,7 @@ def main() -> int:
                 expected_packet=args.expected_packet, decision=state, reason=args.reason,
             )
             print(f"Karar kaydı: {record_id}. Uygulama yetkisi verilmedi.")
-    except (OSError, ValueError, TypeError, KeyError):
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
         parser.exit(2, "İşlem tamamlanamadı. Kimlikleri, özel klasörleri ve mevcut kayıtları denetleyin.\n")
     return 0
 

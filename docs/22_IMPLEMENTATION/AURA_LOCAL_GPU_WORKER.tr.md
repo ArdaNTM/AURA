@@ -571,3 +571,27 @@ ve `busy` yeniden gönderme izni değildir. Komut dosya değiştirmez,
 anahtar okumaz, ağ bağlantısı kurmaz veya görev başlatmaz. Rapor yalnız
 verilen yerel kanıtları gözlemler; uzaktaki makinenin canlı durumunu
 belgelemez ve bütün işler için tek bir atomik anlık görüntü değildir.
+
+### Ayrı işçilerin onaylanmış sonuçlarından takip işi
+
+`reconcile-partition` çıktısıyla seçilen 2–3 farklı işçinin istek/sonuç
+SHA-256 çiftlerini incele. Aynı işçiden birden fazla sonuç, yerel teslim
+fişi eksikliği, iki tarafın özeti arasındaki fark veya kesilmiş yanıt bu
+işlemde kabul edilmez. Komut gerçek plan ve bölümleri tekrar okur;
+durum raporunu yürütme yetkisi olarak kullanmaz.
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py prepare-partition-follow-up \
+  --controller-plan /ozel/koordinator/approved.json --plan-sha256 "$PLAN_SHA" \
+  --partition /ozel/isci-bolumleri/partition.json --partition-sha256 "$PARTITION_SHA" \
+  --include-result "$ISTEK_1_SHA:$SONUC_1_SHA" \
+  --include-result "$ISTEK_2_SHA:$SONUC_2_SHA" \
+  --operation compare-tr --output /ozel/koordinator/bolum-karsilastirmasi
+```
+
+`summarize-tr` de kullanılabilir. Çıktıda yalnız özel `request.json` ve
+işçi, işçi planı ve teslim özetlerini bağlayan `follow-up.json` vardır.
+Hazırlık sırasında ağ, model veya ek işlem çalışmaz; cevaplar güvenilmeyen
+metin olarak kalır. İsteği gönderme kararı ayrı bir yeni kanal anahtarı
+ve açık teklif/çekme onayı gerektirir. Bunlar yerel dosya kanıtlarıdır,
+fiziksel GPU kimlik doğrulaması değildir.

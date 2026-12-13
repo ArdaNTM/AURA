@@ -192,3 +192,31 @@ evidence, not signed Owner approvals and not a substitute for the independent
 release process. Keep both artifacts private; do not enter secrets in the
 reason, execute the suggested plan as a command, or treat a matching digest as
 proof that the proposal is safe or that tests passed.
+
+### Bağımsız, çevrimdışı incelemeye teslim
+
+Öneriyi hazırlayan kişi, önceki **prepare** ve **render** adımlarına ek olarak:
+
+```powershell
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs handoff --expected-packet $ReviewedPacket
+```
+
+Bu komut özel kayıt klasöründe, üzerine yazılmayan bir
+`<SHA-256>.operator-handoff.json` oluşturur. Dosyayı paylaşmak ayrı bir
+operatör işlemidir; AURA dosyayı yüklemez. İnceleyen kişi sürüm, taslak, paket
+ve teslim özetlerini **dosyanın içinden değil**, güvendiği bağımsız kaynaktan alır.
+Kendi doğrulanmış checkout'unu, özel gelen dosya klasörünü ve ayrı özel çıktı
+klasörünü kullanır; ilk operatörün taslak kuyruğuna ihtiyaç duymaz:
+
+```powershell
+uv run --frozen python -m aura_core.evolution.operator_patch_review `
+  --checkout $VerifiedCheckout --records $PrivateOutput `
+  --expected-release $PinnedRelease --expected-draft $ReviewedDraft `
+  inspect-handoff --incoming $PrivateIncomingFile `
+  --expected-digest $PinnedHandoffSha256 --expected-packet $ReviewedPacket
+```
+
+İnceleyen tarafın baz sürümünden aynı değişiklik ve paket yeniden hesaplanır.
+Kaynak, teklif veya beklenen özetlerden biri farklıysa HTML oluşturulmaz.
+Başarılı işlem yalnız yerel, çalıştırılamayan HTML üretir; onay, test çalıştırma,
+kod uygulama, gönderim veya dağıtım yapmaz. Teslim dosyası şifreli değildir.

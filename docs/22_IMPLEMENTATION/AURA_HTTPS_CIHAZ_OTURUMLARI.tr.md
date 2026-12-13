@@ -58,3 +58,13 @@ başlangıç ve bitişi seç ve yalnız bu bölümü yeniden yazıya çevir. AUR
 Başarılı çeviri ayrı görünür; mevcut metnin yerini alması için ayrıca seçmen
 gerekir. Bu adım konuşma başlatmaz veya mesajı göndermez. İncelemeyi kapatınca
 ya da sekmeyi değiştirince incelemeye ait ses bırakılır; dosya kalıcı saklanmaz.
+
+### Ses kaydından ortak görev listesine
+
+`/cihaz` sayfasında kendi WAV kaydını yazıya çevir. İnceleme metnindeki kısa
+bir satırı seçip **Görev taslağı hazırla** düğmesine bas. Seçim yoksa en fazla
+160 karakterli tek satır olduğu sürece tüm metin alınır. Otomatik kısaltma, tarih
+yorumlama, görev yürütme veya bildirim yoktur. Taslak yalnız tarayıcıda görünür;
+metni düzenleyebilir ya da vazgeçebilirsin. **İncelenen görevi listeye ekle**
+düğmesi sadece onayladığın başlığı mevcut kişisel görev listesine yazar.
+Ses, diğer satırlar ve sohbet taslağı görev kaydına eklenmez.
