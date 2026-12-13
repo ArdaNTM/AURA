@@ -32,7 +32,7 @@ test("scene intent enters only the explicit submit route and the 3D component", 
   const submit = app.slice(app.indexOf("  function handleSubmit("), app.indexOf("  const coreStatus"));
   assert.match(submit, /parseHologramIntent\(text\)/);
   assert.match(submit, /hologramControls\.current\?\.perform/);
-  assert.match(submit, /\} else \{\s+void executeDirective\(text\)/);
+  assert.match(submit, /\} else \{\s+void executeDirective\(text, explicitlySentAt\)/);
 });
 
 test("Turkish zoom and rotation commands are exact, scoped scene shortcuts", () => {
