@@ -246,3 +246,28 @@ Bir aday kritik vakayı geçemezse veya başlangıç sürümünün geçtiği bir
 bozulursa çıkış kodu 3 (inceleme gerekli); biçim veya kapsam hatasında 2.
 Çıkış kodu 0 yalnızca verilen hükümler için gözlenen gerileme olmadığını
 söyler; yayın veya gerçek model kalite onayı değildir.
+
+### Kuantize adayın GGUF ön kontrolü (Linux/WSL, çevrimdışı)
+
+Qwen3 adayını Ollama'ya eklemeden önce, güvenilir üretim kaydında sakladığın
+**bağımsız** dosya özetini kullan. Yalnız aynı dosyadan o anda türetilen
+özet, kaynağını doğrulamaz. Q4 ve Q5 adaylarını ayrı ayrı kontrol et:
+
+```bash
+python3 scripts/model_factory/inspect_gguf.py \
+  --gguf /mnt/d/aura-model-factory/output/ADAY.Q4_K_M.gguf \
+  --sha256 "$ONAYLI_GGUF_SHA256" --quantization Q4_K_M
+```
+
+Araç küçük uçlu GGUF v3, tek dosyalı qwen3 mimari etiketi, beklenen
+`Q4_K_M` veya `Q5_K_M` dosya türü, tensör dizininin temel sınırları ve tam
+dosya SHA-256 değerini kontrol eder. Dosya boyutu varsayılan 6144 MiB ile
+sınırlıdır; `--max-mib` 1–16384 aralığında ayarlanabilir. Bu disk okuma
+sınırıdır, VRAM ölçümü değildir. Sembolik bağlantılar ve bölümlü GGUF
+reddedilir; araç dosya yazmaz, ağa çıkmaz, model yüklemez ve iç
+üstveri değerlerini rapora dökmez. Kuantizasyon etiketi için
+[llama.cpp türleri](https://github.com/ggml-org/llama.cpp/blob/master/include/llama.h)
+referanstır. Başarı, tensör verilerinin eksiksiz/doğru olduğunu, tam olarak
+4B/Instruct ağırlıklarını, lisansı, imatrix kullanımını, kaliteyi veya
+sistem uyumunu doğrulamaz. Bunları üretim kaydı, gerçek yükleyici/kaynak
+ölçümü ve sonrasında Türkçe eşli değerlendirme ile ayrı ayrı doğrula.
