@@ -120,7 +120,8 @@ class TrainingContract(unittest.TestCase):
                          "--trust-ca", owner / "no-ca", *common], capture_output=True, timeout=5,
                     )
                     self.assertEqual(denied.returncode, 2, denied.stderr)
-                    self.assertIn("uzak istek alınmadı".encode(), denied.stderr)
+                    self.assertEqual(denied.stdout, b"")
+                    self.assertIn("Yerel GPU kira dizini meşgul; iş başlatılmadı.".encode(), denied.stderr)
                     self.assertEqual(list(worker.iterdir()), [])
                 with worker_lease(shared, fd):
                     pass
