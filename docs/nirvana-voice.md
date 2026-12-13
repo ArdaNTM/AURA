@@ -242,3 +242,11 @@ hafıza, kişisel ayarlar veya canlı araç listesi gönderilmez. Bir jeton sın
 25 saniyelik hazırlık sınırı ve beş dakika bellekte tutma isteği vardır.
 Bellek boşalırsa veya profil değişirse kazanım azalabilir. Bu ölçüm, dış
 HTTPS cihaz arayüzü ya da mikrofon ve ses oynatma gecikmesi için geçerli değildir.
+
+### İsteğe bağlı: Türkçe Whisper CPU kullanımı
+
+Türkçe kurulum komutuna `--stt-cpu-threads 4` ekleyerek, yerel Whisper'ın CPU
+iş parçacığı sayısını seçebilirsiniz. Aralık 1–16; seçenek yoksa mevcut
+`AURA_STT_CPU_THREADS` ayarı ve varsayılan çalışma değişmez. Kendi CPU'nuzda
+aynı konuşmalarla ölçmeden bunu her donanım için bir hız garantisi saymayın.
+Bu seçenek uyandırma eşiğini, konuşma içeriğini veya tanıma ayarlarını değiştirmez.

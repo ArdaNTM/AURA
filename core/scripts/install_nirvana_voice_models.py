@@ -135,7 +135,7 @@ def _local_turkish_config(args: argparse.Namespace) -> dict[str, str]:
     code = language.get("code") if isinstance(language, dict) else language
     if code not in {"tr_TR", "tr-TR"}:
         raise RuntimeError("Türkçe profil için tr_TR Piper sesi gerekli.")
-    return {
+    settings = {
         "AURA_NIRVANA_ASR": "whisper-tr",
         "AURA_NIRVANA_WHISPER_MODEL_PATH": str(whisper),
         "AURA_TTS_PROVIDER": "piper",
@@ -143,6 +143,9 @@ def _local_turkish_config(args: argparse.Namespace) -> dict[str, str]:
         "AURA_PIPER_CONFIG_PATH": str(config),
         "AURA_KOKORO_ONNX_ENABLED": "0",
     }
+    if args.stt_cpu_threads is not None:
+        settings["AURA_STT_CPU_THREADS"] = str(args.stt_cpu_threads)
+    return settings
 
 
 def _turkish_kws_runtime():
@@ -171,12 +174,14 @@ def main() -> None:
     parser.add_argument("--whisper-model", type=Path)
     parser.add_argument("--piper-model", type=Path)
     parser.add_argument("--piper-config", type=Path)
+    parser.add_argument("--stt-cpu-threads", type=int, choices=range(1, 17), metavar="1..16",
+                        help="İsteğe bağlı: yerel Türkçe Whisper CPU iş parçacığı sayısı.")
     args = parser.parse_args()
     if not args.accept_model_licenses:
         parser.error("Review model licenses and pass --accept-model-licenses explicitly")
     turkish = args.profile == "turkish"
-    if not turkish and any((args.whisper_model, args.piper_model, args.piper_config)):
-        parser.error("Local Whisper/Piper arguments require --profile turkish")
+    if not turkish and any((args.whisper_model, args.piper_model, args.piper_config, args.stt_cpu_threads)):
+        parser.error("Local Whisper/Piper and CPU options require --profile turkish")
     try:
         import sentencepiece
     except ImportError as exc:

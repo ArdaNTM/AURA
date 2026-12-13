@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T11:40:28.502410+00:00",
-  "git_commit": "773e21b7b9b1a5499d299349894d79badbfa3a5a",
+  "generated_at": "2026-12-13T11:42:03.600180+00:00",
+  "git_commit": "e0325c79717151bb584a8f7d031f6b840b1ac950",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:4eba94cf4fdd552470512584d04aa3e16efdf887a75d464a8174c07fa150c091",
+  "release_digest": "sha256:80bb5b9ebfd05048eb1a60296a824f51cb65677b48714e36868334ef8156b082",
   "file_count": 695,
   "files": [
     {
@@ -886,7 +886,7 @@
     },
     {
       "path": "core/scripts/install_nirvana_voice_models.py",
-      "sha256": "15a08905a72f339500b9778e226d422920b0f981102cf535448ac07c8e8e861d"
+      "sha256": "4cbab074911272890daddf1f2a05cd2fddc37a83d114844774dd0b207e2a6110"
     },
     {
       "path": "core/scripts/kokoro_tts_mcp.py",
