@@ -1,6 +1,6 @@
 import { useCallback, useId, useRef, useState } from "react";
 import TranscriptTaskReview from "./TranscriptTaskReview";
-import { correctedVoiceReview, MAX_VOICE_REVIEW_EDIT_LENGTH, voiceHudShortcut, type ReviewedTranscript, type VoiceHudShortcut } from "../voice/reviewTranscript";
+import { correctedVoiceReview, MAX_VOICE_REVIEW_EDIT_LENGTH, originalVoiceReview, voiceHudShortcut, type ReviewedTranscript, type VoiceHudShortcut } from "../voice/reviewTranscript";
 
 const CAPTURE_LABELS = {
   microphone: "Mikrofon",
@@ -25,6 +25,7 @@ export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSe
   onShortcut: (shortcut: VoiceHudShortcut) => void;
 }) {
   const shortcut = voiceHudShortcut(pending.text);
+  const wasCorrected = pending.originalText !== undefined;
   const keyboardHelp = useId();
   const editorHelp = useId();
   const [edit, setEdit] = useState<string | null>(null);
@@ -40,7 +41,7 @@ export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSe
 
   return (
     <section className="astral-card" aria-label="Ses metnini incele">
-      <div role="status">{CAPTURE_LABELS[pending.source]} · Ses metni onay bekliyor</div>
+      <div role="status">{CAPTURE_LABELS[pending.source]} · {wasCorrected ? "Düzeltilen ses metni onay bekliyor" : "Ses metni onay bekliyor"}</div>
       {edit !== null ? <div className="space-y-2">
         <label className="block">
           Ses metnini düzelt
@@ -73,6 +74,12 @@ export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSe
             onClick={() => onSend(pending)}>Bu metni gönder</button>}
           <button ref={editButton} type="button" className="astral-pill" disabled={blocked}
             onClick={() => setEdit(pending.text)}>Ses metnini düzelt</button>
+          {wasCorrected && <button type="button" className="astral-pill" disabled={blocked}
+            onClick={() => {
+              if (blocked) return;
+              onEdit(pending, originalVoiceReview(pending));
+              requestAnimationFrame(() => reviewText.current?.focus());
+            }}>İlk algılanan metne dön</button>}
           <button type="button" className="astral-pill" disabled={blocked} onClick={onInsert}>
             {hasDraft ? "Komut alanına ekle" : "Komut alanına al"}
           </button>
