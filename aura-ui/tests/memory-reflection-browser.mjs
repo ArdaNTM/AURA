@@ -44,7 +44,7 @@ test("AURA reveals pending memory previews only on request, and hiding clears th
         await slow;
         return route.fulfill({ json: data("a", "iptal edilmiş deneme") }).catch(() => {});
       }
-      if (current === 3) return route.fulfill({ status: 403, json: { detail: "özel hata ayrıntısı" } });
+      if (current === 4) return route.fulfill({ status: 403, json: { detail: "özel hata ayrıntısı" } });
       return route.fulfill({ json: data("b", "yeni sentetik kavram") });
     });
     const started = (await page.goto(origin)).status();
@@ -68,17 +68,33 @@ test("AURA reveals pending memory previews only on request, and hiding clears th
     await show.click();
     const freshConcept = panel.getByText("Ortak kavramlar: yeni sentetik kavram");
     await freshConcept.waitFor();
+    const setAside = panel.getByRole("button", { name: "Bu incelemede kenara al", exact: true });
+    const undo = panel.getByRole("button", { name: "Son kenara almayı geri al", exact: true });
+    await setAside.press("Enter");
+    await panel.getByText(/tüm öneriler kenara alındı/).waitFor();
+    assert.equal(await freshConcept.count(), 0);
+    assert.equal(await panel.getByText(/tüm öneriler kenara alındı/).evaluate(e => e === document.activeElement), true);
+    assert.equal(reads.length, 2);
+    await undo.press("Enter");
+    await freshConcept.waitFor();
+    assert.equal(await undo.count(), 0);
+    assert.equal(reads.length, 2);
+    await setAside.click();
+    await undo.waitFor();
     releaseSlow();
     assert.doesNotMatch(await panel.innerText(), /iptal edilmiş deneme/);
     await panel.getByRole("button", { name: "Önerileri gizle" }).click();
     await show.waitFor();
     assert.equal(await freshConcept.count(), 0);
     await show.click();
+    await freshConcept.waitFor();
+    assert.equal(await undo.count(), 0);
+    await panel.getByRole("button", { name: "Önerileri yenile", exact: true }).click();
     const denied = panel.getByRole("alert");
     await denied.waitFor();
     assert.match(await denied.innerText(), /bu hafıza kapsamına erişimi yok/);
     assert.doesNotMatch(await panel.innerText(), /özel hata ayrıntısı|yeni sentetik kavram/);
-    assert.deepEqual(reads, [["GET", "50"], ["GET", "50"], ["GET", "50"]]);
+    assert.deepEqual(reads, [["GET", "50"], ["GET", "50"], ["GET", "50"], ["GET", "50"]]);
   } finally {
     await browser.close();
   }

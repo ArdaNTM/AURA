@@ -50,6 +50,8 @@ function validProposal(item: MemoryReflectionProposal): boolean {
 export default function MemoryReflectionPanel() {
   const [state, setState] = useState<State>({ kind: "hidden" });
   const [filter, setFilter] = useState<Filter>("all");
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const feedbackRef = useRef<HTMLParagraphElement>(null);
   const contentId = useId();
   const activeRequest = useRef<AbortController | null>(null);
 
@@ -62,6 +64,7 @@ export default function MemoryReflectionPanel() {
     activeRequest.current?.abort();
     activeRequest.current = null;
     setFilter("all");
+    setDismissed([]);
     setState({ kind: "hidden" });
   }
 
@@ -75,10 +78,13 @@ export default function MemoryReflectionPanel() {
       const result = await getMemoryReflectionProposals(controller.signal);
       if (activeRequest.current !== controller || controller.signal.aborted) return;
       if (result.mode === "disabled") {
+        setDismissed([]);
         setState({ kind: "disabled" });
       } else if (result.mode === "reviewable_suggestions_only" && Array.isArray(result.items)) {
         const accepted = result.items.slice(0, 50).filter(validProposal);
         const unique = Array.from(new Map(accepted.map(item => [item.proposal_id, item])).values());
+        const present = new Set(unique.map(item => item.proposal_id));
+        setDismissed(previous => previous.filter(id => present.has(id)));
         setState({ kind: "ready", items: unique });
       } else {
         setState({ kind: "error", message: "Beklenmeyen öneri biçimi; kayıtlar gösterilmedi." });
@@ -95,7 +101,20 @@ export default function MemoryReflectionPanel() {
   }
 
   const items = state.kind === "ready" ? state.items : [];
-  const visible = filter === "all" ? items : items.filter(item => item.kind === filter);
+  const remaining = items.filter(item => !dismissed.includes(item.proposal_id));
+  const visible = filter === "all" ? remaining : remaining.filter(item => item.kind === filter);
+  const hiddenCount = items.length - remaining.length;
+  const lastDismissed = dismissed.at(-1);
+
+  function setAside(id: string) {
+    setDismissed(previous => previous.includes(id) ? previous : [...previous, id]);
+    feedbackRef.current?.focus();
+  }
+
+  function undoSetAside() {
+    setDismissed(previous => previous.slice(0, -1));
+    feedbackRef.current?.focus();
+  }
 
   return (
     <section aria-label="Hafıza önerileri" aria-busy={state.kind === "loading"}
@@ -104,7 +123,7 @@ export default function MemoryReflectionPanel() {
         <div>
           <h3 className="font-semibold text-cyan-200">Hafıza önerileri</h3>
           <p className="mt-1 text-slate-400">
-            İnceleme bekleyen öneriler. Bunlar onaylı hafıza kayıtları değildir; buradan kaydedilmez veya paylaşılmaz.
+            İnceleme bekleyen öneriler. Bunlar onaylı hafıza kayıtları değildir; buradan kaydedilmez veya paylaşılmaz. Kenara alma yalnızca bu incelemede geçerlidir ve gizleyince sıfırlanır.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -133,17 +152,21 @@ export default function MemoryReflectionPanel() {
               const value = event.currentTarget.value;
               if (value === "all" || Object.hasOwn(descriptions, value)) setFilter(value as Filter);
             }} className="rounded border border-cyan-800 bg-slate-950 px-2 py-1">
-              <option value="all">Tümü ({items.length})</option>
+              <option value="all">Tümü ({remaining.length})</option>
               {Object.entries(descriptions).map(([kind, description]) => (
                 <option key={kind} value={kind}>
-                  {description.title} ({items.filter(item => item.kind === kind).length})
+                  {description.title} ({remaining.filter(item => item.kind === kind).length})
                 </option>
               ))}
             </select>
           </label>
-          <p role="status" className="text-slate-400">
-            {visible.length ? `${visible.length} / ${items.length} öneri gösteriliyor.` : "Bu türde öneri yok."}
+          <p ref={feedbackRef} tabIndex={-1} role="status" className="text-slate-400">
+            {visible.length ? `${visible.length} / ${remaining.length} öneri gösteriliyor.`
+              : hiddenCount === items.length ? "Bu incelemedeki tüm öneriler kenara alındı." : "Bu türde öneri yok."}
+            {hiddenCount > 0 && ` Kenara alınan: ${hiddenCount}.`}
           </p>
+          {lastDismissed && <button type="button" className="rounded border border-cyan-800 px-3 py-2 text-cyan-200"
+            onClick={undoSetAside}>Son kenara almayı geri al</button>}
           <ul className="space-y-2">
             {visible.map(item => {
               const description = descriptions[item.kind];
@@ -171,6 +194,8 @@ export default function MemoryReflectionPanel() {
                       ))}
                     </ul>
                   </details>
+                  <button type="button" className="mt-2 rounded border border-cyan-800 px-3 py-2 text-cyan-200"
+                    onClick={() => setAside(item.proposal_id)}>Bu incelemede kenara al</button>
                 </li>
               );
             })}
