@@ -27,10 +27,14 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
     const slowReply = new Promise(resolve => { releaseSlowReply = resolve; });
     await page.route(url => url.origin === new URL(testUrl).origin && url.pathname.startsWith("/api/"), async route => {
       if (new URL(route.request().url()).pathname === "/api/vision/product-frame") {
+        assert.equal(route.request().headers()["x-aura-product-frame-format"], "observation-v1");
         requests.push(route.request().postDataJSON());
         if (requests.length === 2) await slowReply;
         return route.fulfill({ json: {
-          analysis: JSON.stringify({ description: "Yeşil renkli bir deneme nesnesi." }),
+          analysis: JSON.stringify(requests.length === 3 ? { status: "uncertain", description: "Rengi yeşil; türü net değil." }
+            : requests.length === 4 ? { status: "no_product" }
+            : requests.length === 5 ? { description: "Eski Core yanıtı." }
+            : { status: "observed", description: "Yeşil renkli bir deneme nesnesi." }),
           provider: "local_ollama", cloud_used: false,
         } }).catch(() => { /* An already aborted fetch need not receive a reply. */ });
       }
@@ -100,7 +104,7 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
     assert.deepEqual(await page.evaluate(() => window.auraTestTracks.map(track => track.readyState)), ["ended"]);
     assert.deepEqual(requests, []);
     await panel.getByRole("button", { name: "Bu kareyi yerel modele gönder", exact: true }).click();
-    await panel.getByText("Model tahmini: Yeşil renkli bir deneme nesnesi.").waitFor();
+    await panel.getByText("Modelin görsel gözlemi: Yeşil renkli bir deneme nesnesi.").waitFor();
     assert.deepEqual(requests, [{ image_base64: preview.split(",")[1], confirmed: true }]);
     assert.equal(await panel.getByRole("button", { name: "Kare incelendi" }).isDisabled(), true);
 
@@ -130,8 +134,34 @@ test("AURA's real image drawer only sends an explicitly confirmed frozen camera 
     releaseSlowReply();
     await imageTab.click();
     assert.equal(await panel.getByRole("img").count(), 0);
-    assert.equal(await panel.getByText(/^Model tahmini:/).count(), 0);
+    assert.equal(await panel.getByText(/^Modelin görsel gözlemi:/).count(), 0);
     assert.equal(requests.length, 2);
+
+    const send = () => panel.getByRole("button", { name: "Bu kareyi yerel modele gönder", exact: true }).click();
+    await start();
+    await take();
+    assert.equal(requests.length, 2);
+    await send();
+    await panel.getByText("Nesne belirsiz: Rengi yeşil; türü net değil.", { exact: true }).waitFor();
+    await panel.getByText(/Sonuç katalog doğrulaması değildir/).waitFor();
+    assert.equal(await panel.getByRole("button", { name: "Kare incelendi" }).isDisabled(), true);
+    assert.equal(requests.length, 3);
+
+    await start();
+    await take();
+    assert.equal(requests.length, 3);
+    await send();
+    await panel.getByText("Model bu karede tanımlanabilir bir ürün belirleyemedi.", { exact: true }).waitFor();
+    await panel.getByText(/Yeniden denemek için nesneyi tek başına/).waitFor();
+    assert.equal(await panel.getByText(/^Modelin görsel gözlemi:/).count(), 0);
+    assert.equal(requests.length, 4);
+    await start();
+    await take();
+    assert.equal(requests.length, 4);
+    await send();
+    await panel.getByText("Model tahmini (belirsizlik bildirilmedi): Eski Core yanıtı.", { exact: true }).waitFor();
+    assert.equal(requests.length, 5);
+    assert.deepEqual(await page.evaluate(() => window.auraTestTracks.map(track => track.readyState)), Array(7).fill("ended"));
   } finally {
     await browser.close();
   }

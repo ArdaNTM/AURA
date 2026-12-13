@@ -2794,7 +2794,9 @@ def create_api(
         principal_id: str = Depends(authenticated_principal),
     ) -> dict[str, object]:
         require_local_client(http_request)
-        from aura_core.application.product_frame import PRODUCT_FRAME_PROMPT, decode_product_frame
+        from aura_core.application.product_frame import (
+            PRODUCT_FRAME_OBSERVATION_PROMPT, PRODUCT_FRAME_PROMPT, decode_product_frame,
+        )
         from aura_core.providers.local_vision import LocalOllamaVisionProvider
 
         if not body.confirmed:
@@ -2810,7 +2812,12 @@ def create_api(
                 base_url=os.getenv("AURA_VISION_BASE_URL", "http://127.0.0.1:11434"),
                 timeout=float(os.getenv("AURA_VISION_TIMEOUT_SECONDS", "60")),
             )
-            description = await provider.analyze(image_bytes=image, prompt=PRODUCT_FRAME_PROMPT, verify_local_vision_model=True)
+            # Old clients keep their description-only contract. New clients opt in
+            # to outcome distinctions without altering the confirmation payload.
+            prompt = (PRODUCT_FRAME_OBSERVATION_PROMPT
+                      if http_request.headers.getlist("x-aura-product-frame-format") == ["observation-v1"]
+                      else PRODUCT_FRAME_PROMPT)
+            description = await provider.analyze(image_bytes=image, prompt=prompt, verify_local_vision_model=True)
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=503, detail="product_frame_local_model_unavailable") from exc
         except Exception as exc:
