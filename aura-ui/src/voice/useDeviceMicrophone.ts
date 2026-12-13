@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { oneShotEndpoint } from "./oneShotEndpoint";
 
 const RATE = 16000;
 const PER_PACKET = 1600;
@@ -15,6 +16,7 @@ type Session = {
   silent?: GainNode;
   timer?: ReturnType<typeof setTimeout>;
   frames: Float32Array[];
+  endpoint?: ReturnType<typeof oneShotEndpoint>;
   complete: (file: File) => void;
 };
 
@@ -71,6 +73,7 @@ export function useDeviceMicrophone() {
   const current = useRef<Session | null>(null);
   const [phase, setPhase] = useState<"idle" | "starting" | "recording">("idle");
   const [notice, setNotice] = useState("");
+  const [oneShot, setOneShot] = useState(false);
 
   const detach = useCallback(() => {
     const state = current.current;
@@ -82,16 +85,20 @@ export function useDeviceMicrophone() {
     const state = detach();
     if (state) state.frames.length = 0;
     setPhase("idle");
+    setOneShot(false);
     setNotice("");
   }, [detach]);
-  const finish = useCallback((convert?: Session["complete"]) => {
+  const finish = useCallback((convert?: Session["complete"], paused = false) => {
     const state = detach();
     setPhase("idle");
-    if (state && state.frames.length && !document.hidden) {
+    setOneShot(false);
+    if (state && state.frames.length && (!state.endpoint || state.endpoint.heard()) && !document.hidden) {
       const file = wav(state.frames);
       state.frames.length = 0;
       (convert ?? state.complete)(file);
-      setNotice(convert ? "Mikrofon kapatıldı." : "Kayıt bu cihazda hazır. Yazıya çevir demeden yüklenmez.");
+      setNotice(convert ? "Mikrofon kapatıldı." : paused
+        ? "Duraklama algılandı. Mikrofon kapalı; kayıt yalnızca bu cihazda."
+        : "Kayıt bu cihazda hazır. Yazıya çevir demeden yüklenmez.");
       return true;
     } else {
       if (state) state.frames.length = 0;
@@ -101,7 +108,8 @@ export function useDeviceMicrophone() {
   }, [detach]);
 
   const stop = useCallback(() => finish(), [finish]);
-  const stopAndConvert = useCallback((convert: Session["complete"]) => finish(convert), [finish]);
+  const stopAndConvert = useCallback((convert: Session["complete"]) =>
+    current.current?.endpoint ? false : finish(convert), [finish]);
 
   useEffect(() => {
     const onVisibility = () => { if (document.hidden && current.current) cancel(); };
@@ -115,7 +123,7 @@ export function useDeviceMicrophone() {
     };
   }, [cancel, detach]);
 
-  async function start(ready: (signal: AbortSignal) => Promise<boolean>, complete: Session["complete"]) {
+  async function start(ready: (signal: AbortSignal) => Promise<boolean>, complete: Session["complete"], pauseStop = false) {
     if (current.current || !deviceMicrophoneSupported() || document.hidden) return;
     let context: AudioContext;
     try {
@@ -126,10 +134,12 @@ export function useDeviceMicrophone() {
       setNotice("Tarayıcı ses işlemcisini açamadı.");
       return;
     }
-    const state: Session = { gate: new AbortController(), context, frames: [], complete };
+    const state: Session = { gate: new AbortController(), context, frames: [], complete,
+      ...(pauseStop ? { endpoint: oneShotEndpoint() } : {}) };
     const active = () => current.current === state && !state.gate.signal.aborted && !document.hidden;
     current.current = state;
     setPhase("starting");
+    setOneShot(pauseStop);
     setNotice("");
     state.timer = setTimeout(() => {
       if (current.current !== state) return;
@@ -164,8 +174,14 @@ export function useDeviceMicrophone() {
       state.node.port.onmessage = (event: MessageEvent<unknown>) => {
         if (!active() || !(event.data instanceof ArrayBuffer) ||
             event.data.byteLength !== PER_PACKET * 4 || state.frames.length >= PACKETS) return;
-        state.frames.push(new Float32Array(event.data));
-        if (state.frames.length === PACKETS) stop();
+        const packet = new Float32Array(event.data);
+        state.frames.push(packet);
+        const decision = state.endpoint?.observe(packet);
+        if (decision === "silence") finish(undefined, true);
+        else if (decision === "no-input") {
+          cancel();
+          setNotice("Belirgin ses algılanmadı. Mikrofon kapatıldı; kayıt saklanmadı.");
+        } else if (state.frames.length === PACKETS) stop();
       };
       state.source.connect(state.node);
       state.node.connect(state.silent);
@@ -180,5 +196,5 @@ export function useDeviceMicrophone() {
       }
     }
   }
-  return { phase, notice, start, stop, stopAndConvert, cancel };
+  return { phase, notice, oneShot, start, stop, stopAndConvert, cancel };
 }

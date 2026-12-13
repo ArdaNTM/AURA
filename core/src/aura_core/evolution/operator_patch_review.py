@@ -6,7 +6,12 @@ are untrusted data; inspecting/recording a packet never executes the proposal.
 from __future__ import annotations
 
 import argparse
+from base64 import b64encode
+from difflib import unified_diff
+from hashlib import sha256
+from html import escape
 from pathlib import Path
+import unicodedata
 
 from aura_core.evolution.self_patch_review import (
     PatchRejected,
@@ -28,6 +33,58 @@ _NO_AUTHORITY = {
     "execution_performed": False,
     "tests_passed": False,
 }
+
+
+_STYLE = (
+    "body{font:1rem system-ui;max-width:70rem;margin:2rem auto;padding:0 1rem}"
+    "pre{background:#edf1f4;padding:1rem;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}"
+    "code{overflow-wrap:anywhere}dt{font-weight:bold}dd{margin:0 0 .65rem}"
+    "table{width:100%;table-layout:fixed}td{vertical-align:top}th{text-align:left}"
+    "@media(max-width:50rem){table,tbody,tr,th,td{display:block;width:auto}}"
+)
+_CSP = (
+    "default-src 'none'; script-src 'none'; connect-src 'none'; form-action 'none'; "
+    "base-uri 'none'; object-src 'none'; style-src 'sha256-"
+    + b64encode(sha256(_STYLE.encode("ascii")).digest()).decode("ascii") + "'"
+)
+
+
+def _literal(value: str) -> str:
+    # Render source, not markup; visible escapes expose invisible directional/control characters.
+    return escape("".join(
+        f"⟦U+{ord(ch):04X}⟧" if unicodedata.category(ch) in {"Cf", "Cc"} and ch not in "\n\t" else ch
+        for ch in value
+    ))
+
+
+def _html(packet: dict) -> bytes:
+    proposal = packet["untrusted_proposal"]
+    before, after = proposal["before"], proposal["after"]
+    # A display-only diff fragment; it is not an executable or applicable patch artifact.
+    changes = "\n".join(unified_diff(before.split("\n"), after.split("\n"),
+                                     "Önce", "Sonra", n=4, lineterm=""))
+    identity = "".join("<dt>" + label + "</dt><dd><code>" + _literal(packet[key]) + "</code></dd>"
+                       for label, key in (
+                           ("Dosya", "path"), ("İnceleme paketi", "packet_id"), ("Öneri", "draft_id"),
+                           ("Temel sürüm", "base_release_digest"), ("Temel dosya", "base_source_sha256"),
+                           ("Aday dosya", "candidate_sha256"),
+                       ))
+    return ("<!doctype html><html lang=tr><head><meta charset=utf-8>"
+            f'<meta http-equiv="Content-Security-Policy" content="{_CSP}">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            '<meta name="referrer" content="no-referrer">'
+            "<title>AURA yerel kod incelemesi</title>"
+            f"<style>{_STYLE}</style></head><body>"
+            "<h1>AURA yerel kod incelemesi</h1>"
+            "<p>Bu belge onay, uygulanmış değişiklik veya test sonucu değildir. "
+            "Öneri ve test metni güvenilmez içeriktir; kontrol karakterleri görünür işaretlerle gösterilir.</p>"
+            f"<dl>{identity}</dl><h2>Önerinin özeti</h2><pre>{_literal(proposal['summary'])}</pre>"
+            f"<h2>Satır farkı</h2><pre dir=ltr><code>{_literal(changes)}</code></pre>"
+            "<h2>İncelenen kod bölümü</h2><table><thead><tr><th>Önce</th><th>Sonra</th></tr></thead>"
+            f"<tbody><tr><td><pre dir=ltr><code>{_literal(before)}</code></pre></td>"
+            f"<td><pre dir=ltr><code>{_literal(after)}</code></pre></td></tr></tbody></table>"
+            f"<h2>Önerilen, çalıştırılmamış testler</h2><pre>{_literal(proposal['suggested_test_plan'])}</pre>"
+            "</body></html>\n").encode("utf-8")
 
 
 class OperatorPatchReview:
@@ -81,17 +138,9 @@ class OperatorPatchReview:
         _create(self.records / (packet_id + ".operator-review.json"), _canonical(packet) + b"\n")
         return packet_id
 
-    def record(
-        self, draft_id: str, *, expected_release: str, expected_packet: str,
-        decision: str, reason: str,
-    ) -> str:
+    def _checked_packet(self, draft_id: str, expected_release: str, expected_packet: str) -> dict:
         if not _HEX.fullmatch(expected_packet):
             raise PatchRejected("Expected full operator-selected review packet digest")
-        if decision not in ("REJECTED", "DEFERRED"):
-            raise PatchRejected("Only reject and defer are supported; no approval")
-        if (not reason.strip() or len(reason) > 400
-                or any(not c.isprintable() for c in reason)):
-            raise PatchRejected("A short, printable review reason is required")
         packet = self._packet(draft_id, expected_release)
         if packet["packet_id"] != expected_packet:
             raise PatchRejected("Operator-selected packet differs")
@@ -100,6 +149,25 @@ class OperatorPatchReview:
         _private(path, directory=False)
         if _read(path, _MAX_DRAFT) != _canonical(packet) + b"\n":
             raise PatchRejected("Stored review packet does not match the proposal and release")
+        return packet
+
+    def render(self, draft_id: str, *, expected_release: str, expected_packet: str) -> str:
+        packet = self._checked_packet(draft_id, expected_release, expected_packet)
+        payload = _html(packet)
+        _private(self.records, directory=True)
+        _create(self.records / (expected_packet + ".operator-review.html"), payload, limit=96_000)
+        return _hash(payload)
+
+    def record(
+        self, draft_id: str, *, expected_release: str, expected_packet: str,
+        decision: str, reason: str,
+    ) -> str:
+        if decision not in ("REJECTED", "DEFERRED"):
+            raise PatchRejected("Only reject and defer are supported; no approval")
+        if (not reason.strip() or len(reason) > 400
+                or any(not c.isprintable() for c in reason)):
+            raise PatchRejected("A short, printable review reason is required")
+        self._checked_packet(draft_id, expected_release, expected_packet)
         body = {
             "schema": "aura.operator-patch-disposition.v1",
             "packet_id": expected_packet,
@@ -124,6 +192,7 @@ def main() -> int:
     parser.add_argument("--expected-release", required=True)
     actions = parser.add_subparsers(dest="action", required=True)
     actions.add_parser("prepare")
+    actions.add_parser("render").add_argument("--expected-packet", required=True)
     for action in ("reject", "defer"):
         decision = actions.add_parser(action)
         decision.add_argument("--expected-packet", required=True)
@@ -134,6 +203,10 @@ def main() -> int:
         if args.action == "prepare":
             packet_id = workflow.prepare(args.expected_draft, expected_release=args.expected_release)
             print(f"İnceleme paketi: {packet_id}. Onay veya test sonucu değildir.")
+        elif args.action == "render":
+            digest = workflow.render(args.expected_draft, expected_release=args.expected_release,
+                                     expected_packet=args.expected_packet)
+            print(f"Yerel HTML incelemesi: {args.expected_packet}.operator-review.html | SHA-256: {digest}")
         else:
             state = "REJECTED" if args.action == "reject" else "DEFERRED"
             record_id = workflow.record(

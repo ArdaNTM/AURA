@@ -176,8 +176,14 @@ uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs 
 # Inspect <packet-id>.operator-review.json as plain text in the private folder.
 # The displayed test plan comes from the proposal, not the independent reviewer.
 $ReviewedPacket = '<digest of the exact packet inspected>'
+# Optional: render a private, inert HTML view of the exact reviewed packet.
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs render --expected-packet $ReviewedPacket
 uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs defer --expected-packet $ReviewedPacket --reason 'Independent regression case still required'
 ~~~
+
+Open the generated `.operator-review.html` locally. It shows the exact changed
+lines, before/after, input digests, and untrusted proposed tests without scripts
+or external resources. It grants no approval and leaves the checkout unchanged.
 
 Use `reject` instead of `defer` when the selected proposal should not proceed.
 Record one disposition per packet; it will not overwrite a previous record,

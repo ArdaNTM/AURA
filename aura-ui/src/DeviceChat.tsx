@@ -692,19 +692,26 @@ export default function DeviceChat() {
         {transcription.review === null ? <>
           {transcription.microphoneAllowed && !transcription.working && <>
             <p className="text-sm text-cyan-200/80">
-              En fazla 15 saniye kaydet. Yazıya çevirmek için “Durdur ve yazıya çevir”i seç. Sadece durdurursan kayıt bu cihazda kalır.
+              En fazla 15 saniye kaydet. “Bir kez dinle” duraklayınca mikrofonu kapatır;
+              “Yazıya çevir”i seçmeden ses gönderilmez.
             </p>
             <div className="flex flex-wrap gap-2">
-              {transcription.microphone.phase === "idle" && !transcription.file &&
+              {transcription.microphone.phase === "idle" && !transcription.file && <>
                 <button type="button" className="astral-pill" disabled={busy || saving || voiceTurnBusy}
                   onClick={() => {
                     voice.stop();
                     transcription.startMicrophone(credential.current?.value ?? "");
-                  }}>Mikrofonu başlat</button>}
+                  }}>Mikrofonu başlat</button>
+                <button type="button" className="astral-pill" disabled={busy || saving || voiceTurnBusy}
+                  onClick={() => {
+                    voice.stop();
+                    transcription.startMicrophone(credential.current?.value ?? "", true);
+                  }}>Bir kez dinle</button>
+              </>}
               {transcription.microphone.phase === "recording" && <>
-                <button type="button" className="astral-pill"
-                  onClick={() => transcription.stopAndConvert(credential.current?.value ?? "")}>Durdur ve yazıya çevir</button>
-                {directOptIn && <button type="button" className="astral-pill"
+                {!transcription.microphone.oneShot && <button type="button" className="astral-pill"
+                  onClick={() => transcription.stopAndConvert(credential.current?.value ?? "")}>Durdur ve yazıya çevir</button>}
+                {directOptIn && !transcription.microphone.oneShot && <button type="button" className="astral-pill"
                   disabled={busy || saving || voiceTurnBusy || !!message.trim() || selectedClips.length > 0}
                   onClick={sendRecording}>Kaydı sohbete gönder</button>}
                 <button type="button" className="astral-pill"
@@ -718,7 +725,9 @@ export default function DeviceChat() {
             </div>
             <p role="status" className="text-sm text-cyan-200">
               {transcription.microphone.phase === "starting" ? "Mikrofon izni bekleniyor."
-                : transcription.microphone.phase === "recording" ? "Mikrofon açık, ses bu cihazda kaydediliyor."
+                : transcription.microphone.phase === "recording" ? transcription.microphone.oneShot
+                  ? "Mikrofon açık. Duraklayınca kapanacak; ses bu cihazda kalacak."
+                  : "Mikrofon açık, ses bu cihazda kaydediliyor."
                 : transcription.microphone.notice}
             </p>
           </>}

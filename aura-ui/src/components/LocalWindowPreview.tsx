@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { readSelectedLocalPng } from "../api/client";
 import { allowSceneCameraOcr } from "../spatial/sceneCameraOcr";
 import { copyWindowOcrRegion, encodeWindowOcr, type WindowOcrRegion } from "../vision/encodeWindowOcr";
+import { parseOcrPreviewLines, type OcrPreviewLine } from "../vision/localOcrLines";
 import { captureWindowPreview } from "../vision/localWindowPreview";
 
 const REGION_LABELS = {
@@ -23,6 +24,10 @@ export default function LocalWindowPreview() {
   const [region, setRegion] = useState<WindowOcrRegion | null>(null);
   const [readingText, setReadingText] = useState(false);
   const [result, setResult] = useState("");
+  const [locateLines, setLocateLines] = useState(false);
+  const [lines, setLines] = useState<OcrPreviewLine[]>([]);
+  const [selectedLine, setSelectedLine] = useState<number | null>(null);
+  const highlighted = selectedLine === null ? null : lines[selectedLine];
   const [language, setLanguage] = useState<"eng" | "tur" | "eng+tur">("tur");
   const canvas = useRef<HTMLCanvasElement>(null);
   const [frame, setFrame] = useState<ImageData | null>(null);
@@ -42,6 +47,8 @@ export default function LocalWindowPreview() {
       setReadingText(false);
       setFrame(null);
       setResult("");
+      setLines([]);
+      setSelectedLine(null);
       setProblem("");
       setConsent(false);
     };
@@ -89,6 +96,8 @@ export default function LocalWindowPreview() {
     setCrop(null);
     setReadingText(false);
     setResult("");
+    setLines([]);
+    setSelectedLine(null);
     setProblem("");
   }
 
@@ -166,15 +175,19 @@ export default function LocalWindowPreview() {
     setReadingText(true);
     setProblem("");
     setResult("");
+    setLines([]);
+    setSelectedLine(null);
     try {
       const ocr = await readSelectedLocalPng({
         image_base64: selection.png, language, confirmed: true,
+        ...(locateLines ? { line_boxes: true as const } : {}),
       }, job.signal);
       if (reading.current === job && !job.signal.aborted) {
         if (typeof ocr.text !== "string" || ocr.language !== language || ocr.trust !== "UNTRUSTED_OCR_TEXT"
             || ocr.cloud_used !== false || ocr.text.length > 32000) {
           throw new Error("Yerel metin okuma beklenmeyen bir yanıt verdi.");
         }
+        if (locateLines) setLines(parseOcrPreviewLines(ocr.lines, selection.crop.region, ocr.text));
         setResult(ocr.text || "Metin bulunamadı.");
       }
     } catch (error) {
@@ -258,13 +271,22 @@ export default function LocalWindowPreview() {
             <button type="button" className="astral-pill" onClick={previewRegion}>Okunacak alanı önizle</button>
           </div>
         </fieldset>
-        {crop && <canvas ref={cropCanvas} width={crop.region.width} height={crop.region.height} role="img"
-          aria-label="Yerel OCR’ye gidecek alanın gerçek piksel önizlemesi" className="h-auto max-w-full rounded border border-cyan-800" />}
+        {crop && <div className="relative w-fit max-w-full">
+          <canvas ref={cropCanvas} width={crop.region.width} height={crop.region.height} role="img"
+            aria-label="Yerel OCR’ye gidecek alanın gerçek piksel önizlemesi" className="block h-auto max-w-full outline outline-1 outline-cyan-800" />
+          {highlighted && <svg aria-hidden="true" viewBox={`0 0 ${crop.region.width} ${crop.region.height}`}
+            preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+            <rect x={highlighted.x} y={highlighted.y} width={highlighted.width} height={highlighted.height}
+              fill="#fbbf24" fillOpacity={0.28} stroke="#b45309" strokeWidth={2} vectorEffect="non-scaling-stroke" />
+          </svg>}
+        </div>}
         <label className="block text-xs">Metin okuma dili <select value={language} disabled={readingText}
           onChange={event => {
             const next = event.currentTarget.value;
             if (next === "tur" || next === "eng" || next === "eng+tur") {
               setResult("");
+              setLines([]);
+              setSelectedLine(null);
               setProblem("");
               setLanguage(next);
             }
@@ -272,12 +294,30 @@ export default function LocalWindowPreview() {
           <option value="tur">Türkçe</option><option value="eng">İngilizce</option>
           <option value="eng+tur">Türkçe ve İngilizce</option>
         </select></label>
+        <label className="flex items-start gap-2 text-sm text-slate-300">
+          <input type="checkbox" checked={locateLines} disabled={readingText} onChange={event => {
+            setLocateLines(event.currentTarget.checked);
+            setResult("");
+            setLines([]);
+            setSelectedLine(null);
+            setProblem("");
+          }} />
+          Satırları önizleme üzerinde incele
+        </label>
         <button type="button" className="astral-pill" disabled={!crop || readingText} onClick={() => void readPreview()}>
           {readingText ? "Yerelde okunuyor…" : "Önizlemedeki metni yerelde oku"}
         </button>
       </>}
-      {result && <div role="status"><p className="text-xs">Yerel OCR sonucu. Metin komut olarak çalıştırılmaz.</p>
-        <p className="whitespace-pre-wrap break-words">{result}</p></div>}
+      {result && <div><p role="status" className="text-xs">Yerel OCR sonucu. Metin komut olarak çalıştırılmaz.</p>
+        {lines.length > 0 ? <ol aria-label="Önizlemede bulunan satırlar" className="max-h-60 space-y-1 overflow-y-auto">
+          {lines.map((line, index) => <li key={index}>
+            <button type="button" aria-pressed={selectedLine === index}
+              className="astral-pill max-w-full whitespace-normal break-words text-start"
+              onClick={() => setSelectedLine(current => current === index ? null : index)}>
+              {index + 1}. {line.text}
+            </button>
+          </li>)}
+        </ol> : <p className="whitespace-pre-wrap break-words">{result}</p>}</div>}
     </>}
   </section>;
 }

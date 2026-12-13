@@ -483,7 +483,7 @@ def batch_cancel_record(batch, row):
             "plan_sha256": batch, "request_sha256": row.request_sha256}
 
 
-def decode_batch(path, expected):
+def read_batch(path, expected):
     path = path.absolute()
     parent = path.parent
     require(path == path.resolve() and BATCH_NAME.fullmatch(path.name),
@@ -491,7 +491,13 @@ def decode_batch(path, expected):
     with directory(parent) as fd:
         raw = read_at(fd, path.name, BATCH_LIMIT)
     require(hmac.compare_digest(digest(raw), expected), "Onaylanan toplu iş planı özeti eşleşmedi.")
-    return parent, batch_profile(json.loads(raw, object_pairs_hook=unique_pairs), parent, path.name)
+    plan = json.loads(raw, object_pairs_hook=unique_pairs)
+    return parent, plan, batch_profile(plan, parent, path.name)
+
+
+def decode_batch(path, expected):
+    parent, _, jobs = read_batch(path, expected)
+    return parent, jobs
 
 
 def batch_profile(plan, parent, filename):
@@ -533,6 +539,86 @@ def batch_profile(plan, parent, filename):
         require(len({getattr(row, name) for row in jobs}) == len(jobs),
                 "Her toplu iş ayrı dizin, anahtar, yerel kanal ve istek özeti gerektirir.")
     return jobs
+
+
+def partition_batch(args):
+    """Emit disjoint, executable v1 worker plans without reading job payloads or keys."""
+    source_parent, source, jobs = read_batch(args.plan, args.plan_sha256)
+    assignment = args.assignment.absolute()
+    out = args.output.absolute()
+    require(assignment == assignment.resolve() and out.parent == out.parent.resolve(),
+            "Atama girdisi ve çıktı üst dizini bağlantısız olmalı.")
+    require(not out.is_relative_to(source_parent),
+            "Çıktı kaynak işçi ağacının dışında yeni bir dizin olmalı.")
+    batch_name(assignment.name)
+    batch_name(out.name)
+    with directory(assignment.parent) as fd:
+        raw = read_at(fd, assignment.name, BATCH_LIMIT)
+    require(hmac.compare_digest(digest(raw), args.assignment_sha256), "İncelenen atama özeti eşleşmedi.")
+    spec = json.loads(raw, object_pairs_hook=unique_pairs)
+    require(isinstance(spec, dict) and set(spec) == {"version", "plan_sha256", "workers"}
+            and type(spec["version"]) is int and spec["version"] == 1
+            and spec["plan_sha256"] == args.plan_sha256 and isinstance(spec["workers"], list)
+            and 2 <= len(spec["workers"]) <= len(jobs),
+            "Atama aynı plana bağlı 2–8 ayrı işçi içermeli.")
+    keyed = {j.request_sha256: row for j, row in zip(jobs, source["jobs"], strict=True)}
+    budget = source["budget"]
+    seen = set()
+    named = set()
+    plans = []
+    summary = []
+    fields = {"name", "capacity_vram_mib", "max_jobs", "requests"}
+    for worker in spec["workers"]:
+        require(isinstance(worker, dict) and set(worker) == fields, "İşçi atama alanları geçersiz.")
+        name = batch_name(worker["name"])
+        require(name.casefold() not in named, "İşçi adları tekrar edemez.")
+        named.add(name.casefold())
+        capacity = batch_int(worker["capacity_vram_mib"], MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB)
+        count = batch_int(worker["max_jobs"], 1, 8)
+        # Capacity is an operator declaration, not a runtime measurement. A finite
+        # reviewed upper VRAM bound is required to actually enforce placement.
+        require(budget["max_vram_mib"] != UNBOUNDED_VRAM_MIB and budget["max_vram_mib"] <= capacity,
+                "Sabit VRAM üst sınırı işçinin beyan ettiği kapasiteye sığmalı.")
+        pins = worker["requests"]
+        require(isinstance(pins, list) and 1 <= len(pins) <= count, "İşçi iş sayısı kapasitesini aşıyor.")
+        rows = []
+        for value in pins:
+            key = batch_pin(value)
+            require(key in keyed and key not in seen, "Her onaylı iş tam bir işçiye atanmalı.")
+            seen.add(key)
+            rows.append(keyed[key])
+        plan = {**source, "jobs": rows}
+        batch_profile(plan, out / name, "approved.json")
+        plans.append((name, plan))
+        summary.append({"worker": name, "declared_capacity_vram_mib": capacity,
+                        "plan_sha256": digest(encode(plan)), "requests": pins})
+    require(seen == set(keyed), "Atama bütün onaylı işleri içermeli.")
+    index = {"schema": "aura.local-gpu-partition.v1", "source_plan_sha256": args.plan_sha256,
+             "assignment_sha256": args.assignment_sha256, "workers": summary}
+    # This is staging, not migration: never partition an already populated local
+    # worker tree (including a cancelled, attempted, or completed job directory).
+    # If old copies exist elsewhere, the operator must retire them; this command
+    # can neither revoke copies nor override one-shot controller receipts.
+    with ExitStack() as stack, directory(out.parent) as parent_fd:
+        for row in jobs:
+            fd = stack.enter_context(directory(row.directory))
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise WorkerError("İşçi dizini kullanımda; atama yapılmadı.") from None
+            require(not os.listdir(fd), "Yalnız başlamamış, boş işçi dizinleri bölünebilir.")
+        os.mkdir(out.name, 0o700, dir_fd=parent_fd)
+        with directory(out) as fd:
+            for name, plan in plans:
+                os.mkdir(name, 0o700, dir_fd=fd)
+                with directory(out / name) as worker_fd:
+                    for row in plan["jobs"]:
+                        os.mkdir(row["directory"], 0o700, dir_fd=worker_fd)
+                    write_once(worker_fd, "approved.json", plan)
+            index_sha = write_once(fd, "partition.json", index)
+        os.fsync(parent_fd)
+    return {"status": "private_partition_prepared_not_started", "partition_sha256": index_sha,
+            "workers": summary}
 
 
 def collect_batch(args):
@@ -922,6 +1008,12 @@ def main():
     prepare.add_argument("--spec", type=Path, required=True)
     prepare.add_argument("--spec-sha256", type=pin, required=True)
     prepare.add_argument("--output", type=Path, required=True)
+    partition = sub.add_parser("partition-batch", help="İncelenen atamadan ayrı hazırlanan işçi planları üret.")
+    partition.add_argument("--plan", type=Path, required=True)
+    partition.add_argument("--plan-sha256", type=pin, required=True)
+    partition.add_argument("--assignment", type=Path, required=True)
+    partition.add_argument("--assignment-sha256", type=pin, required=True)
+    partition.add_argument("--output", type=Path, required=True)
     for name in ("pull-batch", "inspect-batch", "recover-batch-result"):
         batch = sub.add_parser(name)
         batch.add_argument("--plan", type=Path, required=True)
@@ -992,6 +1084,9 @@ def main():
     require(sys.platform == "linux", "Bu işlem Linux ya da WSL2 gerektirir.")
     if args.action == "prepare-batch":
         sys.stdout.write(encode(prepare_batch(args)).decode("utf-8"))
+        return 0
+    if args.action == "partition-batch":
+        sys.stdout.write(encode(partition_batch(args)).decode("utf-8"))
         return 0
     if args.action in {"pull-batch", "inspect-batch"}:
         report, status = process_batch(args)

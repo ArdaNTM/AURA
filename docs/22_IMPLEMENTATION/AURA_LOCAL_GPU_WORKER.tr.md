@@ -510,3 +510,41 @@ yeni dosya özetleri ve kaynak sayısı bulunur; kaynak metin basılmaz.
 özetini** onayla ve mevcut tek iş `offer` / `pull` akışını yeni bir kanal
 anahtarı ve kendi iş bütçesiyle kullan. Sonuç metni güvenilmez veridir;
 hiçbir model yanıtı araç çağrısı, komut veya onay olarak işlenmez.
+
+### Hazırlanmış toplu işi ayrı işçilere böl
+
+`partition-batch`, başlamamış bir paketin boş `worker` ağacındaki onaylı
+planı, her işin tam bir işçiye gittiği ayrı v1 alt planlara böler. İşçi başına
+beyan edilen VRAM kapasitesi ve görev sayısı üst sınırı kontrol edilir.
+Kaynak plan sonlu bir `max_vram_mib` taşımalıdır ve bu sınır her işçiye
+sığmalıdır. Kapasite beyanı bir ölçüm değildir; çekme sırasında mevcut
+işçi kabulü, GPU kirası ve VRAM sınırları yine uygulanır.
+
+Özel, 0600 atama JSON'u şu biçimdedir (yer tutucular tam SHA-256 ile değiştirilir):
+
+```json
+{
+  "version": 1,
+  "plan_sha256": "<kaynak-plan-sha256>",
+  "workers": [
+    {"name":"birinci","capacity_vram_mib":6144,"max_jobs":2,"requests":["<istek-1-sha256>"]},
+    {"name":"ikinci","capacity_vram_mib":8192,"max_jobs":1,"requests":["<istek-2-sha256>"]}
+  ]
+}
+```
+
+```sh
+python3 -IB scripts/local_gpu_exchange.py partition-batch \
+  --plan /ozel/paket/worker/approved.json --plan-sha256 "$PLAN_SHA" \
+  --assignment /ozel/atama.json --assignment-sha256 "$ATAMA_SHA" \
+  --output /ozel/isci-planlari
+```
+
+Her işçi için ayrı `approved.json`, 0700 boş iş dizinleri ve özel
+`partition.json` özeti çıkar. Kanal anahtarları, iş içeriği, sonuçlar ve
+sertifikalar kopyalanmaz; ağ ya da Ollama çağrısı yapılmaz. Bölmeden sonra
+eski işçi planını kullanma: araç başka bir makinedeki kopyayı iptal etmez.
+Koordinatörde özgün istekler ve tek kullanımlık teklifler korunur.
+İşçiye yalnız kendi alt planını ve ilgili ayrı kanal malzemesini ver;
+`pull-batch --plan-sha256` için o alt planın özetini kullan. Başladıktan sonra
+işi yeniden dağıtmak için bu araç kullanılmaz; mevcut kurtarma akışı geçerlidir.

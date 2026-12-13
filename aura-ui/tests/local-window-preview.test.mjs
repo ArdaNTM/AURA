@@ -107,3 +107,18 @@ test("only the encoded preview tied to the current frame and region is sent", ()
   assert.match(src, /image_base64: selection\.png/);
   assert.doesNotMatch(src, /encodeWindowOcr\(source\)/);
 });
+
+test("OCR locations remain pixel-bounded and tied to the exact selected text", async () => {
+  const { parseOcrPreviewLines } = await import("../src/vision/localOcrLines.ts");
+  const frame = { width: 40, height: 20 };
+  const voice = { text: "Başlık", x: 2, y: 1, width: 33, height: 8 };
+  assert.deepEqual(parseOcrPreviewLines([voice], frame, "Başlık"), [voice]);
+  assert.deepEqual(parseOcrPreviewLines([], frame, ""), []);
+  assert.throws(() => parseOcrPreviewLines([voice], frame, "Different text"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, x: -1 }], frame, "Başlık"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, width: 41 }], frame, "Başlık"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, y: 0.5 }], frame, "Başlık"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, text: "A\u202EB" }], frame, "A\u202EB"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, extra: true }], frame, "Başlık"));
+  assert.throws(() => parseOcrPreviewLines(Array(257).fill(voice), frame, ""));
+});

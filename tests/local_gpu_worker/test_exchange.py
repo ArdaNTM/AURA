@@ -162,7 +162,7 @@ class LocalHttpsWorker(unittest.TestCase):
             items = [dict(directory=f"task-{i}", channel_key=f"key-{i}", trust_ca="peer.crt",
                           channel_port=port, offer_host_port=port, server_cert_sha256=cert_sha,
                           message=f"  Kısa Türkçe özeti hazırla {i}.  ") for i, port in enumerate(ports)]
-            budget = {"context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1048576}
+            budget = {"context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1600}
             spec = dict(version=1, model=TAG, model_sha256=DIGEST, budget=budget, jobs=items)
             encoded = json.dumps(spec, ensure_ascii=False).encode()
             source.write_bytes(encoded)
@@ -191,6 +191,38 @@ class LocalHttpsWorker(unittest.TestCase):
             run(*prep, source_pin, code=2)  # Existing reviewed outputs are untouched.
             self.assertEqual(hashlib.sha256(plan.read_bytes()).hexdigest(), data["plan_sha256"])
 
+            assignment = root / "assignment.json"
+            shards = root / "assigned"
+            caps = [{"name": f"worker-{i}", "capacity_vram_mib": 1600 + i, "max_jobs": 1,
+                     "requests": [row["request_sha256"]]} for i, row in enumerate(data["jobs"])]
+
+            def partition(workers, *, wrong_pin=False, code=0):
+                raw = json.dumps({"version": 1, "plan_sha256": data["plan_sha256"],
+                                  "workers": workers}).encode()
+                assignment.write_bytes(raw)
+                assignment.chmod(0o600)
+                return run("partition-batch", "--plan", plan, "--plan-sha256", data["plan_sha256"],
+                           "--assignment", assignment, "--assignment-sha256",
+                           "d" * 64 if wrong_pin else hashlib.sha256(raw).hexdigest(),
+                           "--output", shards, code=code)
+
+            partition(caps, wrong_pin=True, code=2)
+            partition([caps[0], {**caps[1], "requests": caps[0]["requests"]}], code=2)
+            partition([caps[0], {**caps[1], "name": caps[0]["name"].upper()}], code=2)
+            partition([caps[0], {**caps[1], "capacity_vram_mib": 1599}], code=2)
+            (worker / "task-0" / "attempt-marker").touch()
+            partition(caps, code=2)
+            (worker / "task-0" / "attempt-marker").unlink()
+            self.assertFalse(shards.exists())
+            placed = json.loads(partition(caps).stdout)
+            self.assertEqual(placed["status"], "private_partition_prepared_not_started")
+            self.assertEqual(requests, [], "Partitions must not start or contact Ollama")
+            index = shards / "partition.json"
+            self.assertEqual(placed["partition_sha256"], hashlib.sha256(index.read_bytes()).hexdigest())
+            self.assertEqual(index.stat().st_mode & 0o777, 0o600)
+            partition(caps, code=2)
+            self.assertEqual(placed["partition_sha256"], hashlib.sha256(index.read_bytes()).hexdigest())
+
             collect = ["collect-batch", "--plan", controller / plan.name, "--plan-sha256", data["plan_sha256"]]
             waiting = controller / "waiting.json"
             run(*collect, "--output", waiting)
@@ -206,13 +238,19 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual(json.loads(stored.read_bytes())["message"], items[i]["message"].strip())
                 self.assertEqual(list((worker / job_name).iterdir()), [])
                 self.assertFalse((controller / f"key-{i}").exists())
-                for side in (controller, worker):
+                assigned = shards / f"worker-{i}"
+                self.assertEqual(set(x.name for x in assigned.iterdir()), {"approved.json", job_name})
+                self.assertFalse(list((assigned / job_name).iterdir()))
+                self.assertEqual([x["request_sha256"] for x in json.loads(
+                    (assigned / "approved.json").read_bytes())["jobs"]], [row["request_sha256"]])
+                for side in (controller, assigned):
                     credential = side / f"key-{i}"
                     credential.write_text("aura-gpu-" + str(i) * 43 + "\n")
                     credential.chmod(0o600)
                 args = ["offer", "--directory", controller / job_name, "--channel-key-file", controller / f"key-{i}",
                         "--cert", cert, "--tls-key", key, "--channel-port", str(port),
-                        "--request-sha256", row["request_sha256"], "--model", TAG, "--model-sha256", DIGEST]
+                        "--request-sha256", row["request_sha256"], "--model", TAG, "--model-sha256", DIGEST,
+                        "--max-vram-mib", "1600"]
                 daemon = subprocess.Popen([sys.executable, "-IB", SCRIPT, *args], stdout=subprocess.PIPE,
                                           stderr=subprocess.PIPE, text=True)
                 self.addCleanup(self.close_server, daemon)
@@ -221,15 +259,19 @@ class LocalHttpsWorker(unittest.TestCase):
                     self.assertTrue(selector.select(timeout=5))
                 self.assertEqual(json.loads(daemon.stdout.readline())["status"], "local_https_offer_ready")
                 daemons.append(daemon)
-            shutil.copyfile(cert, worker / "peer.crt")
-            pull = run("pull-batch", "--plan", plan, "--plan-sha256", data["plan_sha256"],
-                       "--gpu-lease-dir", lease, "--port", str(model_port), "--timeout", "8")
-            self.assertEqual([x["status"] for x in json.loads(pull.stdout)["jobs"]], ["delivered", "delivered"])
+            for i, shard in enumerate(placed["workers"]):
+                assigned = shards / shard["worker"]
+                shutil.copyfile(cert, assigned / "peer.crt")
+                assigned_lease = root / f"lease-{i}"
+                assigned_lease.mkdir(mode=0o700)
+                pull = run("pull-batch", "--plan", assigned / "approved.json", "--plan-sha256", shard["plan_sha256"],
+                           "--gpu-lease-dir", assigned_lease, "--port", str(model_port), "--timeout", "8")
+                self.assertEqual([x["status"] for x in json.loads(pull.stdout)["jobs"]], ["delivered"])
             for i, daemon in enumerate(daemons):
                 _, err = daemon.communicate(timeout=5)
                 self.assertEqual(daemon.returncode, 0, err)
                 self.assertEqual((controller / f"task-{i}" / "result.json").read_bytes(),
-                                 (worker / f"task-{i}" / "result.json").read_bytes())
+                                 (shards / f"worker-{i}" / f"task-{i}" / "result.json").read_bytes())
             approvals = []
             for row in data["jobs"]:
                 raw = (controller / row["directory"] / "result.json").read_bytes()
@@ -247,7 +289,7 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(report.stat().st_mode & 0o777, 0o600)
             self.assertEqual(summary["report_sha256"], hashlib.sha256(raw).hexdigest())
             entries = json.loads(raw)["jobs"]
-            self.assertEqual(entries[0]["reply"], json.loads((worker / "task-0" / "result.json").read_bytes())["reply"])
+            self.assertEqual(entries[0]["reply"], json.loads((shards / "worker-0" / "task-0" / "result.json").read_bytes())["reply"])
             self.assertEqual(set(entries[1]), {"request_sha256", "status"})
             run(*collect, "--output", report, "--include-result", approvals[1], code=2)
             self.assertEqual(report.read_bytes(), raw)

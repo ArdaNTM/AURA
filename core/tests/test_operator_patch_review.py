@@ -96,3 +96,42 @@ def test_cli_runs_preparation_and_disposition_without_printing_proposed_source(
                                           "--reason", "Atanan değişiklik istenmedi"])
     assert main() == 0
     assert "Uygulama yetkisi verilmedi" in capsys.readouterr().out
+
+
+def test_private_visual_review_is_inert_deterministic_and_not_an_approval(operation):
+    op, base, _ = operation
+    unsafe = "<img src=https://invalid.example/hidden onerror=alert(1)>"
+    extra = {**RESPONSE, "summary": unsafe, "test_plan": "Do not run: " + unsafe,
+             "new": RESPONSE["new"] + "  # " + unsafe + "\u202e"}
+    draft = op._queue.stage(base, extra)["draft_id"]
+    packet_id = op.prepare(draft, expected_release=base.release_digest)
+    cmd = {"expected_release": base.release_digest, "expected_packet": packet_id}
+    docs = op.records / (packet_id + ".operator-review.html")
+    digest = op.render(draft, **cmd)
+    payload = docs.read_bytes()
+    assert hashlib.sha256(payload).hexdigest() == digest
+    page = payload.decode()
+    assert "Content-Security-Policy" in page and "script-src 'none'; connect-src 'none'" in page
+    assert "<img" not in page and "&lt;img" in page
+    assert "\u202e" not in page and "⟦U+202E⟧" in page
+    assert packet_id in page and "çalıştırılmamış testler" in page
+    assert docs.stat().st_mode & 0o077 == 0
+    assert not list(op.records.glob("*.disposition.json"))
+    assert (op._queue.checkout / REL).read_text() == SOURCE
+    with pytest.raises(FileExistsError):
+        op.render(draft, **cmd)
+    assert docs.read_bytes() == payload
+
+
+def test_render_requires_identical_verified_packet_and_current_source(operation):
+    op, base, draft = operation
+    packet_id = op.prepare(draft, expected_release=base.release_digest)
+    cmd = {"expected_release": base.release_digest, "expected_packet": packet_id}
+    with pytest.raises(PatchRejected, match="packet differs"):
+        op.render(draft, **{**cmd, "expected_packet": "f" * 64})
+    with pytest.raises(PatchRejected):
+        op.render(draft, **{**cmd, "expected_release": "sha256:" + "f" * 64})
+    (op.records / f"{packet_id}.operator-review.json").write_text("{}\n")
+    with pytest.raises(PatchRejected, match="does not match"):
+        op.render(draft, **cmd)
+    assert not list(op.records.glob("*.html"))
