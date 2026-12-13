@@ -43,3 +43,34 @@ bu aşamada sınanmadı.
 Kaynaklar: [Ollama çalışan modeller](https://docs.ollama.com/api/ps),
 [Ollama metin çağrısı](https://docs.ollama.com/api/chat) ve
 [boş sohbetle model yükleme davranışı](https://github.com/ollama/ollama/blob/main/server/routes.go).
+
+## Yerel uygulama ve çalışan arasında tek iş teslimi
+
+`local_gpu_handoff.py` hazırlama, açık çalıştırma ve sonuç okuma adımlarını
+ayırır. Aynı yetkili Linux hesabındaki bir uygulama, yerel aracın beklediği
+`{"message":"…" }` biçimindeki tek UTF-8 nesneyi standart girdiden hazırlar.
+Komut istemi ekrana basmaz. Her iş için **yeni**, aynı hesaba ait ve 0700
+izinli bir yerel dizin kullan; bunu ağ sürücüsüne veya eşitleme klasörüne
+koyma. İş ve yanıtın kendisi dizinde açık metindir ve otomatik silinmez.
+Uygulama yalnız onaylanan işin SHA-256 değerini çalıştırma adımına ayrı,
+güvenilen kanaldan iletmelidir. Özet şifreleme veya başka bir Unix
+hesabına yetki vermez.
+
+```bash
+is=$(mktemp -d)
+# Örnekteki dosya: yalnız onaylanan tek mesajı içeren özel yerel girdi.
+python3 -B scripts/local_gpu_handoff.py prepare --directory "$is" < "$ONAYLI_GIRDI"
+python3 -B scripts/local_gpu_handoff.py run --directory "$is" \
+  --request-sha256 "$ONAYLANAN_IS_SHA256" \
+  --model aura-qwen:q4 --model-sha256 "$MODELIN_BAGIMSIZ_OLLAMA_SHA256_DEGERI"
+python3 -B scripts/local_gpu_handoff.py read --directory "$is" \
+  --request-sha256 "$ONAYLANAN_IS_SHA256" --result-sha256 "$DOGRULANAN_SONUC_SHA256"
+```
+
+`run` sonucu ve istemi ekrana dökmez, yalnız sonuç dosyasının özetini
+verir. `read` sonucu göstermeden önce iki özeti birlikte kontrol eder.
+Modeli, portu veya ısıtmayı iş dosyası seçemez. Aynı işin eşzamanlı
+çalıştırılması ve mevcut sonuç üzerine yazma reddedilir; hata sonrasında
+otomatik tekrar yoktur. Bu, aynı makinede ve aynı hesapta bir iş teslimi
+yoludur; Oracle kuyruğu, ağ dinleyicisi, kimlik paylaşımı ve gerçek GPU
+kabulü değildir.

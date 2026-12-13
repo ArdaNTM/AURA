@@ -4,6 +4,9 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 import http.client
+import io
+import mimetypes
+import os
 from hashlib import sha256
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,9 +29,43 @@ ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javasc
 MAX_BODY = 17000
 
 
+def load_stock(bundle: Path, expected_digest: str, expected_commit: str):
+    """Reuse the paired Web artifact verifier and serve an immutable snapshot."""
+    sys.path.insert(0, str(ROOT.parents[1] / "core" / "deployment" / "oci"))
+    from oci_a1_web_bundle import HEX40, MANIFEST, MAX_BUNDLE, read_bundle
+    from zipfile import ZipFile, BadZipFile
+    if not DIGEST.fullmatch(expected_digest) or not HEX40.fullmatch(expected_commit):
+        raise ValueError("Sabit Web paketi kimliği gerekli.")
+    with os.fdopen(os.open(bundle, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as source:
+        metadata = os.fstat(source.fileno())
+        limit = MAX_BUNDLE + 2 * 1024 * 1024
+        if not stat.S_ISREG(metadata.st_mode) or not 1 <= metadata.st_size <= limit:
+            raise ValueError("Sınırlı normal Web ZIP dosyası gerekli.")
+        payload = source.read(limit + 1)
+    if len(payload) > limit or not hmac.compare_digest(sha256(payload).hexdigest(), expected_digest):
+        raise ValueError("Web paketi özeti uyuşmuyor.")
+    try:
+        files = read_bundle(io.BytesIO(payload))
+        with ZipFile(io.BytesIO(payload)) as archive:
+            if json.loads(archive.read(MANIFEST)).get("commit") != expected_commit:
+                raise ValueError("Web paketi commit kimliği uyuşmuyor.")
+    except (BadZipFile, UnicodeError, RecursionError, RuntimeError) as error:
+        raise ValueError("Web arşivi doğrulanamadı.") from error
+    if not any(re.fullmatch(r"assets/DeviceChat-[A-Za-z0-9_-]+\.js", name) for name in files):
+        raise ValueError("Derlenmiş AURA cihaz görünümü bulunamadı.")
+    result = {"/cihaz": (files["index.html"], "text/html"),
+              "/aura.webmanifest": (files["aura.webmanifest"], "application/manifest+json")}
+    for name, body in files.items():
+        if not name.startswith(("assets/", "app-icons/")):
+            continue
+        mime = "text/javascript" if name.endswith((".js", ".mjs")) else mimetypes.guess_type(name)[0]
+        if mime:
+            result["/" + name] = (body, mime)
+    return result
+
+
 def private_bytes(path: Path) -> bytes:
     # Only the gateway service user may read or replace its configuration.
-    import os
     flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
     with os.fdopen(os.open(path, flags), "rb") as stream:
         info = os.fstat(stream.fileno())
@@ -40,25 +77,136 @@ def private_bytes(path: Path) -> bytes:
     return data
 
 
+SESSION_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}")
+SESSION_FIELDS = {"device", "digest", "expires"}
+MAX_LIFETIME = 7 * 86400
+
+
+def session_registry(path: Path):
+    return parse_session_registry(json.loads(private_bytes(path), object_pairs_hook=_unique_pairs))
+
+
+def parse_session_registry(values):
+    if not isinstance(values, dict) or set(values) != {"version", "account", "sessions"}:
+        raise ValueError("Sürüm 1 cihaz kaydı gerekli.")
+    account, sessions = values["account"], values["sessions"]
+    if (type(values["version"]) is not int or values["version"] != 1
+            or not isinstance(account, str) or not SESSION_ID.fullmatch(account)
+            or not isinstance(sessions, list) or len(sessions) > 32):
+        raise ValueError("Cihaz kaydı geçersiz.")
+    devices, digests = set(), set()
+    for entry in sessions:
+        if not isinstance(entry, dict) or set(entry) != SESSION_FIELDS:
+            raise ValueError("Cihaz kaydı geçersiz.")
+        device, digest, valid_until = (entry["device"], entry["digest"], entry["expires"])
+        if (not isinstance(device, str) or not SESSION_ID.fullmatch(device) or device in devices
+                or not isinstance(digest, str) or not DIGEST.fullmatch(digest) or digest in digests
+                or type(valid_until) is not int or not 1 <= valid_until <= 2**53 - 1):
+            raise ValueError("Cihaz kaydı geçersiz.")
+        devices.add(device)
+        digests.add(digest)
+    return values
+
+
 def allowed(path: Path, key: str) -> bool:
     if DEVICE_KEY.fullmatch(key) is None:
         return False
     try:
+        # Legacy allowlists are supported without silently extending an
+        # expired v1 token. They must be explicitly replaced by the operator.
         values = json.loads(private_bytes(path), object_pairs_hook=_unique_pairs)
-        if (not isinstance(values, dict) or set(values) != {"device_sha256"}
-                or not isinstance(values["device_sha256"], list) or len(values["device_sha256"]) > 32
-                or any(not isinstance(item, str) or DIGEST.fullmatch(item) is None
-                       for item in values["device_sha256"])):
-            return False
         digest = sha256(key.encode("ascii")).hexdigest()
-        return any(hmac.compare_digest(digest, item) for item in values["device_sha256"])
+        if isinstance(values, dict) and set(values) == {"device_sha256"}:
+            entries = values["device_sha256"]
+            return (isinstance(entries, list) and len(entries) <= 32
+                    and all(isinstance(item, str) and DIGEST.fullmatch(item) for item in entries)
+                    and any(hmac.compare_digest(digest, item) for item in entries))
+        import time
+
+        registry = parse_session_registry(values)
+        now = int(time.time())
+        return any(now < item["expires"] and hmac.compare_digest(digest, item["digest"])
+                   for item in registry["sessions"])
     except (OSError, ValueError, RecursionError):
         return False
+
+
+def session_command(args):
+    """Update an owner-private registry without exposing an HTTP admin route."""
+    import fcntl
+    import os
+    from tempfile import NamedTemporaryFile
+    import time
+
+    path = args.registry.absolute()
+    parent = path.parent
+    if not SESSION_ID.fullmatch(args.identity):
+        raise ValueError("Kimlik küçük harf, sayı, alt çizgi veya tire olmalı.")
+    if parent.resolve(strict=True) != parent:
+        raise ValueError("Özel kayıt dizini bağlantı olmamalı.")
+    info = parent.stat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError("Cihaz kayıt dizini bu hesaba ait ve 0700 kipli olmalı.")
+    if args.command == "issue-session" and not sys.stdout.isatty():
+        raise ValueError("Yeni anahtar yalnızca etkileşimli terminalde gösterilir.")
+    lock = parent / (path.name + ".lock")
+    fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    with os.fdopen(fd, "wb") as lease:
+        ls = os.fstat(lease.fileno())
+        if not stat.S_ISREG(ls.st_mode) or ls.st_uid != os.getuid() or ls.st_nlink != 1 or ls.st_mode & 0o077:
+            raise ValueError("Özel kayıt kilidi geçersiz.")
+        fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        key = None
+        if args.command == "init-sessions":
+            registry = {"version": 1, "account": args.identity, "sessions": []}
+        else:
+            registry = session_registry(path)
+            if args.command == "revoke-session":
+                if not any(item["device"] == args.identity for item in registry["sessions"]):
+                    raise ValueError("Cihaz kayıtlı değil.")
+                registry["sessions"] = [item for item in registry["sessions"] if item["device"] != args.identity]
+            else:
+                now = int(time.time())
+                if not 60 <= args.seconds <= MAX_LIFETIME:
+                    raise ValueError("Süre 60–604800 saniye arasında olmalı.")
+                registry["sessions"] = [item for item in registry["sessions"]
+                                        if item["device"] != args.identity and item["expires"] > now]
+                if len(registry["sessions"]) >= 32:
+                    raise ValueError("En fazla 32 etkin cihaz oturumu olabilir.")
+                key = "aura-web-" + secrets.token_urlsafe(32)
+                registry["sessions"].append({"device": args.identity, "digest": sha256(key.encode("ascii")).hexdigest(),
+                                             "expires": now + args.seconds})
+        with NamedTemporaryFile(mode="wb", prefix=".aura-sessions-", dir=parent, delete=False) as out:
+            staged = Path(out.name)
+            try:
+                payload = (json.dumps(registry, separators=(",", ":"), sort_keys=True) + "\n").encode("ascii")
+                if len(payload) > 8192:
+                    raise ValueError("Cihaz kaydı çok büyük.")
+                out.write(payload)
+                out.flush()
+                os.fsync(out.fileno())
+                if args.command == "init-sessions":
+                    os.link(staged, path, follow_symlinks=False)
+                else:
+                    os.replace(staged, path)
+                directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(directory)
+                finally:
+                    os.close(directory)
+            finally:
+                staged.unlink(missing_ok=True)
+        if key is not None:
+            print("Cihaz sohbet anahtarı:", key)
+        else:
+            print("Cihaz kaydı güncellendi.")
+    return 0
 
 
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
     def __init__(self, address, context):
+        self.stock_assets = {}
         super().__init__(address, Handler)
         self.context = context
         self.slots = threading.BoundedSemaphore(16)
@@ -101,6 +249,7 @@ class Handler(BaseHTTPRequestHandler):
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; "
+                                       "style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; "
                                        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
         }.items():
@@ -213,6 +362,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.correct_host():
             self.fail(403)
+        elif self.path in self.server.stock_assets:
+            self.send_data(200, *self.server.stock_assets[self.path])
         elif self.path not in ASSETS:
             self.fail(404)
         else:
@@ -294,13 +445,32 @@ class Parser(argparse.ArgumentParser):
 def main():
     parser = Parser(description="İsteğe bağlı AURA HTTPS sohbet ağ geçidi")
     sub = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
+    for name, help_text in (
+        ("init-sessions", "Özel v1 cihaz kaydı oluştur"),
+        ("issue-session", "Bir cihaz için süreli anahtarı oluştur ya da yenile"),
+        ("revoke-session", "Cihaz anahtarını iptal et"),
+    ):
+        command = sub.add_parser(name, help=help_text)
+        command.add_argument("--registry", type=Path, required=True)
+        command.add_argument("--account" if name == "init-sessions" else "--device",
+                             dest="identity", required=True)
+        if name == "issue-session":
+            command.add_argument("--seconds", type=int, default=3600)
     sub.add_parser("new-device", help="Yetkilendirilmemiş rastgele bir cihaz anahtarı üret")
     serve = sub.add_parser("serve")
     for flag in ("cert", "tls-key", "core-key-file", "devices"):
         serve.add_argument("--" + flag, required=True, type=Path)
     serve.add_argument("--port", type=_port, default=8443)
     serve.add_argument("--core-port", type=_port, default=8000)
+    serve.add_argument("--stock-web-bundle", type=Path)
+    serve.add_argument("--stock-web-sha256")
+    serve.add_argument("--stock-web-commit")
     args = parser.parse_args()
+    if args.command in {"init-sessions", "issue-session", "revoke-session"}:
+        try:
+            return session_command(args)
+        except (OSError, ValueError, RecursionError):
+            parser.exit(2, "Cihaz işlemi yapılamadı; özel kayıt, kimlik veya süre geçersiz.\n")
     if args.command == "new-device":
         if not sys.stdout.isatty():
             parser.exit(2, "Cihaz anahtarı yalnızca terminalde gösterilir.\n")
@@ -317,14 +487,19 @@ def main():
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(args.cert, args.tls_key)
+        identities = (args.stock_web_bundle, args.stock_web_sha256, args.stock_web_commit)
+        if any(value is not None for value in identities) and not all(identities):
+            raise ValueError("Web paketi, SHA-256 ve commit birlikte gerekli.")
+        stock = load_stock(*identities) if all(identities) else {}
         with Gateway(("127.0.0.1", args.port), context) as gateway:
+            gateway.stock_assets = stock
             gateway.host = "127.0.0.1" if args.port == 443 else f"127.0.0.1:{args.port}"
             gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices
             print(f"AURA HTTPS sohbeti: https://{gateway.host}/", flush=True)
             gateway.serve_forever()
     except KeyboardInterrupt:
         return 0
-    except (ValueError, OSError):
+    except (ImportError, ValueError, OSError):
         parser.exit(2, "HTTPS ağ geçidi başlatılamadı; özel dosyaları ve sertifikayı kontrol et.\n")
 
 

@@ -184,6 +184,8 @@ def _selected_paths(entries: dict[str, GitEntry], locked: dict[str, str]) -> lis
             raise BundleError("Yerel HTTPS sohbetinin dosya grubu eksik.")
         gateway = HTTPS_CHAT
     paths = REQUIRED | OPTIONAL.intersection(entries) | preview | gateway
+    if gateway and "aura-ui/src/DeviceChat.tsx" in locked:
+        paths.add(OCI_PREFIX + "oci_a1_web_bundle.py")
     runtime = {path for path in entries if path.startswith(CORE_PREFIX)}
     if CORE_PREFIX + "__main__.py" not in runtime:
         raise BundleError("Temel AURA Core giriş dosyası eksik.")
