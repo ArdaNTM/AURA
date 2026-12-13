@@ -1,13 +1,26 @@
 import { useEffect, useRef, useState } from "react";
 import { readSelectedLocalPng } from "../api/client";
 import { allowSceneCameraOcr } from "../spatial/sceneCameraOcr";
-import { encodeWindowOcr } from "../vision/encodeWindowOcr";
+import { copyWindowOcrRegion, encodeWindowOcr, type WindowOcrRegion } from "../vision/encodeWindowOcr";
 import { captureWindowPreview } from "../vision/localWindowPreview";
+
+const REGION_LABELS = {
+  x: "Soldan başlangıç", y: "Üstten başlangıç", width: "Bölge genişliği", height: "Bölge yüksekliği",
+} as const;
+const FIELDS = Object.keys(REGION_LABELS) as Array<keyof WindowOcrRegion>;
+
+type ApprovedCrop = { frame: ImageData; pixels: ImageData; region: WindowOcrRegion };
 
 export default function LocalWindowPreview() {
   const active = useRef<AbortController | null>(null);
   const reading = useRef<AbortController | null>(null);
   const drawn = useRef<ImageData | null>(null);
+  const approved = useRef<ApprovedCrop | null>(null);
+  const encoded = useRef<{ crop: ApprovedCrop; png: string } | null>(null);
+  const drag = useRef<{ x: number; y: number; pointer: number } | null>(null);
+  const cropCanvas = useRef<HTMLCanvasElement>(null);
+  const [crop, setCrop] = useState<ApprovedCrop | null>(null);
+  const [region, setRegion] = useState<WindowOcrRegion | null>(null);
   const [readingText, setReadingText] = useState(false);
   const [result, setResult] = useState("");
   const [language, setLanguage] = useState<"eng" | "tur" | "eng+tur">("tur");
@@ -17,21 +30,28 @@ export default function LocalWindowPreview() {
   const [consent, setConsent] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => {
-    const hide = () => {
-      if (document.visibilityState === "visible") return;
+    const hide = (event: Event | true) => {
+      if (event !== true && document.visibilityState === "visible") return;
       active.current?.abort();
       reading.current?.abort();
       reading.current = null;
       drawn.current = null;
+      approved.current = encoded.current = drag.current = null;
+      setCrop(null);
+      setRegion(null);
       setReadingText(false);
       setFrame(null);
       setResult("");
       setProblem("");
       setConsent(false);
     };
+    const clearPage = () => hide(true);
     document.addEventListener("visibilitychange", hide);
+    window.addEventListener("pagehide", clearPage);
     return () => {
       document.removeEventListener("visibilitychange", hide);
+      window.removeEventListener("pagehide", clearPage);
+      approved.current = encoded.current = drag.current = null;
       active.current?.abort();
       active.current = null;
       reading.current?.abort();
@@ -48,6 +68,56 @@ export default function LocalWindowPreview() {
       drawn.current = null;
     }
   }, [frame]);
+  useEffect(() => {
+    encoded.current = null;
+    const target = cropCanvas.current;
+    const context = target?.getContext("2d", { alpha: false });
+    if (!crop || !target || !context || approved.current !== crop) return;
+    try {
+      context.putImageData(crop.pixels, 0, 0);
+      encoded.current = { crop, png: encodeWindowOcr(target) };
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Okuma alanı hazırlanamadı.");
+    }
+  }, [crop]);
+
+  function clearCrop() {
+    reading.current?.abort();
+    reading.current = null;
+    approved.current = encoded.current = null;
+    drag.current = null;
+    setCrop(null);
+    setReadingText(false);
+    setResult("");
+    setProblem("");
+  }
+
+  function chooseRegion(selected: WindowOcrRegion) {
+    clearCrop();
+    setRegion(selected);
+  }
+
+  function previewRegion() {
+    if (!canReadLocal || !frame || !region || drawn.current !== frame || active.current) return;
+    clearCrop();
+    try {
+      const pixels = copyWindowOcrRegion(frame, region);
+      const next = { frame, pixels: new ImageData(pixels, region.width, region.height), region };
+      approved.current = next;
+      setCrop(next);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Okuma alanı hazırlanamadı.");
+    }
+  }
+
+  function point(event: React.PointerEvent<HTMLCanvasElement>, source: ImageData) {
+    const box = event.currentTarget.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(source.width - 1, Math.floor((event.clientX - box.left) * source.width / box.width))),
+      y: Math.max(0, Math.min(source.height - 1, Math.floor((event.clientY - box.top) * source.height / box.height))),
+    };
+  }
+
   const supported = typeof navigator !== "undefined" && typeof navigator.mediaDevices?.getDisplayMedia === "function";
 
   const canReadLocal = typeof window !== "undefined" &&
@@ -58,20 +128,20 @@ export default function LocalWindowPreview() {
     const operation = new AbortController();
     active.current = operation;
     setWorking(true);
-    reading.current?.abort();
-    reading.current = null;
+    clearCrop();
     drawn.current = null;
-    setReadingText(false);
-    setResult("");
     setFrame(null);
-    setProblem("");
+    setRegion(null);
     setConsent(false);
     try {
       // Call the browser picker in the explicit click gesture; no auto capture.
       const result = await captureWindowPreview(
         options => navigator.mediaDevices.getDisplayMedia(options), operation.signal,
       );
-      if (!operation.signal.aborted) setFrame(result);
+      if (!operation.signal.aborted) {
+        setFrame(result);
+        setRegion({ x: 0, y: 0, width: result.width, height: result.height });
+      }
     } catch (error) {
       if (!operation.signal.aborted) {
         const denied = error instanceof DOMException;
@@ -87,8 +157,9 @@ export default function LocalWindowPreview() {
   }
 
   async function readPreview() {
-    const source = canvas.current;
-    if (!canReadLocal || !frame || !source || drawn.current !== frame
+    const selection = encoded.current;
+    if (!canReadLocal || !frame || !selection || drawn.current !== frame
+        || selection.crop.frame !== frame || selection.crop !== approved.current || selection.crop.region !== region
         || active.current || reading.current || document.visibilityState !== "visible") return;
     const job = new AbortController();
     reading.current = job;
@@ -97,9 +168,13 @@ export default function LocalWindowPreview() {
     setResult("");
     try {
       const ocr = await readSelectedLocalPng({
-        image_base64: encodeWindowOcr(source), language, confirmed: true,
+        image_base64: selection.png, language, confirmed: true,
       }, job.signal);
       if (reading.current === job && !job.signal.aborted) {
+        if (typeof ocr.text !== "string" || ocr.language !== language || ocr.trust !== "UNTRUSTED_OCR_TEXT"
+            || ocr.cloud_used !== false || ocr.text.length > 32000) {
+          throw new Error("Yerel metin okuma beklenmeyen bir yanıt verdi.");
+        }
         setResult(ocr.text || "Metin bulunamadı.");
       }
     } catch (error) {
@@ -116,11 +191,9 @@ export default function LocalWindowPreview() {
 
   function cancelOrClear() {
     active.current?.abort();
-    reading.current?.abort();
-    reading.current = null;
+    clearCrop();
     drawn.current = null;
-    setReadingText(false);
-    setResult("");
+    setRegion(null);
     // Native picker cancellation may resolve later; don't start a second picker.
     setFrame(null);
     setProblem("");
@@ -147,17 +220,59 @@ export default function LocalWindowPreview() {
     {frame && <>
       <p role="status" className="text-xs text-slate-400">Tek kare yerelde hazır. Pencere paylaşımı kapatıldı.</p>
       <canvas ref={canvas} width={frame.width} height={frame.height} role="img"
-        aria-label="Kullanıcının seçtiği pencerenin tek karesi" className="h-auto max-w-full rounded border border-cyan-950" />
-      {canReadLocal && <>
+        aria-label="Kullanıcının seçtiği pencerenin tek karesi"
+        className={canReadLocal ? "h-auto max-w-full touch-none cursor-crosshair outline outline-1 outline-cyan-950" : "h-auto max-w-full rounded border border-cyan-950"}
+        onPointerDown={event => {
+          if (!canReadLocal || !event.isPrimary || event.button !== 0 || !event.currentTarget.clientWidth) return;
+          const start = point(event, frame);
+          clearCrop();
+          drag.current = { ...start, pointer: event.pointerId };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerCancel={() => { drag.current = null; }}
+        onPointerUp={event => {
+          const start = drag.current;
+          if (!start || start.pointer !== event.pointerId) return;
+          const end = point(event, frame);
+          chooseRegion({
+            x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
+            width: Math.abs(start.x - end.x) + 1, height: Math.abs(start.y - end.y) + 1,
+          });
+        }} />
+      {canReadLocal && region && <>
+        <fieldset className="space-y-2">
+          <legend className="text-sm">Okunacak alanı seç</legend>
+          <p className="text-xs text-slate-400">Karede bir dikdörtgen çiz veya piksel değerlerini gir. Yalnızca aşağıdaki önizleme okunur.</p>
+          <div className="flex flex-wrap gap-2">
+            {FIELDS.map(field => <label key={field} className="flex flex-col gap-1 text-xs">
+              {REGION_LABELS[field]}
+              <input type="number" step={1} min={field === "x" || field === "y" ? 0 : 1}
+                max={field === "x" || field === "width" ? frame.width : frame.height}
+                value={Number.isNaN(region[field]) ? "" : region[field]}
+                onChange={event => chooseRegion({ ...region, [field]: event.currentTarget.valueAsNumber })}
+                className="w-24 rounded bg-slate-950 p-1" />
+            </label>)}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="astral-pill" onClick={() => chooseRegion({ x: 0, y: 0, width: frame.width, height: frame.height })}>Tüm kareyi seç</button>
+            <button type="button" className="astral-pill" onClick={previewRegion}>Okunacak alanı önizle</button>
+          </div>
+        </fieldset>
+        {crop && <canvas ref={cropCanvas} width={crop.region.width} height={crop.region.height} role="img"
+          aria-label="Yerel OCR’ye gidecek alanın gerçek piksel önizlemesi" className="h-auto max-w-full rounded border border-cyan-800" />}
         <label className="block text-xs">Metin okuma dili <select value={language} disabled={readingText}
           onChange={event => {
             const next = event.currentTarget.value;
-            if (next === "tur" || next === "eng" || next === "eng+tur") setLanguage(next);
+            if (next === "tur" || next === "eng" || next === "eng+tur") {
+              setResult("");
+              setProblem("");
+              setLanguage(next);
+            }
           }}>
           <option value="tur">Türkçe</option><option value="eng">İngilizce</option>
           <option value="eng+tur">Türkçe ve İngilizce</option>
         </select></label>
-        <button type="button" className="astral-pill" disabled={readingText} onClick={() => void readPreview()}>
+        <button type="button" className="astral-pill" disabled={!crop || readingText} onClick={() => void readPreview()}>
           {readingText ? "Yerelde okunuyor…" : "Önizlemedeki metni yerelde oku"}
         </button>
       </>}
