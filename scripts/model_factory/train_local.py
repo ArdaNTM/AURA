@@ -10,6 +10,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import time
 
 import dataset_manifest as gate
 from plan_training import MODEL_ID, pinned_revision
@@ -191,6 +192,123 @@ def checkpoint_callback(callback_base, *, require_scaler=False):
     return MarkCheckpoint()
 
 
+PROGRESS = "aura-training-progress.json"
+PROGRESS_STATUS = {"running", "adapter_saved", "failed", "interrupted", "cuda_oom"}
+PROGRESS_KEYS = {"schema", "status", "step", "total_steps", "resumed_from", "elapsed_seconds",
+                 "loss", "eval_loss", "peak_cuda_allocated_bytes", "peak_cuda_reserved_bytes"}
+
+
+def progress_number(value, *, integer=False):
+    if (type(value) is int or (not integer and type(value) is float)) and 0 <= value <= 2**53:
+        return value
+    return None
+
+
+def read_progress(run):
+    private_dir(run)
+    with os.fdopen(os.open(run / PROGRESS, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                and stat.S_IMODE(info.st_mode) == 0o600 and 0 < info.st_size <= 4096,
+                "Özel eğitim ilerleme kaydı geçersiz.")
+        raw = stream.read(4097)
+    require(len(raw) <= 4096, "Eğitim ilerleme kaydı çok büyük.")
+    record = json.loads(raw, object_pairs_hook=gate.unique_object)
+    require(isinstance(record, dict) and set(record) == PROGRESS_KEYS
+            and type(record["schema"]) is int and record["schema"] == 1
+            and isinstance(record["status"], str) and record["status"] in PROGRESS_STATUS,
+            "Eğitim ilerleme kaydı geçersiz.")
+    for name in ("step", "total_steps", "resumed_from", "elapsed_seconds"):
+        require(progress_number(record[name], integer=name != "elapsed_seconds") is not None,
+                "Eğitim ilerleme sayacı geçersiz.")
+    require(0 <= record["resumed_from"] <= record["step"] <= record["total_steps"] <= 100000,
+            "Eğitim ilerleme adımı geçersiz.")
+    for name in ("loss", "eval_loss", "peak_cuda_allocated_bytes", "peak_cuda_reserved_bytes"):
+        require(record[name] is None or progress_number(record[name], integer=name.endswith("_bytes")) is not None,
+                "Eğitim ilerleme ölçümü geçersiz.")
+    return record
+
+
+class TrainingProgress:
+    def __init__(self, run, steps, resumed, cuda=None):
+        self.run = run
+        self.steps = steps
+        self.resumed = self.step = resumed
+        self.cuda = cuda
+        self.started = time.monotonic()
+        self.loss = self.eval_loss = None
+
+    def _memory(self, method):
+        if self.cuda is not None:
+            try:
+                return progress_number(getattr(self.cuda, method)(0), integer=True)
+            except Exception:
+                # A partially initialized/failed CUDA runtime may not expose counters.
+                pass
+        return None
+
+    def record(self, status):
+        result = {
+            "schema": 1, "status": status, "step": self.step, "total_steps": self.steps,
+            "resumed_from": self.resumed, "elapsed_seconds": round(time.monotonic() - self.started, 3),
+            "loss": self.loss, "eval_loss": self.eval_loss,
+            "peak_cuda_allocated_bytes": self._memory("max_memory_allocated"),
+            "peak_cuda_reserved_bytes": self._memory("max_memory_reserved"),
+        }
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", dir=self.run, prefix=".progress-",
+                                             delete=False) as stream:
+                pending = Path(stream.name)
+                try:
+                    json.dump(result, stream, sort_keys=True, allow_nan=False)
+                    stream.write("\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                    pending.replace(self.run / PROGRESS)
+                finally:
+                    pending.unlink(missing_ok=True)
+        except OSError:
+            # Progress is observational. A failed sample must not interrupt training
+            # or change whether a published adapter is reported as saved.
+            if not getattr(self, "_warned", False):
+                print("Eğitim ilerleme dosyası yazılamadı; son kayıt güncel olmayabilir.", file=sys.stderr)
+                self._warned = True
+        return result
+
+    @contextmanager
+    def track(self):
+        self.record("running")
+        try:
+            yield
+        except BaseException as exc:
+            status = ("interrupted" if isinstance(exc, KeyboardInterrupt) else
+                      "cuda_oom" if type(exc).__name__ == "OutOfMemoryError" else "failed")
+            self.record(status)
+            raise
+
+    def callback(self, callback_base):
+        progress = self
+
+        class UpdateProgress(callback_base):
+            def on_step_end(self, args, state, control, **kwargs):
+                progress.step = state.global_step
+                return control
+
+            def on_log(self, args, state, control, logs=None, **kwargs):
+                logs = logs or {}
+                for name in ("loss", "eval_loss"):
+                    if name in logs:
+                        value = progress_number(logs[name])
+                        setattr(progress, name, round(value, 6) if value is not None else None)
+                cadence = max(1, (progress.steps + 49) // 50)
+                if ("loss" in logs or "eval_loss" in logs) and (
+                        progress.step % cadence == 0 or progress.step == progress.steps):
+                    progress.record("running")
+                return control
+
+        return UpdateProgress()
+
+
 def trainer_options(args, checkpoints, *, bf16):
     return dict(output_dir=str(checkpoints), dataset_kwargs={"skip_prepare_dataset": True},
                 packing=False, max_length=args.max_length, remove_unused_columns=False,
@@ -200,7 +318,9 @@ def trainer_options(args, checkpoints, *, bf16):
                 save_strategy="steps", save_steps=args.save_steps, save_total_limit=3,
                 eval_strategy="steps", eval_steps=args.save_steps, prediction_loss_only=True,
                 learning_rate=2e-4, optim="paged_adamw_8bit", bf16=bf16, fp16=not bf16,
-                seed=args.seed, data_seed=args.seed, report_to=[], push_to_hub=False)
+                seed=args.seed, data_seed=args.seed, report_to=[], push_to_hub=False,
+                logging_strategy="steps", logging_steps=max(1, (args.steps + 49) // 50),
+                disable_tqdm=True)
 
 
 
@@ -223,6 +343,7 @@ def train(args):
     from datasets import Dataset
     from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
     from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, TrainerCallback, set_seed
+    from transformers.trainer_callback import PrinterCallback
     from trl import SFTConfig, SFTTrainer
 
     base, run = local(args.base), local(args.run_dir)
@@ -277,43 +398,48 @@ def train(args):
             require(max(steps, default=0) == args.resume_step, "Yalnız son tamamlanmış nokta ile devam edilir.")
             resume = str(candidate)
 
-        set_seed(args.seed)
-        model = AutoModelForCausalLM.from_pretrained(
-            base, quantization_config=BitsAndBytesConfig(load_in_4bit=True,
-                bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=dtype),
-            dtype=dtype, local_files_only=True, trust_remote_code=False, use_safetensors=True,
-            device_map={"": 0}, attn_implementation="sdpa")
-        model.config.use_cache = False
-        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True,
-                                               gradient_checkpointing_kwargs={"use_reentrant": False})
-        if args.resume_step == args.steps:
-            # Trainer.train() can execute another step when the checkpoint was
-            # saved at max_steps mid-epoch. Re-export the verified final LoRA
-            # directly if training finished but adapter publication was stopped.
-            model = recover_final_adapter(model, resume)
-            completed_steps = args.steps
-        else:
-            model = get_peft_model(model, LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,
-                         target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], task_type="CAUSAL_LM", bias="none"))
+        progress = TrainingProgress(run, args.steps, args.resume_step or 0, torch.cuda)
+        with progress.track():
+            set_seed(args.seed)
+            model = AutoModelForCausalLM.from_pretrained(
+                base, quantization_config=BitsAndBytesConfig(load_in_4bit=True,
+                    bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=dtype),
+                dtype=dtype, local_files_only=True, trust_remote_code=False, use_safetensors=True,
+                device_map={"": 0}, attn_implementation="sdpa")
+            model.config.use_cache = False
+            model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True,
+                                                   gradient_checkpointing_kwargs={"use_reentrant": False})
+            if args.resume_step == args.steps:
+                # Trainer.train() can execute another step when the checkpoint was
+                # saved at max_steps mid-epoch. Re-export the verified final LoRA
+                # directly if training finished but adapter publication was stopped.
+                model = recover_final_adapter(model, resume)
+                completed_steps = args.steps
+            else:
+                model = get_peft_model(model, LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,
+                             target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], task_type="CAUSAL_LM", bias="none"))
 
-            trainer = SFTTrainer(model=model, processing_class=tokenizer,
-                data_collator=make_collator(torch, tokenizer, args.max_length),
-                args=SFTConfig(**trainer_options(args, checkpoints, bf16=bf16)),
-                train_dataset=Dataset.from_list(split_rows["train"]),
-                eval_dataset=Dataset.from_list(split_rows["validation"]),
-                callbacks=[checkpoint_callback(TrainerCallback, require_scaler=not bf16)])
-            trainer.train(resume_from_checkpoint=resume)
-            completed_steps = trainer.state.global_step
-            require(completed_steps == args.steps, "Eğitim istenen adımda tamamlanmadı.")
-        with tempfile.TemporaryDirectory(prefix=".adapter-stage-", dir=run) as tmp:
-            stage = Path(tmp) / "adapter"
-            model.save_pretrained(stage, safe_serialization=True)
-            require(file_ready(stage / "adapter_model.safetensors"), "Adapter yazılmadı.")
-            write_json(stage / "aura-adapter.json", identity)
-            require(not adapter.exists() and not adapter.is_symlink(), "Adapter hedefi zaten var.")
-            stage.rename(adapter)
-        return {"status": "local_adapter_saved", "revision": args.revision, "rows": counts,
-                "steps": completed_steps, "precision": identity["precision"]}
+                trainer = SFTTrainer(model=model, processing_class=tokenizer,
+                    data_collator=make_collator(torch, tokenizer, args.max_length),
+                    args=SFTConfig(**trainer_options(args, checkpoints, bf16=bf16)),
+                    train_dataset=Dataset.from_list(split_rows["train"]),
+                    eval_dataset=Dataset.from_list(split_rows["validation"]),
+                    callbacks=[checkpoint_callback(TrainerCallback, require_scaler=not bf16),
+                                   progress.callback(TrainerCallback)])
+                trainer.remove_callback(PrinterCallback)
+                trainer.train(resume_from_checkpoint=resume)
+                completed_steps = trainer.state.global_step
+                require(completed_steps == args.steps, "Eğitim istenen adımda tamamlanmadı.")
+            with tempfile.TemporaryDirectory(prefix=".adapter-stage-", dir=run) as tmp:
+                stage = Path(tmp) / "adapter"
+                model.save_pretrained(stage, safe_serialization=True)
+                require(file_ready(stage / "adapter_model.safetensors"), "Adapter yazılmadı.")
+                write_json(stage / "aura-adapter.json", identity)
+                require(not adapter.exists() and not adapter.is_symlink(), "Adapter hedefi zaten var.")
+                stage.rename(adapter)
+            report = progress.record("adapter_saved")
+            return {"status": "local_adapter_saved", "revision": args.revision, "rows": counts,
+                    "steps": completed_steps, "precision": identity["precision"], "progress": report}
 
 
 def main():
@@ -334,9 +460,17 @@ def main():
     build.add_argument("--accumulate", type=int, default=4)
     build.add_argument("--seed", type=int, default=42)
     build.add_argument("--resume-step", type=int)
+    info = commands.add_parser("progress", help="Yerel eğitim adımını ve ölçümlerini oku")
+    info.add_argument("--run-dir", required=True, type=Path)
     args = parser.parse_args()
     try:
-        result = snapshot(args) if args.command == "snapshot" else train(args)
+        if args.command == "progress":
+            require(sys.platform == "linux", "Eğitim ilerlemesi Linux veya WSL2 Ubuntu gerektirir.")
+            result = read_progress(local(args.run_dir))
+        elif args.command == "snapshot":
+            result = snapshot(args)
+        else:
+            result = train(args)
     except ImportError:
         print("Model Factory eğitim bağımlılıkları eksik; ayrı Linux ortamını kur.", file=sys.stderr)
         return 2

@@ -151,3 +151,28 @@ yeniden kullanılır. `stt_prepare` ilk hazırlık süresini ve sonraki hazır
 başlatmaları gösterir. `stt_complete` yalnızca son PCM çağrısındaki çözümleme
 süresidir; uyandırma veya boş PCM kapanışları, tarayıcı VAD beklemesi, model
 yanıtı ve ses oynatımı bu sayıya dahil değildir.
+
+### Türkçe profil için tek yapılandırma komutu
+
+AURA'nın mevcut Core Python ortamında Faster Whisper ile birlikte `piper-tts`,
+`sentencepiece` ve Sherpa'yı hazır edin. Sherpa Python paketi ve aynı sürümdeki
+native companion paketi birlikte kurulmalıdır. Örneğin Sherpa 2.x kullanıyorsanız
+`sherpa-onnx==2.0.4` ile `sherpa-onnx-core==2.0.4` birlikte çözülmeli; yalnızca
+Python wheel'ini kopyalamak yeterli değildir. Başka bir ONNX Runtime'ın
+`libonnxruntime` dosyasını elle bu pakete bağlamayın.
+
+Lisanslarını kontrol ettiğiniz mevcut çok dilli Whisper klasörünüzü ve Türkçe
+Piper modelinizi bir aday kurulumda şu komuta verin:
+
+```powershell
+.\.venv\Scripts\python.exe .\scripts\install_nirvana_voice_models.py --profile turkish --accept-model-licenses --destination D:\aura-voice-models --env-file .\.env.local --whisper-model D:\aura-voice-models\whisper --piper-model D:\aura-voice-models\tr_TR-dfki-medium.onnx
+```
+
+Piper JSON'u başka bir konumdaysa `--piper-config` ile verin. Bu komut yalnızca
+eksikse resmî Sherpa uyandırma modelini indirir; İngilizce transducer ve Kokoro
+dosyalarını indirmez veya var olanlarını silmez. Python ve native model,
+açıkça belirtilen dosyalar, Türkçe Piper kimliği ve gerçek KWS yüklemesi
+doğrulanmadan verilen ortam dosyası değiştirilmez. Bir dosya bulunmadan veya
+model belleğe yüklenmeden gerçek mikrofon kabulü sayılmaz; çalışan Core'da
+ayrı onayla ses oturumu açın. İngilizce profil için önceki komutun varsayılanı
+değişmedi.

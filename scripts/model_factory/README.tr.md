@@ -106,3 +106,25 @@ ollama create "$TAG" -f "$MODELFILE"
 
 Windows kurulumu, canlı Oracle aktarımı, servis geçişi ve gerçek model kalitesi
 bu sürüm seçimi ve geri alma işlemiyle doğrulanmış sayılmaz.
+
+### Eğitim ilerlemesi ve kaynak kullanımı
+
+Eğitim başlatıldıktan sonra başka bir terminalde, eğitimde kullandığın aynı
+Linux çalışma diziniyle:
+
+```bash
+./model-factory.sh progress --run-dir "$EGITIM_DIZINI"
+```
+
+Bu komut modeli açmaz ve GPU gerektirmez. Özel 0600 kipli yerel kayıtta son
+denemenin optimizer adımı, toplam adım, devam edilen checkpoint, geçen süre,
+son eğitim/doğrulama kaybı ve varsa PyTorch CUDA ayırıcısının tepe ayrılmış ve
+rezerve baytları bulunur. Bu iki sayaç kartın toplam VRAM kullanımını kapsamaz.
+Süre doğrulanmış veri hazırlığından sonra başlar; model yükleme, eğitim ve
+adapter kaydını içerir. Eğitim hiçbir kullanıcı metni, veri dosyası yolu veya
+model parçası adını bu kayda yazmaz.
+
+Kayıt başlarken ve periyodik ölçümlerde atomik yenilenir; Ctrl+C, başarısızlık,
+CUDA bellek hatası ve adapter kaydı ayrı durumlar olarak yazılır. Güç kesintisi
+veya SIGKILL son örneği `running` bırakabilir; bu durum işlemin hâlâ çalıştığını
+kanıtlamaz. Devam ederken yeni denemenin saati ve sayaçları ayrı başlar.

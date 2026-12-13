@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T05:29:56.916107+00:00",
-  "git_commit": "9772249f6e8c00ca6c1485db64eb0916ad886034",
+  "generated_at": "2026-12-13T05:40:07.945699+00:00",
+  "git_commit": "946f031395d4077b00c5ffff027e02830a06fa1d",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:c33e502d9dc9e0b3b5cd76a83aefc0d6fa7a0a90b2cf826f79c760eb98da2f40",
+  "release_digest": "sha256:fe7cb21522912a8cf3e051b3dd5379358d2285151653108e2312de711c68e42f",
   "file_count": 688,
   "files": [
     {
@@ -398,7 +398,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "267de17028ce1864025237e1e7f2b3b243ccf074ba30e77ed1a9d9223ee3f557"
+      "sha256": "5e201152f0396f5d5e42585cdf8eedb6784528ea1571f29ea3c8fd3ed3ee7721"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
@@ -882,7 +882,7 @@
     },
     {
       "path": "core/scripts/install_nirvana_voice_models.py",
-      "sha256": "dd345f52bad080a6748cfad8f340ffaf7be825629a6df186b01c48b7a3dcc199"
+      "sha256": "15a08905a72f339500b9778e226d422920b0f981102cf535448ac07c8e8e861d"
     },
     {
       "path": "core/scripts/kokoro_tts_mcp.py",
@@ -1082,7 +1082,7 @@
     },
     {
       "path": "core/src/aura_core/application/device_conversation.py",
-      "sha256": "df9b2b9748cdb11cd2c28225854161c7abc4ae33c75e10a14a01d1b3914a331f"
+      "sha256": "a4d3e5054933ee76e8ff728e777d6f4a4dda08a6cfa40af9ff94f428e2e0b2f0"
     },
     {
       "path": "core/src/aura_core/application/device_sessions.py",
@@ -2686,7 +2686,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "52f8ffbbc45b33810a4bd3d8947da5e648781976c2580b858aca7e23112b533a"
+      "sha256": "0905f6dda4cce32048c452af9e8f852d9b65a6a1eedf7d69abca6488e5c40129"
     },
     {
       "path": "scripts/https_chat/index.html",
@@ -2694,7 +2694,7 @@
     },
     {
       "path": "scripts/https_chat/README.tr.md",
-      "sha256": "e1afede62c8adf66385937c1d96391d46d9c75ceb82531e55e8058a322743a21"
+      "sha256": "e4959943bdc2338450b7138974b48918a1886e304569d41ca21b053eace303de"
     },
     {
       "path": "scripts/Invoke-AuraF27BuildRuntime.ps1",

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-type Turn = { message: string; answer: string; complete?: boolean };
+type Turn = { message: string; answer: string; complete?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
+const clipBound = (clip: Snippet) => new TextEncoder()
+  .encode(JSON.stringify({ message: clip.message, answer: clip.answer })).byteLength <= 8192;
 const keyPattern = /^aura-web-[A-Za-z0-9_-]{43}$/;
 
 type PersonalTask = { id: string; title: string; completed: boolean };
@@ -95,6 +97,7 @@ export default function DeviceChat() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[] | null>(null);
+  const [selectedClip, setSelectedClip] = useState<Snippet | null>(null);
   const [taskSession, setTaskSession] = useState(0);
   const [saving, setSaving] = useState(false);
   const savedRequest = useRef<AbortController | null>(null);
@@ -123,6 +126,7 @@ export default function DeviceChat() {
     savedRequest.current = null;
     setSaving(false);
     setSnippets(null);
+    setSelectedClip(null);
   }
 
   function changeCredential() {
@@ -155,6 +159,7 @@ export default function DeviceChat() {
       if (savedRequest.current !== controller) return;
       if (!response.ok) {
         setSnippets(null);
+        setSelectedClip(null);
         const reason = response.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
           : response.status === 409 ? "Kayıt sınırına ulaştın; önce bir kaydı sil."
           : response.status === 422 ? "Bu içerik kaydedilemiyor; boyutu ve gizli anahtarları kontrol et."
@@ -166,18 +171,26 @@ export default function DeviceChat() {
       const result = await response.json();
       if (savedRequest.current !== controller) return;
       if (action === "list") {
-        if (!Array.isArray(result.snippets)) throw new Error();
+        if (!Array.isArray(result.snippets) || result.snippets.length > 24 ||
+            result.snippets.some((item: Snippet) => !item || typeof item.id !== "string"
+              || !/^[0-9a-f]{32}$/.test(item.id) || typeof item.message !== "string"
+              || typeof item.answer !== "string")) throw new Error();
         setSnippets(result.snippets);
+        setSelectedClip(previous => result.snippets.some((item: Snippet) => item.id === previous?.id) ? previous : null);
       } else {
         if (result.ok !== true) throw new Error();
         if (action === "save") setSnippets(null);
-        else setSnippets(previous => previous?.filter(item => item.id !== payload.id) ?? null);
+        else {
+          setSnippets(previous => previous?.filter(item => item.id !== payload.id) ?? null);
+          setSelectedClip(previous => previous?.id === payload.id ? null : previous);
+        }
       }
       setStatus(action === "save" ? "Bu konuşma parçası kaydedildi." : action === "delete"
         ? "Konuşma kaydı silindi." : "Hesabındaki kayıtlar açıldı.");
     } catch {
       if (savedRequest.current === controller) {
         setSnippets(null);
+        setSelectedClip(null);
         setStatus("Sohbet kaydı işlemi doğrulanamadı. Kayıtları yeniden açıp kontrol et.");
       }
     } finally {
@@ -197,6 +210,9 @@ export default function DeviceChat() {
     }
     const controller = new AbortController();
     pending.current = controller;
+    const clipId = selectedClip?.id;
+    const usedClip = Boolean(clipId);
+    setSelectedClip(null); // Apply only to this request, never retry silently.
     setBusy(true);
     setStatus("AURA yanıtı bekleniyor.");
     const timer = setTimeout(() => controller.abort(), 45000);
@@ -206,13 +222,15 @@ export default function DeviceChat() {
       const response = await fetch("/chat/reply", {
         method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key, "Accept": "application/x-ndjson" },
-        body: JSON.stringify({ message: text }), signal: controller.signal,
+        body: JSON.stringify(clipId ? { message: text, saved_clip_id: clipId } : { message: text }), signal: controller.signal,
       });
       if (response.status === 401) throw new Error("Cihaz anahtarı geçersiz veya iptal edilmiş.");
+      if (clipId && [404, 422, 503].includes(response.status))
+        throw new Error("Seçilen kayıtla yanıt alınamadı. Kayıtları yeniden aç veya alıntısız gönder.");
       if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/x-ndjson"
           || !response.body) throw new Error();
       if (pending.current !== controller) return;
-      setTurns(previous => [...previous.slice(-19), { message: text, answer: "" }]);
+      setTurns(previous => [...previous.slice(-19), { message: text, answer: "", usedClip }]);
       reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8", { fatal: true });
       for (;;) {
@@ -230,9 +248,9 @@ export default function DeviceChat() {
             answer += part.delta;
             if (answer.length > 16000) throw new Error();
             const current = answer;
-            setTurns(previous => [...previous.slice(0, -1), { message: text, answer: current }]);
+            setTurns(previous => [...previous.slice(0, -1), { message: text, answer: current, usedClip }]);
           } else if (part.done === true && answer.trim()) {
-            setTurns(previous => [...previous.slice(0, -1), { message: text, answer, complete: true }]);
+            setTurns(previous => [...previous.slice(0, -1), { message: text, answer, complete: true, usedClip }]);
             setMessage(previous => previous.trim() === text ? "" : previous);
             setStatus("");
             return;
@@ -244,7 +262,7 @@ export default function DeviceChat() {
     } catch (error) {
       if (pending.current === controller) {
         const reason = error instanceof Error ? error.message : "";
-        setStatus(reason.startsWith("Cihaz anahtarı") ? reason :
+        setStatus(reason.startsWith("Cihaz anahtarı") || reason.startsWith("Seçilen kayıtla") ? reason :
           answer ? "Yanıt tamamlanmadı." : "Yanıt alınamadı. Cihaz anahtarını ve yerel Core’u kontrol et.");
       }
     } finally {
@@ -263,6 +281,7 @@ export default function DeviceChat() {
       <ol role="log" aria-label="Sohbet" className="my-4 space-y-3">
         {turns.map((turn, i) => <li key={i} className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
           <p>Sen: {turn.message}</p>{turn.answer && <p className="mt-2 text-cyan-200">AURA: {turn.answer}</p>}
+          {turn.usedClip && <p className="mt-2 text-sm text-cyan-200/80">Bu yanıtta kayıtlı alıntı kullanıldı.</p>}
           {turn.complete && <button type="button" disabled={saving || busy} className="astral-pill mt-2"
             onClick={() => void saved("save", { message: turn.message, answer: turn.answer })}>Bu konuşma parçasını kaydet</button>}
         </li>)}
@@ -276,6 +295,14 @@ export default function DeviceChat() {
           <textarea value={message} onChange={event => setMessage(event.target.value)} maxLength={4000}
             required rows={3} className="rounded border border-cyan-900 bg-slate-950 p-2" />
         </label>
+        {selectedClip && <section aria-label="Seçilen kayıtlı alıntı" className="grid gap-2 rounded border border-cyan-900 p-3">
+          <p>Bu kayıt yalnızca bir sonraki mesajınla yerel modele gönderilecek.</p>
+          <div className="max-h-56 overflow-auto whitespace-pre-wrap break-words text-sm text-cyan-100">
+            <p>Sen: {selectedClip.message}</p><p>AURA: {selectedClip.answer}</p>
+          </div>
+          <button type="button" className="astral-pill justify-self-start"
+            onClick={() => setSelectedClip(null)}>Alıntıyı kaldır</button>
+        </section>}
         <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={!available || busy || saving} className="astral-pill">Gönder</button>
           <button type="button" disabled={!busy} onClick={() => stop(false)} className="astral-pill">Yanıtı durdur</button>
@@ -290,8 +317,13 @@ export default function DeviceChat() {
         {snippets && <ul className="space-y-3">{snippets.map(item => <li key={item.id}
           className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
           <p>Sen: {item.message}</p><p className="mt-2 text-cyan-200">AURA: {item.answer}</p>
-          <button type="button" disabled={busy || saving} className="astral-pill mt-2"
-            onClick={() => void saved("delete", { id: item.id })}>Bu kaydı sil</button>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {clipBound(item) ? <button type="button" disabled={busy || saving} className="astral-pill"
+              aria-pressed={selectedClip?.id === item.id} onClick={() => setSelectedClip(item)}>Sonraki mesaja alıntı ekle</button>
+              : <p className="text-sm text-cyan-200/80">Bu kayıt alıntı için fazla uzun.</p>}
+            <button type="button" disabled={busy || saving} className="astral-pill"
+              onClick={() => void saved("delete", { id: item.id })}>Bu kaydı sil</button>
+          </div>
         </li>)}</ul>}
       </section>
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""} />

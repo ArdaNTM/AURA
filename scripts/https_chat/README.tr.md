@@ -103,3 +103,16 @@ Görevler ayrı dizinde, hesaba özgü 0600 kipli dosyalarda kalır; disk üzeri
 uygulama şifrelemesi uygulanmaz. Yedekleme ve geri yüklemede bu dizini ayrı
 koru; sohbet kayıtları veya Core veritabanı yedeğine dahil değildir.
 Bu özellik uzaktan erişim açmaz; yerel HTTPS sınırı değişmez.
+
+Kayıtları açtıktan sonra yalnız bir parçanın **Sonraki mesaja alıntı ekle**
+düğmesini seçebilirsin. Göndermeden önce iki metni de önizlemede görürsün;
+**Alıntıyı kaldır** ile vazgeçebilirsin. Mesajı gönderdiğinde sunucu, etkin
+v1 cihaz anahtarının hesabına ait seçili kaydı bulur ve yalnız o tur için
+yerel Ollama'ya alıntı olarak iletir. Kayıtlar kendiliğinden açılmaz ve
+sonraki istekte seçim yeniden kullanılmaz. Eski cihaz anahtarları, başka
+hesap, iptal edilmiş anahtar veya silinmiş kayıtla gönderim gerçekleşmez;
+alınan hata alıntısız otomatik yeniden gönderime yol açmaz. 8 KiB'ı aşan
+alıntılar kullanılamaz. Yeni tur otomatik kaydedilmez; elle kaydedersen
+yeni soruyu ve görünen yanıtı kaydedersin, kaynak kaydı tekrar eklenmez.
+Yanıtın kendisi alıntıdan metin içerebilir. Araç, görev yürütme, Owner
+veya bir dış modele gönderim izni verilmez.

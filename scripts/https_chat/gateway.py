@@ -35,6 +35,8 @@ TASK_BYTES = 48000
 SNIPPET_ID = re.compile(r"[0-9a-f]{32}")
 SAVED_LIMIT = 24
 SAVED_BYTES = 440000
+MAX_CLIP_BYTES = 8192
+CORE_BODY_BYTES = 24 * 1024
 
 
 DEVICE_PATH = "/cihaz"
@@ -404,7 +406,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write((json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
         self.wfile.flush()
 
-    def stream(self, key, message):
+    def stream(self, key, message, *, account=None, clip=None):
         opened = False
         held = ""
         secrets_ = (key, self.server.core_key)
@@ -426,8 +428,21 @@ class Handler(BaseHTTPRequestHandler):
             if out:
                 self.send_event({"delta": out})
 
+        def authorized():
+            return (allowed(self.server.devices, key) if account is None
+                    else active_account(self.server.devices, key) == account)
+
         try:
-            body = json.dumps({"message": message}, ensure_ascii=False).encode()
+            payload = {"message": message}
+            if clip is not None:
+                payload["saved_clip"] = clip
+            body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+            if len(body) > CORE_BODY_BYTES:
+                self.fail(422)
+                return
+            if not authorized():
+                self.fail(401)
+                return
             with closing(http.client.HTTPConnection("127.0.0.1", self.server.core_port, timeout=35)) as upstream:
                 upstream.request("POST", _ROUTE, body, {
                     _KEY_HEADER: self.server.core_key,
@@ -444,13 +459,13 @@ class Handler(BaseHTTPRequestHandler):
                             or response.getheader("Content-Encoding", "identity") != "identity"):
                         self.fail(503)  # Old Core: no replay or transport downgrade.
                         return
-                    if not allowed(self.server.devices, key):
+                    if not authorized():
                         self.fail(401)
                         return
                     self.start_response(200, "application/x-ndjson")
                     opened = True
                     while raw := response.readline(65537):
-                        if not allowed(self.server.devices, key):
+                        if not authorized():
                             self.send_event({"error": "authorization_revoked"})
                             return
                         total_bytes += len(raw)
@@ -594,6 +609,43 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.reply(200, {"tasks": rows} if tasks else {"snippets": rows} if operation == "list" else {"ok": True})
 
+    def read_clip(self, key, clip_id):
+        """Resolve only a single immutable recorded exchange in the live account."""
+        import fcntl
+
+        directory = self.server.saved_directory
+        account = active_account(self.server.devices, key)
+        if account is None:
+            return 401, None, None
+        if directory is None:
+            return 404, None, None
+        # A concurrent save, delete or backup may hold the shared directory.
+        # Do not keep it locked while the model replies.
+        with self.server.saved_lock:
+            try:
+                fcntl.flock(directory, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except OSError:
+                return 503, None, None
+            try:
+                if active_account(self.server.devices, key) != account:
+                    return 401, None, None
+                rows = saved_read(directory, sha256(account.encode("ascii")).hexdigest() + ".json")
+                row = next((item for item in rows if item["id"] == clip_id), None)
+            except (OSError, ValueError, RecursionError):
+                return 503, None, None
+            finally:
+                fcntl.flock(directory, fcntl.LOCK_UN)
+        if active_account(self.server.devices, key) != account:
+            return 401, None, None
+        if row is None:
+            return 404, None, None
+        clip = {"message": row["message"], "answer": row["answer"]}
+        if (len(json.dumps(clip, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_CLIP_BYTES
+                or any(DEVICE_KEY.search(part) or _SERVICE_KEY.search(part) or self.server.core_key in part
+                       for part in clip.values())):
+            return 422, None, None
+        return 200, account, clip
+
     def do_POST(self):
         length = self.headers.get_all("Content-Length", [])
         if (len(length) != 1 or re.fullmatch(r"[0-9]{1,5}", length[0]) is None
@@ -643,10 +695,16 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
                 if (len(raw) != int(length[0]) or not isinstance(data, dict)
-                        or set(data) != {"message"} or not isinstance(data["message"], str)
+                        or set(data) not in ({"message"}, {"message", "saved_clip_id"})
+                        or not isinstance(data["message"], str)
                         or not 1 <= len(data["message"].strip()) <= 4000):
                     raise ValueError("Invalid message")
                 data["message"].encode("utf-8")
+                if "saved_clip_id" in data and (
+                    not isinstance(data["saved_clip_id"], str) or not SNIPPET_ID.fullmatch(data["saved_clip_id"])
+                    or self.headers.get_all("Accept") != ["application/x-ndjson"]
+                ):
+                    raise ValueError("Invalid saved clip selection")
             except (ValueError, RecursionError, TimeoutError):
                 self.fail(422)
                 return
@@ -657,7 +715,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.fail(422)
                 return
             if self.headers.get_all("Accept") == ["application/x-ndjson"]:
-                self.stream(key, data["message"])
+                account = clip = None
+                if "saved_clip_id" in data:
+                    status, account, clip = self.read_clip(key, data["saved_clip_id"])
+                    if status != 200:
+                        self.fail(status)
+                        return
+                self.stream(key, data["message"], account=account, clip=clip)
                 return
             try:
                 reply = ask(self.server.core_port, self.server.core_key, data["message"])

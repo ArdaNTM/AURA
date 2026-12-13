@@ -24,14 +24,14 @@ TWO = "aura-web-" + "b" * 43
 
 
 @contextmanager
-def conversation(gate):
+def conversation(gate, observe=None):
     if os.environ.get("AURA_GATEWAY_REAL_CORE_FIXTURE") == "1":
         sys.path.insert(0, str(ROOT / "scripts" / "local_chat_demo"))
         try:
             from core_fixture import isolated_reply
         finally:
             sys.path.pop(0)
-        with isolated_reply(service_token=CORE_KEY, stream_gate=gate) as port:
+        with isolated_reply(service_token=CORE_KEY, stream_gate=gate, observe=observe) as port:
             yield port
         return
 
@@ -40,12 +40,19 @@ def conversation(gate):
             pass
 
         def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if (self.path != "/api/device/conversation"
                     or self.headers.get("X-AURA-Conversation-Token") != CORE_KEY
                     or "Authorization" in self.headers or "Origin" in self.headers
-                    or set(json.loads(self.rfile.read(int(self.headers["Content-Length"])))) != {"message"}):
+                    or set(body) not in ({"message"}, {"message", "saved_clip"})):
                 self.send_error(403)
                 return
+            if observe is not None:
+                # Match the capture shape of the real Core/Ollama branch.
+                payload = [{"role": "system", "content": "fixture"}]
+                if "saved_clip" in body:
+                    payload.append({"role": "user", "content": json.dumps({"alıntı": body["saved_clip"]})})
+                observe([*payload, {"role": "user", "content": body["message"]}])
             if self.headers.get("Accept") == "application/x-ndjson":
                 self.send_response(200)
                 self.send_header("Content-Type", "application/x-ndjson")

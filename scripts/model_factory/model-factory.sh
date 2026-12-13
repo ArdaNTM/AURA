@@ -12,6 +12,7 @@ AURA Model Factory (başka bir WSL dağıtımını değiştirmez)
   model-factory.sh snapshot                       Sabit Qwen 4B modelini indir
   model-factory.sh train [train_local seçenekleri] Onaylı Parquet ile eğit/devam et
   model-factory.sh gguf [produce_gguf seçenekleri] llama.cpp, birleştirme ve GGUF
+  model-factory.sh progress --run-dir DIZIN      Aktif/son eğitimin özel ilerleme kaydı
   model-factory.sh evaluate [değerlendirme seçenekleri]
   model-factory.sh release init|register|show|select|rollback [seçenekler]
 İşlem kendiliğinden başlamaz. Windows kurulumu ayrı, açık onay gerektirir.
@@ -160,6 +161,9 @@ case "$sub" in
     ;;
   evaluate)
     exec "$python" -B "$here/run_ollama_evaluation.py" "$@"
+    ;;
+  progress)
+    exec "$python" -B "$here/train_local.py" progress "$@"
     ;;
   release)
     operation=${1:-}

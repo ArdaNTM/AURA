@@ -59,7 +59,8 @@ class Sessions(unittest.TestCase):
         import threading
         ready = threading.Event()
         ready.set()
-        with tempfile.TemporaryDirectory() as td, conversation(ready) as core_port:
+        observed = []
+        with tempfile.TemporaryDirectory() as td, conversation(ready, observe=observed.append) as core_port:
             d = Path(td)
             registry = d / "registry.json"
             init = ("init-sessions", "--registry", registry, "--account", "my-account")
@@ -96,14 +97,19 @@ class Sessions(unittest.TestCase):
                        "--tls-key", str(key), "--devices", str(registry), "--core-key-file",
                        str(core_key), "--port", str(port), "--core-port", str(core_port)]
             with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
-                def request(token, path, body):
+                def request(token, path, body, *, stream=False):
                     client = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
                     try:
                         client.request("POST", path, body=json.dumps(body),
                                        headers={"Authorization": f"Bearer {token}", "Origin": origin,
-                                                "Content-Type": "application/json"})
+                                                "Content-Type": "application/json",
+                                                **({"Accept": "application/x-ndjson"} if stream else {})})
                         with client.getresponse() as response:
-                            return response.status, json.loads(response.read())
+                            raw = response.read()
+                            return response.status, (
+                                [json.loads(line) for line in raw.splitlines()] if stream and response.status == 200
+                                else json.loads(raw)
+                            )
                     finally:
                         client.close()
                 def chat(token):
@@ -204,6 +210,24 @@ class Sessions(unittest.TestCase):
                                 tablet_page.get_by_label("Bu cihazın sohbet anahtarı").fill(tablet)
                                 tablet_page.get_by_role("button", name="Kayıtlı konuşma parçalarını aç").click()
                                 tablet_page.get_by_text("Sen: İki cihaz için sentetik Merhaba", exact=True).wait_for()
+                                tablet_page.get_by_role("button", name="Sonraki mesaja alıntı ekle").click()
+                                preview = tablet_page.get_by_role("region", name="Seçilen kayıtlı alıntı")
+                                preview.get_by_text("Sen: İki cihaz için sentetik Merhaba", exact=True).wait_for()
+                                tablet_page.get_by_role("button", name="Alıntıyı kaldır").click()
+                                preview.wait_for(state="hidden")
+                                tablet_page.get_by_role("button", name="Sonraki mesaja alıntı ekle").click()
+                                tablet_page.get_by_label("Mesajın").fill("Bunu özetle")
+                                tablet_page.get_by_role("button", name="Gönder").click()
+                                tablet_page.get_by_role("button", name="Bu konuşma parçasını kaydet").wait_for()
+                                preview.wait_for(state="hidden")
+                                self.assertEqual(observed[-1][-1]["content"], "Bunu özetle")
+                                self.assertEqual(json.loads(observed[-1][-2]["content"])["alıntı"]["message"],
+                                                 "İki cihaz için sentetik Merhaba")
+                                self.assertEqual(len(snippet(tablet, "list")[1]["snippets"]), 1)
+                                tablet_page.get_by_label("Mesajın").fill("Alıntısız yeni mesaj")
+                                tablet_page.get_by_role("button", name="Gönder").click()
+                                tablet_page.get_by_role("button", name="Bu konuşma parçasını kaydet").nth(1).wait_for()
+                                self.assertEqual(len(observed[-1]), 2, "clip is one-shot")
                                 tablet_page.get_by_role("button", name="Bu kaydı sil").click()
                                 tablet_page.get_by_text("Konuşma kaydı silindi.", exact=True).wait_for()
                                 self.assertEqual(snippet(pc, "list"), (200, {"snippets": []}))
@@ -243,7 +267,17 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(len(payload["snippets"]), 1)
                     entry = payload["snippets"][0]
                     self.assertEqual(entry, {"id": entry["id"], **turn})
+                    context_request = {"message": "Devam edelim mi?", "saved_clip_id": entry["id"]}
+                    self.assertEqual(request(tablet, "/chat/reply", context_request)[0], 422, "requires streaming")
+                    self.assertEqual(request(tablet, "/chat/reply", {**context_request, "saved_clip": turn},
+                                             stream=True)[0], 422, "cannot submit a forged stored clip")
+                    self.assertEqual(request(tablet, "/chat/reply", context_request, stream=True)[1][-1], {"done": True})
+                    self.assertEqual(json.loads(observed[-1][-2]["content"]), {"alıntı": turn})
+                    self.assertEqual(observed[-1][-1], {"role": "user", "content": context_request["message"]})
+                    hits = len(observed)
                     install(issue_record("other-account", tablet))
+                    self.assertEqual(request(tablet, "/chat/reply", context_request, stream=True)[0], 404)
+                    self.assertEqual(len(observed), hits)
                     self.assertEqual(snippet(tablet, "list"), (200, {"snippets": []}))
                     self.assertEqual(task(tablet, "list"), (200, {"tasks": []}))
                     self.assertEqual(task(tablet, "delete", {"id": task_id})[0], 404)
@@ -252,11 +286,18 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(chat(tablet), 200)
                     self.assertEqual(snippet(tablet, "list")[0], 401)
                     self.assertEqual(task(tablet, "list")[0], 401)
+                    hits = len(observed)
+                    self.assertEqual(request(tablet, "/chat/reply", context_request, stream=True)[0], 401)
+                    self.assertEqual(len(observed), hits)
                     install(handover)
                     self.assertEqual(snippet(tablet, "list")[0], 401)
                     self.assertEqual(task(tablet, "list")[0], 401)
+                    self.assertEqual(request(tablet, "/chat/reply", context_request, stream=True)[0], 401)
+                    self.assertEqual(len(observed), hits)
                     install(issue_record("my-account", pc, tablet))
                     self.assertEqual(snippet(tablet, "delete", {"id": entry["id"]}), (200, {"ok": True}))
+                    self.assertEqual(request(tablet, "/chat/reply", context_request, stream=True)[0], 404)
+                    self.assertEqual(len(observed), hits)
                     self.assertEqual(snippet(pc, "list"), (200, {"snippets": []}))
                 finally:
                     gateway.terminate()

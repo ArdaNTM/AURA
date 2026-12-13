@@ -47,6 +47,8 @@ class ModelFixture(BaseHTTPRequestHandler):
             if self.path == "/api/show":
                 result = {"capabilities": ["completion"], "model_info": {"general.architecture": "fixture"}}
             elif self.path == "/api/chat":
+                if self.server.observe is not None:
+                    self.server.observe(data["messages"])
                 message = data["messages"][-1]["content"].lower().replace("i\u0307", "i")
                 answer = REPLIES.get(message, DEFAULT_REPLY)
                 if data.get("stream") is True:
@@ -85,9 +87,11 @@ class ModelFixture(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def isolated_reply(*, service_token: str | None = None, stream_gate: threading.Event | None = None):
+def isolated_reply(*, service_token: str | None = None, stream_gate: threading.Event | None = None,
+                   observe=None):
     with HTTPServer(("127.0.0.1", 0), ModelFixture) as model, socket.socket() as sock:
         model.stream_gate = stream_gate
+        model.observe = observe
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
         app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
