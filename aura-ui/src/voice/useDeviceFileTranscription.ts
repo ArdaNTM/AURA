@@ -140,6 +140,20 @@ export function useDeviceFileTranscription() {
   async function convert(key: string) {
     if (!available || !file || review !== null || conversion.current || microphone.phase !== "idle" ||
         document.hidden || !DEVICE_KEY.test(key)) return;
+    return convertFile(key, file);
+  }
+
+  function stopAndConvert(key: string) {
+    if (!available || !microphoneAllowed || microphone.phase !== "recording" || file ||
+        review !== null || conversion.current || document.hidden || !DEVICE_KEY.test(key)) return;
+    microphone.stopAndConvert(recording => {
+      // Preserve the local recording for an explicit retry if conversion fails.
+      choose(recording);
+      void convertFile(key, recording);
+    });
+  }
+
+  async function convertFile(key: string, file: File) {
     const controller = new AbortController();
     conversion.current = controller;
     setWorking(true);
@@ -186,5 +200,5 @@ export function useDeviceFileTranscription() {
   }
 
   return { available, file, revision, review, working, notice, choose, convert, check, setReview, stop, reset,
-    clearReview, microphoneAllowed, microphone, startMicrophone };
+    clearReview, microphoneAllowed, microphone, startMicrophone, stopAndConvert };
 }

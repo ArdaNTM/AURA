@@ -343,6 +343,22 @@ başarısız sohbet veya süreç kesintisinde etkin seçim korunur. İki süreç
 durdurulduğunda geri dönüş ayrı `release rollback-staged` ve gerekiyorsa
 paketin mevcut `rollback` komutuyla operatöre kalır.
 
+### Hazırlanmış modelle yerel AURA oturumunu aç
+
+Yukarıdaki komutta `--accept-device-key-file` çiftini kaldır ve
+`--serve` ekle. Bu kipte `--index-sha256` ile `--expect-app` aynı
+etkin uygulamayı göstermelidir. Hazır olduğunda araç yerel HTTPS
+`/cihaz` adresini verir; cihaz anahtarını yalnız tarayıcıya gir.
+Sabit test sorusu otomatik gönderilmez. İstenirse mevcut görev/hafıza
+depo ve izinli cihaz sesi/görsel seçeneklerini ekle; örneğin
+`--tasks-dir`, `--saved-chat-dir` ve `--device-piper-config`.
+Bunlar kurulum dizini dışındaki mevcut özel girdilerdir.
+
+Komut ön planda kalır; Ctrl+C ile AURA ve geçici model sunucusu
+birlikte kapanır. Bir süreç başarısız olursa diğeri de kapanır.
+Model ve uygulama seçimi değişmez. Bu kip servis kurmaz, uzak erişim
+açmaz ve Oracle'a dağıtım yapmaz.
+
 
 Başarılı kontrollü geçiş, seçilen aday ve önceki paket kimliğini tek
 atomik kayıtta saklar. `status --prefix ...` bu kayıttaki
@@ -825,10 +841,12 @@ kameraya, konuma ve diğer sayfalardaki mikrofona izin verilmez.
 Kayıt düğmesi yalnız yetkili cihaz oturumunda, yerel Whisper hazırsa
 görünür. Tarayıcı izni ayrıca gerekir.
 
-Açıkça başlattığın kısa kayıt önce bu cihazda hazırlanır. Yazıya çevirmeyi
-ayrıca seçmedikçe geçide ses gönderilmez; metin kendiliğinden sohbete
-gönderilmez veya kaydedilmez. Arka planda dinleme ve “Hey AURA” uyandırma
-bu seçeneğe dahil değildir. Fiziksel telefon ve canlı Oracle kurulumu
+Açıkça başlattığın kısa kayıtta **Durdur ve yazıya çevir**, önce
+mikrofonu kapatır, sonra kaydı geçide gönderir. **Kaydı durdur** veya
+süre sınırına ulaşmak, kaydı yalnız bu cihazda tutar. Çeviri başarısız
+olursa kaydı tekrar dönüştürebilirsin. Çevrilen metni ayrıca inceleyip
+göndermen gerekir. Arka planda dinleme ve “Hey AURA” uyandırma bu
+seçeneğe dahil değildir. Fiziksel telefon ve canlı Oracle kurulumu
 ayrıca doğrulanmalıdır.
 
 Piper ile sesli yanıt etkinse, `/cihaz` sayfasında **Yeni yanıtları sesli

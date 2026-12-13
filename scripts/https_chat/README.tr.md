@@ -108,8 +108,12 @@ reddedilir; listeyi yenileyip yeni başlık üzerinden düzenle.
 getirir. Diğer cihazda güncel durumu görmek için listeyi yenile. Aynı sunucu
 hesabına ait geçerli diğer cihaz anahtarı da aynı listeyi görür;
 başka hesap ve eski tip anahtarlar listeye erişemez. Liste en fazla 64 kayıt
-tutar. Görevler sohbet girdisi değildir, araç çalıştırmaz, zamanlanmaz ve
-bildirim göndermez. Gateway hiçbir işleme kendiliğinden başlamaz.
+tutar. Açık görevde **AURA’dan yardım iste**, sohbet alanı boş ve kayıtlı
+alıntı seçili değilse görev başlığından düzenlenebilir bir plan taslağı
+oluşturur. Yalnız **Gönder** ile başlık normal sohbet mesajı olarak modele
+gider. Görev çalıştırılmaz, düzenlenmez veya tamamlanmaz. Cihaz anahtarı
+değiştiğinde görevden oluşturulan taslak temizlenir. Gateway hiçbir işlemi
+kendiliğinden başlatmaz; zamanlama ya da bildirim yoktur.
 
 Görevler ayrı dizinde, hesaba özgü 0600 kipli dosyalarda kalır; disk üzerinde
 uygulama şifrelemesi uygulanmaz. Yedekleme ve geri yüklemede bu dizini ayrı

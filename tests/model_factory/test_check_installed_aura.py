@@ -102,6 +102,24 @@ class InstalledAuraCheck(unittest.TestCase):
             self.assertEqual(result["status"], "local_staged_model_and_app_check_passed")
             self.assertIs(result["selections_changed"], False)
 
+    def test_foreground_needs_exact_selected_app_and_no_device_key_argument(self):
+        args = fixture_args()
+        args.serve = True
+        with patch.object(check, "_child", side_effect=AssertionError("unexpected child")):
+            with self.assertRaises(check.Blocked):
+                check.run(args)
+            args.expect_app = args.index_sha256
+            with self.assertRaises(check.Blocked):
+                check.run(args)
+
+    def test_foreground_rejects_changed_ready_identity_and_accepts_only_local_installed_app(self):
+        args = fixture_args()
+        ready = {**rows()[0], "model_acceptance": "not_run"}
+        self.assertEqual(check._serve_proof(ready, args), "https://127.0.0.1:16090/cihaz")
+        for field in ("commit", "scope", "url", "status", "model_acceptance"):
+            with self.subTest(field=field), self.assertRaises(check.Blocked):
+                check._serve_proof({**ready, field: "unexpected"}, args)
+
     def test_wrong_port_rejects_before_child_creation(self):
         args = fixture_args()
         args.core_port = args.ollama_port

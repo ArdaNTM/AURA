@@ -28,8 +28,9 @@ const keyPattern = /^aura-web-[A-Za-z0-9_-]{43}$/;
 
 type PersonalTask = { id: string; title: string; completed: boolean };
 
-function PersonalTasks({ getKey, available, onInvalidKey }: {
+function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk }: {
   getKey: () => string; available: boolean; onInvalidKey: () => void;
+  onAsk: (title: string) => void; allowAsk: boolean;
 }) {
   const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
   const [title, setTitle] = useState("");
@@ -91,7 +92,7 @@ function PersonalTasks({ getKey, available, onInvalidKey }: {
 
   return <section className="mt-5 space-y-3" aria-label="Kişisel görevler">
     <h2 className="text-lg font-semibold">Kişisel görevler</h2>
-    <p className="text-sm text-cyan-200/80">Bu liste yalnızca sana hatırlatmak içindir. AURA görevleri çalıştırmaz veya bildirim göndermez.</p>
+    <p className="text-sm text-cyan-200/80">Bu liste yalnızca sana hatırlatmak içindir. AURA görevleri çalıştırmaz veya bildirim göndermez. Açık bir görev için sohbet alanı boşken yardım taslağı hazırlayabilirsin.</p>
     <button type="button" disabled={!available || busy} className="astral-pill"
       onClick={() => void update("list", {})}>{tasks === null ? "Görev listesini aç" : "Görev listesini yenile"}</button>
     {tasks !== null && <>
@@ -129,6 +130,8 @@ function PersonalTasks({ getKey, available, onInvalidKey }: {
             onClick={() => void update(task.completed ? "reopen" : "complete", { id: task.id })}>
             {task.completed ? "Görevi yeniden aç" : "Tamamlandı işaretle"}
           </button>
+          {!task.completed && <button type="button" className="astral-pill" disabled={busy || !allowAsk}
+            onClick={() => onAsk(task.title)}>AURA’dan yardım iste</button>}
           <button type="button" className="astral-pill" disabled={busy}
             onClick={() => void update("delete", { id: task.id })}>Görevi sil</button>
         </div>}
@@ -416,6 +419,15 @@ export default function DeviceChat() {
     composer.current?.focus();
   }
 
+  function draftTaskHelp(title: string) {
+    if (!available || pending.current || savedRequest.current || message.trim() || selectedClips.length ||
+        !keyPattern.test(credential.current?.value ?? "") || !title.trim() || title.length > 320) return;
+    setDraft({ text: "Bu görev için uygulanabilir bir plan öner. Görevi benim adıma yürütme.\n\nGörev başlığı: " + title,
+      accountDerived: true });
+    setStatus("Görev başlığı mesaj taslağına eklendi. Henüz hiçbir şey gönderilmedi.");
+    composer.current?.focus();
+  }
+
   async function send(event: FormEvent) {
     event.preventDefault();
     if (!available || pending.current || savedRequest.current) return;
@@ -567,13 +579,13 @@ export default function DeviceChat() {
         onToggle={event => { if (!event.currentTarget.open && transcription.microphone.phase !== "idle") transcription.microphone.cancel(); }}>
         <summary className="cursor-pointer font-semibold">WAV kaydını yazıya çevir</summary>
         <p className="text-sm text-cyan-200/80">
-          15 saniyeye kadar mono, 16 kHz, 16 bit PCM WAV seç. Yalnızca Yazıya çevir’e bastığında dosya bu geçide gönderilir.
+          15 saniyeye kadar mono, 16 kHz, 16 bit PCM WAV seç. Dosya yalnızca açık bir yazıya çevirme isteğiyle bu geçide gönderilir.
           Mesaj kendiliğinden gönderilmez.
         </p>
         {transcription.review === null ? <>
           {transcription.microphoneAllowed && !transcription.working && <>
             <p className="text-sm text-cyan-200/80">
-              İstersen en fazla 15 saniye kaydet. Durdurunca mikrofon kapanır; kaydı göndermek için ayrıca Yazıya çevir’e bas.
+              En fazla 15 saniye kaydet. Yazıya çevirmek için “Durdur ve yazıya çevir”i seç. Sadece durdurursan kayıt bu cihazda kalır.
             </p>
             <div className="flex flex-wrap gap-2">
               {transcription.microphone.phase === "idle" && !transcription.file &&
@@ -582,9 +594,12 @@ export default function DeviceChat() {
                     voice.stop();
                     transcription.startMicrophone(credential.current?.value ?? "");
                   }}>Mikrofonu başlat</button>}
-              {transcription.microphone.phase === "recording" &&
+              {transcription.microphone.phase === "recording" && <>
                 <button type="button" className="astral-pill"
-                  onClick={transcription.microphone.stop}>Kaydı durdur</button>}
+                  onClick={() => transcription.stopAndConvert(credential.current?.value ?? "")}>Durdur ve yazıya çevir</button>
+                <button type="button" className="astral-pill"
+                  onClick={transcription.microphone.stop}>Kaydı durdur</button>
+              </>}
               {transcription.microphone.phase !== "idle" &&
                 <button type="button" className="astral-pill"
                   onClick={transcription.microphone.cancel}>Kaydı iptal et</button>}
@@ -660,7 +675,8 @@ export default function DeviceChat() {
       </section>
       <DeviceVision key={"vision-" + visionSession} available={available} getKey={() => credential.current?.value ?? ""} />
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""}
-        onInvalidKey={revokeVoiceAccess} />
+        onInvalidKey={revokeVoiceAccess} onAsk={draftTaskHelp}
+        allowAsk={!busy && !saving && !message.trim() && selectedClips.length === 0} />
       <DeviceSessions key={"sessions-" + taskSession} available={available} getKey={() => credential.current?.value ?? ""}
         beforeLogout={revokeVoiceAccess} onInvalidKey={revokeVoiceAccess}
         onLogout={() => { stop(true); setStatus("Bu cihazın oturumu sunucuda kapatıldı. Diğer cihazlar etkilenmedi."); }} />

@@ -1,4 +1,4 @@
-"""Check an installed AURA pair against an explicitly selected staged model.
+"""Check or foreground-serve installed AURA with an explicitly selected model.
 
 This checks a separate local process pair and leaves both active selections
 unchanged. Run from a verified checkout that contains both operators.
@@ -139,25 +139,66 @@ def _check_proof(rows, args):
     return times
 
 
+def _serve_proof(row, args):
+    require(isinstance(row, dict) and row.get("status") == "ready"
+            and row.get("scope") == "same_host_https" and row.get("commit") == args.commit
+            and row.get("url") == f"https://127.0.0.1:{args.port}/cihaz"
+            and row.get("model_acceptance") == "not_run",
+            "Yerel AURA oturumu beklenen paket ve adresle açılmadı.")
+    return row["url"]
+
+
+def _serve(args, runtime, shared_args, pin):
+    options = ["start", *shared_args]
+    for name in ("saved_chat_dir", "tasks_dir", "saved_chat_postgres_config", "tasks_postgres_config",
+                 "device_piper_config", "device_whisper_config", "device_vision_config"):
+        value = getattr(args, name)
+        if value is not None:
+            options.extend(("--" + name.replace("_", "-"), value))
+    if args.device_microphone:
+        options.append("--device-microphone")
+    with _child(INSTALLER, options) as application:
+        ready, = _output(application, stop_at_line=True, seconds=2 * args.timeout + 125, runtime=runtime)
+        url = _serve_proof(ready, args)
+        print(json.dumps({"status": "local_staged_model_and_app_serving", "url": url,
+                          "scope": "same_host_https", "selections_changed": False,
+                          "commit": args.commit, "index_sha256": args.index_sha256,
+                          "model_selection": args.expect_model, "ollama_manifest_sha256": pin},
+                         sort_keys=True), flush=True)
+        while runtime.poll() is None and application.poll() is None:
+            time.sleep(0.25)
+        raise Blocked("Model veya AURA kapandı; yerel oturum birlikte durduruldu.")
+
+
 def run(args):
     require(sys.platform == "linux" and os.getuid() != 0, "Ayrı yetkisiz Linux hesabı gerekli.")
     require(len({args.port, args.core_port, args.ollama_port}) == 3,
             "Ayrı yerel Core, geçit ve model portları gerekli.")
+    serve = getattr(args, "serve", False)
+    if serve:
+        require(args.expect_app == args.index_sha256,
+                "Sohbeti başlatmak için hedef ve etkin uygulama özeti aynı olmalı.")
+        require(args.accept_device_key_file is None,
+                "Başlatma kipinde cihaz anahtarını yalnız tarayıcıya gir.")
+    else:
+        require(args.accept_device_key_file is not None, "Kabul kipi test cihazı anahtarı dosyasını gerektirir.")
     runtime_args = ["serve-selected", "--registry", args.registry, "--store-root", args.store_root,
                     "--expect-active", args.expect_model, "--ollama-binary", args.ollama_binary,
                     "--ollama-sha256", args.ollama_sha256, "--port", args.ollama_port]
     with _child(REGISTRY, runtime_args) as runtime:
         ready, = _output(runtime, stop_at_line=True, seconds=180)
         model, pin = _runtime_proof(ready, args.expect_model, args.ollama_port)
-        check_args = ["check-release", "--prefix", args.prefix, "--commit", args.commit,
-                      "--index-sha256", args.index_sha256, "--expect-active", args.expect_app,
-                      "--cert", args.cert, "--tls-key", args.tls_key, "--devices", args.devices,
-                      "--accept-device-key-file", args.accept_device_key_file, "--require-turkish-answer",
-                      "--model", model, "--local-chat-preload-sha256", pin, "--port", args.port,
-                      "--core-port", args.core_port, "--ollama-port", args.ollama_port,
-                      "--timeout", args.timeout]
+        shared_args = ["--prefix", args.prefix, "--index-sha256", args.index_sha256,
+                       "--cert", args.cert, "--tls-key", args.tls_key, "--devices", args.devices,
+                       "--model", model, "--local-chat-preload-sha256", pin, "--port", args.port,
+                       "--core-port", args.core_port, "--ollama-port", args.ollama_port,
+                       "--timeout", args.timeout]
         if args.trust_ca is not None:
-            check_args.extend(("--trust-ca", args.trust_ca))
+            shared_args.extend(("--trust-ca", args.trust_ca))
+        if serve:
+            _serve(args, runtime, shared_args, pin)
+        check_args = ["check-release", *shared_args, "--commit", args.commit, "--expect-active", args.expect_app,
+                      "--accept-device-key-file", args.accept_device_key_file, "--require-turkish-answer"]
         with _child(INSTALLER, check_args) as check:
             rows = _output(check, stop_at_line=False, seconds=2 * args.timeout + 125, runtime=runtime)
             timings = _check_proof(rows, args)
@@ -192,10 +233,18 @@ class Parser(argparse.ArgumentParser):
 
 def main():
     parser = Parser(description=__doc__, allow_abbrev=False)
-    for name in ("registry", "store-root", "ollama-binary", "prefix", "cert", "tls-key", "devices",
-                 "accept-device-key-file"):
+    for name in ("registry", "store-root", "ollama-binary", "prefix", "cert", "tls-key", "devices"):
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--trust-ca", type=Path)
+    parser.add_argument("--accept-device-key-file", type=Path)
+    parser.add_argument("--serve", action="store_true", help="Etkin sürümleri aynı yerel HTTPS oturumunda açık tut.")
+    for kind in ("saved-chat", "tasks"):
+        group = parser.add_mutually_exclusive_group()
+        group.add_argument(f"--{kind}-dir", type=Path)
+        group.add_argument(f"--{kind}-postgres-config", type=Path)
+    for name in ("device-piper-config", "device-whisper-config", "device-vision-config"):
+        parser.add_argument("--" + name, type=Path)
+    parser.add_argument("--device-microphone", action="store_true")
     for name in ("index-sha256", "expect-app", "ollama-sha256"):
         parser.add_argument("--" + name, required=True, type=_match(SHA))
     parser.add_argument("--commit", required=True, type=_match(COMMIT))
@@ -204,6 +253,12 @@ def main():
         parser.add_argument("--" + name, required=True, type=_integer(1024, 65535))
     parser.add_argument("--timeout", default=45, type=_integer(5, 120))
     args = parser.parse_args()
+    optional_runtime = (args.saved_chat_dir, args.tasks_dir, args.saved_chat_postgres_config,
+                        args.tasks_postgres_config, args.device_piper_config, args.device_whisper_config,
+                        args.device_vision_config, args.device_microphone)
+    if (not args.serve and any(optional_runtime)
+            or args.device_microphone and not args.device_whisper_config):
+        parser.error("runtime options")
 
     def stop(signum, _frame):
         signal.signal(signal.SIGINT, signal.SIG_IGN)

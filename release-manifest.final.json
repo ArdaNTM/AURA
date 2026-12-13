@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T18:40:30.035506+00:00",
-  "git_commit": "6be2e07dbc16aee5761a81086b466efebf5a130d",
+  "generated_at": "2026-12-13T19:11:48.474649+00:00",
+  "git_commit": "abe39f92435bef0d6d2a932c60386acbb6a80fa6",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:57722e9200d9ea493d1379322cec81fde6ec4a32b9f49dbfd3e64fa542502887",
+  "release_digest": "sha256:de2024b87eee3a75929ba8dfbc73b08eb612e8b4966953f068d7dd5c6010b792",
   "file_count": 706,
   "files": [
     {
@@ -398,7 +398,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "fedd13f0dc68815616e83032b3905860cd7a5360257613462f5e1013e6d8b9fa"
+      "sha256": "c2df94a4e667be6227d0dd216516bd4653b1bc02b3eab9598af1245f3f26c740"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
@@ -642,11 +642,11 @@
     },
     {
       "path": "aura-ui/src/voice/useDeviceFileTranscription.ts",
-      "sha256": "08a3bedadb42edc284d465d62c4ee8d6f9ca471b942a195a99dfdb6ddcac2dda"
+      "sha256": "1b8109eb2a542a5eb54f8c7cfa6a69bd2d10da4cfe08d5b5d19d2e8d12a65419"
     },
     {
       "path": "aura-ui/src/voice/useDeviceMicrophone.ts",
-      "sha256": "f23b27e0b517caba20b31990f3a00d9f5a98916a1ca4dfde1a869c75e9ccba46"
+      "sha256": "61d8e5f9ec71fc42a0181470a45644b5598192311b76adb4a20cc9d72a492371"
     },
     {
       "path": "aura-ui/src/voice/useDeviceReplyAudio.ts",
@@ -770,7 +770,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "eb220fc7547fc9f7c08974577507341c17fa267c34fe1906fc74443a25ff0e08"
+      "sha256": "561c731a4b1d87b94ade5a2fb1cc6d8b0afb6da15716fc5a75287feb2da7fefe"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -2754,7 +2754,7 @@
     },
     {
       "path": "scripts/https_chat/README.tr.md",
-      "sha256": "b7e525592d5d5f08983d650130e590541b1cc9f164786aa0b1987e2e482b8cb8"
+      "sha256": "449bd679e9da7d1af6cf35cc90a8fd6cfdb5b08e6852ed500e6308f981eb6a41"
     },
     {
       "path": "scripts/Invoke-AuraF27BuildRuntime.ps1",

@@ -84,19 +84,22 @@ export function useDeviceMicrophone() {
     setPhase("idle");
     setNotice("");
   }, [detach]);
-  const stop = useCallback(() => {
+  const finish = useCallback((convert?: Session["complete"]) => {
     const state = detach();
     setPhase("idle");
     if (state && state.frames.length && !document.hidden) {
       const file = wav(state.frames);
       state.frames.length = 0;
-      state.complete(file);
-      setNotice("Kayıt bu cihazda hazır. Yazıya çevir demeden yüklenmez.");
+      (convert ?? state.complete)(file);
+      setNotice(convert ? "Mikrofon kapatıldı." : "Kayıt bu cihazda hazır. Yazıya çevir demeden yüklenmez.");
     } else {
       if (state) state.frames.length = 0;
       setNotice("Kayıt çok kısa veya kullanılamıyor. Ses gönderilmedi.");
     }
   }, [detach]);
+
+  const stop = useCallback(() => finish(), [finish]);
+  const stopAndConvert = useCallback((convert: Session["complete"]) => finish(convert), [finish]);
 
   useEffect(() => {
     const onVisibility = () => { if (document.hidden && current.current) cancel(); };
@@ -175,5 +178,5 @@ export function useDeviceMicrophone() {
       }
     }
   }
-  return { phase, notice, start, stop, cancel };
+  return { phase, notice, start, stop, stopAndConvert, cancel };
 }
