@@ -308,9 +308,6 @@ export async function streamAssistantResponse(
     // so TypeScript retains the event-driven narrowing.
     const finalEvent = completed as { model: string; finish_reason: string } | null;
     if (!finalEvent) throw new Error("Model yanıtı tamamlanmadan akış kapandı.");
-    if (finalEvent.finish_reason === "length") {
-      throw new Error("Model yanıtı token sınırında kesildi. AURA_MAX_TOKENS değerini artırın.");
-    }
     return finalEvent;
   } finally {
     void reader.cancel().catch(() => undefined);

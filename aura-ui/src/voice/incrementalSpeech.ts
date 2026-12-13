@@ -61,9 +61,13 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
     }
   }
 
-  finish() {
+  finish({ truncated = false }: { truncated?: boolean } = {}) {
     if (this.closed) return;
-    this.add(this.raw);
+    if (!truncated) {
+      this.add(this.raw);
+    } else {
+      this.add(stableTruncatedPrefix(this.raw));
+    }
     this.raw = "";
     this.closed = true;
     this.wake?.();
@@ -87,4 +91,25 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
       }
     }
   }
+}
+
+/** A valid length terminal may speak complete plain sentences, not a cut tail. */
+function stableTruncatedPrefix(text: string): string {
+  let end = 0;
+  // Do not run presentation cleanup over any incomplete Markdown/URL tail.
+  const mark = /[`[\]<>*~_]|\b(?:https?:\/\/|www\.)/i.exec(text);
+  // Only terminal punctuation or a cleared boundary before a new word counts.
+  // Optional emoji decoration after a finished sentence need not delay it.
+  const boundary = /[.!?]+[”’"')]*(?=$|\s+(?:(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\uFE0F|\u200D)+\s*)*(?:[\p{Lu}\p{N}“‘"«`\[]|$))/gu;
+  for (const match of text.matchAll(boundary)) {
+    const through = (match.index ?? 0) + match[0].length;
+    if (mark && through > mark.index) break;
+    const tail = text.slice(Math.max(through - 20, 0), through);
+    if (/\.{2,}[”’"')]*$/u.test(tail) ||
+        /(?:^|\s)(?:dr|prof|doç|av|sn|bkz|vb|vs|örn|no|[A-ZÇĞİÖŞÜ])\.[”’"')]*$/iu.test(tail)) continue;
+    if (/\d\.[”’"')]*$/u.test(tail) && /^\s+\d/u.test(text.slice(through))) continue;
+    end = through;
+  }
+  const candidate = text.slice(0, end);
+  return /\p{L}/u.test(candidate) ? candidate : "";
 }

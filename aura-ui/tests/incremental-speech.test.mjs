@@ -84,3 +84,30 @@ test("leading commas in a list, abbreviation, decimal and incomplete markup do n
     assert.equal((await pending).value, prefix);
   }
 });
+
+test("valid length terminal releases complete sentences and omits the clipped suffix", async () => {
+  const spoken = [];
+  const q = new IncrementalSpeechQueue(value => value.trim() ? [value.trim()] : []);
+  q.push("Dört eder. 😊 İstersen başka bir sor");
+  q.finish({ truncated: true });
+  for await (const part of q) spoken.push(part);
+  assert.deepEqual(spoken, ["Dört eder."]);
+});
+
+test("valid length terminal keeps a complete numeric sentence but not ambiguous endings", async () => {
+  for (const [raw, expected] of [
+    ["Sonuç 4.", ["Sonuç 4."]],
+    ["Dr. S", []],
+    ["Sonuç biraz daha...", []],
+    ["Bu bir [bağlantı](https://ornek.test", []],
+    ["   ", []],
+    ["Dört eder. `kesilmiş kod", ["Dört eder."]],
+  ]) {
+    const q = new IncrementalSpeechQueue(value => value.trim() ? [value.trim()] : []);
+    q.push(raw);
+    q.finish({ truncated: true });
+    const spoken = [];
+    for await (const part of q) spoken.push(part);
+    assert.deepEqual(spoken, expected, raw);
+  }
+});

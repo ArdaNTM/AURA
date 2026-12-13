@@ -292,12 +292,36 @@ ağ erişimi açılmaz; Ollama modelini indirmez veya güncellemez ama yükünü
 artırabilir. Bu bir sohbet duman testi, yanıt kalitesi ya da canlı Oracle
 kontrolü değildir. Mevcut çalışan sürece ve servis tanımına dokunulmaz.
 
-Geri dönmek için aynı komutta eski commit ve özeti hedef olarak,
-yeni özeti `--expect-active` olarak ver. Ardından eski bağımsız özetle
-`start` çalıştır. Eski dosyalar silinmez; beklenen etkin özet uyuşmazsa
-atomik geçiş yapılmaz. Bu yalnız uygulama paketinin geri alınmasıdır:
-Core geçici çalışma alanı kapanınca temizlenir. Ayrı cihaz verisini,
-Ollama modelini, PostgreSQL'i ve canlı Oracle servisini değiştirmez.
+Başarılı kontrollü geçiş, seçilen aday ve önceki paket kimliğini tek
+atomik kayıtta saklar. `status --prefix ...` bu kayıttaki
+`checked_at_unix` ve `previous` alanlarını gösterir. Zaman damgası
+yalnız o yerel sohbet kontrolüne aittir; çalışan sürecin sağlığını
+ya da önceki paketin kontrolü geçtiğini göstermez. Düz `activate`
+kontrol kaydı yazmaz ve varsa önceki kontrol kaydını kaldırır.
+
+Kontrollü geçişi geri almak için bağımsız olarak sakladığın **iki** özeti
+ver. Yalnız `status` çıktısından kopyalanan özetleri güven kaynağı
+olarak kullanma:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py rollback \
+  --prefix "$OZEL_UST_DIZIN/aura" \
+  --expect-active "$YENI_SHA256" --expect-previous "$ESKI_SHA256"
+```
+
+Araç önceki kurulu paketi tekrar doğrular ve yalnız sonraki başlatmayı
+seçer. Mevcut süreç ya da servis durdurulmaz/başlatılmaz. Aynı kontrol
+kaydıyla ikinci kez geri dönülemez; tekrar geçiş için yeni bir komut
+gerekir. Sonraki `start` için eski bağımsız özeti ver. Birim dosyası
+hazırladıysan, eski özete sabitlenmiş yeni bir hizmet tanımı hazırlamalısın.
+Bu yalnız uygulama paketinin geri alınmasıdır: veri dizinlerine,
+PostgreSQL'e, Ollama modeline ve canlı Oracle servisine dokunmaz.
+
+Yeni CLI eski v1 kurulum kayıtlarını okuyabilir; onlarda kontrollü geçişe
+ait önceki sürüm bulunmaz. Gerekirse iki güvenilir kimliği bilerek eski
+`activate` yöntemini kullan. Eski CLI'lar kontrollü v2 kaydını okumaz;
+uygulamayı önceki sürüme döndürürken de güncel güvenilir operatör CLI'ını
+kullan.
 
 ### Hizmeti sisteme dokunmadan hazırlama
 

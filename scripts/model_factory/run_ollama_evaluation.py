@@ -22,7 +22,8 @@ import produce_gguf as produce
 from release_registry import checked_transfer
 
 CASE_KEYS = review.FIELDS["cases"] | {"prompt", "accepted_answers"}
-TAG = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}:[a-z0-9][a-z0-9._-]{0,62}", re.ASCII)
+# Preserve case-sensitive stock variant tags such as qwen3:4b-instruct-2507-q4_K_M.
+TAG = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}:[A-Za-z0-9][A-Za-z0-9._-]{0,62}", re.ASCII)
 RELEASE_TAG = re.compile(r"aura-local:[0-9a-f]{64}-(?:q4_k_m|q5_k_m)", re.ASCII)
 STORE_BLOB = re.compile(
     r"(?:/(?!/)[^\r\n]*|[A-Za-z]:[/\\][^\r\n]*)[/\\]blobs[/\\]sha256[-:]([a-f0-9]{64})", re.ASCII)

@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T09:42:56.774638+00:00",
-  "git_commit": "832fba80d161815e69c6856adda1d36414b0013c",
+  "generated_at": "2026-12-13T10:12:28.513879+00:00",
+  "git_commit": "cd988bc51c5c3f4dd196ef05f0124b992b462e15",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:2ab8cbe4674a20f18ca645c3067c5ac0f82a61561193a60ea7e368b45e99e222",
+  "release_digest": "sha256:04a4ddffaf217e2829cc544d639aff7af6f2465c931a9ebec8d7f56998fa5508",
   "file_count": 694,
   "files": [
     {
@@ -126,7 +126,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "44abe499274a8a8c1adfa00bdd137f6d22d5bc575044b2f6cb0076662eda744e"
+      "sha256": "4cdf51cf223adf1b2f0e08b31b36c4de37a7874ed3624caa159bf7f457d6637d"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -158,7 +158,7 @@
     },
     {
       "path": "aura-ui/src/AuraJarvisBridge.tsx",
-      "sha256": "9232ef90ec6d4463251bbc7825deb643e90aacbc8b132cb967e9e642cbd848a5"
+      "sha256": "8f6c9a5e752904c9ddda2720196f8c7952cb748a20a1293f2f0041fb3aa9215b"
     },
     {
       "path": "aura-ui/src/automation/diskWarning.ts",
@@ -598,7 +598,7 @@
     },
     {
       "path": "aura-ui/src/voice/incrementalSpeech.ts",
-      "sha256": "e1f8a5e93ead628269226eebdb0079f3a3daaddeb99e68ab837094604893f5df"
+      "sha256": "8365e2c36a4c320edc785dcc0075bec85d53642c02bc91debfc602ccbec6e83f"
     },
     {
       "path": "aura-ui/src/voice/localSttBenchmark.ts",
@@ -666,11 +666,11 @@
     },
     {
       "path": "aura-ui/tests/incremental-speech.test.mjs",
-      "sha256": "895604af8990cf0451c96c651ea5ba60024fe4701114b34d428d81809d21700b"
+      "sha256": "0393aacbe7c4bff5785569e9cd7d1e78ef394826db6cd6ff78907e982723865b"
     },
     {
       "path": "aura-ui/tests/incremental-voice-browser.mjs",
-      "sha256": "a65b1d99c09e0e2dbd743ce488ff3341d47c6bb7d7dcd1e597dd9e815f8db0bc"
+      "sha256": "c701cf1280e68b84771c2a41735c0838f2656d03575d07b9d3e0bffd09a3b2f4"
     },
     {
       "path": "aura-ui/tests/installable-web.test.mjs",
@@ -750,7 +750,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "a982e2786ffefa94f811d9c31dd4e6694231020aea1600bcaf8aa48b151a9c67"
+      "sha256": "d217aee5dcaa262d8795ae4b97f3a8b86df4ddec41cbba2c09a54bce82625cc6"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -782,7 +782,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_install_pair.py",
-      "sha256": "75f7bd4dce338b0165d368146920955da4e264fb46d08ee923301f86a1368148"
+      "sha256": "cdff9095859a709f11264f39f97d0e14855be6768461141a237d887331744bcf"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",

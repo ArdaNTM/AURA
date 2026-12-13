@@ -20,7 +20,7 @@ const tail = "sonra kalan seçenekleri birlikte değerlendirebiliriz.";
 const audioPaths = process.env.AURA_TEST_CLAUSE_AUDIO_DIR;
 const baseline = process.env.AURA_TEST_CLAUSE_BASELINE === "1";
 const cases = process.env.AURA_TEST_CLAUSE_ONLY === "1" ? ["lead-clause"]
-  : ["success", "barge", "partial-error", "lead-clause"];
+  : ["success", "barge", "partial-error", "lead-clause", "length"];
 try {
   for (const mode of cases) {
     const page = await browser.newPage({ viewport: mode === "success" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
@@ -71,6 +71,10 @@ try {
                 send({ done: true, model: "fixture", finish_reason: "stop" });
                 controller.close();
               }, 1200);
+            } else if (mode === "length") {
+              send({ delta: "İki iki kaç eder, 4. 😊\n\nAma senin kafanımda" });
+              send({ done: true, model: "fixture", finish_reason: "length" });
+              controller.close();
             } else send({ delta: "İlk cümle tamam. İkinci" });
             window.finishIncrementalVoice = failure => {
               if (state.aborted) return;
@@ -96,6 +100,14 @@ try {
     await page.getByLabel("AURA komutu").fill("İki cümleyle Türkçe yanıt ver");
     await page.getByRole("button", { name: "Gönder", exact: true }).click();
     await page.waitForFunction(() => window.incrementalVoice.starts === 1);
+    if (mode === "length") {
+      await page.getByText(/Model yanıtı token sınırında kesildi/).first().waitFor();
+      assert.deepEqual(requested, ["İki iki kaç eder, 4."], "only the delimiter-confirmed prefix is spoken");
+      assert.equal(legacy, 0, "a length terminal is never retried");
+      assert.equal(await page.evaluate(() => window.incrementalVoice.starts), 1);
+      await page.close();
+      continue;
+    }
     if (mode === "lead-clause") {
       const timing = await page.evaluate(() => ({
         firstBufferMs: Math.round(window.incrementalVoice.firstAudioAt - window.incrementalVoice.leadAt),

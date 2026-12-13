@@ -142,9 +142,11 @@ export default function AuraJarvisBridge({
           if (speaking) queue.push(delta);
         };
         let legacy = !enableSpeech;
+        let truncated = false;
         if (!legacy) {
           try {
-            await streamAssistantResponse(directive.trim(), researchOutput, accept, abort.signal, history);
+            const terminal = await streamAssistantResponse(directive.trim(), researchOutput, accept, abort.signal, history);
+            truncated = terminal.finish_reason === "length";
           } catch (error) {
             // Old Core can lack the streaming route. Never retry a rejected
             // model request or replay a turn after receiving any content.
@@ -165,9 +167,11 @@ export default function AuraJarvisBridge({
           accept(result.assistant_reply ?? "");
         }
         if (cancelled) return;
-        if (!inferred) throw new Error("Yerel model boş yanıt üretti.");
-        queue.finish();
+        const limitMessage = "Model yanıtı token sınırında kesildi. AURA_MAX_TOKENS değerini artırın.";
+        if (!inferred) throw new Error(truncated ? limitMessage : "Yerel model boş yanıt üretti.");
+        queue.finish({ truncated });
         await speaking;
+        if (truncated) throw new Error(limitMessage);
         if (speechError && !cancelled) throw speechError;
         if (!cancelled) {
           completed = true;

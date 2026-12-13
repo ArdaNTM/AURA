@@ -17,7 +17,7 @@ import produce_gguf as produce
 sys.path.remove(str(SCRIPT.parent))
 from test_inspect_gguf import candidate as gguf_fixture
 
-BASE = "aura-reference:locked"
+BASE = "qwen3:4b-instruct-2507-q4_K_M"
 CANDIDATE = "aura-candidate:q4"
 CORRECT = ["İki", "Işık"]
 PROMPTS = ["Yalnızca iki yaz", "Yalnızca ışık yaz"]
