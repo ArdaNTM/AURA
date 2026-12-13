@@ -96,6 +96,9 @@ mkdir -m 700 "$HOME/aura-device-tasks"
 
 Stok Web paketinde `/cihaz` sayfasında geçerli bir v1 cihaz anahtarı girip
 **Görev listesini aç** düğmesini kullan. Başlık ekle, tamamlandı işaretle, tamamlanan bir görevi yeniden aç veya sil.
+**Başlığı düzenle** görevi silmeden veya tamamlanma durumunu değiştirmeden
+yeni başlığı kaydeder. Başlık başka bir cihazda değişmişse eski düzenleme
+reddedilir; listeyi yenileyip yeni başlık üzerinden düzenle.
 **Görevi yeniden aç** başlığı ve kaydı değiştirmez; yalnız görevi açık duruma
 getirir. Diğer cihazda güncel durumu görmek için listeyi yenile. Aynı sunucu
 hesabına ait geçerli diğer cihaz anahtarı da aynı listeyi görür;

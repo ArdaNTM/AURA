@@ -566,6 +566,11 @@ class PostgresTaskAcceptance(unittest.TestCase):
                     status, payload = request(second, "complete", {"id": task["id"]})
                     self.assertEqual(status, 200)
                     self.assertEqual(payload["tasks"], [{**task, "completed": True}])
+                    rename = {"id": task["id"], "previous_title": task["title"], "title": "Yenilenen başlık"}
+                    self.assertEqual(request(first, "rename", rename),
+                                     (200, {"tasks": [{**task, "title": rename["title"], "completed": True}]}))
+                    self.assertEqual(request(second, "rename", {**rename, "title": "Eski başlık"})[0], 409)
+                    task = {**task, "title": rename["title"]}
                     self.assertEqual(request(first, "reopen", {"id": task["id"]}), (200, {"tasks": [task]}))
                     self.assertEqual(request(first, "reopen", {"id": task["id"]}), (200, {"tasks": [task]}))
                     self.assertEqual(request(second, "list"), (200, {"tasks": [task]}))

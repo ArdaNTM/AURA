@@ -194,6 +194,12 @@ python3 -B scripts/local_gpu_handoff.py run \
 
 Bunlar ilk onaylı işten alınır; değişen sınırlarla yeniden çalıştırma.
 İlk iş özel Ollama portu kullandıysa aynı `--port` değerini de ver.
+Aynı iş ve model özetleriyle `inspect --diagnostics` çalıştırıldığında
+`local_job_lock_held` yerel iş dizini kilidinin o anda tutulup
+tutulmadığını gösterir. Kilit boş olsa bile bu anlık bilgi yeniden
+deneme izni vermez. Sonuç varsa `finish_reason` değeri de raporlanır:
+`length`, yanıtın çıktı sınırında kesildiğini, `stop` ise modelin
+normal durduğunu bildirir. İstek ve yanıt metni gösterilmez.
 İş dizini veya GPU hâlâ kilitliyse komut başlamaz. Bu adım ağdan yeni
 istek çekmez ama önceki süreç sonuç yazamadan Ollama'ya ulaştıysa
 **çıkarım yerelde ikinci kez çalışabilir**. Doğrulanmış yerel sonuç

@@ -356,6 +356,17 @@ def pull(args, fd, auth):
     return delivered
 
 
+def job_lock_held(fd):
+    # A momentary snapshot, not permission to retry; another process may
+    # start after the check. Never acquire or touch the shared GPU lease.
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    fcntl.flock(fd, fcntl.LOCK_UN)
+    return False
+
+
 def inspect(args, fd):
     # This local check reports only durable evidence in the selected directory.
     # A worker's result is not proof of receipt by the controller.
@@ -367,13 +378,17 @@ def inspect(args, fd):
                 "Kalıcı iş kaydının kimliği veya kaynak sınırı eşleşmedi.")
     report = {"request_sha256": args.request_sha256, "claim_record_present": claimed,
               "result_file_present": False}
+    if args.diagnostics:
+        report["local_job_lock_held"] = job_lock_held(fd)
     if present(fd, RESULT):
         raw = read_at(fd, RESULT, LIMIT)
         result_sha = digest(raw)
         # Accept the exact legacy format only where explicit recovery does.
         args.recover_result_sha256 = result_sha
-        check_result(raw, args)
+        result = check_result(raw, args)
         report.update(result_file_present=True, result_sha256=result_sha)
+        if args.diagnostics:
+            report["finish_reason"] = result["reply"]["finish_reason"]
     return report
 
 
@@ -383,7 +398,10 @@ def main():
     for name in ("offer", "pull", "inspect"):
         p = sub.add_parser(name)
         p.add_argument("--directory", type=Path, required=True)
-        if name != "inspect":
+        if name == "inspect":
+            p.add_argument("--diagnostics", action="store_true",
+                           help="Yerel iş kilidi anlık durumunu ve varsa sonuç bitiş nedenini göster.")
+        else:
             p.add_argument("--channel-key-file", type=Path, required=True)
             p.add_argument("--channel-port", type=number(1, 65535), required=True)
             p.add_argument("--offer-host-port", type=number(1, 65535),

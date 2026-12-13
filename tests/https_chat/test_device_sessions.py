@@ -332,6 +332,13 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(task(pc, "reopen", {"id": task_id}), (200, {"tasks": [reopened]}))
                     self.assertEqual(task(pc, "reopen", {"id": task_id}), (200, {"tasks": [reopened]}))
                     self.assertEqual(task(tablet, "list"), (200, {"tasks": [reopened]}))
+                    change = {"id": task_id, "previous_title": reopened["title"], "title": "Güncel ödev"}
+                    renamed = {**reopened, "title": change["title"]}
+                    self.assertEqual(task(pc, "rename", {**change, "title": tablet})[0], 422)
+                    self.assertEqual(task(pc, "rename", {**change, "account": "other-account"})[0], 422)
+                    self.assertEqual(task(pc, "rename", change), (200, {"tasks": [renamed]}))
+                    self.assertEqual(task(tablet, "rename", {**change, "title": "Eski düzenleme"})[0], 409)
+                    self.assertEqual(task(tablet, "list"), (200, {"tasks": [renamed]}))
                     turn = {"message": "Merhaba", "answer": "Merhaba, nasıl yardımcı olayım?"}
                     self.assertEqual(snippet(pc, "save", turn), (200, {"ok": True}))
                     self.assertEqual([path.stat().st_mode & 0o777 for path in directory.iterdir()], [0o600])
@@ -352,6 +359,8 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(request(pc, session_path, {})[0], 401)
                     self.assertEqual(len(request(tablet, session_path, {})[1]["devices"]), 1)
                     self.assertEqual(task(pc, "reopen", {"id": task_id})[0], 401)
+                    self.assertEqual(task(pc, "rename", change)[0], 401)
+                    self.assertEqual(task(tablet, "rename", change)[0], 404)
                     self.assertEqual(task(tablet, "reopen", {"id": task_id})[0], 404)
                     self.assertEqual(request(tablet, "/chat/reply", context_request, stream=True)[0], 404)
                     self.assertEqual(len(observed), hits)
@@ -387,7 +396,7 @@ class Sessions(unittest.TestCase):
                     while True:
                         try:
                             self.assertEqual(task(tablet, "list"),
-                                             (200, {"tasks": [{"id": task_id, "title": "Ödev hazırlığı", "completed": False}]}))
+                                             (200, {"tasks": [renamed]}))
                             break
                         except ConnectionRefusedError:
                             if time.monotonic() >= deadline:

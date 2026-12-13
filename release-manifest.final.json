@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T13:09:25.255121+00:00",
-  "git_commit": "beaf1fafe9c14cf10fe41cdd631e2a5071f73ed0",
+  "generated_at": "2026-12-13T13:39:31.546945+00:00",
+  "git_commit": "8592d486ef0240f1303fb7fd1ea7517554b0bd21",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:d945c443c8c4a1606d9262e9debcccb208d91c639d96487ded1037351bae3780",
+  "release_digest": "sha256:8b43e1aab61d8bfb1433c525fcd1fc2edb642c1825d38aea5e64fb7f1d0cb82a",
   "file_count": 695,
   "files": [
     {
@@ -398,7 +398,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "fba873868c5d6846f894f89e3b205937ce85fa311d219086658219c8dac6a8a1"
+      "sha256": "375e2d2fb33f82d171fc02118cbb13865743ae6f34bdfd4875a1288d34a113d9"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
@@ -2702,7 +2702,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "19a2673a4405c6b4ec55cac63ab52cad46c0a4dc415d7727906362a04cfd6d26"
+      "sha256": "56d430c23e9e526c721f466567642d894e341f285d5ae95b65ca1ccd4ff4f216"
     },
     {
       "path": "scripts/https_chat/index.html",
@@ -2710,7 +2710,7 @@
     },
     {
       "path": "scripts/https_chat/README.tr.md",
-      "sha256": "5c9c23212ac2a47086b5df8018aab1f6f74a35fb7424084db9a07ad637319ce7"
+      "sha256": "6e62c4c036260c350441f99aea298944f9ec858a6bfcc5b5f5df5cf3320f5f16"
     },
     {
       "path": "scripts/Invoke-AuraF27BuildRuntime.ps1",
@@ -2746,7 +2746,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "32069b638502f3fc1254f46a74d6479a5ae0e5e7a10e5f841757b1231b0c9529"
+      "sha256": "b36ca31eb6d39cec6947bfcbe4f34a28d7c250542e78b79e03d64588614cb62b"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

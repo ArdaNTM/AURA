@@ -223,10 +223,18 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(staged.returncode, 0, staged.stderr)
             self.assertEqual(json.loads(staged.stdout), {"request_sha256": request_sha,
                              "claim_record_present": False, "result_file_present": False})
+            # The actual running controller owns this job lock.
+            busy = inspect(p / "controller", "--diagnostics")
+            self.assertEqual(busy.returncode, 0, busy.stderr)
+            self.assertTrue(json.loads(busy.stdout)["local_job_lock_held"])
+            self.assertNotIn("finish_reason", json.loads(busy.stdout))
             worker = self.invoke(p / "worker", key, cert, cert_sha, port, args)
             self.assertEqual(worker.returncode, 2, worker.stderr)
             self.close_server(offer)
 
+            idle = inspect(p / "controller", "--diagnostics")
+            self.assertEqual(idle.returncode, 0, idle.stderr)
+            self.assertFalse(json.loads(idle.stdout)["local_job_lock_held"])
             controller_state = inspect(p / "controller")
             self.assertEqual(controller_state.returncode, 0, controller_state.stderr)
             self.assertEqual(json.loads(controller_state.stdout), {"request_sha256": request_sha,
@@ -241,6 +249,10 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(json.loads(worker_state.stdout), {"request_sha256": request_sha,
                              "claim_record_present": False, "result_file_present": True,
                              "result_sha256": expected})
+            diagnostic = inspect(p / "worker", "--diagnostics")
+            self.assertEqual(diagnostic.returncode, 0, diagnostic.stderr)
+            self.assertEqual(json.loads(diagnostic.stdout), {**json.loads(worker_state.stdout),
+                             "local_job_lock_held": False, "finish_reason": "stop"})
             recovered = self.offer(p, recovery_key, cert, args, recover=expected)
             returned = self.invoke(p / "worker", recovery_key, cert, cert_sha, port,
                                    [*args, "--return-result-sha256", expected])

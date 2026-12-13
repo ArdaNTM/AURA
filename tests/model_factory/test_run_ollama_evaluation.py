@@ -203,3 +203,37 @@ class OllamaEvaluationCli(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result)
         self.assertEqual(len(self.api.chat), 2)
         self.assertEqual(result.stdout, "")
+
+    @unittest.skipUnless(sys.platform == "linux", "Private review artifact is Linux-only")
+    def test_explicit_private_review_includes_only_nonpassing_rows(self):
+        target = Path(self.root.name) / "review.ndjson"
+        self.api.mode = "regression"
+        actual = self.cli(binding=("--private-review-output", str(target)))
+        self.assertEqual(actual.returncode, 3, actual)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        raw = target.read_bytes()
+        rows = [json.loads(line) for line in raw.splitlines()]
+        self.assertEqual(rows, [{
+            "id": "confidential-id-0", "critical": True,
+            "baseline": {"passed": True, "reply": "  İKİ ", "review_text_truncated": False},
+            "candidate": {"passed": False, "reply": "sentetik yanlış", "review_text_truncated": False},
+        }])
+        self.assertNotIn("confidential-id", actual.stdout)
+        self.assertNotIn("sentetik yanlış", actual.stdout)
+        self.assertEqual(json.loads(actual.stdout)["private_review"], {
+            "nonpassing_cases": 1, "sha256": hashlib.sha256(raw).hexdigest(),
+        })
+        calls = len(self.api.chat)
+        self.assertEqual(self.cli(binding=("--private-review-output", str(target))).returncode, 2)
+        self.assertEqual(target.read_bytes(), raw)
+        self.assertEqual(len(self.api.chat), calls)
+
+    @unittest.skipUnless(sys.platform == "linux", "Private review artifact is Linux-only")
+    def test_private_review_unpublished_when_model_pin_changes(self):
+        target = Path(self.root.name) / "review.ndjson"
+        self.api.mode = "swap"
+        result = self.cli(binding=("--private-review-output", str(target)))
+        self.assertEqual(result.returncode, 2, result)
+        self.assertEqual(result.stdout, "")
+        self.assertFalse(target.exists())
+        self.assertEqual(list(target.parent.glob(".evaluation-*")), [])

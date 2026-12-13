@@ -324,6 +324,17 @@ toplu sonuçlar ve özetler vardır. Kabul eşiği veya kritik vaka düşerse in
 gerekir. Sonuç başarılı olsa bile model, sunucu yapılandırması veya aktif
 etiket otomatik değiştirilmez; sonuç bu örnek kümesinin dışına genellenmez.
 
+Otomatik eşleşmenin yanlış negatiflerini incelemek için isteğe bağlı
+`--private-review-output "$OZEL_DIZIN/yeni-inceleme.ndjson"` ekle. Linux’ta
+sana ait 0700 izinli dizinde, var olmayan 0600 kipli bir dosya oluşturur.
+Model özetleri son kez doğrulanmadan dosya yayımlanmaz. En az bir modelin
+geçemediği satırlarda vaka kimliği, kritik vaka bilgisi, iki modelin hükmü
+ve en fazla 2048 karakterlik yanıtı yer alır; kesilen alıntı işaretlenir.
+Çıktıya ayrı istem veya beklenen yanıt alanı konmaz ama model yanıtı
+bunları tekrar edebilir. Dosyayı paylaşma; toplu rapor dışında varsayılan
+olarak hiçbir yanıt kaydedilmez. İnceleme dosyası puan veya etkin sürümü
+değiştirmez.
+
 `gguf build --llama-src … --build-dir …` artık CMake çalışma dosyalarını
 ve yarım derlemeyi nihai dizine koymaz. Başarılı derlemede yalnız iki
 çalıştırılabilir araç (`bin/llama-imatrix`, `bin/llama-quantize`) ve

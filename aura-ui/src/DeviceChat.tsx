@@ -24,12 +24,13 @@ type PersonalTask = { id: string; title: string; completed: boolean };
 function PersonalTasks({ getKey, available }: { getKey: () => string; available: boolean }) {
   const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
   const [title, setTitle] = useState("");
+  const [edit, setEdit] = useState<{ id: string; previousTitle: string; title: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
 
-  async function update(operation: "list" | "create" | "complete" | "reopen" | "delete", payload: Record<string, string>) {
+  async function update(operation: "list" | "create" | "complete" | "reopen" | "rename" | "delete", payload: Record<string, string>) {
     if (!available || active.current) return;
     const key = getKey();
     if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
@@ -45,9 +46,13 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
       });
       if (active.current !== controller) return;
       if (!result.ok) {
-        if (result.status === 401 || result.status === 404) setTasks(null);
+        if (result.status === 401 || result.status === 404 || (result.status === 409 && operation === "rename")) {
+          setTasks(null);
+          setEdit(null);
+        }
         setNotice(result.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
           : result.status === 404 ? "Görev listesi bu geçitte açık değil veya görev artık yok."
+          : result.status === 409 && operation === "rename" ? "Görev başlığı başka bir cihazda değişti. Listeyi yeniden aç."
           : result.status === 409 ? "Liste dolu. Yeni görev eklemek için önce bir görev sil."
           : result.status === 422 ? "Görev başlığı geçersiz. Başlığa gizli anahtar yazma."
           : "Görev işlemi yapılamadı. Listeyi yenile.");
@@ -60,10 +65,12 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
         row.title.length > 320 || typeof row.completed !== "boolean")) throw new Error();
       setTasks(body.tasks);
       if (operation === "create") setTitle("");
-      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", complete: "Görev tamamlandı.", reopen: "Görev yeniden açıldı.", delete: "Görev silindi." }[operation]);
+      if (operation === "rename" || operation === "list") setEdit(null);
+      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", complete: "Görev tamamlandı.", reopen: "Görev yeniden açıldı.", rename: "Görev başlığı güncellendi.", delete: "Görev silindi." }[operation]);
     } catch {
       if (active.current === controller) {
         setTasks(null);
+        setEdit(null);
         setNotice("Görev işlemi doğrulanamadı. Görev listesini yeniden aç.");
       }
     } finally {
@@ -92,14 +99,29 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
       <ul className="space-y-2">{tasks.map(task => <li key={task.id}
         className="break-words rounded-lg border border-cyan-900/70 p-3">
         <p>{task.title} <span className="text-sm text-cyan-200/80">({task.completed ? "Tamamlandı" : "Açık"})</span></p>
-        <div className="mt-2 flex flex-wrap gap-2">
+        {edit?.id === task.id ? <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event => {
+          event.preventDefault();
+          if (edit.title.trim() && edit.title.trim() !== edit.previousTitle) void update("rename", {
+            id: edit.id, title: edit.title.trim(), previous_title: edit.previousTitle,
+          });
+        }}>
+          <label className="grid grow gap-1">Yeni görev başlığı
+            <input value={edit.title} onChange={event => setEdit({ ...edit, title: event.target.value })}
+              maxLength={160} required autoFocus className="rounded border border-cyan-900 bg-slate-950 p-2" />
+          </label>
+          <button type="submit" className="astral-pill"
+            disabled={busy || !edit.title.trim() || edit.title.trim() === edit.previousTitle}>Başlığı kaydet</button>
+          <button type="button" className="astral-pill" disabled={busy} onClick={() => setEdit(null)}>Vazgeç</button>
+        </form> : <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" className="astral-pill" disabled={busy}
+            onClick={() => setEdit({ id: task.id, previousTitle: task.title, title: task.title })}>Başlığı düzenle</button>
           <button type="button" className="astral-pill" disabled={busy}
             onClick={() => void update(task.completed ? "reopen" : "complete", { id: task.id })}>
             {task.completed ? "Görevi yeniden aç" : "Tamamlandı işaretle"}
           </button>
           <button type="button" className="astral-pill" disabled={busy}
             onClick={() => void update("delete", { id: task.id })}>Görevi sil</button>
-        </div>
+        </div>}
       </li>)}</ul>
     </>}
     <p aria-live="polite" className="text-sm text-cyan-200">{notice}</p>

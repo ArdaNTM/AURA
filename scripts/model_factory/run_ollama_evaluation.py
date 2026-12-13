@@ -14,12 +14,13 @@ import stat
 import statistics
 import sys
 import time
+import tempfile
 import unicodedata
 
 import compare_evaluation as review
 import dataset_manifest as gate
 import produce_gguf as produce
-from release_registry import checked_transfer
+from release_registry import checked_transfer, private_dir
 
 CASE_KEYS = review.FIELDS["cases"] | {"prompt", "accepted_answers"}
 # Preserve case-sensitive stock variant tags such as qwen3:4b-instruct-2507-q4_K_M.
@@ -197,7 +198,26 @@ def bind_candidate_transfer(args):
             "candidate_quantization": quant}
 
 
-def run(args) -> dict:
+def publish_disagreements(fd: int, name: str, rows: list[dict]) -> str:
+    """Publish a bounded review artifact only after all model pin checks."""
+    digest = hashlib.sha256()
+    with tempfile.NamedTemporaryFile(prefix=".evaluation-", dir=f"/proc/self/fd/{fd}", delete=False) as file:
+        temporary = Path(file.name).name
+        try:
+            for row in rows:
+                line = (json.dumps(row, ensure_ascii=True, sort_keys=True) + "\n").encode("ascii")
+                digest.update(line)
+                file.write(line)
+            file.flush()
+            os.fsync(file.fileno())
+            os.link(temporary, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        finally:
+            os.unlink(temporary, dir_fd=fd)
+    os.fsync(fd)
+    return digest.hexdigest()
+
+
+def run(args, disagreements=None) -> dict:
     tags = (args.baseline_tag, args.candidate_tag)
     digests = (args.baseline_digest, args.candidate_digest)
     if len(set(tags)) != 2 or len(set(digests)) != 2:
@@ -222,7 +242,8 @@ def run(args) -> dict:
     confirm_candidate()
     verdicts = [{}, {}]
     times = [[], []]
-    for i, (case_id, (_, prompt, accepted)) in enumerate(cases.items()):
+    for i, (case_id, (critical, prompt, accepted)) in enumerate(cases.items()):
+        replies = ["", ""]
         api.pin(pins)
         # Alternate the first model across cases to reduce order effect.
         for j in (i % 2, 1 - i % 2):
@@ -230,7 +251,16 @@ def run(args) -> dict:
             reply = api.reply(tags[j], prompt, options)
             times[j].append(1000 * (time.monotonic() - start))
             verdicts[j][case_id] = normal(reply) in accepted
+            if disagreements is not None:
+                replies[j] = reply
         api.pin(pins)
+        if disagreements is not None and not all(v[case_id] for v in verdicts):
+            disagreements.append({
+                "id": case_id, "critical": critical,
+                **{name: {"passed": verdicts[j][case_id], "reply": replies[j][:2048],
+                           "review_text_truncated": len(replies[j]) > 2048}
+                   for j, name in enumerate(("baseline", "candidate"))},
+            })
     confirm_candidate()
     result = review.compare({key: value[0] for key, value in cases.items()}, *verdicts)
     if result["candidate_passed"] * 100 < len(cases) * args.min_candidate_pass_percent:
@@ -263,18 +293,42 @@ def main() -> int:
     parser.add_argument("--context", type=int, choices=(512, 1024, 2048, 4096), default=2048)
     parser.add_argument("--max-output-tokens", type=int, default=128)
     parser.add_argument("--min-candidate-pass-percent", type=int, default=90)
+    parser.add_argument("--private-review-output", type=Path,
+                        help="Otomatik kontrolde kalan kayıtların yanıtlarını yeni bir özel NDJSON dosyasına yaz.")
     args = parser.parse_args()
     if not (1 <= args.port <= 65535 and 1 <= args.timeout <= 120 and 0 <= args.seed < 2**31
             and 1 <= args.max_output_tokens <= 512 and 1 <= args.min_candidate_pass_percent <= 100):
         parser.error("Port, bekleme süresi, seed veya yanıt token sınırı geçersiz.")
+    fd = None
     try:
-        report = run(args)
+        output = args.private_review_output
+        if output is None:
+            report = run(args)
+        else:
+            if sys.platform != "linux" or output.suffix != ".ndjson":
+                raise gate.ValidationError("Özel inceleme için Linux ve yeni bir .ndjson dosyası gerekli.")
+            fd = private_dir(output.parent)
+            try:
+                os.stat(output.name, dir_fd=fd, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise gate.ValidationError("Var olan inceleme dosyasının üzerine yazılmaz.")
+            rows = []
+            report = run(args, rows)
+            report["private_review"] = {
+                "nonpassing_cases": len(rows),
+                "sha256": publish_disagreements(fd, output.name, rows),
+            }
     except gate.ValidationError as exc:
         print(exc, file=sys.stderr)
         return 2
     except (OSError, ValueError, RecursionError, http.client.HTTPException, TypeError):
         print("Yerel Ollama veya değerlendirme girdisi doğrulanamadı.", file=sys.stderr)
         return 2
+    finally:
+        if fd is not None:
+            os.close(fd)
     print(json.dumps(report, sort_keys=True))
     return 3 if report["status"] == "review_required" else 0
 

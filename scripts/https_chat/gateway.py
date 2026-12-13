@@ -31,7 +31,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javascript")}
 MAX_BODY = 17000
 SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete"}
-TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "complete", "reopen", "delete")}
+TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "complete", "reopen", "rename", "delete")}
 DEVICE_SESSIONS_ROUTE = "/chat/device-sessions/list"
 TASK_LIMIT = 64
 TASK_BYTES = 48000
@@ -575,6 +575,14 @@ class PostgresTasks(DevicePostgres):
                             account, data["id"], completed,
                         )
                         item["completed"] = completed
+                    elif operation == "rename":
+                        if item["title"] != data["previous_title"]:
+                            return 409, None
+                        await connection.execute(
+                            "UPDATE aura_device.tasks_v1 SET title = $3 WHERE account = $1 AND id = $2",
+                            account, data["id"], data["title"],
+                        )
+                        item["title"] = data["title"]
                     elif operation == "delete":
                         await connection.execute(
                             "DELETE FROM aura_device.tasks_v1 WHERE account = $1 AND id = $2",
@@ -905,8 +913,12 @@ class Handler(BaseHTTPRequestHandler):
             if operation in {"delete", "complete", "reopen"} and (
                     set(data) != {"id"} or not isinstance(data["id"], str) or not SNIPPET_ID.fullmatch(data["id"])):
                 raise ValueError()
-            if operation == "create":
-                if (set(data) != {"title"} or not task_title(data["title"])
+            if operation == "rename":
+                if (set(data) != {"id", "title", "previous_title"} or not isinstance(data["id"], str)
+                        or not SNIPPET_ID.fullmatch(data["id"]) or not task_title(data["previous_title"])):
+                    raise ValueError()
+            if operation in {"create", "rename"}:
+                if ((operation == "create" and set(data) != {"title"}) or not task_title(data["title"])
                         or DEVICE_KEY.search(data["title"]) or _SERVICE_KEY.search(data["title"])
                         or self.server.core_key in data["title"]):
                     raise ValueError()
@@ -961,6 +973,15 @@ class Handler(BaseHTTPRequestHandler):
                         self.fail(404)
                         return
                     entry["completed"] = operation == "complete"
+                elif operation == "rename":
+                    entry = next((row for row in rows if row["id"] == data["id"]), None)
+                    if entry is None:
+                        self.fail(404)
+                        return
+                    if entry["title"] != data["previous_title"]:
+                        self.fail(409)
+                        return
+                    entry["title"] = data["title"]
                 elif operation == "delete":
                     updated = [row for row in rows if row["id"] != data["id"]]
                     if len(updated) == len(rows):
