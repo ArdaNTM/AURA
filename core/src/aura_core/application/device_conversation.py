@@ -26,6 +26,8 @@ _MAX_REQUEST = 24 * 1024
 _MAX_MESSAGE = 4000
 _MAX_CLIP = 8192
 _VOICE_TOKENS = 48
+_VOICE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,117}:[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
+_SHA256 = re.compile(r"[a-f0-9]{64}")
 _MAX_BACKEND = 256 * 1024
 _MAX_REPLY = 8000
 _STATIC_PROMPT = (
@@ -71,6 +73,24 @@ async def _read_json(response: httpx.Response) -> dict:
     return decoded
 
 
+async def _verify_voice_digest(client: httpx.AsyncClient, base: str, model: str, digest: str) -> None:
+    async with client.stream("GET", base + "/api/tags") as response:
+        metadata = await _read_json(response)
+    models = metadata.get("models")
+    if not isinstance(models, list):
+        raise ValueError("Invalid local model inventory")
+    matches = [
+        item for item in models
+        if isinstance(item, dict) and (model == item.get("model") or model == item.get("name"))
+    ]
+    if len(matches) != 1:
+        raise ValueError("Pinned voice model not uniquely installed")
+    entry = matches[0]
+    if (entry.get("model", model) != model or entry.get("name", model) != model
+            or entry.get("digest") != digest or entry.get("remote_host") or entry.get("remote_model")):
+        raise ValueError("Pinned voice model does not match local inventory")
+
+
 async def _verified_model(client: httpx.AsyncClient, base: str, model: str) -> None:
     async with client.stream("POST", base + "/api/show", json={"model": model}) as response:
         metadata = await _read_json(response)
@@ -114,11 +134,13 @@ def _wire(event: dict) -> bytes:
     return (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
 
-async def _stream_infer(base: str, model: str, max_tokens: int, message: str, timeout: float, clip=None, *, voice_short=False):
+async def _stream_infer(base: str, model: str, max_tokens: int, message: str, timeout: float, clip=None, *, voice_short=False, voice_digest: str | None = None):
     async with asyncio.timeout(timeout), httpx.AsyncClient(
         timeout=timeout, trust_env=False, follow_redirects=False,
         headers={"Accept-Encoding": "identity"},
     ) as client:
+        if voice_digest is not None:
+            await _verify_voice_digest(client, base, model, voice_digest)
         await _verified_model(client, base, model)
         async with client.stream("POST", base + "/api/chat",
                                  json=_model_request(model, max_tokens, message, stream=True, clip=clip, voice_short=voice_short)) as response:
@@ -215,6 +237,13 @@ def install_device_conversation(
             or runtime.runtime != "ollama" or base is None
             or not model or model.lower().endswith(("-cloud", ":cloud"))):
         return
+
+    voice_model = os.getenv("AURA_DEVICE_VOICE_MODEL")
+    voice_digest = os.getenv("AURA_DEVICE_VOICE_MODEL_SHA256")
+    voice_pin_configured = voice_model is not None or voice_digest is not None
+    voice_pin_valid = (bool(_VOICE_MODEL.fullmatch(voice_model or ""))
+                       and not (voice_model or "").casefold().endswith(("-cloud", ":cloud"))
+                       and bool(_SHA256.fullmatch(voice_digest or "")))
 
     busy = asyncio.Lock()
 
@@ -314,9 +343,18 @@ def install_device_conversation(
                             if not still_authorized():
                                 yield _wire({"error": "conversation_auth_required"})
                                 return
+                            selected_model = model
+                            verification = {}
+                            if voice_short and voice_pin_configured:
+                                if not voice_pin_valid or voice_model is None or voice_digest is None:
+                                    yield _wire({"error": "conversation_model_unavailable"})
+                                    return
+                                selected_model = voice_model
+                                verification = {"voice_digest": voice_digest}
                             async with aclosing(_stream_infer(
-                                base, model, min(runtime.max_tokens or 256, 256),
+                                base, selected_model, min(runtime.max_tokens or 256, 256),
                                 message, min(backend.timeout, 30), clip, voice_short=voice_short,
+                                **verification,
                             )) as upstream:
                                 async for event in upstream:
                                     if not still_authorized():

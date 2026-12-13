@@ -40,6 +40,7 @@ PROMPT = "Türkçe ve tek kısa cümleyle yanıtla: AURA bağlantı kontrolü ba
 TURKISH_PROBE = "Türkiye’nin başkenti neresidir? Yalnızca şehrin adını yaz."
 TURKISH_ANSWER = "ankara"
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,117}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+VOICE_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,117}:[A-Za-z0-9][A-Za-z0-9._-]{0,79}")
 STAGED_MODEL = re.compile(r"aura-local:[0-9a-f]{64}-q[45]_k_m", flags=re.ASCII)
 PRELOAD_DIGEST = re.compile(r"[a-f0-9]{64}", flags=re.ASCII)
 LAUNCH_CORE = (
@@ -213,6 +214,13 @@ def check_profile(args):
             or args.model.lower().endswith(("-cloud", ":cloud"))
             or len({args.core_port, args.port, args.ollama_port}) != 3):
         raise LaunchBlocked("Linux, yerel etiketli Ollama modeli ve birbirinden ayrı portlar gerekli.")
+    voice_model = getattr(args, "device_voice_model", None)
+    voice_digest = getattr(args, "device_voice_model_sha256", None)
+    if ((voice_model is not None or voice_digest is not None)
+            and (not VOICE_MODEL.fullmatch(voice_model or "")
+                 or (voice_model or "").casefold().endswith(("-cloud", ":cloud"))
+                 or not PRELOAD_DIGEST.fullmatch(voice_digest or ""))):
+        raise LaunchBlocked("Cihaz ses yanıtı için sabit yerel Ollama etiketi ve SHA-256 birlikte gerekli.")
     if args.device_microphone and args.device_whisper_config is None:
         raise LaunchBlocked("Cihaz mikrofonu için --device-whisper-config gerekli.")
 
@@ -273,6 +281,9 @@ def run(args, *, staged_pair=None):
         })
         if args.local_chat_preload_sha256:
             env["AURA_LOCAL_CHAT_PRELOAD_SHA256"] = args.local_chat_preload_sha256
+        if getattr(args, "device_voice_model", None) is not None:
+            env["AURA_DEVICE_VOICE_MODEL"] = args.device_voice_model
+            env["AURA_DEVICE_VOICE_MODEL_SHA256"] = args.device_voice_model_sha256
         for feature in (
             "STAGE_C", "STAGE_C_BROWSER", "SCREEN_CONTROL", "SCREEN_READ", "SCREEN_VISION",
             "MANAGED_APPLICATIONS", "DOCKER_TERMINAL", "COMMAND_SEQUENCES", "SELF_DISCOVERY",
@@ -359,6 +370,10 @@ def runtime_options(parser, *, probes=True, isolated_check=False):
                             help="İsteğe bağlı: seçilen kısa Türkçe ses dosyasını yazıya dök.")
         parser.add_argument("--device-vision-config", type=Path,
                             help="İsteğe bağlı: seçilen tek ürün fotoğrafını yerel modelle açıkla.")
+        parser.add_argument("--device-voice-model",
+                            help="İsteğe bağlı: kısa ses yanıtı için sabit yerel Ollama etiketi.")
+        parser.add_argument("--device-voice-model-sha256", type=preload_digest,
+                            help="Aynı Ollama sunucusundaki ses yanıtı modelinin doğrulanmış özeti.")
         parser.add_argument("--device-microphone", action="store_true",
                             help="İsteğe bağlı: yalnız doğrulanmış cihaz sayfasında kısa elle kayıt.")
         parser.add_argument("--private-ip")

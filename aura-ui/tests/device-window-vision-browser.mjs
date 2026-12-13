@@ -9,6 +9,7 @@ const { url, key } = live
   : { url: process.env.AURA_TEST_URL || "https://127.0.0.1:5201", key: "aura-web-" + "x".repeat(43) };
 const origin = new URL(url).origin;
 const photo = process.env.AURA_SCREEN_CAPTURE_PNG;
+const crop = process.env.AURA_SCREEN_CROP ? JSON.parse(process.env.AURA_SCREEN_CROP) : null;
 const browser = await chromium.launch({ executablePath: process.env.AURA_TEST_CHROMIUM,
   args: ["--disable-dev-shm-usage"] });
 try {
@@ -83,7 +84,7 @@ try {
   await page.getByText("Ürün fotoğrafını incele", { exact: true }).click();
   const consent = page.getByRole("checkbox", { name: /uygulama penceresinden tek kare/ });
   const pick = page.getByRole("button", { name: "Pencereyi seç ve tek kare al" });
-  const preview = page.getByRole("img", { name: /yerel önizlemesi/ });
+  const preview = page.getByRole("img", { name: /Gönderilecek piksellerin yerel önizlemesi/ });
   assert.equal(await pick.isDisabled(), true);
   assert.equal(await page.evaluate(() => window.pickerCalls.length), 0);
   await page.evaluate(() => { window.fixtureMode = "monitor"; });
@@ -109,24 +110,48 @@ try {
   await page.evaluate(() => { window.fixtureMode = "window"; });
   await consent.check();
   await pick.click();
-  await preview.waitFor();
+  const source = page.getByRole("img", { name: /Bölge seçimi için yerel kaynak görsel/ });
+  await source.waitFor();
   assert.equal(await page.getByText(/paylaşımı kapatıldı; henüz gönderilmedi/).count(), 1);
   assert.equal(await page.evaluate(() => window.fixtureTracks.every(track => track.readyState === "ended")), true);
   assert.deepEqual(await page.evaluate(() => window.pickerCalls),
     Array.from({ length: 3 }, () => ({ video: { displaySurface: "window" }, audio: false })));
   assert.equal(await page.evaluate(() => window.cameraCalls), 0);
   assert.equal(imagePosts, 0);
-  await page.getByRole("button", { name: "Fotoğrafı incele", exact: true }).click();
+  const send = page.getByRole("button", { name: "Fotoğrafı incele", exact: true });
+  assert.equal(await send.isDisabled(), true);
+  if (crop) {
+    await page.getByRole("spinbutton", { name: "Soldan başlangıç (px)" }).fill(String(crop.x));
+    await page.getByRole("spinbutton", { name: "Üstten başlangıç (px)" }).fill(String(crop.y));
+    await page.getByRole("spinbutton", { name: "Genişlik (px)" }).fill(String(crop.width));
+    await page.getByRole("spinbutton", { name: "Yükseklik (px)" }).fill(String(crop.height));
+  }
+  await page.getByRole("button", { name: "Bölgeyi önizle", exact: true }).click();
+  await preview.waitFor();
+  assert.equal(imagePosts, 0);
+  await send.click();
   await page.getByRole("region", { name: "Yerel görsel açıklama" }).getByText(expected).waitFor();
   assert.equal(imagePosts, 1);
   assert.equal(chatPosts, 0);
   const bytes = Buffer.from((await page.evaluate(() => window.transfers))[0]);
   assert.ok(bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
   assert.ok(bytes.length <= 2 * 1024 * 1024);
-  if (!photo) {
-    assert.equal(bytes.readUInt32BE(16), 1024);
-    assert.equal(bytes.readUInt32BE(20), 512);
+  if (crop || !photo) {
+    const { width, height } = crop || { width: 1600, height: 800 };
+    const scale = Math.min(1, 1024 / Math.max(width, height));
+    assert.equal(bytes.readUInt32BE(16), Math.max(1, Math.round(width * scale)));
+    assert.equal(bytes.readUInt32BE(20), Math.max(1, Math.round(height * scale)));
   }
+  assert.equal(await preview.evaluate(async canvas => {
+    const sent = await createImageBitmap(new Blob([Uint8Array.from(window.transfers[0])], { type: "image/png" }));
+    const replay = Object.assign(document.createElement("canvas"), { width: sent.width, height: sent.height });
+    const ctx = replay.getContext("2d");
+    ctx.drawImage(sent, 0, 0);
+    sent.close();
+    const actual = ctx.getImageData(0, 0, replay.width, replay.height).data;
+    const displayed = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    return actual.every((value, i) => value === displayed[i]);
+  }), true, "uploaded raster differs from the displayed preview");
   await page.getByLabel("Bu cihazın sohbet anahtarı").fill("");
   assert.equal(await preview.count(), 0);
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);

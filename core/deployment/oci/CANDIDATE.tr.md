@@ -877,6 +877,32 @@ yanıt okunmaz. Tarayıcı otomatik oynatmayı engellerse kullanıcı hazır ses
 elle başlatabilir. Sesli okumayı kapatmak, durdurmak veya mikrofon kaydını
 başlatmak sürmekte olan otomatik okumayı keser.
 
+### İsteğe bağlı: kısa ses yanıtı için ayrı yerel model
+
+Cihaz mikrofonu zaten kurulmuşsa ve küçük bir model Türkçe kısa
+yanıtlarda kabul testini geçiyorsa, kurulu çiftin `start` veya `stage-unit`
+komutuna aşağıdaki iki seçeneği birlikte ekle:
+
+```sh
+--device-voice-model qwen2.5:0.5b --device-voice-model-sha256 <güvenilen-64-haneli-SHA-256>
+```
+
+Etiket örnektir, kalite önerisi değildir. Özet, aynı loopback Ollama
+sunucusunun `/api/tags` listesindeki tam model manifest özetidir;
+yalnızca güvenilen kaynaktan daha önce yüklenmiş yerel bir modele ait
+olmalıdır. Model otomatik indirilmez. Gönderimden önce etiketin tekil
+olduğu, özetin eşleştiği ve sağlayıcının modeli yerel tamamlama modeli
+olarak bildirdiği kontrol edilir. Etiket değişmişse veya model
+kullanılamıyorsa kısa ses yanıtı başarısız olur; başka modele
+sessizce geçilmez. Normal yazılı sohbet farklı bir model kullanmaya devam
+eder. İki seçenek de yoksa kısa ses yanıtında mevcut model kullanılır.
+
+Bu ayar istemciye model seçme yetkisi vermez. Mikrofon iznini, 48
+belirteç sınırını, istek zaman sınırını, tamamlanmadan seslendirmeme
+kuralını veya Core/Ollama/Owner ağ sınırlarını değiştirmez. Modelin
+yüklenmesi ya da küçük olması, tek başına gecikme veya Türkçe kalite
+kabulü sayılmaz.
+
 ### İsteğe bağlı: seçilen ürün fotoğrafını yerelde açıkla
 
 GPU olmadan desteklenen gündelik nesneleri Türkçe etiketlemek için
@@ -939,6 +965,13 @@ tek kare için paylaşım hemen kapanır. Kare yalnız **Fotoğrafı incele** il
 mevcut yerel ürün tanımaya gider; otomatik gönderim, kayıt ve bilgisayar
 kontrolü yoktur. Özel bilgi içeren pencereyi paylaşma. Seçici yoksa yerel
 bir JPG veya PNG ekran görüntüsü seçebilirsin.
+
+Dosyadan veya pencereden gelen görselin yalnız bir bölümünü incelemek için
+kaynak üzerinde fareyle veya dokunarak alan seç; piksel alanları klavyeyle de
+değiştirilebilir. **Bölgeyi önizle**, seçili alanı ayrı bir PNG olarak hazırlar.
+Dışarıda kalan pikseller yeniden boyutlandırmadan önce çıkarılır. **Fotoğrafı
+incele** yalnız gördüğün PNG'yi gönderir. Yeni alan seçmen, eski önizlemeyi
+geçersiz kılar; yeniden önizleme olmadan gönderim yapılmaz.
 
 İşletim sistemi kamera seçicisi ve fiziksel cihaz davranışı ayrı kabul
 gerektirir. Geri alma: seçeneği kaldırarak önceki doğrulanmış üniteyi kullan;

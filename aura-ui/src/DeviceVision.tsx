@@ -7,6 +7,17 @@ const MAX_LOCAL_SIDE = 8192;
 const MAX_LOCAL_PIXELS = 24 * 1024 * 1024;
 const KEY = /^aura-web-[A-Za-z0-9_-]{43}$/;
 type ImageDraft = { png: Blob; width: number; height: number };
+type Region = { x: number; y: number; width: number; height: number };
+type Raster = ImageBitmap | HTMLCanvasElement;
+const fullRegion = ({ width, height }: Raster): Region => ({ x: 0, y: 0, width, height });
+const REGION_LABELS: Record<keyof Region, string> = {
+  x: "Soldan başlangıç", y: "Üstten başlangıç", width: "Genişlik", height: "Yükseklik",
+};
+
+function disposeRaster(raster: Raster | null) {
+  if (raster instanceof HTMLCanvasElement) raster.width = raster.height = 0;
+  else raster?.close();
+}
 
 function checkedDimensions(data: Uint8Array, mime: string): [number, number] {
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
@@ -33,7 +44,7 @@ function checkedDimensions(data: Uint8Array, mime: string): [number, number] {
   throw new Error("Geçerli bir JPG veya PNG seç.");
 }
 
-async function draftPng(file: File): Promise<ImageDraft> {
+async function openPhoto(file: File): Promise<ImageBitmap> {
   if (!["image/png", "image/jpeg"].includes(file.type) || !file.size || file.size > MAX_LOCAL_BYTES) {
     throw new Error("En fazla 12 MB boyutunda JPG veya PNG seç.");
   }
@@ -43,26 +54,39 @@ async function draftPng(file: File): Promise<ImageDraft> {
     throw new Error("Fotoğrafın çözünürlüğü çok yüksek; daha küçük bir kopya seç.");
   }
   const bitmap = await createImageBitmap(file);
-  try {
-    return await encodePng(bitmap, bitmap.width, bitmap.height);
-  } finally {
+  if (!bitmap.width || !bitmap.height || Math.max(bitmap.width, bitmap.height) > MAX_LOCAL_SIDE
+      || bitmap.width * bitmap.height > MAX_LOCAL_PIXELS) {
     bitmap.close();
+    throw new Error("Fotoğrafın çözünürlüğü çok yüksek; daha küçük bir kopya seç.");
   }
+  return bitmap;
 }
 
-async function encodePng(source: CanvasImageSource, width: number, height: number): Promise<ImageDraft> {
+async function encodeRegion(source: Raster, region: Region): Promise<ImageDraft> {
+  const { x, y, width, height } = region;
+  if (![x, y, width, height].every(Number.isSafeInteger) || x < 0 || y < 0 || width < 1 || height < 1
+      || x + width > source.width || y + height > source.height) {
+    throw new Error("Görselin içinde geçerli bir bölge seç.");
+  }
+  // First copy at 1:1 with filtering disabled. Only this isolated raster is
+  // scaled; the browser's resampling can never read a pixel outside the crop.
+  const cropped = document.createElement("canvas");
   const canvas = document.createElement("canvas");
   try {
-    const context = canvas.getContext("2d", { alpha: false });
-    if (!context) throw new Error("Bu tarayıcı fotoğrafı hazırlayamadı.");
+    cropped.width = width;
+    cropped.height = height;
+    const copy = cropped.getContext("2d", { alpha: false });
+    const output = canvas.getContext("2d", { alpha: false });
+    if (!copy || !output) throw new Error("Bu tarayıcı fotoğrafı hazırlayamadı.");
+    copy.imageSmoothingEnabled = false;
+    copy.fillStyle = "#fff";
+    copy.fillRect(0, 0, width, height);
+    copy.drawImage(source, x, y, width, height, 0, 0, width, height);
     for (const limit of [1024, 800, 640, 512]) {
       const ratio = Math.min(1, limit / Math.max(width, height));
       canvas.width = Math.max(1, Math.round(width * ratio));
       canvas.height = Math.max(1, Math.round(height * ratio));
-      context.fillStyle = "#fff";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-      context.drawImage(source, 0, 0, canvas.width, canvas.height);
-      // A fresh raster copy, not the original file, is the only uploadable object.
+      output.drawImage(cropped, 0, 0, canvas.width, canvas.height);
       const png = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, "image/png"));
       if (png?.type === "image/png" && png.size > 0 && png.size <= MAX_SEND_BYTES) {
         return { png, width: canvas.width, height: canvas.height };
@@ -70,22 +94,18 @@ async function encodePng(source: CanvasImageSource, width: number, height: numbe
     }
     throw new Error("Fotoğraf gönderim sınırına sığmadı.");
   } finally {
-    canvas.width = canvas.height = 0;
+    canvas.width = canvas.height = cropped.width = cropped.height = 0;
   }
 }
 
-async function draftWindowFrame(frame: ImageData): Promise<ImageDraft> {
+function openWindowFrame(frame: ImageData): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
-  try {
-    canvas.width = frame.width;
-    canvas.height = frame.height;
-    const context = canvas.getContext("2d", { alpha: false });
-    if (!context) throw new Error("Yerel önizleme tuvali açılamadı.");
-    context.putImageData(frame, 0, 0);
-    return await encodePng(canvas, frame.width, frame.height);
-  } finally {
-    canvas.width = canvas.height = 0;
-  }
+  canvas.width = frame.width;
+  canvas.height = frame.height;
+  const context = canvas.getContext("2d", { alpha: false });
+  if (!context) { disposeRaster(canvas); throw new Error("Yerel önizleme tuvali açılamadı."); }
+  context.putImageData(frame, 0, 0);
+  return canvas;
 }
 
 async function readJson(response: Response, maxBytes: number): Promise<unknown> {
@@ -135,13 +155,21 @@ export default function DeviceVision({ available, getKey }: { available: boolean
   const [windowConsent, setWindowConsent] = useState(false);
   const [choosingWindow, setChoosingWindow] = useState(false);
   const [draft, setDraft] = useState<ImageDraft | null>(null);
+  const [region, setRegion] = useState<Region | null>(null);
+  const [bounds, setBounds] = useState<Region | null>(null);
+  const [visibleDraft, setVisibleDraft] = useState<ImageDraft | null>(null);
   const [notice, setNotice] = useState("");
   const [description, setDescription] = useState("");
   const current = useRef<AbortController | null>(null);
   const image = useRef<ImageDraft | null>(null);
   const windowChoice = useRef<AbortController | null>(null);
   const mounted = useRef(false);
+  const raster = useRef<Raster | null>(null);
+  const inputRegion = useRef<Region | null>(null);
+  const sourcePreview = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLCanvasElement>(null);
+  const drag = useRef<{ pointer: number; x: number; y: number } | null>(null);
+  const sourceKey = useRef("");
   const serial = useRef(0);
 
   const invalidate = useCallback(() => {
@@ -150,12 +178,20 @@ export default function DeviceVision({ available, getKey }: { available: boolean
     windowChoice.current?.abort();
     current.current = null;
     image.current = null;
+    disposeRaster(raster.current);
+    raster.current = null;
+    inputRegion.current = null;
+    sourceKey.current = "";
+    drag.current = null;
   }, []);
   const clear = useCallback(() => {
     invalidate();
     setPreparing(false);
     setWorking(false);
     setDraft(null);
+    setVisibleDraft(null);
+    setRegion(null);
+    setBounds(null);
     setDescription("");
     setNotice("");
     setWindowConsent(false);
@@ -183,14 +219,87 @@ export default function DeviceVision({ available, getKey }: { available: boolean
     let live = true;
     void createImageBitmap(draft.png).then(bitmap => {
       try {
-        if (live) canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+        const context = canvas.getContext("2d");
+        if (live && context) {
+          context.drawImage(bitmap, 0, 0);
+          setVisibleDraft(draft);
+        }
       } finally { bitmap.close(); }
-    }).catch(() => undefined);
+    }).catch(() => {
+      if (live) setNotice("Gönderim önizlemesi açılamadı. Görsel gönderilmez.");
+    });
     return () => {
       live = false;
       canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
     };
   }, [draft]);
+
+  useEffect(() => {
+    const canvas = sourcePreview.current;
+    const source = raster.current;
+    if (!canvas || !source || !bounds) return;
+    canvas.getContext("2d")?.drawImage(source, 0, 0, canvas.width, canvas.height);
+    return () => canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+  }, [bounds]);
+
+  function adopt(source: Raster, key: string) {
+    raster.current = source;
+    sourceKey.current = key;
+    const full = fullRegion(source);
+    inputRegion.current = full;
+    setBounds(full);
+    setRegion(full);
+  }
+
+  function chooseRegion(next: Region) {
+    if (!raster.current || working || current.current) return;
+    serial.current++;
+    image.current = null;
+    inputRegion.current = next;
+    setRegion(next);
+    setDraft(null);
+    setVisibleDraft(null);
+    setPreparing(false);
+    setDescription("");
+    setNotice("");
+  }
+
+  function changeRegion(field: keyof Region, value: number) {
+    const r = inputRegion.current;
+    if (!r || !bounds || !Number.isSafeInteger(value)) return;
+    const next = { ...r, [field]: Math.max(field === "x" || field === "y" ? 0 : 1, value) };
+    next.x = Math.min(bounds.width - 1, next.x);
+    next.y = Math.min(bounds.height - 1, next.y);
+    next.width = Math.min(bounds.width - next.x, next.width);
+    next.height = Math.min(bounds.height - next.y, next.height);
+    chooseRegion(next);
+  }
+
+  async function prepareRegion() {
+    const source = raster.current;
+    const region = inputRegion.current;
+    const key = getKey();
+    if (!source || !region || !ready || current.current || !KEY.test(key)
+        || sourceKey.current !== key || document.hidden) return;
+    const selection = ++serial.current;
+    image.current = null;
+    setDraft(null);
+    setVisibleDraft(null);
+    setPreparing(true);
+    setNotice("");
+    try {
+      const prepared = await encodeRegion(source, region);
+      if (serial.current !== selection || getKey() !== key || document.hidden) return;
+      image.current = prepared;
+      setDraft(prepared);
+      setNotice("Gönderim önizlemesi hazır. Henüz hiçbir piksel gönderilmedi.");
+    } catch (error) {
+      if (serial.current === selection && getKey() === key) setNotice(error instanceof Error
+        ? error.message : "Bölge hazırlanamadı.");
+    } finally {
+      if (serial.current === selection && getKey() === key) setPreparing(false);
+    }
+  }
 
   async function check() {
     clear();
@@ -221,15 +330,18 @@ export default function DeviceVision({ available, getKey }: { available: boolean
   }
 
   async function select(file: File | undefined) {
-    if (!file || !ready || !KEY.test(getKey())) return;
+    const key = getKey();
+    if (!file || !ready || !KEY.test(key) || document.hidden) return;
     clear();
     setPreparing(true);
     const selection = serial.current;
     try {
-      const prepared = await draftPng(file);
-      if (serial.current !== selection) return;
-      image.current = prepared;
-      setDraft(image.current);
+      const source = await openPhoto(file);
+      if (serial.current !== selection || getKey() !== key || document.hidden) {
+        disposeRaster(source);
+        return;
+      }
+      adopt(source, key);
     } catch (error) {
       if (serial.current === selection) setNotice(error instanceof Error && error.name === "Error"
         ? error.message : "Fotoğraf açılamadı. Başka bir JPG veya PNG seç.");
@@ -255,13 +367,10 @@ export default function DeviceVision({ available, getKey }: { available: boolean
       // The chooser is invoked inside this click. Its verified window stream
       // ends inside captureWindowPreview before encoding or displaying the frame.
       const frame = await captureWindowPreview(
-        options => navigator.mediaDevices.getDisplayMedia(options), controller.signal,
+        options => navigator.mediaDevices.getDisplayMedia(options), controller.signal, undefined, true,
       );
       if (controller.signal.aborted || serial.current !== selection || getKey() !== key || document.hidden) return;
-      const prepared = await draftWindowFrame(frame);
-      if (controller.signal.aborted || serial.current !== selection || getKey() !== key || document.hidden) return;
-      image.current = prepared;
-      setDraft(prepared);
+      adopt(openWindowFrame(frame), key);
       setNotice("Tek kare hazır. Pencere paylaşımı kapatıldı; henüz gönderilmedi.");
     } catch (error) {
       if (!controller.signal.aborted && serial.current === selection && getKey() === key) {
@@ -281,7 +390,8 @@ export default function DeviceVision({ available, getKey }: { available: boolean
   async function analyze() {
     const key = getKey();
     const picked = image.current;
-    if (!ready || !picked || current.current || windowChoice.current || !KEY.test(key) || document.hidden) return;
+    if (!ready || !picked || visibleDraft !== picked || sourceKey.current !== key
+        || current.current || windowChoice.current || !KEY.test(key) || document.hidden) return;
     setDescription("");
     setNotice("");
     setWorking(true);
@@ -314,6 +424,7 @@ export default function DeviceVision({ available, getKey }: { available: boolean
   }
 
   if (!available || !window.isSecureContext || window.top !== window || location.pathname !== "/cihaz") return null;
+  const scale = bounds ? Math.min(1, 560 / bounds.width, 320 / bounds.height) : 1;
   return <details className="mt-5 space-y-3 rounded-lg border border-cyan-900/70 p-3" onToggle={event => {
     if (event.currentTarget.open) void check();
     else { clear(); setReady(false); }
@@ -321,7 +432,8 @@ export default function DeviceVision({ available, getKey }: { available: boolean
     <summary className="cursor-pointer font-semibold">Ürün fotoğrafını incele</summary>
     <p className="text-sm text-cyan-200/80">
       Bir ürün fotoğrafı veya ekran görüntüsü dosyası seç, kamera ile çek ya da bir uygulama penceresinden tek kare al. Önizleme bu cihazda kalır.
-      Fotoğraf yalnızca Fotoğrafı incele düğmesine bastığında yerel AURA’ya gönderilir; sohbete eklenmez.
+      Yalnızca seçip gönderim önizlemesinde gördüğün pikseller Fotoğrafı incele düğmesine bastığında
+      yerel AURA’ya gönderilir; sohbete eklenmez.
     </p>
     {!ready && !working && <button type="button" className="astral-pill" onClick={() => void check()}>Görsel hizmeti kontrol et</button>}
     {ready && <div className="grid gap-3">
@@ -347,18 +459,71 @@ export default function DeviceVision({ available, getKey }: { available: boolean
           onClick={() => void pickWindow()}>Pencereyi seç ve tek kare al</button>
         {choosingWindow && <p className="text-sm">Pencere seçimi tamamlanana kadar ikinci bir seçim açılamaz.</p>}
       </div> : <p className="text-sm text-cyan-200/80">Pencere seçimi desteklenmiyor. Kaydettiğin JPG veya PNG ekran görüntüsünü yukarıdan açabilirsin.</p>}
+      {bounds && region && <fieldset className="space-y-2" disabled={working}>
+        <legend className="font-semibold">İncelenecek bölgeyi seç</legend>
+        <p className="text-sm">Görselde sürükle veya piksel değerlerini gir. Dışarıda kalan kısım gönderilmez.</p>
+        <div className="relative w-fit max-w-full overflow-hidden">
+          <canvas ref={sourcePreview} width={Math.max(1, Math.round(bounds.width * scale))}
+            height={Math.max(1, Math.round(bounds.height * scale))} role="img"
+            aria-label="Bölge seçimi için yerel kaynak görsel"
+            className="block h-auto max-w-full cursor-crosshair touch-none"
+            onPointerDown={event => {
+              if (working || !event.isPrimary || event.button !== 0) return;
+              const box = event.currentTarget.getBoundingClientRect();
+              drag.current = {
+                pointer: event.pointerId, x: (event.clientX - box.left) / box.width,
+                y: (event.clientY - box.top) / box.height,
+              };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerCancel={() => { drag.current = null; }}
+            onPointerUp={event => {
+              const start = drag.current;
+              drag.current = null;
+              if (!start || start.pointer !== event.pointerId) return;
+              const box = event.currentTarget.getBoundingClientRect();
+              const x2 = (event.clientX - box.left) / box.width;
+              const y2 = (event.clientY - box.top) / box.height;
+              if (Math.abs(x2 - start.x) * box.width < 3 || Math.abs(y2 - start.y) * box.height < 3) return;
+              const x = Math.max(0, Math.min(bounds.width - 1, Math.floor(Math.min(start.x, x2) * bounds.width)));
+              const y = Math.max(0, Math.min(bounds.height - 1, Math.floor(Math.min(start.y, y2) * bounds.height)));
+              chooseRegion({
+                x, y,
+                width: Math.min(bounds.width, Math.ceil(Math.max(start.x, x2) * bounds.width)) - x,
+                height: Math.min(bounds.height, Math.ceil(Math.max(start.y, y2) * bounds.height)) - y,
+              });
+            }} />
+          <div aria-hidden="true" className="pointer-events-none absolute box-border border-2 border-cyan-400 shadow-[0_0_0_1000px_rgba(0,0,0,0.46)]"
+            style={{ left: `${100 * region.x / bounds.width}%`, top: `${100 * region.y / bounds.height}%`,
+              width: `${100 * region.width / bounds.width}%`, height: `${100 * region.height / bounds.height}%` }} />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {(Object.keys(REGION_LABELS) as (keyof Region)[]).map(field => <label key={field} className="grid gap-1 text-sm">
+            {REGION_LABELS[field]} (px)
+            <input type="number" inputMode="numeric" min={field === "x" || field === "y" ? 0 : 1}
+              max={{ x: bounds.width - 1, y: bounds.height - 1, width: bounds.width - region.x, height: bounds.height - region.y }[field]}
+              className="w-24 rounded bg-slate-950 p-1" value={region[field]}
+              onChange={event => changeRegion(field, event.currentTarget.valueAsNumber)} />
+          </label>)}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="astral-pill" onClick={() => chooseRegion(bounds)}>Tüm kareyi seç</button>
+          <button type="button" className="astral-pill" disabled={preparing}
+            onClick={() => void prepareRegion()}>Bölgeyi önizle</button>
+        </div>
+      </fieldset>}
       {draft && <figure className="space-y-2">
         <canvas ref={preview} width={draft.width} height={draft.height} role="img"
-          aria-label="Seçilen ürün fotoğrafının yerel önizlemesi"
-          className="max-h-64 max-w-full rounded border border-cyan-900/70 object-contain" />
-        <figcaption className="text-sm text-cyan-200/80">{draft.width} × {draft.height} piksel · Yalnızca seçtiğin kare</figcaption>
+          aria-label="Gönderilecek piksellerin yerel önizlemesi"
+          className="block h-auto max-h-64 w-full max-w-[560px] rounded border border-cyan-900/70 object-contain" />
+        <figcaption className="text-sm text-cyan-200/80">{draft.width} × {draft.height} piksel · Gönderilecek bölgenin gerçek piksel boyutu</figcaption>
       </figure>}
       <div className="flex flex-wrap gap-2">
         {working
           ? <button type="button" className="astral-pill" onClick={clear}>İncelemeyi durdur</button>
-          : <button type="button" className="astral-pill" disabled={!draft || preparing || choosingWindow}
+          : <button type="button" className="astral-pill" disabled={!draft || visibleDraft !== draft || preparing || choosingWindow}
               onClick={() => void analyze()}>Fotoğrafı incele</button>}
-        {(draft || preparing || choosingWindow) && <button type="button" className="astral-pill" onClick={clear}>
+        {(bounds || preparing || choosingWindow) && <button type="button" className="astral-pill" onClick={clear}>
           {choosingWindow ? "Pencere önizlemesini iptal et" : "Fotoğrafı kaldır"}</button>}
       </div>
     </div>}

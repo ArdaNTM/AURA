@@ -39,11 +39,18 @@ def local_model():
     }
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            requests.append((self.path, None))
+            self._reply()
+
         def do_POST(self):  # noqa: N802
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             requests.append((self.path, request))
+            self._reply(request.get("stream") is True)
+
+        def _reply(self, stream=False):
             payload = json.dumps(replies[self.path]).encode("utf-8")
-            if self.path == "/api/chat" and request.get("stream") is True:
+            if self.path == "/api/chat" and stream:
                 payload += b"\n"
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -447,3 +454,46 @@ def test_voice_reply_style_cannot_escape_host_stream_scope(monkeypatch, local_mo
     assert device.post(PATH, json=body, headers={**session_headers(session.bearer),
                                                 "Accept": "application/x-ndjson"}).status_code == 422
     assert requests == []
+
+
+@pytest.mark.parametrize("variant", ["ok", "mismatch", "remote", "duplicate", "partial", "alias", "cloud", "alias_field"])
+def test_operator_voice_model_pin_routes_only_authorized_short_voice(monkeypatch, local_model, variant):
+    endpoint, requests, replies = local_model
+    digest = "a" * 64
+    pin = "qwen2.5:0.5b-instruct-q4_K_M"
+    monkeypatch.setenv("AURA_DEVICE_VOICE_MODEL", {
+        "alias": "ollama/" + pin, "cloud": "qwen3:CLOUD",
+    }.get(variant, pin))
+    monkeypatch.delenv("AURA_DEVICE_VOICE_MODEL_SHA256", raising=False)
+    if variant != "partial":
+        monkeypatch.setenv("AURA_DEVICE_VOICE_MODEL_SHA256", digest)
+    entry = {"name": pin, "model": pin, "digest": digest}
+    if variant == "mismatch":
+        entry["digest"] = "b" * 64
+    elif variant == "remote":
+        entry["remote_model"] = "remote"
+    elif variant == "alias_field":
+        entry["model"] = "qwen3:4b"
+    replies["/api/tags"] = {"models": [entry, entry] if variant == "duplicate" else [entry]}
+    replies["/api/chat"]["done_reason"] = "stop"
+    client = TestClient(build(monkeypatch, endpoint), client=("127.0.0.1", 50000))
+    stream = {"Accept": "application/x-ndjson", **DEVICE_AUTH}
+    body = {"message": "Kısa yanıt", "reply_style": "voice_short"}
+    assert client.post(PATH, json=body, headers=DEVICE_AUTH).status_code == 422
+    assert client.post(PATH, json={**body, "model": pin}, headers=stream).status_code == 422
+    assert client.post(PATH, json=body, headers={"Accept": "application/x-ndjson"}).status_code == 401
+    assert requests == []
+    answer = client.post(PATH, json=body, headers=stream)
+    if variant == "ok":
+        assert json.loads(answer.text.splitlines()[-1]) == {"done": True}
+        assert requests[:2] == [("/api/tags", None), ("/api/show", {"model": pin})]
+        assert requests[2][1]["model"] == pin
+        assert requests[2][1]["options"]["num_predict"] == 48
+    else:
+        assert json.loads(answer.text) == {"error": "conversation_model_unavailable"}
+        assert requests == ([] if variant in {"partial", "alias", "cloud"} else [("/api/tags", None)])
+    requests.clear()
+    text = client.post(PATH, json={"message": "Düz metin"}, headers=stream)
+    assert json.loads(text.text.splitlines()[-1]) == {"done": True}
+    assert [path for path, _ in requests] == ["/api/show", "/api/chat"]
+    assert all(request["model"] == "qwen3:4b" for _, request in requests)
