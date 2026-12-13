@@ -31,3 +31,7 @@ class OllamaInferenceRuntime:
     def infer_stream(self, request: InferenceRequest):
         """Forward incremental chunks through the canonical Ollama runtime."""
         yield from self._backend.infer_stream(request)
+
+
+    def infer_stream_async(self, request: InferenceRequest):
+        return self._backend.infer_stream_async(request)

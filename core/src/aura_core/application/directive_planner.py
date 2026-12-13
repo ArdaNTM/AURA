@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
+from aura_core.application.local_clock import is_exact_clock_question
 from aura_core.kernel.permissions import RiskLevel
 
 
@@ -62,6 +63,25 @@ def is_self_discovery_intent(message: str) -> bool:
     if not isinstance(message, str) or len(message) > 32768:
         return False
     return bool(_DISCOVERY_PATTERN.search(_ascii_fold(message)))
+
+
+# Whisper sometimes ends an otherwise unambiguous Turkish question with a
+# period. Recognize only standalone arithmetic forms, never an action suffix.
+_UNITS_TR = r"(?:sifir|bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz)"
+_TENS_TR = r"(?:on|yirmi|otuz|kirk|elli|altmis|yetmis|seksen|doksan)"
+_OPERAND_TR = rf"(?:[0-9]{{1,8}}|{_UNITS_TR}|{_TENS_TR}(?: {_UNITS_TR})?)"
+_ARITHMETIC_QUESTION_TR = re.compile(
+    # "iyile" is an observed ASR rendering of "ile", allowed only between
+    # already bounded operands; the transcript displayed/submitted is unchanged.
+    rf"{_OPERAND_TR} (?:ile|iyile|arti|eksi|carpi|bolu) {_OPERAND_TR} (?:kac|ne) eder"
+)
+
+
+def _is_spoken_read_only_question(text: str, normalized: str) -> bool:
+    if len(text) > 100:
+        return False
+    bare = " ".join(normalized.rstrip(".?").split())
+    return is_exact_clock_question(text) or _ARITHMETIC_QUESTION_TR.fullmatch(bare) is not None
 
 
 class DirectivePlanner:
@@ -216,6 +236,9 @@ class DirectivePlanner:
                 resource_scope="local-assistant",
                 steps=(),
             )
+
+        if _is_spoken_read_only_question(text, normalized):
+            return GeneratedPlan(resource_scope="local-assistant", steps=())
 
         # Unknown questions stay read-only: only explicit action plans may
         # reach MCPGateway. Do not infer authority from a question mark.
