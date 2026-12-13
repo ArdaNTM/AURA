@@ -16,6 +16,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+_WAKE_LABEL = "HEY_AURA"
+
+
 def _path(key: str) -> Path | None:
     value = os.getenv(key, "").strip()
     return Path(value).expanduser() if value else None
@@ -76,7 +79,7 @@ class SherpaOnnxConfig:
         return {"provider": "sherpa-onnx", "enabled": self.enabled, "available": ready,
                 "reason": reason, "missing": missing, "license_acknowledged": self.license_accepted,
                 "kws_language": "en", "asr_language": "en", "sample_rate": 16000,
-                "pcm_chunk_ms": 100, "wake_phrase": "AURA"}
+                "pcm_chunk_ms": 100, "wake_phrase": "Hey AURA"}
 
 
 class SherpaOnnxRecognizer:
@@ -126,8 +129,8 @@ class SherpaOnnxRecognizer:
                 kws_stream.accept_waveform(16000, samples)
             while self._kws.is_ready(kws_stream):
                 self._kws.decode_stream(kws_stream)
-            keyword = str(self._kws.get_result(kws_stream).keyword).strip()
-            if keyword:
+            keyword = self._kws.get_result(kws_stream)
+            if keyword == _WAKE_LABEL:
                 state["wake"] = True
                 state["asr_stream"] = self._asr.create_stream()
                 wake_detected = True
@@ -140,7 +143,7 @@ class SherpaOnnxRecognizer:
                 asr_stream.input_finished()
             while self._asr.is_ready(asr_stream):
                 self._asr.decode_stream(asr_stream)
-            transcript = str(self._asr.get_result(asr_stream).text).strip()[:8000]
+            transcript = self._asr.get_result(asr_stream).strip()[:8000]
         if wake_detected:
             state["armed_until"] = time.monotonic() + 10
         if end:

@@ -1,0 +1,75 @@
+# AURA Model Factory: yerel üretim adayı
+
+Bu klasör kaynak kodu içerir. Ubuntu görüntüsü, veri kümesi, Qwen ağırlıkları,
+derlenmiş araç, parola veya hazır model içermez. Canlı Windows ve GTX 1660 Ti
+CUDA kabulü yapılmadan iş tamamlanmış sayılmaz.
+
+1. Windows’ta `Install-AuraModelFactory.ps1` ile önce salt okunur ön kontrolü
+   al. Ayrı ve doğrulanmış Ubuntu 24.04 x64 WSL kök arşivi ve SHA-256 gerekir.
+   Ayrıntı: [WSL kurulum notu](../../docs/22_IMPLEMENTATION/AURA_MODEL_FACTORY_WSL.md).
+   Betik yalnız açık `-Apply` ile `D:\aura-model-factory\wsl` altında yeni
+   dağıtım oluşturur. C:’ye taşımaz, SSD temizlemez veya mevcut dağıtımı kapatmaz.
+2. Yalnız yeni `AURA-Model-Factory` dağıtımında yetkisiz bir Linux kullanıcısı
+   ve kendisine ait 0700 izinli `/opt/aura-model-factory` oluştur. Ubuntu
+   Python 3.12, Git, CMake, C++ araçları ve uv 0.13.13 hazır olmalı.
+   Windows’un NVIDIA sürücüsü WSL tarafından görülebilmeli; WSL içine Windows
+   sürücüsünü ayrıca kurma. Host ayarları gerekliyse ayrı onayla ele al.
+3. Ardından aynı WSL kullanıcı terminalinde, kaynağın kökünden:
+
+```bash
+MF=/opt/aura-model-factory
+AURA_MF_ROOT="$MF"
+ACT=scripts/model_factory/model-factory.sh
+bash "$ACT" init
+bash "$ACT" snapshot
+```
+
+`init` bağımlılıkları ayrı ext4 sanal ortamına kilit ve hash kontrolüyle kurar.
+İndirme veya ilk bağımlılık yükleme yarım kalırsa aynı `init` komutunu
+yeniden çalıştır. Yalnız bu aracın aynı kilit özetiyle oluşturduğu özel
+sanal ortam devam ettirilir; tamamlanmış ortam yeniden kurulmaz. Önceki
+sürümlerin işaretsiz veya başka derlemenin ortamı yerinde kalır; araç
+dosyaları sahiplenmez veya silmez. Böyle bir ortam varsa inceleyip ayrı
+bir dizine taşıdıktan sonra yeni kurulum başlat.
+`snapshot` yalnız [Qwen3-4B-Instruct-2507’nin sabit sürümünü](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/tree/cdbee75f17c01a7cc42f958dc650907174af0554)
+indirir. Model, geçici veri, önbellek ve checkpoint’ler D:’deki VHDX içinde
+kalır. Üretim ortamı/driver kurulumu ve indirme bu teslim hazırlanırken
+kullanıcının bilgisayarında çalıştırılmadı.
+
+## Kısa GPU kabulü ve devam
+
+İncelenip onaylanmış Parquet’i ayrı kaydedilen SHA-256 ve veri setinin
+gerçek lisans listesiyle kullan. Paylaşılan girdi yolu
+`/mnt/d/aura-model-factory/input` olabilir. Önce küçük, ayrı bir kabul
+çalışması başlat; örnek 256 token ve iki adımdır, VRAM garantisi değildir.
+
+```bash
+bash "$ACT" train \
+  --dataset /mnt/d/aura-model-factory/input/reviewed.parquet \
+  --dataset-sha256 "$ONAYLI_PARQUET_SHA256" --allow-license CC0-1.0 \
+  --run-dir "$MF/runs/kabul01" --max-length 256 --steps 2 --save-steps 1 --accumulate 2
+```
+
+Aynı ayarlarla kesilen çalışmayı devam ettirmek için son tamamlanmış
+checkpoint’in adımını `--resume-step N` olarak ekle. Son eğitim adımı
+tamamlandı ama adapter henüz yayımlanmadıysa aynı son adımla devam etmek
+adapter’i yeniden dışa aktarır; ek optimizer adımı çalıştırmaz. FP16
+koşusunda scaler durumu da checkpoint’in parçasıdır. Çalışan süreç ölürse
+Linux çalışma kilidini bırakır; `.training.lock` dosyasını elle silme.
+Daha yeni fakat yarım kalmış bir checkpoint varsa araç eski adımı seçip
+üzerine yazmaz; yarım dizini inceleyip eğitim alanının dışında korumaya
+aldıktan sonra son tamamlanan adımı seç. Yalnız bu uygulamanın aynı özel
+çalışmada ürettiği yerel checkpoint kullanılmalı. Harici checkpoint yükleme. Başarılı GPU kanıtı: iki gerçek optimizer adımı, safetensors adapter,
+ve çıkıp yeniden aynı koşu altında resume testi. Bağlam sınırını aşan veri
+sessizce kesilmez; onaylı kısa kabul alt kümesi hazırla. GPU sonucu gelmeden
+daha büyük bağlam veya eğitim süresi için garanti verilmez.
+
+## Üretim ve gerçek model kıyası
+
+`bash "$ACT" gguf --help` ile sabit llama.cpp derlemesi, BF16 birleştirme,
+Importance Matrix, Q4_K_M/Q5_K_M, Ollama Modelfile ve SHA-256 aktarım
+paketi komutlarına eriş. [GGUF komutları](../../docs/22_IMPLEMENTATION/AURA_MODEL_FACTORY_GGUF.tr.md).
+Sonra iki kurulmuş yerel model ve ayrı onaylı Türkçe test kümesiyle
+`bash "$ACT" evaluate --help` üzerinden gerçek model kıyasını çalıştır.
+Ne paket oluşturmak ne de aktarım özetini doğrulamak kendi başına model
+kalitesi ya da Oracle kurulum kabulü değildir.

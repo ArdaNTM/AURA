@@ -31,8 +31,9 @@ AURA_SHERPA_JOINER_PATH=D:\AURA\voices\sherpa\joiner.onnx
 AURA_SHERPA_KEYWORDS_PATH=D:\AURA\voices\sherpa\keywords.txt
 ```
 
-The keywords file must contain the owner-selected wake phrase (for example,
-`AURA`) in the model's expected keyword format. AURA reports unavailable rather
+The keyword file must contain the model-specific BPE tokens for `HEY AURA`
+with the single-token result label `@HEY_AURA`. Rerun the existing installer
+to migrate an older `@AURA` keyword file; the old label cannot arm the ASR. AURA reports unavailable rather
 than silently switching provider if the package, explicit license acknowledgement,
 or any model file is absent. Check `GET /api/speech/health` before enabling a
 microphone session.
