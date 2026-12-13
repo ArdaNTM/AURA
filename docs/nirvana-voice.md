@@ -130,18 +130,20 @@ için iki yeni ayarı kaldırıp Core'u yeniden başlatın.
 
 Gönderdiğiniz metne gelen akıştaki cümleler, yetki denetimli TTS üzerinden
 sentezlenir. Güncel Web tam çift yönlü oturumda sesi yalnızca kendi
-kimlik doğrulamalı yerel HTTP yanıtından alır ve sonraki cümleye tarayıcı
-oynatmayı bitirince geçer. Eski SSE ses yayınları bu oturuma ek ses çalmaz.
+kimlik doğrulamalı yerel HTTP yanıtından alır. Tarayıcı ilk cümleyi
+oynatmaya başladığında sıradaki en fazla bir cümle hazırlanır; önceki ses
+bitmeden çalınmaz. Eski SSE ses yayınları bu oturuma ek ses çalmaz.
 Araya girmek veya oturumu kapatmak kuyruk ve bekleyen yanıtı iptal eder.
 Sekme arka plana geçerse mikrofon oturumu kapanır; tekrar açmak için yeniden
 başlatın. Ses metnini onaylamadan model veya araç çalışmaz.
 
 Ses hazırlığında `tts_browser_first_signal`, sentez isteğinin gönderilmesinden
-Web Audio analizörünün ilk ses sinyalini görmesine kadar ölçülür. Bu; LLM
-beklemesi, hoparlörün fiziksel çıkışı veya kullanıcı tarafından duyulan toplam
-gecikme değildir. `browser_first_audio` yalnızca ses yanıtının tarayıcıya
-varışından ilk analizör sinyaline kadar olan süreyi gösterir. Web ve Core'u aynı
-sürümden kullanın; eski Core'da sesli oturumun doğrudan yanıtı bulunmaz.
+Web Audio analizörünün yanıttaki ilk ses sinyalini görmesine kadar, yanıt
+başına bir kez ölçülür. Bu sayıya LLM beklemesi ve fiziksel hoparlör çıkışı
+dahil değildir. `browser_first_audio` her parçanın tarayıcıda oynatmaya
+verilmesinden ilk analizör sinyaline kadar geçen süredir. Önceden hazırlanmış
+sesin sıra beklemesi bu ölçüme dahil değildir. Web ve Core'u aynı sürümden
+kullanın; eski Core'da sesli oturumun doğrudan yanıtı bulunmaz.
 
 Türkçe profilde KWS, Whisper ve konuşma/sessizlik modeli, ilk **onaylı**
 ses oturumu açılırken hazırlanır. Hazırlıkta ses alınmaz veya üretilmez.

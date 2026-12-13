@@ -128,3 +128,26 @@ Kayıt başlarken ve periyodik ölçümlerde atomik yenilenir; Ctrl+C, başarıs
 CUDA bellek hatası ve adapter kaydı ayrı durumlar olarak yazılır. Güç kesintisi
 veya SIGKILL son örneği `running` bırakabilir; bu durum işlemin hâlâ çalıştığını
 kanıtlamaz. Devam ederken yeni denemenin saati ve sayaçları ayrı başlar.
+
+### Tam bir checkpoint'te planlı duraklatma
+
+İş istasyonunda eğitim denemesi yapıyor veya bilgisayarı kapatacak bir zamanı
+planlıyorsan, kesme sinyali yerine `--pause-after-checkpoint` kullanabilirsin.
+Bu seçenek toplam adım sayısını ya da optimizer planını değiştirmez. Örnekte
+aynı mevcut onaylı Parquet ve aynı eğitim seçenekleri iki komutta da kullanılır:
+
+```bash
+ORTAK=(--dataset "$PARQUET" --dataset-sha256 "$PARQUET_SHA" \
+       --allow-license "$ONAYLI_LISANS" --run-dir "$EGITIM_DIZINI" \
+       --steps 20 --save-steps 5)
+./model-factory.sh train "${ORTAK[@]}" --pause-after-checkpoint 5
+./model-factory.sh progress --run-dir "$EGITIM_DIZINI"
+./model-factory.sh train "${ORTAK[@]}" --resume-step 5
+```
+
+İlk komut yalnız doğrulanmış optimizer, zamanlayıcı, RNG ve gerekiyorsa FP16
+scaler checkpoint'i tamamlandıktan sonra başarıyla `checkpoint_paused` döndürür.
+Bu aşamada nihai adapter oluşmaz. Duraklatma adımı, kaydetme aralığının katı,
+toplamdan küçük ve devam adımından büyük olmalı. İkinci eğitim çağrısında
+`--resume-step` için ilk çıktının `resume_step` değerini kullan ve diğer tüm
+ayarları aynı bırak. Önceki uyarı geçerlidir: gerçek GPU kabulü ayrı yapılır.

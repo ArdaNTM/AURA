@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)(process.env.AURA_TEST_PLAYWRIGHT ?? "playwright");
 const origin = process.env.AURA_TEST_URL || "http://127.0.0.1:5205";
-const rate = 16000, frames = 8000;
+const rate = 16000, frames = 12800;
 const fixture = Buffer.alloc(44 + frames * 2);
 fixture.write("RIFF", 0); fixture.writeUInt32LE(fixture.length - 8, 4); fixture.write("WAVEfmt ", 8);
 fixture.writeUInt32LE(16, 16); fixture.writeUInt16LE(1, 20); fixture.writeUInt16LE(1, 22);
@@ -75,7 +75,8 @@ try {
         assert.equal(post.session_id, session);
         requests.push(post.text);
         notifySpeak();
-        if (mode === "close") await delayed;
+        if (mode === "close" || (mode === "barge" && requests.length === 2)) await delayed;
+        if (mode === "success" && requests.length === 2) await new Promise(resolve => setTimeout(resolve, 450));
         return route.fulfill({ json: {
           session_id: session, audio: { audio_base64: audio, mime_type: "audio/wav" },
         } }).catch(() => undefined);
@@ -92,9 +93,25 @@ try {
       const nativeStart = AudioBufferSourceNode.prototype.start;
       const nativeStop = AudioBufferSourceNode.prototype.stop;
       window.phases = [];
+      window.audioTimings = [];
+      const nativeFetch = window.fetch.bind(window);
+      window.fetch = (input, options) => {
+        if (String(input) === "/api/speech/sessions/speak") {
+          const text = JSON.parse(options.body).text;
+          window.audioTimings.push(["request", performance.now(), text]);
+          options.signal.addEventListener("abort", () => {
+            window.audioTimings.push(["abort", performance.now(), text]);
+          }, { once: true });
+        }
+        return nativeFetch(input, options);
+      };
       AudioBufferSourceNode.prototype.start = function (...args) {
         window.phases.push("start");
-        this.addEventListener("ended", () => window.phases.push("end"));
+        window.audioTimings.push(["start", performance.now()]);
+        this.addEventListener("ended", () => {
+          window.phases.push("end");
+          window.audioTimings.push(["end", performance.now()]);
+        });
         return nativeStart.apply(this, args);
       };
       AudioBufferSourceNode.prototype.stop = function (...args) {
@@ -138,17 +155,25 @@ try {
       assert.equal(interrupted, 0, "slow final STT must not spuriously interrupt");
       assert.equal(framesDuringFinalization, 0, "no PCM uploads while final STT is outstanding");
       await page.waitForFunction(() => window.phases.length > 0);
-      assert.equal(requests.length, 1, "do not request the second sentence before playing the first");
       await page.waitForFunction(() => window.phases.filter(item => item === "end").length === 2);
       assert.deepEqual(await page.evaluate(() => window.phases), ["start", "end", "start", "end"]);
       assert.deepEqual(requests, ["Bugün hava açık.", "İyi günler dilerim."]);
-      assert.equal(latencies.filter(row => row.stage === "tts_browser_first_signal").length, 2);
+      assert.equal(latencies.filter(row => row.stage === "tts_browser_first_signal").length, 1);
       assert.equal(latencies.filter(row => row.stage === "browser_first_audio").length, 2);
+      const timings = (await page.evaluate(() => window.audioTimings)).filter(x => x[0] !== "abort");
+      assert.deepEqual(timings.map(x => x[0]), ["request", "start", "request", "end", "start", "end"]);
+      const gapMs = Math.round(timings[4][1] - timings[3][1]);
+      assert.ok(gapMs >= 0 && gapMs < 350, `second PCM buffer gap was ${gapMs} ms`);
+      console.log(`İkinci WAV için 450 ms yanıt gecikmesinde analiz edilen aralık: ${gapMs} ms.`);
     } else if (mode === "barge") {
-      await page.waitForFunction(() => window.phases.includes("start"));
+      await page.waitForFunction(() => window.audioTimings.filter(x => x[0] === "request").length === 2);
       await page.evaluate(() => window.testSpeech());
       await page.waitForFunction(() => window.phases.includes("stop"));
-      assert.deepEqual(requests, ["Bugün hava açık."]);
+      await page.waitForFunction(() => window.audioTimings.some(x => x[0] === "abort" && x[2] === "İyi günler dilerim."));
+      releaseDelayed();
+      await page.waitForTimeout(300);
+      assert.equal(await page.evaluate(() => window.phases.filter(item => item === "start").length), 1);
+      assert.deepEqual(requests, ["Bugün hava açık.", "İyi günler dilerim."]);
     } else {
       await speakArrived;
       await openVoice();

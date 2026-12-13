@@ -227,6 +227,12 @@ def test_disconnecting_assistant_stream_closes_blocked_native_model_socket(monke
                 await asyncio.wait_for(closed.wait(), timeout=2)
                 await asyncio.wait_for(task, timeout=2)
                 assert len(backend_requests) == 1 and backend_requests[0]["stream"] is True
+                # ASGI can finish just before the detached cleanup's done
+                # callback runs. Require bounded successful cleanup, not
+                # a particular event-loop callback ordering on CI.
+                cleanups = tuple(app.state.assistant_stream_cleanups)
+                if cleanups:
+                    await asyncio.wait_for(asyncio.gather(*cleanups), timeout=2)
                 assert not app.state.assistant_stream_cleanups
             finally:
                 task.cancel()

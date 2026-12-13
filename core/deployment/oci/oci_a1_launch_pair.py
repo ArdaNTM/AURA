@@ -31,6 +31,9 @@ from oci_a1_verify_stage import StageBlocked, verify
 from oci_core_probe import health
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[2] / "scripts"))
+from aura_device_chat import private_binding
+
 CORE_HEADER = "X-AURA-Conversation-Token"
 CORE_ROUTE = "/api/device/conversation"
 PROMPT = "Türkçe ve tek kısa cümleyle yanıtla: AURA bağlantı kontrolü başarılı mı?"
@@ -69,11 +72,11 @@ def read_key(path, stage, prefix):
     return value.decode("ascii")
 
 
-def free_port(value):
+def free_port(value, host="127.0.0.1"):
     with socket.socket() as test:
         test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
-            test.bind(("127.0.0.1", value))
+            test.bind((host, value))
         except OSError:
             raise LaunchBlocked("Core veya HTTPS portu kullanımda; ayrı boş port seç.") from None
 
@@ -121,23 +124,23 @@ def expect_core_auth(port, key):
 
 
 @contextmanager
-def gateway_request(port, context, method, path, body=None, headers=None, timeout=3):
-    with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=timeout)) as conn:
+def gateway_request(port, context, method, path, body=None, headers=None, timeout=3, *, host="127.0.0.1"):
+    with closing(http.client.HTTPSConnection(host, port, context=context, timeout=timeout)) as conn:
         conn.request(method, path, body, headers or {})
         with conn.getresponse() as response:
             yield response
 
 
-def wait_gateway(process, port, context, timeout):
+def wait_gateway(process, port, context, timeout, *, host="127.0.0.1"):
     deadline = time.monotonic() + timeout
     while process.poll() is None and time.monotonic() < deadline:
         try:
-            with gateway_request(port, context, "GET", "/cihaz") as response:
+            with gateway_request(port, context, "GET", "/cihaz", host=host) as response:
                 if (response.status != 200 or response.headers.get_content_type() != "text/html"
                         or b'href="/cihaz.webmanifest"' not in response.read(64 * 1024)):
                     raise LaunchBlocked("Paketli Web cihaz girişi doğrulanamadı.")
             with gateway_request(port, context, "POST", "/chat/reply", "{}",
-                                 {"Content-Type": "application/json", "Origin": origin(port)}) as response:
+                                 {"Content-Type": "application/json", "Origin": origin(port, host)}, host=host) as response:
                 if response.status != 401:
                     raise LaunchBlocked("HTTPS cihaz kimlik doğrulaması hazır değil.")
             if process.poll() is None:
@@ -147,18 +150,18 @@ def wait_gateway(process, port, context, timeout):
     raise LaunchBlocked("HTTPS geçidi başlamadı; TLS ve özel dosya ayarlarını kontrol et.")
 
 
-def origin(port):
-    return "https://127.0.0.1" if port == 443 else f"https://127.0.0.1:{port}"
+def origin(port, host="127.0.0.1"):
+    return f"https://{host}" if port == 443 else f"https://{host}:{port}"
 
 
-def accept(port, context, key):
+def accept(port, context, key, *, host="127.0.0.1"):
     start = time.monotonic()
     size = 0
     first = None
-    headers = {"Content-Type": "application/json", "Origin": origin(port),
+    headers = {"Content-Type": "application/json", "Origin": origin(port, host),
                "Authorization": "Bearer " + key, "Accept": "application/x-ndjson"}
     with gateway_request(port, context, "POST", "/chat/reply",
-                         json.dumps({"message": PROMPT}), headers, timeout=40) as response:
+                         json.dumps({"message": PROMPT}), headers, timeout=40, host=host) as response:
         if response.status != 200 or response.headers.get_content_type() != "application/x-ndjson":
             raise LaunchBlocked("HTTPS cihaz anahtarı veya model yanıtı doğrulanamadı.")
         for _ in range(4096):
@@ -187,6 +190,7 @@ def check_profile(args):
 
 def run(args, *, staged_pair=None):
     check_profile(args)
+    host, peers = private_binding(args.private_ip, args.private_network)
     with tempfile.TemporaryDirectory(prefix="aura-a1-pair-") as root:
         work = Path(root).resolve()
         if staged_pair is None:
@@ -215,7 +219,7 @@ def run(args, *, staged_pair=None):
             output.write(core_key)
         device_key = read_key(args.accept_device_key_file, stage, b"aura-web") if args.accept_device_key_file else None
         free_port(args.core_port)
-        free_port(args.port)
+        free_port(args.port, host)
         runtime = work / "runtime"
         runtime.mkdir(mode=0o700)
         url = f"http://127.0.0.1:{args.ollama_port}"
@@ -245,6 +249,8 @@ def run(args, *, staged_pair=None):
             "--stock-web-bundle", str(web),
             "--stock-web-sha256", report["web"]["archive_sha256"],
         ]
+        if peers is not None:
+            launcher.extend(("--private-ip", host, "--private-network", str(peers)))
         for option, path in (("--saved-chat-dir", args.saved_chat_dir), ("--tasks-dir", args.tasks_dir)):
             if path is not None:
                 launcher.extend((option, str(path.absolute())))
@@ -253,11 +259,11 @@ def run(args, *, staged_pair=None):
             wait_core(core_process, args.core_port, args.timeout)
             expect_core_auth(args.core_port, core_key)
             with child(launcher, work=work) as gateway:
-                wait_gateway(gateway, args.port, ctx, args.timeout)
-                result = {"status": "ready", "scope": "same_host_https", "commit": args.commit,
-                          "url": origin(args.port) + "/cihaz", "model_acceptance": "not_run"}
+                wait_gateway(gateway, args.port, ctx, args.timeout, host=host)
+                result = {"status": "ready", "scope": "same_host_https" if peers is None else "opt_in_private_ipv4_https",
+                          "commit": args.commit, "url": origin(args.port, host) + "/cihaz", "model_acceptance": "not_run"}
                 if device_key is not None:
-                    result["model_acceptance"] = accept(args.port, ctx, device_key)
+                    result["model_acceptance"] = accept(args.port, ctx, device_key, host=host)
                 print(json.dumps(result, sort_keys=True), flush=True)
                 if args.check:
                     return 0
@@ -276,6 +282,8 @@ def runtime_options(parser, *, probes=True):
         parser.add_argument("--accept-device-key-file", type=Path)
     for name, default in (("port", 8443), ("core-port", 8000), ("ollama-port", 11434), ("timeout", 30)):
         parser.add_argument("--" + name, type=port, default=default)
+    parser.add_argument("--private-ip")
+    parser.add_argument("--private-network")
     if probes:
         parser.add_argument("--check", action="store_true", help="Başlama kontrolünden sonra iki süreci kapat.")
 

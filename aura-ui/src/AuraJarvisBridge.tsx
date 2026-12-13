@@ -53,7 +53,7 @@ type AuraJarvisBridgeProps = {
     errorMessage?: string,
     degraded?: boolean,
   ) => void;
-  speakThroughSession?: (text: string) => Promise<boolean>;
+  speakThroughSession?: (segments: AsyncIterable<string>, signal: AbortSignal) => Promise<boolean>;
   sessionActive?: boolean;
   enableSpeech?: boolean;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
@@ -115,11 +115,8 @@ export default function AuraJarvisBridge({
         let speechError: unknown = null;
         const speak = async () => {
           if (sessionActive && speakThroughSession) {
-            for await (const segment of queue) {
-              if (speechAbort.signal.aborted || !isSpeechEnabled()) break;
-              if (!await speakThroughSession(segment) && !speechAbort.signal.aborted) {
-                throw new Error("Ses oturumu kapandı.");
-              }
+            if (!await speakThroughSession(queue, speechAbort.signal) && !speechAbort.signal.aborted) {
+              throw new Error("Ses oturumu kapandı.");
             }
           } else {
             await playIncrementalSpeech(queue, synthesizeLocalSpeech, (audio, onStarted) => {

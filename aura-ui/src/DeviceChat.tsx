@@ -4,6 +4,19 @@ type Turn = { message: string; answer: string; complete?: boolean; usedClip?: bo
 type Snippet = { id: string; message: string; answer: string };
 const clipBound = (clip: Snippet) => new TextEncoder()
   .encode(JSON.stringify({ message: clip.message, answer: clip.answer })).byteLength <= 8192;
+function supportedHttpsHost() {
+  if (location.protocol !== "https:") return false;
+  if (location.hostname === "127.0.0.1") return true;
+  const octets = location.hostname.split(".");
+  if (octets.length !== 4 || octets.some(value => !/^(?:0|[1-9][0-9]{0,2})$/.test(value) || +value > 255)) {
+    return false;
+  }
+  const [a, b] = octets.map(Number);
+  const privateAddress = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  return privateAddress &&
+    document.querySelector('meta[name="aura-device-origin"]')?.getAttribute("content") === location.origin;
+}
+
 const keyPattern = /^aura-web-[A-Za-z0-9_-]{43}$/;
 
 type PersonalTask = { id: string; title: string; completed: boolean };
@@ -103,7 +116,7 @@ export default function DeviceChat() {
   const savedRequest = useRef<AbortController | null>(null);
   const credential = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController | null>(null);
-  const available = location.protocol === "https:" && location.hostname === "127.0.0.1";
+  const available = supportedHttpsHost();
   useEffect(() => () => { pending.current?.abort(); savedRequest.current?.abort(); pending.current = null; savedRequest.current = null; }, []);
 
   function stop(clear: boolean) {
@@ -276,8 +289,8 @@ export default function DeviceChat() {
     <section className="mx-auto max-w-2xl rounded-xl border border-cyan-900 bg-slate-950/85 p-5 shadow-xl sm:p-8">
       <img src="/app-icons/aura.svg" alt="" className="mb-4 h-10 w-10" />
       <h1 className="mb-2 text-2xl font-semibold">AURA cihaz sohbeti</h1>
-      <p className="mb-5 text-sm text-cyan-200/80">Yalnız bu bilgisayardaki HTTPS metin sohbeti. Araç, kamera, mikrofon veya Owner yetkisi verilmez.</p>
-      {!available && <p role="alert">Bu sayfayı doğrulanmış yerel HTTPS geçidinden aç.</p>}
+      <p className="mb-5 text-sm text-cyan-200/80">Doğrulanmış yerel veya özel ağ HTTPS metin sohbeti. Araç, kamera, mikrofon veya Owner yetkisi verilmez.</p>
+      {!available && <p role="alert">Bu sayfayı doğrulanmış HTTPS geçidinden aç.</p>}
       <ol role="log" aria-label="Sohbet" className="my-4 space-y-3">
         {turns.map((turn, i) => <li key={i} className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
           <p>Sen: {turn.message}</p>{turn.answer && <p className="mt-2 text-cyan-200">AURA: {turn.answer}</p>}

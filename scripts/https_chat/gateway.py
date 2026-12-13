@@ -8,6 +8,7 @@ import io
 import mimetypes
 import os
 from hashlib import sha256
+from ipaddress import IPv4Address
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -22,7 +23,7 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
-from aura_device_chat import ConversationError, _SERVICE_KEY, _port, _unique_pairs, _KEY_HEADER, _ROUTE, ask
+from aura_device_chat import ConversationError, _SERVICE_KEY, _port, _unique_pairs, _KEY_HEADER, _ROUTE, ask, private_binding
 
 DEVICE_KEY = re.compile(r"aura-web-[A-Za-z0-9_-]{43}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -345,16 +346,63 @@ def session_command(args):
     return 0
 
 
+def verify_private_certificate(server_context, cert, address, *, ca=None):
+    """Prove the IP SAN against the configured key/cert using no socket."""
+    client_context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    client_context.hostname_checks_common_name = False
+    if ca is None:
+        # Trust the explicitly supplied certificate as the probe anchor. This
+        # only checks this operator-selected certificate, not browser trust.
+        client_context.verify_flags |= ssl.VERIFY_X509_PARTIAL_CHAIN
+    client_context.load_verify_locations(cafile=str(ca or cert))
+    client_in, client_out, server_in, server_out = (ssl.MemoryBIO() for _ in range(4))
+    client = client_context.wrap_bio(client_in, client_out, server_hostname=address)
+    server = server_context.wrap_bio(server_in, server_out, server_side=True)
+    ready = set()
+    for _ in range(12):
+        for endpoint, output, peer in ((client, client_out, server_in), (server, server_out, client_in)):
+            if endpoint not in ready:
+                try:
+                    endpoint.do_handshake()
+                    ready.add(endpoint)
+                except ssl.SSLWantReadError:
+                    pass
+            if data := output.read():
+                peer.write(data)
+        if len(ready) == 2:
+            if ("IP Address", address) not in client.getpeercert().get("subjectAltName", ()):
+                raise ValueError("TLS sertifikasında seçili özel IPv4 için IP SAN gerekli.")
+            return
+    raise ValueError("Seçili özel IPv4 için çevrimdışı TLS sertifika denetimi tamamlanamadı.")
+
+
+def select_stock_scope(stock, private_origin=None):
+    if private_origin is not None:
+        # The origin only comes from the fixed, parsed RFC1918 IPv4 and
+        # validated integer. Never derive it from request headers.
+        marker = ('<meta name="aura-device-origin" content="' + private_origin + '" />').encode("ascii")
+        index, kind = stock[DEVICE_PATH]
+        target = b'<link rel="manifest" href="/cihaz.webmanifest" />'
+        if index.count(target) != 1:
+            raise ValueError("Özel ağ cihaz görünümü doğrulanamadı.")
+        stock[DEVICE_PATH] = (index.replace(target, target + marker, 1), kind)
+        stock.pop("/aura.webmanifest", None)
+    return stock
+
+
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
-    def __init__(self, address, context):
+    def __init__(self, address, context, *, peer_network=None):
         self.stock_assets = {}
+        self.peer_network = peer_network
         super().__init__(address, Handler)
         self.context = context
         self.slots = threading.BoundedSemaphore(16)
         self.inference = threading.BoundedSemaphore(1)
 
     def verify_request(self, request, client_address):
+        if self.peer_network is not None and IPv4Address(client_address[0]) not in self.peer_network:
+            return False
         return self.slots.acquire(blocking=False)
 
     def process_request_thread(self, request, client_address):
@@ -429,7 +477,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_event({"delta": out})
 
         def authorized():
-            return (allowed(self.server.devices, key) if account is None
+            return (self.device_allowed(key) if account is None
                     else active_account(self.server.devices, key) == account)
 
         try:
@@ -508,6 +556,11 @@ class Handler(BaseHTTPRequestHandler):
     def send_error(self, code, message=None, explain=None):
         self.fail(code)
 
+    def device_allowed(self, key):
+        if self.server.peer_network is not None:
+            return active_account(self.server.devices, key) is not None
+        return allowed(self.server.devices, key)
+
     def correct_host(self):
         return (self.headers.get_all("Host") == [self.server.host]
                 and self.headers.get("Sec-Fetch-Site") not in {"cross-site", "same-site"}
@@ -519,7 +572,7 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(403)
         elif self.path in self.server.stock_assets:
             self.send_data(200, *self.server.stock_assets[self.path])
-        elif self.path not in ASSETS:
+        elif self.server.peer_network is not None or self.path not in ASSETS:
             self.fail(404)
         else:
             name, mime = ASSETS[self.path]
@@ -662,7 +715,7 @@ class Handler(BaseHTTPRequestHandler):
             rejected = 403
         elif self.path != "/chat/reply" and self.path not in (SAVED_ROUTES | TASK_ROUTES):
             rejected = 404
-        elif not allowed(self.server.devices, key):
+        elif not self.device_allowed(key):
             rejected = 401
         elif (self.headers.get_all("Content-Type") != ["application/json"]
               or "Content-Encoding" in self.headers):
@@ -708,7 +761,7 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, RecursionError, TimeoutError):
                 self.fail(422)
                 return
-            if not allowed(self.server.devices, key):
+            if not self.device_allowed(key):
                 self.fail(401)
                 return
             if key in data["message"] or self.server.core_key in data["message"]:
@@ -728,7 +781,7 @@ class Handler(BaseHTTPRequestHandler):
             except ConversationError:
                 self.fail(503)
                 return
-            if not allowed(self.server.devices, key):
+            if not self.device_allowed(key):
                 self.fail(401)
                 return
             self.reply(200, {"reply": reply.replace(key, "[gizli anahtar]")})
@@ -766,6 +819,8 @@ def main():
     serve.add_argument("--stock-web-commit")
     serve.add_argument("--saved-chat-dir", type=Path)
     serve.add_argument("--tasks-dir", type=Path)
+    serve.add_argument("--private-ip")
+    serve.add_argument("--private-network")
     args = parser.parse_args()
     if args.command in {"init-sessions", "issue-session", "revoke-session"}:
         try:
@@ -798,16 +853,25 @@ def main():
         identities = (args.stock_web_bundle, args.stock_web_sha256, args.stock_web_commit)
         if any(value is not None for value in identities) and not all(identities):
             raise ValueError("Web paketi, SHA-256 ve commit birlikte gerekli.")
+        bind, peers = private_binding(args.private_ip, args.private_network)
+        if peers is not None:
+            if not all(identities):
+                raise ValueError("Özel ağda yalnız doğrulanmış cihaz Web paketi kullanılabilir.")
+            session_registry(args.devices)
+            verify_private_certificate(context, args.cert, bind)
         stock = load_stock(*identities) if all(identities) else {}
-        with Gateway(("127.0.0.1", args.port), context) as gateway:
+        canonical = bind if args.port == 443 else f"{bind}:{args.port}"
+        select_stock_scope(stock, "https://" + canonical if peers is not None else None)
+        with Gateway((bind, args.port), context, peer_network=peers) as gateway:
             gateway.saved_directory = directory
             gateway.saved_lock = threading.Lock()
             gateway.tasks_directory = tasks_directory
             gateway.tasks_lock = threading.Lock()
             gateway.stock_assets = stock
-            gateway.host = "127.0.0.1" if args.port == 443 else f"127.0.0.1:{args.port}"
+            gateway.host = canonical
             gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices
-            print(f"AURA HTTPS sohbeti: https://{gateway.host}/", flush=True)
+            path = DEVICE_PATH if peers is not None else "/"
+            print(f"AURA HTTPS sohbeti: https://{gateway.host}{path}", flush=True)
             gateway.serve_forever()
     except KeyboardInterrupt:
         return 0

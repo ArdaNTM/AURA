@@ -20,8 +20,8 @@ test("foreground playback binds the current session, awaits WAV completion and i
   const view = readFileSync(new URL("../src/voice/useFullDuplexAura.ts", import.meta.url), "utf8");
   assert.match(view, /const id = sessionId;\s+if \(!id \|\| id !== sessionIdRef.current/);
   assert.match(view, /directPlaybackRef.current\?\.abort\(\)/);
-  assert.match(view, /return_audio: true,[\s\S]+controller.signal/);
-  assert.match(view, /if \(!isCurrent\(\)\) return false;[\s\S]+await playback.enqueue/);
+  assert.match(view, /return_audio: true,[\s\S]+requestSignal/);
+  assert.match(view, /if \(!isCurrent\(\)\) throw[\s\S]+return playback.enqueue/);
   assert.match(view, /stage: "tts_browser_first_signal"/);
   assert.doesNotMatch(view, /event.event === "SpeechAudio(?:Ready|Stop)"/);
   assert.match(view, /sessionIdRef.current = null;[\s\S]+stopPlayer\(\);[\s\S]+await captureContext/);

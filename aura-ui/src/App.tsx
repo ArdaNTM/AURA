@@ -1037,6 +1037,6 @@ export default function App() {
         </section><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
       }} />
     </div>
-    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speak} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} replyId={activeReplyId.current} onDelta={handleAssistantDelta} onTurnEnd={handleAssistantTurnEnd} />
+    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speakInOrder} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} replyId={activeReplyId.current} onDelta={handleAssistantDelta} onTurnEnd={handleAssistantTurnEnd} />
   </>;
 }

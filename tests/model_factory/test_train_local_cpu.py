@@ -46,12 +46,6 @@ class TinyCpuLora(unittest.TestCase):
         fixture = Dataset.from_list(records)
         params = Namespace(max_length=128, steps=2, save_steps=1, accumulate=1, seed=42)
 
-        class StopAfterSave(TrainerCallback):
-            def on_save(self, args, state, control, **kwargs):
-                if state.global_step == 1:
-                    control.should_training_stop = True
-                return control
-
         def base_model():
             set_seed(42)
             return Qwen3ForCausalLM(Qwen3Config(vocab_size=len(tok), hidden_size=32,
@@ -65,9 +59,9 @@ class TinyCpuLora(unittest.TestCase):
             options = prod.trainer_options(params, directory, bf16=False)
             options.update(use_cpu=True, fp16=False, optim="adamw_torch", disable_tqdm=True,
                            logging_strategy="no")
-            callbacks = [prod.checkpoint_callback(TrainerCallback)]
-            if interrupt:
-                callbacks.append(StopAfterSave())
+            pause_after = 1 if interrupt else None
+            prod.validate_pause(pause_after, params.steps, params.save_steps, None)
+            callbacks = [prod.checkpoint_callback(TrainerCallback, pause_after=pause_after)]
             return SFTTrainer(model=model, processing_class=tok,
                 data_collator=prod.make_collator(torch, tok, params.max_length),
                 args=SFTConfig(**options), train_dataset=fixture, eval_dataset=fixture, callbacks=callbacks)

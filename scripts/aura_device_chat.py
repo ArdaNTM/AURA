@@ -5,6 +5,7 @@ import argparse
 from contextlib import closing
 import getpass
 import http.client
+from ipaddress import IPv4Address, IPv4Network
 import json
 import re
 import sys
@@ -25,6 +26,23 @@ _STATUS_MESSAGES = {
     429: "AURA şu anda meşgul. Biraz sonra tekrar dene.",
     503: "Yerel model kullanılamıyor. Core ve Ollama durumunu kontrol et.",
 }
+
+
+_PRIVATE_V4 = tuple(IPv4Network(value) for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
+
+
+def private_binding(address, subnet):
+    """Fixed IPv4 peer policy; callers must opt in with both literal values."""
+    if address is None and subnet is None:
+        return "127.0.0.1", None
+    if not isinstance(address, str) or not isinstance(subnet, str):
+        raise ValueError("Özel IP ve alt ağ birlikte gerekli.")
+    candidate, network = IPv4Address(address), IPv4Network(subnet)
+    if (str(candidate) != address or str(network) != subnet or network.prefixlen < 24
+            or candidate not in network or not any(network.subnet_of(block) for block in _PRIVATE_V4)
+            or (network.prefixlen <= 30 and candidate in {network.network_address, network.broadcast_address})):
+        raise ValueError("Tek RFC1918 IPv4 adresi ve /24 veya daha dar özel alt ağ gerekli.")
+    return address, network
 
 
 class ConversationError(RuntimeError):

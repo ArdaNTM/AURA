@@ -34,6 +34,43 @@ class TrainingContract(unittest.TestCase):
             with self.assertRaises(train.gate.ValidationError):
                 train.verify_checkpoint(p, 3)
 
+    def test_planned_pause_only_stops_after_complete_exact_checkpoint(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as work:
+            checkpoints = Path(work)
+            cfg = SimpleNamespace(output_dir=work)
+            stop = SimpleNamespace(should_training_stop=False)
+            observer = train.checkpoint_callback(object, require_scaler=True, pause_after=2)
+            for step in (1, 2):
+                point = checkpoints / f"checkpoint-{step}"
+                point.mkdir()
+                for artifact in train.CHECKPOINT_FILES:
+                    (point / artifact).write_text(json.dumps({"global_step": step}))
+                state = SimpleNamespace(global_step=step)
+                with self.assertRaises(train.gate.ValidationError):
+                    observer.on_save(cfg, state, stop)
+                self.assertFalse(stop.should_training_stop)
+                self.assertFalse((point / train.DONE).exists())
+                (point / "scaler.pt").write_bytes(b"synthetic scaler state")
+                observer.on_save(cfg, state, stop)
+                train.verify_checkpoint(point, step, require_scaler=True)
+                self.assertEqual(stop.should_training_stop, step == 2)
+
+    @unittest.skipUnless(sys.platform == "linux", "The production training entry is Linux-only")
+    def test_incompatible_pause_is_rejected_by_real_entry_before_model_or_data_reads(self):
+        for pause, resume in ((0, None), (3, None), (8, None), (4, 4), (2, 4)):
+            with self.subTest(pause=pause, resume=resume):
+                args = [sys.executable, "-B", str(SCRIPTS / "train_local.py"), "train",
+                        "--base", "/nondataset", "--dataset", "/nondataset", "--run-dir", "/nonrun",
+                        "--revision", "a" * 40, "--dataset-sha256", "b" * 64, "--allow-license", "CC0-1.0",
+                        "--steps", "8", "--save-steps", "2", "--pause-after-checkpoint", str(pause)]
+                if resume is not None:
+                    args.extend(("--resume-step", str(resume)))
+                result = subprocess.run(args, text=True, capture_output=True, timeout=5)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("Duraklatma adımı", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     @unittest.skipUnless(sys.platform == "linux", "Linux run lock")
     def test_lock_excludes_second_process_but_releases_after_kill(self):
         with tempfile.TemporaryDirectory() as scratch:

@@ -255,7 +255,7 @@ veri dosyaları kurulum dizininin dışında kalır. Gerekirse mevcut
 başlatıcıdaki `--trust-ca`, `--tasks-dir`, `--saved-chat-dir`, portlar ve
 `--check` / `--accept-device-key-file` seçeneklerini aynı şekilde kullan.
 `status --prefix ...` seçili paketin kimliğini doğrular; çalışan süreç
-durumu göstermez. Sunucular yalnız 127.0.0.1 üzerinde çalışır.
+durumu göstermez. Varsayılan olarak sunucular yalnız 127.0.0.1 üzerinde çalışır.
 
 Yeni sürümü önceden `add` komutuyla (aynı `install` seçenekleri, bu
 kez yönetilen mevcut dizin) hazırla. Bu, çalışan ya da seçili ürünü
@@ -297,7 +297,7 @@ ve başlatmaz. Onaylı elle kurulumdan sonra kullanıcı servisi elle
 başlatılabilir; oturum açılışında başlatma ayrıca etkinleştirilirse
 `default.target` kullanılır. Doğrulama gerçek servis başlatması değildir. Dosya özel
 TLS ve oturum dosyalarının yalnız yollarını içerir; anahtar değeri veya
-kabul isteği eklemez. Masaüstü sunucusu gibi dışa açmaz: Core, HTTPS cihaz
+kabul isteği eklemez. Açık özel ağ seçenekleri verilmedikçe Core, cihaz
 geçidi ve Ollama 127.0.0.1 sınırında kalır. Onaylı elle kurulumdan önce
 `start --check` ile gerçek yerel modeli ayrı ayrı sına.
 
@@ -309,3 +309,39 @@ olarak değiştirince doğru özetle başka özel bir dizinde yeni dosya üret.
 Geri dönüş için önce eski kurulu sürümü tekrar seç, sonra o sürüme
 sabitlenmiş servis dosyasını kullan. Canlı servis geçişi ve AURA verisinin
 geri yüklenmesi bu komutun dışında kalır.
+
+### İsteğe bağlı: onaylı özel IPv4 ağından cihaz sohbeti
+
+Varsayılan erişim yalnız aynı makinedir. Uygun güncel Core ve Web paketi
+çiftiyle, sunucuda zaten atanmış **tek** RFC1918 IPv4 adresi üzerinden
+cihaz arayüzüne bağlantı açmak için `start` veya `stage-unit` komutuna
+bu iki seçeneği birlikte ekle:
+
+```sh
+--private-ip 10.42.7.12 --private-network 10.42.7.0/24
+```
+
+Bu değerler örnektir. Sunucu adresini içeren /24 veya daha dar bir ağ
+kullan; uzak istemcinin gerçek bağlantı adresi de aynı ağda olmalıdır.
+Geçit yalnız seçili IP üzerinde HTTPS dinler. Core, Ollama ve Owner
+uçları 127.0.0.1'de kalır. Genel adres, geniş ağ, joker dinleme,
+DNS adı, ters vekil ve iletilmiş vekil başlıkları desteklenmez.
+`/cihaz` girişini, seçili IP ve portun **tam HTTPS adresinden** aç;
+eski kök arayüzü bu kipte sunulmaz.
+
+Aynı özel IP için IP SAN içeren bir TLS sertifikası, o sertifikaya
+güvenen tarayıcı ve cihazlar, güncel v1 cihaz kayıt dosyası ve her
+cihaz için ayrı süreli anahtar gerekir. Özel CA kullanıyorsan sunucunun
+kabul kontrolüne `--trust-ca` ver ve cihazlarda güveni ayrıca kur.
+Eski izin listesi ve süresi dolan/iptal edilmiş anahtarlar özel ağda
+kabul edilmez. Özel dinleyici açılmadan önce çevrimdışı TLS denetimi
+seçili IP'yi sertifikanın IP SAN alanında doğrular. Bu, telefonun veya
+tarayıcının sertifikaya güvendiği anlamına gelmez. Ürün kamera, mikrofon
+veya Owner yetkisi otomatik vermez.
+
+İnternetten yönlendirme, genel port açma, güvenlik kuralı, VPN,
+sertifika veya cihaz kurulumu otomatik yapılmaz. Özellikle Oracle
+VCN adresine telefondan doğrudan erişim varsayılmaz: istemcinin o
+onaylı özel ağa güvenli bir yolu olmalıdır. Bu ayar yalnız güvenilen
+özel ağ içindir; internete yayımlamak veya paketleri ters vekile
+çevirmek için kullanma. Cihazdan gerçek TLS ve sohbet kabulü ayrıca gerekir.

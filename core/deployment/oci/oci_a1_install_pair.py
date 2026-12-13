@@ -20,7 +20,7 @@ from oci_a1_device_state import checked_dir, private_directory, publish
 from oci_a1_source_bundle import COMMIT, SHA256
 from oci_a1_verify_stage import verify
 import oci_a1_launch_pair as launch
-from gateway import _unique_pairs, load_stock, session_registry
+from gateway import _unique_pairs, load_stock, session_registry, verify_private_certificate
 
 ACTIVE = "active.json"
 RELEASES = "releases"
@@ -151,6 +151,7 @@ def install(args, chosen):
 
 def rendered_unit(args, stage, prefix):
     launch.check_profile(args)
+    host, peers = launch.private_binding(args.private_ip, args.private_network)
     interpreter = Path(sys.executable).absolute()
     launcher = Path(__file__).resolve()
     if not interpreter.is_file() or not os.access(interpreter, os.X_OK):
@@ -171,7 +172,10 @@ def rendered_unit(args, stage, prefix):
     session_registry(args.devices)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(args.cert, args.tls_key)
-    ssl.create_default_context(cafile=str(args.trust_ca or args.cert))
+    if peers is None:
+        ssl.create_default_context(cafile=str(args.trust_ca or args.cert))
+    else:
+        verify_private_certificate(context, args.cert, host, ca=args.trust_ca)
     folders = set()
     for name in ("saved-chat-dir", "tasks-dir"):
         path = getattr(args, name.replace("-", "_"))
@@ -185,6 +189,8 @@ def rendered_unit(args, stage, prefix):
             pass
         argv.extend(("--" + name, str(checked)))
         folders.add(checked)
+    if peers is not None:
+        argv.extend(("--private-ip", host, "--private-network", str(peers)))
     argv.extend(("--model", args.model))
     for name in ("port", "core-port", "ollama-port", "timeout"):
         argv.extend(("--" + name, str(getattr(args, name.replace("-", "_")))))

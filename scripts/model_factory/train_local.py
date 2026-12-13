@@ -180,20 +180,29 @@ def make_collator(torch, tokenizer, max_length):
     return collator
 
 
-def checkpoint_callback(callback_base, *, require_scaler=False):
+def checkpoint_callback(callback_base, *, require_scaler=False, pause_after=None):
     class MarkCheckpoint(callback_base):
         def on_save(self, config, state, control, **kwargs):
             point = Path(config.output_dir) / f"checkpoint-{state.global_step}"
             require(all(file_ready(point / name) for name in checkpoint_files(require_scaler)),
                     "Checkpoint tamamlanamadı: optimizer, zamanlayıcı, adapter veya FP16 scaler eksik.")
             write_json(point / DONE, {"step": state.global_step})
+            if state.global_step == pause_after:
+                verify_checkpoint(point, state.global_step, require_scaler=require_scaler)
+                control.should_training_stop = True
             return control
 
     return MarkCheckpoint()
 
 
+def validate_pause(pause_after, steps, save_steps, resume_step):
+    if pause_after is not None:
+        require((resume_step or 0) < pause_after < steps and pause_after % save_steps == 0,
+                "Duraklatma adımı, toplamdan önce gelen ve son devam noktasından sonraki düzenli checkpoint olmalı.")
+
+
 PROGRESS = "aura-training-progress.json"
-PROGRESS_STATUS = {"running", "adapter_saved", "failed", "interrupted", "cuda_oom"}
+PROGRESS_STATUS = {"running", "checkpoint_paused", "adapter_saved", "failed", "interrupted", "cuda_oom"}
 PROGRESS_KEYS = {"schema", "status", "step", "total_steps", "resumed_from", "elapsed_seconds",
                  "loss", "eval_loss", "peak_cuda_allocated_bytes", "peak_cuda_reserved_bytes"}
 
@@ -336,6 +345,7 @@ def train(args):
     require(128 <= args.max_length <= col.MAX_CONTEXT and args.max_length % 8 == 0
             and 1 <= args.steps <= 100000 and 1 <= args.save_steps <= args.steps
             and 1 <= args.accumulate <= 64 and 0 <= args.seed < 2**32, "Eğitim sınırları geçersiz.")
+    validate_pause(args.pause_after_checkpoint, args.steps, args.save_steps, args.resume_step)
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -424,11 +434,19 @@ def train(args):
                     args=SFTConfig(**trainer_options(args, checkpoints, bf16=bf16)),
                     train_dataset=Dataset.from_list(split_rows["train"]),
                     eval_dataset=Dataset.from_list(split_rows["validation"]),
-                    callbacks=[checkpoint_callback(TrainerCallback, require_scaler=not bf16),
+                    callbacks=[checkpoint_callback(TrainerCallback, require_scaler=not bf16,
+                                                   pause_after=args.pause_after_checkpoint),
                                    progress.callback(TrainerCallback)])
                 trainer.remove_callback(PrinterCallback)
                 trainer.train(resume_from_checkpoint=resume)
                 completed_steps = trainer.state.global_step
+                if args.pause_after_checkpoint is not None:
+                    require(completed_steps == args.pause_after_checkpoint,
+                            "Eğitim istenen checkpoint adımında durmadı.")
+                    verify_checkpoint(checkpoints / f"checkpoint-{completed_steps}", completed_steps,
+                                      require_scaler=not bf16)
+                    return {"status": "checkpoint_paused", "resume_step": completed_steps,
+                            "progress": progress.record("checkpoint_paused")}
                 require(completed_steps == args.steps, "Eğitim istenen adımda tamamlanmadı.")
             with tempfile.TemporaryDirectory(prefix=".adapter-stage-", dir=run) as tmp:
                 stage = Path(tmp) / "adapter"
@@ -460,6 +478,8 @@ def main():
     build.add_argument("--accumulate", type=int, default=4)
     build.add_argument("--seed", type=int, default=42)
     build.add_argument("--resume-step", type=int)
+    build.add_argument("--pause-after-checkpoint", type=int,
+                       help="Toplam eğitim planını değiştirmeden seçilen ara checkpoint tamamlanınca dur")
     info = commands.add_parser("progress", help="Yerel eğitim adımını ve ölçümlerini oku")
     info.add_argument("--run-dir", required=True, type=Path)
     args = parser.parse_args()

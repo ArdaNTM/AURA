@@ -35,7 +35,7 @@ def regular_input(path: Path, stage: Path, *, private: bool) -> Path:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Doğrulanmış A1 ağacından yalnız 127.0.0.1 HTTPS sohbetini aç.")
+    parser = argparse.ArgumentParser(description="Doğrulanmış A1 ağacından kapsamı sınırlı HTTPS sohbeti aç.")
     parser.add_argument("--stage-dir", required=True, type=Path)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--bundle-manifest-sha256", required=True)
@@ -47,6 +47,8 @@ def main() -> int:
     parser.add_argument("--stock-web-sha256")
     parser.add_argument("--saved-chat-dir", type=Path)
     parser.add_argument("--tasks-dir", type=Path)
+    parser.add_argument("--private-ip")
+    parser.add_argument("--private-network")
     args = parser.parse_args()
     stage = args.stage_dir.absolute()
     try:
@@ -79,6 +81,12 @@ def main() -> int:
                     or stat.S_IMODE(info.st_mode) != 0o700):
                 raise StageBlocked("Kayıt dizini bu hesaba ait ve 0700 kipli olmalı.")
             launch.extend((flag, str(saved)))
+        if args.private_ip is not None or args.private_network is not None:
+            # The verified gateway validates both IP/CIDR literals and the v1
+            # device registry; no default loopback flags are changed.
+            if args.private_ip is None or args.private_network is None:
+                raise StageBlocked("Özel IP ve alt ağ birlikte gerekli.")
+            launch.extend(("--private-ip", args.private_ip, "--private-network", args.private_network))
         # -I also discards ambient Python imports. The gateway needs only the
         # standard library and adds its own verified sibling client path.
         os.chdir(stage)
