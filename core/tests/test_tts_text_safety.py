@@ -41,3 +41,11 @@ def test_fenced_code_markdown_links_and_plain_text_regressions():
 ])
 def test_sensitive_urls_never_spoken(source):
     assert "example.org" not in clean_for_speech(source)
+
+
+def test_speech_skips_emoji_names_without_losing_meaningful_text():
+    assert clean_for_speech("Merhaba 😊! Hoş geldin 👩🏽‍💻 🇹🇷.") == "Merhaba! Hoş geldin."
+    assert clean_for_speech("Çok&amp;#x1F60A;güzel, 3️⃣ öğe: 2 × 4 = 8; %25; €5.") == (
+        "Çok güzel, 3 öğe: 2 × 4 = 8; %25; €5."
+    )
+    assert clean_for_speech("❤️ 👋🏾") == ""

@@ -20,7 +20,7 @@ test("negations, combined, multi-line and longer requests never match a local pa
 test("routing ends before the general directive and agenda does not activate inventory polling", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   const drawer = readFileSync(new URL("../src/components/SystemDrawer.tsx", import.meta.url), "utf8");
-  assert.match(app, /if \(localPanel\) \{\s+showDrawer\(localPanel === "agenda" \? "agenda" : "system"\);\s+setCommand\(""\);\s+return;/);
+  assert.match(app, /if \(localPanel\) \{\s+showDrawer\(localPanel === "agenda" \? "agenda" : "system"\);\s+setCommand\(""\);\s+return true;/);
   assert.match(app, /agenda: <LocalCalendarPreview \/>/);
   assert.match(drawer, /if \(!open \|\| section !== "system"\) return;/);
 });
