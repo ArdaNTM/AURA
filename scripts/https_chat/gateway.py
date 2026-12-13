@@ -18,6 +18,7 @@ import ssl
 import stat
 import sys
 import threading
+import time
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT.parent))
@@ -27,6 +28,10 @@ DEVICE_KEY = re.compile(r"aura-web-[A-Za-z0-9_-]{43}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javascript")}
 MAX_BODY = 17000
+SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete"}
+SNIPPET_ID = re.compile(r"[0-9a-f]{32}")
+SAVED_LIMIT = 24
+SAVED_BYTES = 440000
 
 
 def load_stock(bundle: Path, expected_digest: str, expected_commit: str):
@@ -129,6 +134,78 @@ def allowed(path: Path, key: str) -> bool:
                    for item in registry["sessions"])
     except (OSError, ValueError, RecursionError):
         return False
+
+
+def active_account(path: Path, key: str):
+    """Only live v1 sessions confer an account; legacy keys confer chat only."""
+    if not DEVICE_KEY.fullmatch(key):
+        return None
+    try:
+        registry = session_registry(path)
+        digest = sha256(key.encode("ascii")).hexdigest()
+        if any(time.time() < item["expires"] and hmac.compare_digest(digest, item["digest"])
+               for item in registry["sessions"]):
+            return registry["account"]
+    except (OSError, ValueError, RecursionError):
+        pass
+    return None
+
+
+def open_saved_dir(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    metadata = os.fstat(fd)
+    if metadata.st_uid != os.getuid() or stat.S_IMODE(metadata.st_mode) != 0o700:
+        os.close(fd)
+        raise ValueError("Sohbet kayıtları için 0700 izinli özel dizin gerekir.")
+    return fd
+
+
+def saved_read(directory, name):
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+    except FileNotFoundError:
+        return []
+    with os.fdopen(fd, "rb") as source:
+        info = os.fstat(source.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+            raise ValueError("Özel kayıt dosyası gerekli.")
+        raw = source.read(SAVED_BYTES + 1)
+    if len(raw) > SAVED_BYTES:
+        raise ValueError("Kayıt çok büyük.")
+    rows = json.loads(raw, object_pairs_hook=_unique_pairs)
+    if not isinstance(rows, list) or len(rows) > SAVED_LIMIT:
+        raise ValueError("Kayıt geçersiz.")
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"id", "message", "answer"}
+                or not isinstance(row["id"], str) or not SNIPPET_ID.fullmatch(row["id"])
+                or not snippet_text(row["message"], 4000) or not snippet_text(row["answer"], 12000)):
+            raise ValueError("Kayıt geçersiz.")
+    return rows
+
+
+def snippet_text(text, limit):
+    return isinstance(text, str) and bool(text.strip()) and len(text.encode("utf-8")) <= limit
+
+
+def saved_write(directory, name, rows):
+    raw = json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(raw) > SAVED_BYTES:
+        raise ValueError("Kayıt çok büyük.")
+    temporary = ".snippet-" + secrets.token_hex(16)
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+    try:
+        with os.fdopen(fd, "wb") as target:
+            target.write(raw)
+            target.flush()
+            os.fsync(target.fileno())
+        os.replace(temporary, name, src_dir_fd=directory, dst_dir_fd=directory)
+        os.fsync(directory)
+    finally:
+        try:
+            os.unlink(temporary, dir_fd=directory)
+        except FileNotFoundError:
+            pass
 
 
 def session_command(args):
@@ -370,6 +447,75 @@ class Handler(BaseHTTPRequestHandler):
             name, mime = ASSETS[self.path]
             self.send_data(200, (ROOT / name).read_bytes(), mime)
 
+    def saved(self, key, raw):
+        if self.server.saved_directory is None:
+            self.fail(404)
+            return
+        account = active_account(self.server.devices, key)
+        if account is None:
+            self.fail(401)
+            return
+        operation = self.path.rsplit("/", 1)[1]
+        try:
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+            if not isinstance(data, dict):
+                raise ValueError()
+            if operation == "list" and data:
+                raise ValueError()
+            if operation == "delete" and (set(data) != {"id"} or not isinstance(data["id"], str)
+                                             or not SNIPPET_ID.fullmatch(data["id"])):
+                raise ValueError()
+            if operation == "save":
+                if (set(data) != {"message", "answer"} or not snippet_text(data["message"], 4000)
+                        or not snippet_text(data["answer"], 12000)
+                        or any(DEVICE_KEY.search(part) or _SERVICE_KEY.search(part) or self.server.core_key in part
+                               for part in data.values())):
+                    raise ValueError()
+        except (ValueError, RecursionError):
+            self.fail(422)
+            return
+        directory = self.server.saved_directory
+        # The operator opts into a dedicated private directory; serialize
+        # writes even if two independent gateway processes use that directory.
+        import fcntl
+        with self.server.saved_lock:
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                self.fail(503)
+                return
+            try:
+                if active_account(self.server.devices, key) != account:
+                    self.fail(401)
+                    return
+                name = sha256(account.encode("ascii")).hexdigest() + ".json"
+                rows = saved_read(directory, name)
+                if operation == "save":
+                    if len(rows) >= SAVED_LIMIT:
+                        self.fail(409)
+                        return
+                    rows.append({"id": secrets.token_hex(16), **data})
+                elif operation == "delete":
+                    updated = [row for row in rows if row["id"] != data["id"]]
+                    if len(updated) == len(rows):
+                        self.fail(404)
+                        return
+                    rows = updated
+                if active_account(self.server.devices, key) != account:
+                    self.fail(401)
+                    return
+                if operation != "list":
+                    saved_write(directory, name, rows)
+            except (OSError, ValueError, RecursionError):
+                self.fail(503)
+                return
+            finally:
+                fcntl.flock(directory, fcntl.LOCK_UN)
+        if active_account(self.server.devices, key) != account:
+            self.fail(401)
+            return
+        self.reply(200, {"snippets": rows} if operation == "list" else {"ok": True})
+
     def do_POST(self):
         length = self.headers.get_all("Content-Length", [])
         if (len(length) != 1 or re.fullmatch(r"[0-9]{1,5}", length[0]) is None
@@ -379,6 +525,29 @@ class Handler(BaseHTTPRequestHandler):
         if "Transfer-Encoding" in self.headers:
             self.fail(415)
             return
+        auth = self.headers.get_all("Authorization", [])
+        key = auth[0][7:] if len(auth) == 1 and auth[0].startswith("Bearer ") else ""
+        rejected = None
+        if not self.correct_host() or self.headers.get_all("Origin") != ["https://" + self.server.host]:
+            rejected = 403
+        elif self.path != "/chat/reply" and self.path not in SAVED_ROUTES:
+            rejected = 404
+        elif not allowed(self.server.devices, key):
+            rejected = 401
+        elif (self.headers.get_all("Content-Type") != ["application/json"]
+              or "Content-Encoding" in self.headers):
+            rejected = 415
+        if rejected is not None:
+            # Decide access before accepting content. Discard a bounded body
+            # with a short deadline so closing TLS does not reset a valid
+            # small client's error response due to unread input.
+            self.connection.settimeout(0.25)
+            try:
+                self.rfile.read(int(length[0]))
+            except (TimeoutError, OSError):
+                pass
+            self.fail(rejected)
+            return
         try:
             raw = self.rfile.read(int(length[0]))
             if len(raw) != int(length[0]):
@@ -386,20 +555,8 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TimeoutError):
             self.fail(422)
             return
-        if not self.correct_host() or self.headers.get_all("Origin") != ["https://" + self.server.host]:
-            self.fail(403)
-            return
-        if self.path != "/chat/reply":
-            self.fail(404)
-            return
-        auth = self.headers.get_all("Authorization", [])
-        key = auth[0][7:] if len(auth) == 1 and auth[0].startswith("Bearer ") else ""
-        if not allowed(self.server.devices, key):
-            self.fail(401)
-            return
-        if (self.headers.get_all("Content-Type") != ["application/json"]
-                or "Content-Encoding" in self.headers or "Transfer-Encoding" in self.headers):
-            self.fail(415)
+        if self.path in SAVED_ROUTES:
+            self.saved(key, raw)
             return
         if not self.server.inference.acquire(blocking=False):
             self.fail(429)
@@ -465,6 +622,7 @@ def main():
     serve.add_argument("--stock-web-bundle", type=Path)
     serve.add_argument("--stock-web-sha256")
     serve.add_argument("--stock-web-commit")
+    serve.add_argument("--saved-chat-dir", type=Path)
     args = parser.parse_args()
     if args.command in {"init-sessions", "issue-session", "revoke-session"}:
         try:
@@ -478,7 +636,10 @@ def main():
         print("Cihaz anahtarı:", key)
         print("Cihaz izin listesine eklenecek SHA-256:", sha256(key.encode("ascii")).hexdigest())
         return 0
+    directory = None
     try:
+        if args.saved_chat_dir is not None:
+            directory = open_saved_dir(args.saved_chat_dir)
         key = private_bytes(args.core_key_file).decode("ascii").strip()
         if not _SERVICE_KEY.fullmatch(key):
             raise ValueError("Ayrı sohbet anahtarı gerekli.")
@@ -492,6 +653,8 @@ def main():
             raise ValueError("Web paketi, SHA-256 ve commit birlikte gerekli.")
         stock = load_stock(*identities) if all(identities) else {}
         with Gateway(("127.0.0.1", args.port), context) as gateway:
+            gateway.saved_directory = directory
+            gateway.saved_lock = threading.Lock()
             gateway.stock_assets = stock
             gateway.host = "127.0.0.1" if args.port == 443 else f"127.0.0.1:{args.port}"
             gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices
@@ -501,6 +664,9 @@ def main():
         return 0
     except (ImportError, ValueError, OSError):
         parser.exit(2, "HTTPS ağ geçidi başlatılamadı; özel dosyaları ve sertifikayı kontrol et.\n")
+    finally:
+        if directory is not None:
+            os.close(directory)
 
 
 if __name__ == "__main__":

@@ -96,16 +96,18 @@ class Sessions(unittest.TestCase):
                        "--tls-key", str(key), "--devices", str(registry), "--core-key-file",
                        str(core_key), "--port", str(port), "--core-port", str(core_port)]
             with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
-                def chat(token):
+                def request(token, path, body):
                     client = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
                     try:
-                        client.request("POST", "/chat/reply", body='{"message":"selam"}',
+                        client.request("POST", path, body=json.dumps(body),
                                        headers={"Authorization": f"Bearer {token}", "Origin": origin,
                                                 "Content-Type": "application/json"})
                         with client.getresponse() as response:
-                            return response.status
+                            return response.status, json.loads(response.read())
                     finally:
                         client.close()
+                def chat(token):
+                    return request(token, "/chat/reply", {"message": "selam"})[0]
                 try:
                     deadline = time.monotonic() + 5
                     while True:
@@ -117,6 +119,7 @@ class Sessions(unittest.TestCase):
                                 raise
                             time.sleep(.05)
                     self.assertEqual(chat(tablet), 200)
+                    self.assertEqual(request(tablet, "/chat/saved/list", {})[0], 404)
                     newer = issue("pc", tty=True)
                     self.assertEqual(chat(pc), 401)
                     self.assertEqual(chat(newer), 200)
@@ -133,6 +136,62 @@ class Sessions(unittest.TestCase):
                     replacement.chmod(0o600)
                     replacement.replace(registry)
                     self.assertEqual(chat(tablet), 401)
+                finally:
+                    gateway.terminate()
+                    gateway.wait(timeout=5)
+
+
+            directory = d / "saved"
+            directory.mkdir(mode=0o700)
+            handover = json.loads(registry.read_bytes())
+            with subprocess.Popen(command + ["--saved-chat-dir", str(directory)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
+                def install(record):
+                    replacement = d / "next.json"
+                    replacement.write_text(json.dumps(record))
+                    replacement.chmod(0o600)
+                    replacement.replace(registry)
+                now = int(time.time())
+                def issue_record(account, *tokens):
+                    return {"version": 1, "account": account, "sessions": [
+                        {"device": "device-" + str(i), "digest": hashlib.sha256(token.encode()).hexdigest(),
+                         "expires": now + 1800} for i, token in enumerate(tokens)]}
+                def snippet(token, operation, body=None):
+                    return request(token, "/chat/saved/" + operation, {} if body is None else body)
+                install(issue_record("my-account", pc, tablet))
+                try:
+                    deadline = time.monotonic() + 5
+                    while True:
+                        try:
+                            self.assertEqual(snippet(pc, "list"), (200, {"snippets": []}))
+                            break
+                        except ConnectionRefusedError:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(.05)
+                    self.assertEqual(chat(pc), 200)
+                    self.assertEqual(list(directory.iterdir()), [], "no automatic conversation capture")
+                    self.assertEqual(snippet(pc, "list", {"account": "victim"})[0], 422)
+                    self.assertEqual(snippet(pc, "save", {"message": "selam", "answer": tablet})[0], 422)
+                    turn = {"message": "Merhaba", "answer": "Merhaba, nasıl yardımcı olayım?"}
+                    self.assertEqual(snippet(pc, "save", turn), (200, {"ok": True}))
+                    self.assertEqual([path.stat().st_mode & 0o777 for path in directory.iterdir()], [0o600])
+                    status, payload = snippet(tablet, "list")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(len(payload["snippets"]), 1)
+                    entry = payload["snippets"][0]
+                    self.assertEqual(entry, {"id": entry["id"], **turn})
+                    install(issue_record("other-account", tablet))
+                    self.assertEqual(snippet(tablet, "list"), (200, {"snippets": []}))
+                    self.assertEqual(snippet(tablet, "delete", {"id": entry["id"]})[0], 404)
+                    install({"device_sha256": [hashlib.sha256(tablet.encode()).hexdigest()]})
+                    self.assertEqual(chat(tablet), 200)
+                    self.assertEqual(snippet(tablet, "list")[0], 401)
+                    install(handover)
+                    self.assertEqual(snippet(tablet, "list")[0], 401)
+                    install(issue_record("my-account", pc, tablet))
+                    self.assertEqual(snippet(tablet, "delete", {"id": entry["id"]}), (200, {"ok": True}))
+                    self.assertEqual(snippet(pc, "list"), (200, {"snippets": []}))
                 finally:
                     gateway.terminate()
                     gateway.wait(timeout=5)

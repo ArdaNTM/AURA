@@ -41,6 +41,7 @@ def main() -> int:
     parser.add_argument("--core-port", type=port, default=8000)
     parser.add_argument("--stock-web-bundle", type=Path)
     parser.add_argument("--stock-web-sha256")
+    parser.add_argument("--saved-chat-dir", type=Path)
     args = parser.parse_args()
     stage = args.stage_dir.absolute()
     try:
@@ -61,6 +62,16 @@ def main() -> int:
             bundle = regular_input(args.stock_web_bundle, stage, private=False)
             launch.extend(("--stock-web-bundle", str(bundle), "--stock-web-sha256",
                            args.stock_web_sha256, "--stock-web-commit", args.commit))
+        if args.saved_chat_dir is not None:
+            saved = args.saved_chat_dir.absolute()
+            if (saved.resolve(strict=True) != saved or saved.is_relative_to(stage)
+                    or stage.is_relative_to(saved)):
+                raise StageBlocked("Kayıt dizini, doğrulanmış kaynak ağacından ayrı olmalı.")
+            info = saved.lstat()
+            if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o700):
+                raise StageBlocked("Kayıt dizini bu hesaba ait ve 0700 kipli olmalı.")
+            launch.extend(("--saved-chat-dir", str(saved)))
         # -I also discards ambient Python imports. The gateway needs only the
         # standard library and adds its own verified sibling client path.
         os.chdir(stage)
