@@ -106,6 +106,13 @@ class GatewayEntry(unittest.TestCase):
             command = [sys.executable, "-B", str(ROOT / "scripts/https_chat/gateway.py"), "serve",
                        "--cert", str(cert), "--tls-key", str(key), "--devices", str(devices),
                        "--core-key-file", str(core_key), "--port", str(port), "--core-port", str(core_port)]
+            stock = os.environ.get("AURA_GATEWAY_STOCK_WEB_BUNDLE")
+            stock_commit, stock_sha = None, None
+            if stock:
+                stock_commit = os.environ["AURA_GATEWAY_STOCK_WEB_COMMIT"]
+                stock_sha = sha256(Path(stock).read_bytes()).hexdigest()
+                command.extend(("--stock-web-bundle", stock, "--stock-web-sha256", stock_sha,
+                                "--stock-web-commit", stock_commit))
             with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
                 def request(method="POST", path="/chat/reply", token=ONE, host_origin=origin):
                     with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)) as conn:
@@ -130,6 +137,13 @@ class GatewayEntry(unittest.TestCase):
                         self.fail("gateway did not start")
                     self.assertEqual(code, 200)
                     self.assertIn(b"AURA", html)
+                    code, device_html = request("GET", "/cihaz")
+                    self.assertEqual(code, 200 if stock else 404)
+                    if stock:
+                        self.assertIn(b'<div id="root"></div>', device_html)
+                        self.assertEqual(request("GET", "/index.html")[0], 404)
+                        self.assertEqual(request("GET", "/AURA-WEB-BUNDLE.json")[0], 404)
+                        self.assertEqual(request("GET", "/api/assistant/respond")[0], 404)
                     for text in (CORE_KEY, ONE, TWO):
                         self.assertNotIn(text.encode(), html)
                     self.assertEqual(request(token="")[0], 401)
@@ -174,7 +188,11 @@ class GatewayEntry(unittest.TestCase):
                                 # requests above verify its explicit trust pin.
                                 page = browser.new_page(ignore_https_errors=True,
                                                         viewport={"width": width, "height": 900})
-                                page.goto(origin)
+                                visited = []
+                                page.on("request", lambda request: visited.append(request.url))
+                                page.goto(origin + ("/cihaz" if stock else ""))
+                                if stock:
+                                    page.get_by_role("heading", name="AURA cihaz sohbeti").wait_for()
                                 page.get_by_label("Bu cihazın sohbet anahtarı").fill(TWO)
                                 page.get_by_label("Mesajın").fill("Merhaba AURA")
                                 gate.clear()
@@ -186,6 +204,10 @@ class GatewayEntry(unittest.TestCase):
                                 page.get_by_role("button", name="Anahtarı ve sohbeti temizle").click()
                                 self.assertEqual(page.get_by_label("Bu cihazın sohbet anahtarı").input_value(), "")
                                 self.assertEqual(page.get_by_role("log").inner_text(), "")
+                                if stock:
+                                    self.assertTrue(any("DeviceChat-" in url for url in visited))
+                                    self.assertFalse(any("/assets/App-" in url or "/api/" in url for url in visited))
+                                    self.assertTrue(all(url.startswith(origin + "/") for url in visited))
                                 page.close()
                             browser.close()
                     authorize(TWO)

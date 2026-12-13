@@ -67,7 +67,7 @@ def _metadata(raw: bytes, expected_commit: str, expected_digest: str) -> tuple[d
                 or mode not in ("0644", "0755")):
             raise StageBlocked("Paketin dosya kimliği veya kipi geçersiz.")
         rel = path.removeprefix(CORE_PREFIX)
-        if path not in REQUIRED | OPTIONAL | PREVIEW | HTTPS_CHAT and (
+        if path not in REQUIRED | OPTIONAL | PREVIEW | HTTPS_CHAT | {"core/deployment/oci/oci_a1_web_bundle.py"} and (
             path == rel or any(part.startswith(".") for part in rel.split("/"))
             or (not rel.endswith(".py") and rel not in RUNTIME_RESOURCES)
         ):
