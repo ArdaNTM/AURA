@@ -1,0 +1,201 @@
+# AURA yerel GPU çalışanı (tek metin isteği)
+
+Linux/WSL2’de, daha önce **senin kurduğun yerel** GGUF modeline bir metin
+isteği gönderir. Komut bir sunucu açmaz, uzak makineye bağlanmaz ve model
+indirmez. Giriş noktası yeni bir AURA cihaz oturumu ya da Oracle’dan
+gönderilen bir iş kanalı değildir. Kim yetkiliyse o yerel süreçte çalıştırır.
+
+Ollama’nın yalnızca loopback dinlediğini ve yerel kullanım için
+bulut erişiminin devre dışı olduğunu sen doğrula. Yüklediğin modelin
+`ad:etiket` değerini ve Ollama model manifestinin SHA-256 değerini
+**bağımsız güvenilir kurulum kaydından** al. Bu değer GGUF dosyasının
+tek başına SHA-256 değeri değildir. Model değiştiğinde eski özetle
+çağrı başarısız olur. Girdi standart girişten UTF-8 tek bir JSON
+nesnesidir; gerçek istemi komut satırına veya terminal geçmişine yazma.
+
+```bash
+printf '%s\n' '{"message":"Türkçe ve tek cümleyle merhaba de."}' |
+  python3 -B scripts/local_gpu_worker.py \
+    --model aura-qwen:q4 --digest "$MODELIN_BAGIMSIZ_OLLAMA_SHA256_DEGERI" \
+    --context 2048 --max-tokens 256 --min-vram-mib 256
+```
+
+Model henüz bellekte değilse ve sen yüklemek istiyorsan `--warmup` ekle.
+Çalışan önce sabit modeli `/api/tags`’te ve gereken GPU bellek kullanımını
+`/api/ps`’de doğrular. İstekten önce yeterli değer yoksa kullanıcı
+metnini göndermez. Açık ısıtma yalnız boş bir konuşma gönderir ve
+ardından kontrolü tekrarlar. Yanıttan sonra model özeti ve bellek
+yeniden kontrol edilmeden standart çıkışa metin verilmez.
+
+Başarılı çıkış UTF-8 JSON’dur: `ok`, `text`, `finish_reason` ve
+`ollama_reported_gpu_mib`. `finish_reason: length` modelin çıktı
+sınırına ulaştığını belirtir; metni tam kabul etme. Başarısız çağrı
+standart çıkışa hiçbir şey yazmaz, standart hataya sabit bir açıklama
+verir ve kod 2 ile biter. Çalışan oturum veya geçmiş tutmaz, araç
+çağırmaz, yürütme komutu almaz. Çağıran süreç yanıtı veya istemi
+kendi kararıyla kaydedebilir; stdout içeriği yerel kullanıcı verisidir.
+
+Bellek değeri Ollama’nın çağrı öncesi ve sonrası **bildirdiği GPU
+kullanımının** küçüğüdür. Tüm katmanların GPU’da çalıştığını, her tokenı
+veya donanımın performansını doğrulamaz. Gerçek GPU ve Oracle bağlantısı
+bu aşamada sınanmadı.
+
+Kaynaklar: [Ollama çalışan modeller](https://docs.ollama.com/api/ps),
+[Ollama metin çağrısı](https://docs.ollama.com/api/chat) ve
+[boş sohbetle model yükleme davranışı](https://github.com/ollama/ollama/blob/main/server/routes.go).
+
+## Yerel uygulama ve çalışan arasında tek iş teslimi
+
+`local_gpu_handoff.py` hazırlama, açık çalıştırma ve sonuç okuma adımlarını
+ayırır. Aynı yetkili Linux hesabındaki bir uygulama, yerel aracın beklediği
+`{"message":"…" }` biçimindeki tek UTF-8 nesneyi standart girdiden hazırlar.
+Komut istemi ekrana basmaz. Her iş için **yeni**, aynı hesaba ait ve 0700
+izinli bir yerel dizin kullan; bunu ağ sürücüsüne veya eşitleme klasörüne
+koyma. İş ve yanıtın kendisi dizinde açık metindir ve otomatik silinmez.
+Uygulama yalnız onaylanan işin SHA-256 değerini çalıştırma adımına ayrı,
+güvenilen kanaldan iletmelidir. Özet şifreleme veya başka bir Unix
+hesabına yetki vermez.
+
+```bash
+is=$(mktemp -d)
+# Örnekteki dosya: yalnız onaylanan tek mesajı içeren özel yerel girdi.
+python3 -B scripts/local_gpu_handoff.py prepare --directory "$is" < "$ONAYLI_GIRDI"
+python3 -B scripts/local_gpu_handoff.py run --directory "$is" \
+  --request-sha256 "$ONAYLANAN_IS_SHA256" \
+  --model aura-qwen:q4 --model-sha256 "$MODELIN_BAGIMSIZ_OLLAMA_SHA256_DEGERI"
+python3 -B scripts/local_gpu_handoff.py read --directory "$is" \
+  --request-sha256 "$ONAYLANAN_IS_SHA256" --result-sha256 "$DOGRULANAN_SONUC_SHA256"
+```
+
+`run` sonucu ve istemi ekrana dökmez, yalnız sonuç dosyasının özetini
+verir. `read` sonucu göstermeden önce iki özeti birlikte kontrol eder.
+Modeli, portu veya ısıtmayı iş dosyası seçemez. Aynı işin eşzamanlı
+çalıştırılması ve mevcut sonuç üzerine yazma reddedilir; hata sonrasında
+otomatik tekrar yoktur. Bu, aynı makinede ve aynı hesapta bir iş teslimi
+yoludur; Oracle kuyruğu, ağ dinleyicisi, kimlik paylaşımı ve gerçek GPU
+kabulü değildir.
+
+## Oracle ile ayrı Linux/WSL2 çalışanı arasında tek iş (isteğe bağlı)
+
+İlk olarak yukarıdaki `prepare` adımıyla Oracle'daki özel bir dizinde
+**yalnız onayladığın tek metin isteğini** hazırla. Sonra `local_gpu_exchange.py`
+ile ayrı bir kısa ömürlü HTTPS kanalı kurabilirsin. Bu akış bir kuyruk veya
+tarayıcı API'si değildir; çalışan yalnız operatör komutuyla bir defa bağlanır.
+İki uç da yalnız 127.0.0.1 kullanır. Oracle'a erişmek için **senin önceden
+yetkilendirdiğin, iki ucu da loopback'e sabitlenmiş SSH tüneli** gerekir.
+AURA SSH çağırmaz, kullanıcı/anahtar kurmaz veya portu internete açmaz.
+
+Her iş için iki uçta da ayrı, 0700 izinli dizinler kullan. Parola yöneticisi
+ya da eşdeğer güvenilir ayrı bir kanaldan, tek kullanımlık 32 rastgele baytın
+dolgusuz base64url kodlamasına `aura-gpu-` ön eki eklenmiş kanal anahtarını
+iki uçta 0600 kipli normal dosyaya koy. AURA cihaz, Core veya Owner anahtarını
+kullanma. İstek özetini ve bağımsız Ollama model özetini iki komuta güvenilir,
+doğrulanmış kayıtlarından ver. Metni ya da kanal anahtarını argüman veya
+terminal geçmişine koyma.
+
+Oracle tarafında zaten hazırladığın, 127.0.0.1 için **IP SAN** içeren TLS
+sertifikasını ve ayrı 0600 kipli anahtarını kullan. İstemcide sertifikaya
+güvenilen CA'yı ve **sunucu yaprak sertifikasının DER SHA-256** değerini
+ayrı güvenilir yoldan doğrulayarak al (PEM dosya özeti farklıdır):
+
+```bash
+openssl x509 -in "$SUNUCU_SERTIFIKASI" -outform DER | sha256sum
+```
+
+Onaylanmış örnek adımlar:
+
+```bash
+# Oracle/Linux, hazırlanan 0700 iş dizini; tek teklif, varsayılan 180 saniye.
+python3 -IB scripts/local_gpu_exchange.py offer --directory "$ORACLE_IS_DIZINI" \
+  --channel-port 18445 --channel-key-file "$ORACLE_KANAL_ANAHTAR_DOSYASI" \
+  --cert "$SUNUCU_SERTIFIKASI" --tls-key "$SUNUCU_TLS_ANAHTARI" \
+  --request-sha256 "$ONAYLI_IS_SHA" --model aura-qwen:q4 --model-sha256 "$OLLAMA_MODEL_SHA"
+
+# Ayrı Linux/WSL2 çalışanında; önce onaylı tünelden 18445 → Oracle 127.0.0.1:18445.
+# GPU_IS_DIZINI, mevcut fakat boş ve 0700 kipli olmalı.
+# GPU_KIRA_DIZINI, bu GPU'ya başvuran bütün çalışanların ortak özel dizini.
+python3 -IB scripts/local_gpu_exchange.py pull --directory "$GPU_IS_DIZINI" \
+  --gpu-lease-dir "$GPU_KIRA_DIZINI" --min-vram-mib 256 \
+  --channel-port 18445 --channel-key-file "$GPU_KANAL_ANAHTAR_DOSYASI" \
+  --trust-ca "$GUVENILIR_CA" --server-cert-sha256 "$YAPRAK_DER_SHA" \
+  --request-sha256 "$ONAYLI_IS_SHA" --model aura-qwen:q4 --model-sha256 "$OLLAMA_MODEL_SHA"
+```
+
+Tünelin yerel portu farklıysa `pull` komutuna Oracle tarafının gerçek
+portunu `--offer-host-port` ile ver. `pull` sertifika zincirini ve aktarılan
+yaprak özetini doğrulamadan anahtarı göndermez. Model ve Ollama portunu
+uzak iş değil, yerel komut seçer. İş için iki uçta hesaplanan sonuç özeti
+eşleşir; doğrulanmış sonucu okumak için Oracle iş dizininde yukarıdaki
+`local_gpu_handoff.py read` komutunu kullan. Her iki özel dizinde kayıtlar
+açık metindir ve kendiliğinden silinmez. İş hatalı ya da sonuç belirsizse
+otomatik tekrar yok; oluşturulmuş yerel sonucu incele ve yeniden veri
+göndermeden önce ayrı karar ver. Kanal kapanınca anahtarı başka işte kullanma.
+
+TLS + tek istek/tek sonuç CLI akışı kontrollü yerel Ollama uç noktasıyla
+sınandı; gerçek Oracle tüneli ve fiziksel GPU ölçümü yapılmadı. Sonuçta GPU
+belleği yine Ollama'nın bildirimidir, donanım doğrulaması değildir.
+
+### Ağ kesilirse mevcut sonucu kurtarma
+
+Çalışan `result.json` dosyasını oluşturduysa fakat Oracle'a teslim
+onayı alınmadıysa GPU işini tekrar çalıştırmak gerekmez. Çalışan tarafında
+**özel dizindeki bir önceki çalışmanın kaydını** incele ve tam dosya
+özetini al:
+
+```bash
+sha256sum "$GPU_IS_DIZINI/result.json"
+```
+
+Bu değeri güvenilir ayrı bir yoldan Oracle operatörüne ilet. Önceki
+iki komutta aynı iş dizinlerini, istek ve model özetlerini, TLS ve port
+ayarlarını koru; yeni tek-iş kanal anahtarı kullan ve şu ekleri ver:
+
+- Oracle: `offer ... --recover-result-sha256 "$ONAYLI_SONUC_SHA"`
+- Çalışan: `pull ... --return-result-sha256 "$ONAYLI_SONUC_SHA"`
+
+Kurtarma kipi isteği ağda tekrar açmaz, Ollama'ya bağlanmaz ve
+başka bir sonuç veya model kabul etmez. Oracle'da sonuç yoksa tam dosya
+bir kez yazılır. Sonuç zaten aynı baytlarla kaydedilmişse yalnız teslim
+özeti geri verilir; farklı bir dosyanın üzerine yazılmaz. Çalışanda
+sonuç yoksa bu yöntem işlemi yeniden başlatmaz.
+
+### Çalışan GPU kapasitesini önceden ayırma
+
+Yeni bir iş çekmek için çalışan Linux hesabında **bir defa** yerel dosya
+sisteminde, bu fiziksel GPU'ya ait ayrı bir 0700 dizin hazırla. Aynı GPU'ya
+ait bütün `pull` komutlarına bu **aynı** yolu `--gpu-lease-dir` olarak
+ver. Her iş için farklı kira dizini kullanma; bu bir sistem geneli GPU
+kilidi değildir ve bu protokole katılmayan uygulamaları durdurmaz.
+Desteklenen sürümü hem teklif hem çalışan ucunda birlikte güncelle.
+
+Çalışan bu dizini başka bir iş kilitlediyse beklemez; uzaktaki teklife
+bağlanmadan durur. Kimliği doğrulanmış, içeriği taşımayan ön kontrol,
+istek ve model özetlerinin aynı olduğunu doğrular. Ardından yerel model
+özeti ve Ollama'nın bildirdiği VRAM, tek seferlik isteği **çekmeden önce**
+sınanır. `--min-vram-mib` en az 256; iş istasyonunun gereksinimine göre
+daha yüksek verebilirsin. Model soğuksa istersen boş yüklemeye
+`--warmup` ile açıkça izin ver. Yerel çalışan gerçek metni göndermeden
+önce ve yanıtı teslim etmeden önce model/VRAM kontrollerini tekrar yapar.
+
+Model yoksa, özet yanlışsa veya VRAM eşiği karşılanmadıysa teklif başka
+bir uygun, yetkili çalışana kullanılabilir kalır. Ana süreç beklenmeden
+kapanırsa bile çalışan işlem bitene kadar Linux kira kilidini bırakmaz;
+kilit dosyası silmek gerekmez.
+Yalnız kayıtlı sonucu geri gönderme `--return-result-sha256` işlemi,
+GPU'ya bağlanmadığı için bu kirayı gerektirmez. Bu yöntem fiziksel toplam
+VRAM, tüm uygulamalar veya gerçek performans hakkında ölçüm değildir.
+
+### Tek onaylı iş için sınırlı GPU beklemesi
+
+Yerel kirayı alan işin bitmesi yakındaysa yeni `pull` komutuna
+`--gpu-wait-seconds 10` ekleyebilirsin. 0–30 saniye desteklenir; varsayılan
+0, yani meşgul durumda hemen çıkıştır. Bekleme yalnız bu ön plandaki
+çağrıda olur; bir iş kuyruğu, artalan görevi veya adil sıra garantisi değildir.
+Kira alınana kadar Oracle'a bağlanılmaz, teklif çekilmez, Ollama
+çalıştırılmaz ve iş dizini değiştirilmez.
+
+Süre dolarsa yeni bir yerel iş oluşmaz ve uzak teklif alınmaz. Kira
+boşalırsa ancak o zaman mevcut onaylı teklif, kimlikler, VRAM ve yerel
+model sınanır. Oracle teklif süresi bekleme sırasında uzatılmaz; teklif
+bittiyse iş açılmaz. Bekleme sırasında ortak kira dizini değişirse komut
+durur. Kayıtlı sonuç gönderimi GPU kullanmadığı için bu seçeneği almaz.

@@ -1,0 +1,346 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+
+type Turn = { message: string; answer: string; complete?: boolean; usedClip?: boolean };
+type Snippet = { id: string; message: string; answer: string };
+const clipBound = (clip: Snippet) => new TextEncoder()
+  .encode(JSON.stringify({ message: clip.message, answer: clip.answer })).byteLength <= 8192;
+function supportedHttpsHost() {
+  if (location.protocol !== "https:") return false;
+  if (location.hostname === "127.0.0.1") return true;
+  const octets = location.hostname.split(".");
+  if (octets.length !== 4 || octets.some(value => !/^(?:0|[1-9][0-9]{0,2})$/.test(value) || +value > 255)) {
+    return false;
+  }
+  const [a, b] = octets.map(Number);
+  const privateAddress = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+  return privateAddress &&
+    document.querySelector('meta[name="aura-device-origin"]')?.getAttribute("content") === location.origin;
+}
+
+const keyPattern = /^aura-web-[A-Za-z0-9_-]{43}$/;
+
+type PersonalTask = { id: string; title: string; completed: boolean };
+
+function PersonalTasks({ getKey, available }: { getKey: () => string; available: boolean }) {
+  const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
+  const [title, setTitle] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
+
+  async function update(operation: "list" | "create" | "complete" | "delete", payload: Record<string, string>) {
+    if (!available || active.current) return;
+    const key = getKey();
+    if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const result = await fetch("/chat/tasks/" + operation, {
+        method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        body: JSON.stringify(payload),
+      });
+      if (active.current !== controller) return;
+      if (!result.ok) {
+        if (result.status === 401 || result.status === 404) setTasks(null);
+        setNotice(result.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
+          : result.status === 404 ? "Görev listesi bu geçitte açık değil veya görev artık yok."
+          : result.status === 409 ? "Liste dolu. Yeni görev eklemek için önce bir görev sil."
+          : result.status === 422 ? "Görev başlığı geçersiz. Başlığa gizli anahtar yazma."
+          : "Görev işlemi yapılamadı. Listeyi yenile.");
+        return;
+      }
+      const body = await result.json();
+      if (active.current !== controller) return;
+      if (!Array.isArray(body.tasks) || body.tasks.length > 64 || body.tasks.some((row: PersonalTask) =>
+        !row || !/^[0-9a-f]{32}$/.test(row.id) || typeof row.title !== "string" ||
+        row.title.length > 320 || typeof row.completed !== "boolean")) throw new Error();
+      setTasks(body.tasks);
+      if (operation === "create") setTitle("");
+      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", complete: "Görev tamamlandı.", delete: "Görev silindi." }[operation]);
+    } catch {
+      if (active.current === controller) {
+        setTasks(null);
+        setNotice("Görev işlemi doğrulanamadı. Görev listesini yeniden aç.");
+      }
+    } finally {
+      clearTimeout(timer);
+      if (active.current === controller) { active.current = null; setBusy(false); }
+    }
+  }
+
+  return <section className="mt-5 space-y-3" aria-label="Kişisel görevler">
+    <h2 className="text-lg font-semibold">Kişisel görevler</h2>
+    <p className="text-sm text-cyan-200/80">Bu liste yalnızca sana hatırlatmak içindir. AURA görevleri çalıştırmaz veya bildirim göndermez.</p>
+    <button type="button" disabled={!available || busy} className="astral-pill"
+      onClick={() => void update("list", {})}>{tasks === null ? "Görev listesini aç" : "Görev listesini yenile"}</button>
+    {tasks !== null && <>
+      <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
+        event.preventDefault();
+        if (title.trim()) void update("create", { title: title.trim() });
+      }}>
+        <label className="grid grow gap-1">Görev başlığı
+          <input value={title} onChange={event => setTitle(event.target.value)} maxLength={160} required
+            className="rounded border border-cyan-900 bg-slate-950 p-2" />
+        </label>
+        <button type="submit" className="astral-pill" disabled={busy || !title.trim()}>Görev ekle</button>
+      </form>
+      {tasks.length === 0 && <p>Henüz görev yok.</p>}
+      <ul className="space-y-2">{tasks.map(task => <li key={task.id}
+        className="break-words rounded-lg border border-cyan-900/70 p-3">
+        <p>{task.title} <span className="text-sm text-cyan-200/80">({task.completed ? "Tamamlandı" : "Açık"})</span></p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {!task.completed && <button type="button" className="astral-pill" disabled={busy}
+            onClick={() => void update("complete", { id: task.id })}>Tamamlandı işaretle</button>}
+          <button type="button" className="astral-pill" disabled={busy}
+            onClick={() => void update("delete", { id: task.id })}>Görevi sil</button>
+        </div>
+      </li>)}</ul>
+    </>}
+    <p aria-live="polite" className="text-sm text-cyan-200">{notice}</p>
+  </section>;
+}
+
+export default function DeviceChat() {
+  const [message, setMessage] = useState("");
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [snippets, setSnippets] = useState<Snippet[] | null>(null);
+  const [selectedClip, setSelectedClip] = useState<Snippet | null>(null);
+  const [taskSession, setTaskSession] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const savedRequest = useRef<AbortController | null>(null);
+  const credential = useRef<HTMLInputElement>(null);
+  const pending = useRef<AbortController | null>(null);
+  const available = supportedHttpsHost();
+  useEffect(() => () => { pending.current?.abort(); savedRequest.current?.abort(); pending.current = null; savedRequest.current = null; }, []);
+
+  function stop(clear: boolean) {
+    pending.current?.abort();
+    pending.current = null;
+    setBusy(false);
+    if (clear) {
+      if (credential.current) credential.current.value = "";
+      setMessage("");
+      setTurns([]);
+      resetSaved();
+      setTaskSession(previous => previous + 1);
+      credential.current?.focus();
+    }
+    setStatus(clear ? "Bu sayfadaki sohbet ve anahtar temizlendi." : "Yanıtı bekleme durduruldu. Mesaj yeniden gönderilmedi.");
+  }
+
+  function resetSaved() {
+    savedRequest.current?.abort();
+    savedRequest.current = null;
+    setSaving(false);
+    setSnippets(null);
+    setSelectedClip(null);
+  }
+
+  function changeCredential() {
+    pending.current?.abort();
+    pending.current = null;
+    setBusy(false);
+    setTurns([]);
+    setStatus("");
+    resetSaved();
+    setTaskSession(previous => previous + 1);
+  }
+
+  async function saved(action: "save" | "list" | "delete", payload: Record<string, string>) {
+    if (!available || busy || savedRequest.current) return;
+    const key = credential.current?.value ?? "";
+    if (!keyPattern.test(key)) {
+      setStatus("Önce geçerli cihaz anahtarını gir.");
+      return;
+    }
+    const controller = new AbortController();
+    savedRequest.current = controller;
+    setSaving(true);
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch("/chat/saved/" + action, {
+        method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        body: JSON.stringify(payload), signal: controller.signal,
+      });
+      if (savedRequest.current !== controller) return;
+      if (!response.ok) {
+        setSnippets(null);
+        setSelectedClip(null);
+        const reason = response.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
+          : response.status === 409 ? "Kayıt sınırına ulaştın; önce bir kaydı sil."
+          : response.status === 422 ? "Bu içerik kaydedilemiyor; boyutu ve gizli anahtarları kontrol et."
+          : response.status === 404 ? "Sohbet kayıtları bu geçitte açık değil veya kayıt artık yok."
+          : "Sohbet kaydı işlemi tamamlanamadı.";
+        setStatus(reason);
+        return;
+      }
+      const result = await response.json();
+      if (savedRequest.current !== controller) return;
+      if (action === "list") {
+        if (!Array.isArray(result.snippets) || result.snippets.length > 24 ||
+            result.snippets.some((item: Snippet) => !item || typeof item.id !== "string"
+              || !/^[0-9a-f]{32}$/.test(item.id) || typeof item.message !== "string"
+              || typeof item.answer !== "string")) throw new Error();
+        setSnippets(result.snippets);
+        setSelectedClip(previous => result.snippets.some((item: Snippet) => item.id === previous?.id) ? previous : null);
+      } else {
+        if (result.ok !== true) throw new Error();
+        if (action === "save") setSnippets(null);
+        else {
+          setSnippets(previous => previous?.filter(item => item.id !== payload.id) ?? null);
+          setSelectedClip(previous => previous?.id === payload.id ? null : previous);
+        }
+      }
+      setStatus(action === "save" ? "Bu konuşma parçası kaydedildi." : action === "delete"
+        ? "Konuşma kaydı silindi." : "Hesabındaki kayıtlar açıldı.");
+    } catch {
+      if (savedRequest.current === controller) {
+        setSnippets(null);
+        setSelectedClip(null);
+        setStatus("Sohbet kaydı işlemi doğrulanamadı. Kayıtları yeniden açıp kontrol et.");
+      }
+    } finally {
+      clearTimeout(timer);
+      if (savedRequest.current === controller) { savedRequest.current = null; setSaving(false); }
+    }
+  }
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    if (!available || pending.current || savedRequest.current) return;
+    const key = credential.current?.value ?? "";
+    const text = message.trim();
+    if (!keyPattern.test(key) || !text || text.includes(key)) {
+      setStatus("Geçerli cihaz anahtarını ayrı alana, mesajını mesaj alanına gir.");
+      return;
+    }
+    const controller = new AbortController();
+    pending.current = controller;
+    const clipId = selectedClip?.id;
+    const usedClip = Boolean(clipId);
+    setSelectedClip(null); // Apply only to this request, never retry silently.
+    setBusy(true);
+    setStatus("AURA yanıtı bekleniyor.");
+    const timer = setTimeout(() => controller.abort(), 45000);
+    let answer = "", buffer = "", bytes = 0;
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    try {
+      const response = await fetch("/chat/reply", {
+        method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key, "Accept": "application/x-ndjson" },
+        body: JSON.stringify(clipId ? { message: text, saved_clip_id: clipId } : { message: text }), signal: controller.signal,
+      });
+      if (response.status === 401) throw new Error("Cihaz anahtarı geçersiz veya iptal edilmiş.");
+      if (clipId && [404, 422, 503].includes(response.status))
+        throw new Error("Seçilen kayıtla yanıt alınamadı. Kayıtları yeniden aç veya alıntısız gönder.");
+      if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/x-ndjson"
+          || !response.body) throw new Error();
+      if (pending.current !== controller) return;
+      setTurns(previous => [...previous.slice(-19), { message: text, answer: "", usedClip }]);
+      reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (pending.current !== controller) return;
+        if (done) throw new Error();
+        bytes += value.byteLength;
+        if (bytes > 262144) throw new Error();
+        buffer += decoder.decode(value, { stream: true });
+        for (let newline; (newline = buffer.indexOf("\n")) >= 0;) {
+          const part = JSON.parse(buffer.slice(0, newline));
+          buffer = buffer.slice(newline + 1);
+          if (!part || Object.keys(part).length !== 1) throw new Error();
+          if (typeof part.delta === "string" && part.delta) {
+            answer += part.delta;
+            if (answer.length > 16000) throw new Error();
+            const current = answer;
+            setTurns(previous => [...previous.slice(0, -1), { message: text, answer: current, usedClip }]);
+          } else if (part.done === true && answer.trim()) {
+            setTurns(previous => [...previous.slice(0, -1), { message: text, answer, complete: true, usedClip }]);
+            setMessage(previous => previous.trim() === text ? "" : previous);
+            setStatus("");
+            return;
+          } else if (part.error === "authorization_revoked") {
+            throw new Error("Cihaz anahtarı akış sırasında iptal edildi.");
+          } else throw new Error();
+        }
+      }
+    } catch (error) {
+      if (pending.current === controller) {
+        const reason = error instanceof Error ? error.message : "";
+        setStatus(reason.startsWith("Cihaz anahtarı") || reason.startsWith("Seçilen kayıtla") ? reason :
+          answer ? "Yanıt tamamlanmadı." : "Yanıt alınamadı. Cihaz anahtarını ve yerel Core’u kontrol et.");
+      }
+    } finally {
+      clearTimeout(timer);
+      if (reader) void reader.cancel().catch(() => {});
+      if (pending.current === controller) { pending.current = null; setBusy(false); }
+    }
+  }
+
+  return <main className="h-dvh overflow-auto px-4 py-8">
+    <section className="mx-auto max-w-2xl rounded-xl border border-cyan-900 bg-slate-950/85 p-5 shadow-xl sm:p-8">
+      <img src="/app-icons/aura.svg" alt="" className="mb-4 h-10 w-10" />
+      <h1 className="mb-2 text-2xl font-semibold">AURA cihaz sohbeti</h1>
+      <p className="mb-5 text-sm text-cyan-200/80">Doğrulanmış yerel veya özel ağ HTTPS metin sohbeti. Araç, kamera, mikrofon veya Owner yetkisi verilmez.</p>
+      {!available && <p role="alert">Bu sayfayı doğrulanmış HTTPS geçidinden aç.</p>}
+      <ol role="log" aria-label="Sohbet" className="my-4 space-y-3">
+        {turns.map((turn, i) => <li key={i} className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
+          <p>Sen: {turn.message}</p>{turn.answer && <p className="mt-2 text-cyan-200">AURA: {turn.answer}</p>}
+          {turn.usedClip && <p className="mt-2 text-sm text-cyan-200/80">Bu yanıtta kayıtlı alıntı kullanıldı.</p>}
+          {turn.complete && <button type="button" disabled={saving || busy} className="astral-pill mt-2"
+            onClick={() => void saved("save", { message: turn.message, answer: turn.answer })}>Bu konuşma parçasını kaydet</button>}
+        </li>)}
+      </ol>
+      <form onSubmit={send} className="grid gap-3">
+        <label className="grid gap-1">Bu cihazın sohbet anahtarı
+          <input ref={credential} onChange={changeCredential} type="password" autoComplete="off" maxLength={60}
+            required className="rounded border border-cyan-900 bg-slate-950 p-2" />
+        </label>
+        <label className="grid gap-1">Mesajın
+          <textarea value={message} onChange={event => setMessage(event.target.value)} maxLength={4000}
+            required rows={3} className="rounded border border-cyan-900 bg-slate-950 p-2" />
+        </label>
+        {selectedClip && <section aria-label="Seçilen kayıtlı alıntı" className="grid gap-2 rounded border border-cyan-900 p-3">
+          <p>Bu kayıt yalnızca bir sonraki mesajınla yerel modele gönderilecek.</p>
+          <div className="max-h-56 overflow-auto whitespace-pre-wrap break-words text-sm text-cyan-100">
+            <p>Sen: {selectedClip.message}</p><p>AURA: {selectedClip.answer}</p>
+          </div>
+          <button type="button" className="astral-pill justify-self-start"
+            onClick={() => setSelectedClip(null)}>Alıntıyı kaldır</button>
+        </section>}
+        <div className="flex flex-wrap gap-2">
+          <button type="submit" disabled={!available || busy || saving} className="astral-pill">Gönder</button>
+          <button type="button" disabled={!busy} onClick={() => stop(false)} className="astral-pill">Yanıtı durdur</button>
+          <button type="button" onClick={() => stop(true)} className="astral-pill">Anahtarı ve sohbeti temizle</button>
+        </div>
+      </form>
+      <section className="mt-5 space-y-3" aria-label="Kayıtlı konuşma parçaları">
+        <p className="text-sm text-cyan-200/80">Sohbet otomatik kaydedilmez. Kaydettiğin parçaları bu hesaba bağlı cihaz anahtarlarıyla açabilir veya silebilirsin.</p>
+        <button type="button" disabled={!available || busy || saving} className="astral-pill"
+          onClick={() => void saved("list", {})}>Kayıtlı konuşma parçalarını aç</button>
+        {snippets?.length === 0 && <p>Henüz kayıt yok.</p>}
+        {snippets && <ul className="space-y-3">{snippets.map(item => <li key={item.id}
+          className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
+          <p>Sen: {item.message}</p><p className="mt-2 text-cyan-200">AURA: {item.answer}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {clipBound(item) ? <button type="button" disabled={busy || saving} className="astral-pill"
+              aria-pressed={selectedClip?.id === item.id} onClick={() => setSelectedClip(item)}>Sonraki mesaja alıntı ekle</button>
+              : <p className="text-sm text-cyan-200/80">Bu kayıt alıntı için fazla uzun.</p>}
+            <button type="button" disabled={busy || saving} className="astral-pill"
+              onClick={() => void saved("delete", { id: item.id })}>Bu kaydı sil</button>
+          </div>
+        </li>)}</ul>}
+      </section>
+      <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""} />
+      <p role="status" className="mt-3 text-sm text-cyan-200">{status}</p>
+    </section>
+  </main>;
+}
