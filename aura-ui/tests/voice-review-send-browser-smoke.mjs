@@ -17,6 +17,7 @@ try {
   const longTranscript = Array.from({ length: 28 }, (_, i) => `Deneme satırı ${i + 1}.`).join("\n");
   await page.route(url => url.origin === origin && url.pathname.startsWith("/api/"), async route => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/assistant/respond/stream") return route.fulfill({ status: 404 });
     if (path === "/api/speech/transcribe") {
       recognition++;
       return route.fulfill({ json: { text: recognition === 1 ? longTranscript : shortTranscript, language: "tr" } });

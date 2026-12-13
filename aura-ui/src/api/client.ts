@@ -256,7 +256,7 @@ export async function streamAssistantResponse(
     signal,
   });
   if (!response.ok || !response.body) {
-    throw new Error(`Local assistant streaming unavailable (HTTP ${response.status})`);
+    throw new AuraApiError(`Yerel model akışı kullanılamıyor (HTTP ${response.status}).`, response.status);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -269,11 +269,15 @@ export async function streamAssistantResponse(
       delta?: string; done?: boolean; finish_reason?: string; model?: string; error?: string; message?: string; request_id?: string; status?: string;
     };
     if (event.error) {
-      const hint = typeof event.message === "string" && event.message.length <= 500
-        ? event.message : "Yerel model akışı başarısız oldu.";
-      const requestId = event.request_id ? " (istek: " + event.request_id + ")" : "";
-      throw new Error(hint + requestId);
+      // The response provider may include operational details. The speech
+      // surface reports a bounded, localized error, not provider payloads.
+      const unavailable = event.error === "ollama_unavailable";
+      throw new AuraApiError(
+        unavailable ? "Yerel model şu anda kullanılamıyor." : "Yerel model akışı başarısız oldu.",
+        unavailable ? 503 : 502,
+      );
     }
+    if (completed) throw new Error("Model akışı tamamlandıktan sonra beklenmeyen olay geldi.");
     // Heartbeat/waiting events are not visible text.
     if (typeof event.delta === "string") {
       total += event.delta.length;
@@ -309,6 +313,7 @@ export async function streamAssistantResponse(
     }
     return finalEvent;
   } finally {
+    void reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }

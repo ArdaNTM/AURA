@@ -98,7 +98,7 @@ test("failed lookahead finishes the current block, never skips failed speech, ne
 
 test("the public chat uses lookahead only in browser fallback, and preserves model-turn errors", () => {
   const bridge = readFileSync(new URL("../src/AuraJarvisBridge.tsx", import.meta.url), "utf8");
-  assert.match(bridge, /if \(sessionActive && speakThroughSession\)[\s\S]+await speakThroughSession\(segment\)[\s\S]+else \{[\s\S]+await playWithOneSpeechAhead/);
+  assert.match(bridge, /if \(sessionActive && speakThroughSession\)[\s\S]+await speakThroughSession\(segment\)[\s\S]+else \{[\s\S]+await playIncrementalSpeech/);
   assert.match(bridge, /speechAbort.abort\(\);\s+playback.cancel\(\);/);
   assert.match(bridge, /const mute = \(\) => stopSpeech\(\);/);
   assert.match(bridge, /settle\(cancelled \? "cancelled" : completed \? "complete" : "failed"\)/);

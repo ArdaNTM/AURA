@@ -33,3 +33,41 @@ export async function playWithOneSpeechAhead<T>(
     }
   }
 }
+
+/** One lookahead over a growing source, with no second iterator read in flight. */
+export async function playIncrementalSpeech<T>(
+  segments: AsyncIterable<string>,
+  synthesize: (text: string, signal: AbortSignal) => Promise<T>,
+  play: (audio: T, onStarted: () => void) => Promise<void>,
+  signal: AbortSignal,
+  isEnabled: () => boolean,
+): Promise<void> {
+  const active = () => !signal.aborted && isEnabled();
+  const iterator = segments[Symbol.asyncIterator]();
+  type Next = SpeechResult<T> | { done: true };
+  const begin = async (): Promise<Next> => {
+    try {
+      if (!active()) return { done: true };
+      const segment = await iterator.next();
+      if (segment.done || !active()) return { done: true };
+      return { ok: true, audio: await synthesize(segment.value, signal) };
+    } catch (error) {
+      return { ok: false, error };
+    }
+  };
+  let next: Promise<Next> | undefined;
+  while (active()) {
+    const current = await (next ?? begin());
+    next = undefined;
+    if (!active() || "done" in current) return;
+    if (current.ok === false) throw current.error;
+    let playing = true;
+    try {
+      await play(current.audio, () => {
+        if (playing && !next && active()) next = begin();
+      });
+    } finally {
+      playing = false;
+    }
+  }
+}
