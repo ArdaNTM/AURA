@@ -219,6 +219,8 @@ def rendered_unit(args, stage, prefix):
     if peers is not None:
         argv.extend(("--private-ip", host, "--private-network", str(peers)))
     argv.extend(("--model", args.model))
+    if args.device_microphone:
+        argv.append("--device-microphone")
     if args.local_chat_preload_sha256:
         argv.extend(("--local-chat-preload-sha256", args.local_chat_preload_sha256))
     for name in ("port", "core-port", "ollama-port", "timeout"):

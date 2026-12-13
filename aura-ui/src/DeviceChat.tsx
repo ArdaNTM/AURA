@@ -515,21 +515,45 @@ export default function DeviceChat() {
           <button type="button" onClick={() => stop(true)} className="astral-pill">Anahtarı ve sohbeti temizle</button>
         </div>
       </form>
-      {transcription.available && <details className="mt-5 space-y-3 rounded-lg border border-cyan-900/70 p-3">
+      {transcription.available && <details className="mt-5 space-y-3 rounded-lg border border-cyan-900/70 p-3"
+        onToggle={event => { if (!event.currentTarget.open && transcription.microphone.phase !== "idle") transcription.microphone.cancel(); }}>
         <summary className="cursor-pointer font-semibold">WAV kaydını yazıya çevir</summary>
         <p className="text-sm text-cyan-200/80">
           15 saniyeye kadar mono, 16 kHz, 16 bit PCM WAV seç. Yalnızca Yazıya çevir’e bastığında dosya bu geçide gönderilir.
-          Mikrofon açılmaz, mesaj kendiliğinden gönderilmez.
+          Mesaj kendiliğinden gönderilmez.
         </p>
         {transcription.review === null ? <>
+          {transcription.microphoneAllowed && !transcription.working && <>
+            <p className="text-sm text-cyan-200/80">
+              İstersen en fazla 15 saniye kaydet. Durdurunca mikrofon kapanır; kaydı göndermek için ayrıca Yazıya çevir’e bas.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {transcription.microphone.phase === "idle" && !transcription.file &&
+                <button type="button" className="astral-pill"
+                  onClick={() => transcription.startMicrophone(credential.current?.value ?? "")}>Mikrofonu başlat</button>}
+              {transcription.microphone.phase === "recording" &&
+                <button type="button" className="astral-pill"
+                  onClick={transcription.microphone.stop}>Kaydı durdur</button>}
+              {transcription.microphone.phase !== "idle" &&
+                <button type="button" className="astral-pill"
+                  onClick={transcription.microphone.cancel}>Kaydı iptal et</button>}
+              {transcription.file && transcription.microphone.notice &&
+                <button type="button" className="astral-pill" onClick={transcription.stop}>Yerel kaydı sil</button>}
+            </div>
+            <p role="status" className="text-sm text-cyan-200">
+              {transcription.microphone.phase === "starting" ? "Mikrofon izni bekleniyor."
+                : transcription.microphone.phase === "recording" ? "Mikrofon açık, ses bu cihazda kaydediliyor."
+                : transcription.microphone.notice}
+            </p>
+          </>}
           <label className="grid gap-1">WAV dosyası
             <input key={transcription.revision} type="file" accept=".wav,audio/wav,audio/x-wav"
-              disabled={transcription.working}
-              onChange={event => transcription.choose(event.target.files?.[0] ?? null)} />
+              disabled={transcription.working || transcription.microphone.phase !== "idle"}
+              onChange={event => { transcription.microphone.cancel(); transcription.choose(event.target.files?.[0] ?? null); }} />
           </label>
           {transcription.working ? <button type="button" className="astral-pill"
             onClick={transcription.stop}>Çevirmeyi durdur</button>
-            : <button type="button" className="astral-pill" disabled={!transcription.file}
+            : <button type="button" className="astral-pill" disabled={!transcription.file || transcription.microphone.phase !== "idle"}
               onClick={() => void transcription.convert(credential.current?.value ?? "")}>Yazıya çevir</button>}
         </> : <>
           <label className="grid gap-1">Yazıya çevrilen kayıt

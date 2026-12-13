@@ -56,6 +56,7 @@ MAX_VOICE_AUDIO = 4 * 1024 * 1024
 
 DEVICE_PATH = "/cihaz"
 DEVICE_MANIFEST_PATH = "/cihaz.webmanifest"
+DEVICE_PCM_WORKLET_PATH = "/aura-pcm-worklet.js"
 _STOCK_MANIFEST_LINK = re.compile(rb'<link rel="manifest" href="(?:\./|/)?aura\.webmanifest"\s*/?>')
 
 
@@ -92,7 +93,7 @@ def device_app_assets(index: bytes):
     }
 
 
-def load_stock(bundle: Path, expected_digest: str, expected_commit: str):
+def load_stock(bundle: Path, expected_digest: str, expected_commit: str, *, device_microphone=False):
     """Reuse the paired Web artifact verifier and serve an immutable snapshot."""
     sys.path.insert(0, str(ROOT.parents[1] / "core" / "deployment" / "oci"))
     from oci_a1_web_bundle import HEX40, MANIFEST, MAX_BUNDLE, read_bundle
@@ -118,6 +119,11 @@ def load_stock(bundle: Path, expected_digest: str, expected_commit: str):
         raise ValueError("Derlenmiş AURA cihaz görünümü bulunamadı.")
     result = device_app_assets(files["index.html"])
     result["/aura.webmanifest"] = (files["aura.webmanifest"], "application/manifest+json")
+    if device_microphone:
+        worklet = files.get(DEVICE_PCM_WORKLET_PATH[1:])
+        if not worklet or len(worklet) > 32768:
+            raise ValueError("Doğrulanmış mikrofon işleyicisi bulunamadı.")
+        result[DEVICE_PCM_WORKLET_PATH] = (worklet, "text/javascript")
     for name, body in files.items():
         if not name.startswith(("assets/", "app-icons/")):
             continue
@@ -757,6 +763,7 @@ class Gateway(ThreadingHTTPServer):
         self.inference = threading.BoundedSemaphore(1)
         self.voice_audio = False
         self.transcription_audio = False
+        self.device_microphone = False
         self.transcription_slot = threading.BoundedSemaphore(1)
         self.voice_inference = threading.BoundedSemaphore(1)
         self.voice_replies = OrderedDict()
@@ -787,7 +794,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def start_response(self, code, kind, size=None):
+    def start_response(self, code, kind, size=None, *, microphone_page=False, microphone_ready=False):
         self.send_response(code)
         if size is not None:
             self.send_header("Content-Length", str(size))
@@ -804,13 +811,17 @@ class Handler(BaseHTTPRequestHandler):
                                        "style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; "
                                        + ("media-src 'self' blob:; " if self.server.voice_audio and self.path == DEVICE_PATH else "")
                                        + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+            "Permissions-Policy": ("camera=(), microphone=(self), geolocation=()" if microphone_page
+                                   else "camera=(), microphone=(), geolocation=()"),
         }.items():
             self.send_header(k, v)
+        if microphone_ready:
+            self.send_header("X-AURA-Device-Microphone", "1")
         self.end_headers()
 
-    def send_data(self, code, payload, kind="application/json"):
-        self.start_response(code, kind, len(payload))
+    def send_data(self, code, payload, kind="application/json", *, microphone_page=False, microphone_ready=False):
+        self.start_response(code, kind, len(payload), microphone_page=microphone_page,
+                            microphone_ready=microphone_ready)
         self.wfile.write(payload)
 
     def send_event(self, event):
@@ -1030,8 +1041,8 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.server.voice_inference.release()
 
-    def reply(self, code, payload):
-        self.send_data(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+    def reply(self, code, payload, *, microphone_ready=False):
+        self.send_data(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"), microphone_ready=microphone_ready)
 
     def fail(self, code):
         self.reply(code, {"error": "AURA sohbet isteği tamamlanamadı."})
@@ -1055,7 +1066,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.correct_host():
             self.fail(403)
         elif self.path in self.server.stock_assets:
-            self.send_data(200, *self.server.stock_assets[self.path])
+            asset = self.server.stock_assets[self.path]
+            if self.path == DEVICE_PATH and getattr(self.server, "device_microphone", False):
+                self.send_data(200, *asset, microphone_page=True)
+            else:
+                self.send_data(200, *asset)
         elif self.server.peer_network is not None or self.path not in ASSETS:
             self.fail(404)
         else:
@@ -1377,8 +1392,9 @@ class Handler(BaseHTTPRequestHandler):
             self.fail(401)
             return
         if status:
-            self.reply(200, {"available": isinstance(payload, dict) and set(payload) == {"available"}
-                                             and payload["available"] is True})
+            available = isinstance(payload, dict) and set(payload) == {"available"} and payload["available"] is True
+            self.reply(200, {"available": available},
+                       microphone_ready=available and self.server.device_microphone)
         else:
             text = payload.get("text") if isinstance(payload, dict) and set(payload) == {"text"} else None
             if (not isinstance(text, str) or len(text.encode("utf-8", errors="replace")) > MAX_TRANSCRIPT_BYTES
@@ -1541,6 +1557,7 @@ def main():
     serve.add_argument("--private-ip")
     serve.add_argument("--device-voice", action="store_true")
     serve.add_argument("--device-transcription", action="store_true")
+    serve.add_argument("--device-microphone", action="store_true")
     serve.add_argument("--private-network")
     args = parser.parse_args()
     if args.command in {"init-sessions", "issue-session", "revoke-session"}:
@@ -1580,7 +1597,9 @@ def main():
                 raise ValueError("Özel ağda yalnız doğrulanmış cihaz Web paketi kullanılabilir.")
             session_registry(args.devices)
             verify_private_certificate(context, args.cert, bind)
-        stock = load_stock(*identities) if all(identities) else {}
+        if args.device_microphone and (not args.device_transcription or not all(identities)):
+            raise ValueError("Mikrofon için doğrulanmış cihaz Web paketi ve Türkçe yazıya çeviri gerekli.")
+        stock = load_stock(*identities, device_microphone=args.device_microphone) if all(identities) else {}
         canonical = bind if args.port == 443 else f"{bind}:{args.port}"
         select_stock_scope(stock, "https://" + canonical if peers is not None else None)
         if args.device_voice or args.device_transcription or args.tasks_postgres_config is not None or args.saved_chat_postgres_config is not None:
@@ -1599,6 +1618,7 @@ def main():
             gateway.stock_assets = stock
             gateway.voice_audio = args.device_voice
             gateway.transcription_audio = args.device_transcription
+            gateway.device_microphone = args.device_microphone
             gateway.host = canonical
             gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices
             path = DEVICE_PATH if peers is not None else "/"

@@ -13,6 +13,7 @@ AURA Model Factory (başka bir WSL dağıtımını değiştirmez)
   model-factory.sh cuda-fit [--max-length N]     Sabit 4B model ile tek gerçek CUDA adımı
   model-factory.sh snapshot                       Sabit Qwen 4B modelini indir
   model-factory.sh train [train_local seçenekleri] Onaylı Parquet ile eğit/devam et
+  model-factory.sh gguf setup-tools --workspace DIZIN Sabit kaynağı ve CPU araçlarını tek adımda hazırla
   model-factory.sh gguf fetch-source --output DIZIN Sabit llama.cpp kaynak kodunu indir
   model-factory.sh gguf [produce_gguf seçenekleri] llama.cpp, birleştirme ve GGUF
   model-factory.sh progress --run-dir DIZIN      Aktif/son eğitimin özel ilerleme kaydı

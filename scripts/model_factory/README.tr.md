@@ -371,6 +371,21 @@ bunları tekrar edebilir. Dosyayı paylaşma; toplu rapor dışında varsayılan
 olarak hiçbir yanıt kaydedilmez. İnceleme dosyası puan veya etkin sürümü
 değiştirmez.
 
+Sıfırdan başlarken kaynak indirme ve araç derlemeyi tek komutta yap:
+
+```bash
+install -d -m 700 "$OZEL_LLAMA_CALISMA"
+./model-factory.sh gguf setup-tools --workspace "$OZEL_LLAMA_CALISMA" --jobs 2
+LLAMA_KAYNAK="$OZEL_LLAMA_CALISMA/llama-source"
+LLAMA_DERLEME="$OZEL_LLAMA_CALISMA/llama-tools"
+```
+
+Derleme yarıda kalırsa aynı komutu yeniden çalıştır. Doğrulanan kaynak
+tekrar indirilmez; doğrulanmış ve çalıştırılabilir araçlar da tekrar
+derlenmez. Uyuşmayan kaynak veya araçlar otomatik düzeltilmez ve üzerine
+yazılmaz. Başarılı sonuç yalnızca CPU dönüştürme araçlarının hazır olduğunu
+gösterir, eğitim veya CUDA kabulü değildir.
+
 `gguf build --llama-src … --build-dir …` artık CMake çalışma dosyalarını
 ve yarım derlemeyi nihai dizine koymaz. Başarılı derlemede yalnız iki
 çalıştırılabilir araç (`bin/llama-imatrix`, `bin/llama-quantize`) ve

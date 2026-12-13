@@ -766,3 +766,19 @@ gerekli dosyaları internetten indirmez. Aynı çalıştırma hesabına ait
 
 Bu seçenek sadece açıkça seçilen dosyayı Türkçe olarak çözer. Uyandırma
 kelimesi, canlı mikrofon, fiziksel cihaz veya canlı Oracle kabulü değildir.
+
+### İsteğe bağlı: cihaz sohbetinde kısa mikrofon kaydı
+
+Kurulu ürünün `start` veya `stage-unit` komutuna
+`--device-whisper-config /guvenli/cihaz-whisper.json` ile birlikte
+`--device-microphone` ekle. Bu ikinci seçenek varsayılan olarak kapalıdır.
+Mikrofon izni yalnızca doğrulanmış HTTPS `/cihaz` sayfasına açılır;
+kameraya, konuma ve diğer sayfalardaki mikrofona izin verilmez.
+Kayıt düğmesi yalnız yetkili cihaz oturumunda, yerel Whisper hazırsa
+görünür. Tarayıcı izni ayrıca gerekir.
+
+Açıkça başlattığın kısa kayıt önce bu cihazda hazırlanır. Yazıya çevirmeyi
+ayrıca seçmedikçe geçide ses gönderilmez; metin kendiliğinden sohbete
+gönderilmez veya kaydedilmez. Arka planda dinleme ve “Hey AURA” uyandırma
+bu seçeneğe dahil değildir. Fiziksel telefon ve canlı Oracle kurulumu
+ayrıca doğrulanmalıdır.

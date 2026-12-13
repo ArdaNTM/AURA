@@ -295,6 +295,44 @@ def build(args) -> dict:
     return receipt
 
 
+def setup_tools(args) -> dict:
+    """Prepare a pinned, reusable local conversion toolchain in one command."""
+    import fcntl
+
+    workspace = trusted_dir(args.workspace)
+    fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise Invalid("llama.cpp çalışma dizini bu hesaba ait ve 0700 kipli olmalı.")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Invalid("Bu llama.cpp çalışma dizininde başka bir hazırlık sürüyor.") from None
+        # Both subcommands use atomic no-clobber publication in this directory.
+        # A failed build never invalidates the previously fetched exact source.
+        source = workspace / "llama-source"
+        target = workspace / "llama-tools"
+        source_reused = source.exists() or source.is_symlink()
+        tools_reused = target.exists() or target.is_symlink()
+        if tools_reused and not source_reused:
+            raise Invalid("Mevcut araçların kaynak dizini eksik; var olan dosyalar değiştirilmedi.")
+        if not source_reused:
+            fetch_source(argparse.Namespace(output=source))
+        llama_source(source)
+        if not tools_reused:
+            build(argparse.Namespace(llama_src=source, build_dir=target, jobs=args.jobs))
+        programs = build_tools(target)
+        if any(not os.access(path, os.X_OK) for path in programs):
+            raise Invalid("Doğrulanan llama.cpp araçları çalıştırılabilir değil.")
+        # No private local absolute path is emitted.
+        return {"status": "toolchain_ready", "llama_commit": LLAMA_COMMIT,
+                "source_dir": source.name, "build_dir": target.name,
+                "source_reused": source_reused, "tools_reused": tools_reused}
+    finally:
+        os.close(fd)
+
+
 def base_revision(base: Path) -> str:
     source = read_json(base / ".aura-source.json")
     revision = source.get("revision")
@@ -727,6 +765,9 @@ def parser() -> argparse.ArgumentParser:
     commands = p.add_subparsers(dest="step", required=True)
     src = commands.add_parser("fetch-source", help="Sabit llama.cpp commit’ini özel yeni dizine indir")
     src.add_argument("--output", required=True, type=Path)
+    setup = commands.add_parser("setup-tools", help="Sabit kaynağı indir ve CPU araçlarını tek adımda hazırla")
+    setup.add_argument("--workspace", required=True, type=Path)
+    setup.add_argument("--jobs", default=2, type=bounded_int(1, 16))
     b = commands.add_parser("build", help="Sabit llama.cpp kaynaklarından CPU araçlarını derle")
     b.add_argument("--llama-src", required=True, type=Path)
     b.add_argument("--build-dir", required=True, type=Path)
@@ -774,7 +815,7 @@ def main() -> int:
     if sys.platform != "linux":
         p.exit(2, "Ayrı Linux veya WSL2 Model Factory ortamı gerekli.\n")
     try:
-        report = {"fetch-source": fetch_source, "build": build, "merge": merge, "quantize": quantize, "prepare": prepare,
+        report = {"fetch-source": fetch_source, "setup-tools": setup_tools, "build": build, "merge": merge, "quantize": quantize, "prepare": prepare,
                   "quantize-prepared": quantize_prepared, "from-run": from_run, "verify-transfer": verify_transfer}[args.step](args)
     except (Invalid, gate.ValidationError, inspect_gguf.Invalid) as exc:
         p.exit(2, f"{exc}\n")

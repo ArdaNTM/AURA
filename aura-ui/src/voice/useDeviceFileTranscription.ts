@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { deviceMicrophoneSupported, useDeviceMicrophone } from "./useDeviceMicrophone";
 
 const DEVICE_KEY = /^aura-web-[A-Za-z0-9_-]{43}$/;
 const WAV_HEADER = 44;
@@ -26,8 +27,22 @@ function record(result: unknown): result is Record<string, unknown> {
   return !!result && typeof result === "object" && !Array.isArray(result);
 }
 
+async function transcriptionStatus(key: string, signal: AbortSignal) {
+  const response = await fetch("/chat/voice/transcribe-status", {
+    method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal,
+    headers: sameOriginHeaders(key, "application/json"), body: "{}",
+  });
+  if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/json") return null;
+  const result: unknown = await response.json();
+  if (!record(result) || Object.keys(result).length !== 1 || result.available !== true) return null;
+  return { microphone: response.headers.get("X-AURA-Device-Microphone") === "1" };
+}
+
 export function useDeviceFileTranscription() {
   const [available, setAvailable] = useState(false);
+  const [microphoneAllowed, setMicrophoneAllowed] = useState(false);
+  const microphone = useDeviceMicrophone();
+  const cancelMicrophone = microphone.cancel;
   const [file, setFile] = useState<File | null>(null);
   const [revision, setRevision] = useState(0);
   const [review, setReview] = useState<string | null>(null);
@@ -55,15 +70,17 @@ export function useDeviceFileTranscription() {
     setNotice("");
   }, []);
   const stop = useCallback(() => {
+    cancelMicrophone();
     release();
     setWorking(false);
     clearFile();
     clearReview();
-  }, [clearFile, clearReview, release]);
+  }, [cancelMicrophone, clearFile, clearReview, release]);
   const reset = useCallback(() => {
     stop();
     releaseProbe();
     setAvailable(false);
+    setMicrophoneAllowed(false);
   }, [releaseProbe, stop]);
 
   useEffect(() => {
@@ -87,14 +104,11 @@ export function useDeviceFileTranscription() {
     probe.current = controller;
     const timer = setTimeout(() => controller.abort(), 5000);
     try {
-      const response = await fetch("/chat/voice/transcribe-status", {
-        method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal,
-        headers: sameOriginHeaders(key, "application/json"), body: "{}",
-      });
-      if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/json") return;
-      const result: unknown = await response.json();
-      if (probe.current === controller && record(result) && Object.keys(result).length === 1 &&
-          result.available === true) setAvailable(true);
+      const ready = await transcriptionStatus(key, controller.signal);
+      if (probe.current === controller && ready) {
+        setAvailable(true);
+        setMicrophoneAllowed(ready.microphone && deviceMicrophoneSupported());
+      }
     } catch { /* Older or text-only servers leave the optional panel hidden. */ }
     finally {
       clearTimeout(timer);
@@ -113,8 +127,19 @@ export function useDeviceFileTranscription() {
     setNotice("");
   }
 
+  function startMicrophone(key: string) {
+    if (!available || !microphoneAllowed || file || review !== null || conversion.current || !DEVICE_KEY.test(key)) return;
+    void microphone.start(async signal => {
+      // The visible indicator is not an authorization cache for a new use.
+      const current = await transcriptionStatus(key, signal);
+      if (!current?.microphone && !signal.aborted) setMicrophoneAllowed(false);
+      return current?.microphone === true;
+    }, choose);
+  }
+
   async function convert(key: string) {
-    if (!available || !file || review !== null || conversion.current || document.hidden || !DEVICE_KEY.test(key)) return;
+    if (!available || !file || review !== null || conversion.current || microphone.phase !== "idle" ||
+        document.hidden || !DEVICE_KEY.test(key)) return;
     const controller = new AbortController();
     conversion.current = controller;
     setWorking(true);
@@ -160,5 +185,6 @@ export function useDeviceFileTranscription() {
     }
   }
 
-  return { available, file, revision, review, working, notice, choose, convert, check, setReview, stop, reset, clearReview };
+  return { available, file, revision, review, working, notice, choose, convert, check, setReview, stop, reset,
+    clearReview, microphoneAllowed, microphone, startMicrophone };
 }

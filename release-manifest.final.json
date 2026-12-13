@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T16:11:09.935625+00:00",
-  "git_commit": "dc634547ff0c162f546cf603ca09885ea7d65a13",
+  "generated_at": "2026-12-13T16:40:02.298134+00:00",
+  "git_commit": "d5ba4042bdacb5cb128489e4876d9b2cba62dd84",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:e9340a57b5f65db04d7d66dc958d28ae52b2bf60734eb268db3179adeac84641",
-  "file_count": 701,
+  "release_digest": "sha256:68d6a296b0d238a6a986379d11645d8a93df5a9b29fb8e6eac359121f3115229",
+  "file_count": 702,
   "files": [
     {
       "path": ".gitattributes",
@@ -398,7 +398,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "cd9b06c0ea8b3d32a6e1001d1b90e0191e2accd1a807a35d6c812f19b5fcbf68"
+      "sha256": "302f1a4882890c0f221df1157d5fb9ed904f210be33072fe9329fcbe2bb078c9"
     },
     {
       "path": "aura-ui/src/devices/deviceInventoryPreview.ts",
@@ -638,7 +638,11 @@
     },
     {
       "path": "aura-ui/src/voice/useDeviceFileTranscription.ts",
-      "sha256": "53573a82e71357358b1f367266c24ebedcc3984e03656ecd6ee8a8c3fe99aed9"
+      "sha256": "08a3bedadb42edc284d465d62c4ee8d6f9ca471b942a195a99dfdb6ddcac2dda"
+    },
+    {
+      "path": "aura-ui/src/voice/useDeviceMicrophone.ts",
+      "sha256": "f23b27e0b517caba20b31990f3a00d9f5a98916a1ca4dfde1a869c75e9ccba46"
     },
     {
       "path": "aura-ui/src/voice/useDeviceReplyAudio.ts",
@@ -762,7 +766,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "22dcf06b4c9aadb822fa87bcf75f9f01382a6f54bccb0275f2634e08730fe402"
+      "sha256": "5d9f45d0d978334bf5a99faa561ab230edb8c904d926cc849d3f70c8e45150a4"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -794,15 +798,15 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_install_pair.py",
-      "sha256": "1e7ec3731ae16286fa6fe11229b354ad8c487ba5ff6cfe5da40b79d67a7459ef"
+      "sha256": "43c6155122e27c6333617554d4c3eca2be4e41cbeab2b707f4647541c6885761"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
-      "sha256": "773ae41374f526905c573119ebd9cebddaf8ec069ef5b88cab1e53d6fad1900b"
+      "sha256": "baea393f4af423d2744519369be8a642c4993518fb466cc981695fa7e3a74879"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_pair.py",
-      "sha256": "9e5f1a49e6872e9eb47c797e2b046ba1532bac933cc265ebc806a577fc99f3fa"
+      "sha256": "18f917f7829b2aaf7022f15b4f25825ccec197fcf437a0a2bffc09533f736dc5"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -2726,7 +2730,7 @@
     },
     {
       "path": "scripts/https_chat/gateway.py",
-      "sha256": "66ff731e3ad6db5c26fbb75b3b173aae9811e054cdff8ea6e387a9841de86e04"
+      "sha256": "2b6a068692d74139b4ea85efd603c7ddf36941a50ec3220a64259ab04b3150c3"
     },
     {
       "path": "scripts/https_chat/index.html",

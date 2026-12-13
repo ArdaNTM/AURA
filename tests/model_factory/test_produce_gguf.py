@@ -229,6 +229,90 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
             result = subprocess.run([tool], check=True, capture_output=True, timeout=5)
             self.assertEqual(result.stdout, b"tool-ready")
 
+    @unittest.skipUnless(sys.platform == "linux", "Atomic toolchain setup requires Linux")
+    def test_setup_tools_reuses_source_and_tools_with_retry_and_never_overwrites(self):
+        import fcntl
+
+        workspace = self.root / "private workspace"
+        workspace.mkdir(mode=0o700)
+        source = workspace / "llama-source"
+        target = workspace / "llama-tools"
+        args = SimpleNamespace(workspace=workspace, jobs=3)
+        real_run = subprocess.run
+        upstream = self.root / "actual local git fixture"
+        upstream.mkdir()
+
+        def run_git(*command):
+            return real_run(["git", "-C", str(upstream), *command], check=True,
+                            capture_output=True, text=True).stdout.strip()
+
+        run_git("init", "--template=")
+        (upstream / "convert_hf_to_gguf.py").write_text("# local fixture\n")
+        run_git("add", "convert_hf_to_gguf.py")
+        run_git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                "commit", "-m", "Pinned source")
+        commit = run_git("rev-parse", "HEAD")
+        fetches = 0
+
+        def redirected_fixture_fetch(command, **kwargs):
+            nonlocal fetches
+            if "fetch" in command:
+                fetches += 1
+                self.assertEqual(command[-2:], [produce.LLAMA_UPSTREAM, commit])
+                command = ["git", "-c", "protocol.file.allow=always", *command[1:-2],
+                           upstream.as_uri(), commit]
+            return real_run(command, **kwargs)
+
+        fail_build = True
+        phases = []
+
+        def fixture_build(label, command, folder):
+            phases.append(label)
+            if "--build" in command:
+                self.assertIn("3", command)
+                if fail_build:
+                    raise produce.Invalid("controlled interruption")
+                tools = folder / "bin"
+                tools.mkdir()
+                for name in produce.TOOLS:
+                    binary = tools / name
+                    binary.write_bytes(b"#!/bin/sh\nprintf '%s' tools-setup-ready\n")
+                    binary.chmod(0o700)
+
+        with patch.object(produce, "LLAMA_COMMIT", commit), \
+                patch.object(produce.subprocess, "run", side_effect=redirected_fixture_fetch), \
+                patch.object(produce.shutil, "which", return_value="/usr/bin/cmake"), \
+                patch.object(produce, "invoke", side_effect=fixture_build):
+            import os
+            fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                with self.assertRaisesRegex(produce.Invalid, "başka bir hazırlık"):
+                    produce.setup_tools(args)
+            finally:
+                os.close(fd)
+            self.assertEqual(fetches, 0)
+            with self.assertRaisesRegex(produce.Invalid, "controlled interruption"):
+                produce.setup_tools(args)
+            self.assertTrue(source.is_dir())
+            self.assertFalse(target.exists())
+            fail_build = False
+            result = produce.setup_tools(args)
+            self.assertEqual(result, {"status": "toolchain_ready", "llama_commit": commit,
+                                      "source_dir": source.name, "build_dir": target.name,
+                                      "source_reused": True, "tools_reused": False})
+            self.assertTrue(produce.setup_tools(args)["tools_reused"])
+            self.assertEqual(fetches, 1)
+            self.assertEqual(len(phases), 4)
+            self.assertEqual({name.name for name in workspace.iterdir()}, {source.name, target.name})
+            path = Path(produce.build_tools(target)[0])
+            self.assertEqual(real_run([path], check=True, capture_output=True).stdout, b"tools-setup-ready")
+            path.write_bytes(b"tampered")
+            with self.assertRaisesRegex(produce.Invalid, "özetleri"):
+                produce.setup_tools(args)
+            self.assertEqual(path.read_bytes(), b"tampered")
+            self.assertEqual(len(phases), 4)
+
     def test_wrong_base_or_pickle_refused_before_loading_runtime(self):
         base, adapter = (self.root / name for name in ("model", "adapter"))
         base.mkdir()

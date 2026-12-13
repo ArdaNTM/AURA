@@ -34,6 +34,8 @@ class TranscriptionTLS(unittest.TestCase):
             file.writeframes(b"\x01\x00" * 100)
         audio = buffer.getvalue()
         entered, release = threading.Event(), threading.Event()
+        recognizer_ready = threading.Event()
+        recognizer_ready.set()
 
         class Local(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -55,7 +57,7 @@ class TranscriptionTLS(unittest.TestCase):
             def do_GET(self):
                 if self.path != "/api/device/voice/transcribe-status" or not self.allowed():
                     return self.send_error(403)
-                self.answer(b'{"available":true}')
+                self.answer(b'{"available":true}' if recognizer_ready.is_set() else b'{"available":false}')
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers["Content-Length"]))
@@ -93,26 +95,88 @@ class TranscriptionTLS(unittest.TestCase):
             command = [sys.executable, "-IB", ROOT / "scripts/https_chat/gateway.py", "serve",
                        "--cert", cert, "--tls-key", key, "--devices", devices, "--core-key-file", credential,
                        "--port", str(port), "--core-port", str(core.server_port), "--device-transcription"]
+            def request(method, path, body=None, headers=None):
+                with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=7)) as conn:
+                    conn.request(method, path, body, headers or {})
+                    with conn.getresponse() as resp:
+                        return resp.status, dict(resp.getheaders()), resp.read()
+
+            def post(path, body=b"{}", token=ONE, dest=origin, kind=None, return_headers=False):
+                status, headers, data = request("POST", path, body, {
+                    "Authorization": f"Bearer {token}", "Origin": dest,
+                    "Content-Type": kind or ("audio/wav" if path == WAV else "application/json"),
+                })
+                return (status, headers, data) if return_headers else (status, data)
+
+            def wait_for_status(proc, token=ONE):
+                deadline = time.monotonic() + 6
+                while True:
+                    try:
+                        return post(STATE, token=token, return_headers=True)
+                    except ConnectionRefusedError:
+                        if time.monotonic() > deadline or proc.poll() is not None:
+                            self.fail("gateway did not start")
+                        time.sleep(.05)
+
+            invalid = subprocess.run([*command, "--device-microphone"], capture_output=True, timeout=8)
+            self.assertEqual(invalid.returncode, 2, invalid.stderr)
+            # Build a small real verifier-compatible archive. The worklet can
+            # only be served from this independently pinned Web bundle.
+            sys.path.insert(0, str(ROOT / "core/deployment/oci"))
+            self.addCleanup(sys.path.remove, str(ROOT / "core/deployment/oci"))
+            from oci_a1_web_bundle import write_bundle
+            stock = d / "stock.zip"
+            commit = "1" * 40
+            worklet = b"/* structurally valid scope-test fixture */"
+            digest = write_bundle(stock, {
+                "index.html": b'<link rel="manifest" href="/aura.webmanifest"><div id="root"></div>',
+                "aura.webmanifest": b"{}",
+                "app-icons/aura-192.png": b"icon",
+                "app-icons/aura-512.png": b"icon",
+                "assets/DeviceChat-test.js": b"/* test */",
+                "aura-pcm-worklet.js": worklet,
+            }, {"commit": commit, "node": "v24.0.0", "npm": "11.0.0", "package_lock_sha256": "2" * 64})
+            command.extend(("--stock-web-bundle", stock, "--stock-web-sha256", digest, "--stock-web-commit", commit))
+            invalid = subprocess.run([arg for arg in command if arg != "--device-transcription"] + ["--device-microphone"],
+                                     capture_output=True, timeout=8)
+            self.assertEqual(invalid.returncode, 2, invalid.stderr)
+
             with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
-                def post(path, body=b"{}", token=ONE, dest=origin, kind=None):
-                    with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=7)) as conn:
-                        conn.request("POST", path, body, {
-                            "Authorization": f"Bearer {token}", "Origin": dest,
-                            "Content-Type": kind or ("audio/wav" if path == WAV else "application/json"),
-                        })
-                        with conn.getresponse() as resp:
-                            return resp.status, resp.read()
                 try:
-                    deadline = time.monotonic() + 6
-                    while True:
-                        try:
-                            result = post(STATE)
-                            break
-                        except ConnectionRefusedError:
-                            if time.monotonic() > deadline or gateway.poll() is not None:
-                                self.fail("gateway did not start")
-                            time.sleep(.05)
-                    self.assertEqual((result[0], json.loads(result[1])), (200, {"available": True}))
+                    code, headers, _ = wait_for_status(gateway)
+                    self.assertEqual(code, 200)
+                    self.assertNotIn("X-AURA-Device-Microphone", headers)
+                    self.assertIn("microphone=()", request("GET", "/cihaz")[1]["Permissions-Policy"])
+                    self.assertEqual(request("GET", "/aura-pcm-worklet.js")[0], 404)
+                finally:
+                    gateway.terminate()
+                    gateway.wait(timeout=6)
+            command.append("--device-microphone")
+            with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
+                try:
+                    code, headers, body = wait_for_status(gateway)
+                    self.assertEqual((code, json.loads(body)), (200, {"available": True}))
+                    self.assertEqual(headers["X-AURA-Device-Microphone"], "1")
+                    self.assertIn("microphone=()", headers["Permissions-Policy"])
+                    recognizer_ready.clear()
+                    code, headers, body = post(STATE, return_headers=True)
+                    self.assertEqual((code, json.loads(body)), (200, {"available": False}))
+                    self.assertNotIn("X-AURA-Device-Microphone", headers)
+                    recognizer_ready.set()
+                    for kwargs, expected in (({"token": CORE}, 401), ({"dest": "https://invalid.invalid"}, 403)):
+                        code, headers, _ = post(STATE, return_headers=True, **kwargs)
+                        self.assertEqual(code, expected)
+                        self.assertNotIn("X-AURA-Device-Microphone", headers)
+                    page = request("GET", "/cihaz")
+                    self.assertEqual(page[0], 200)
+                    self.assertEqual(page[1]["Permissions-Policy"], "camera=(), microphone=(self), geolocation=()")
+                    self.assertIn("frame-ancestors 'none'", page[1]["Content-Security-Policy"])
+                    for path in ("/", "/cihaz?alt=1", "/cihaz.webmanifest", "/assets/DeviceChat-test.js"):
+                        self.assertIn("microphone=()", request("GET", path)[1]["Permissions-Policy"])
+                    code, headers, body = request("GET", "/aura-pcm-worklet.js")
+                    self.assertEqual((code, body), (200, worklet))
+                    self.assertEqual(headers["Content-Type"], "text/javascript; charset=utf-8")
+                    self.assertIn("microphone=()", headers["Permissions-Policy"])
                     self.assertEqual(post(WAV, audio, token=CORE)[0], 401)
                     self.assertEqual(post(WAV, audio, dest="https://invalid.invalid")[0], 403)
                     self.assertEqual(post(WAV, audio, kind="application/json")[0], 415)

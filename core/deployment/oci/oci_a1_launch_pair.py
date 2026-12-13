@@ -208,6 +208,8 @@ def check_profile(args):
             or args.model.lower().endswith(("-cloud", ":cloud"))
             or len({args.core_port, args.port, args.ollama_port}) != 3):
         raise LaunchBlocked("Linux, yerel etiketli Ollama modeli ve birbirinden ayrı portlar gerekli.")
+    if args.device_microphone and args.device_whisper_config is None:
+        raise LaunchBlocked("Cihaz mikrofonu için --device-whisper-config gerekli.")
 
 
 def run(args, *, staged_pair=None):
@@ -297,6 +299,8 @@ def run(args, *, staged_pair=None):
         if whisper_config is not None:
             env["AURA_PAIRED_DEVICE_WHISPER_CONFIG"] = str(whisper_config)
             launcher.append("--device-transcription")
+            if args.device_microphone:
+                launcher.append("--device-microphone")
             core_entry = core_entry.replace("runpy.run_module(", TRANSCRIPTION_INIT + "runpy.run_module(", 1)
         core = [sys.executable, "-IB", "-c", core_entry, str(stage / "core" / "src")]
         with child(core, work=runtime, env=env) as core_process:
@@ -342,6 +346,8 @@ def runtime_options(parser, *, probes=True, isolated_check=False):
                             help="İsteğe bağlı: cihaz sohbetinde sabit yerel Türkçe Piper yanıtı.")
         parser.add_argument("--device-whisper-config", type=Path,
                             help="İsteğe bağlı: seçilen kısa Türkçe ses dosyasını yazıya dök.")
+        parser.add_argument("--device-microphone", action="store_true",
+                            help="İsteğe bağlı: yalnız doğrulanmış cihaz sayfasında kısa elle kayıt.")
         parser.add_argument("--private-ip")
         parser.add_argument("--private-network")
     if probes:
@@ -354,7 +360,8 @@ def runtime_options(parser, *, probes=True, isolated_check=False):
     if isolated_check:
         parser.set_defaults(check=True, private_ip=None, private_network=None,
                             saved_chat_dir=None, tasks_dir=None, tasks_postgres_config=None,
-                            saved_chat_postgres_config=None, device_piper_config=None, device_whisper_config=None)
+                            saved_chat_postgres_config=None, device_piper_config=None, device_whisper_config=None,
+                            device_microphone=False)
     elif probes:
         parser.add_argument("--check", action="store_true", help="Başlama kontrolünden sonra iki süreci kapat.")
 
