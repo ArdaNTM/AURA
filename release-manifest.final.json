@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T07:12:20.175926+00:00",
-  "git_commit": "c87a71ce651f24007d7938cabe7cc91a369daa6b",
+  "generated_at": "2026-12-13T07:27:51.796027+00:00",
+  "git_commit": "e4a73cafc041b0cb39df80de1e0c3a7316201c0d",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6aef1e7f39b19151f58b93b199c811c3829832917118f6c83051f62add174f5e",
+  "release_digest": "sha256:f38d3561c6a1cc0c2f89207b0c06b0dc5982df45f1fb05e9adfc417d424c0f97",
   "file_count": 689,
   "files": [
     {
@@ -1014,7 +1014,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "932dae5ff56e86c4563e125e4bf4de578709720f7771ce26c8dc9d3f4cae221d"
+      "sha256": "141bc4230ebda34c2253d97d91ce37a9b63d617f2d1b32eb94c6500ee21a2c86"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",

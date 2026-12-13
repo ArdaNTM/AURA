@@ -2128,12 +2128,17 @@ def create_api(
                                     await asyncio.to_thread(iterator.close)
                         finally:
                             gate.release()
+                            # The registry tracks active cleanup work only.
+                            # Retire it before the Task becomes done; a done
+                            # callback may run after the ASGI request returns.
+                            app.state.assistant_stream_cleanups.discard(asyncio.current_task())
 
                     # A synchronous transport cannot interrupt its native
                     # read. Hold the capacity slot until it exits and only
                     # then close the iterator; never close concurrently.
                     cleanup = asyncio.create_task(finish_read_then_close())
-                    app.state.assistant_stream_cleanups.add(cleanup)
+                    if not cleanup.done():
+                        app.state.assistant_stream_cleanups.add(cleanup)
 
                     def reaped(task):
                         app.state.assistant_stream_cleanups.discard(task)
