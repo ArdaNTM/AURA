@@ -174,18 +174,22 @@ def accept(port, context, key):
     raise LaunchBlocked("HTTPS sohbet akışı tamamlanmadı.")
 
 
-def run(args):
+def run(args, *, staged_pair=None):
     if (sys.platform != "linux" or not MODEL.fullmatch(args.model)
             or args.model.lower().endswith(("-cloud", ":cloud"))
             or len({args.core_port, args.port, args.ollama_port}) != 3):
         raise LaunchBlocked("Linux, yerel etiketli Ollama modeli ve birbirinden ayrı portlar gerekli.")
     with tempfile.TemporaryDirectory(prefix="aura-a1-pair-") as root:
         work = Path(root).resolve()
-        packages = work / "packages"
-        packages.mkdir(mode=0o700)
-        report = _snapshot(args.directory, packages, args.commit, args.index_sha256)
-        stage = work / "stage"
-        _extract(packages / paired.CORE, stage)
+        if staged_pair is None:
+            packages = work / "packages"
+            packages.mkdir(mode=0o700)
+            report = _snapshot(args.directory, packages, args.commit, args.index_sha256)
+            stage = work / "stage"
+            _extract(packages / paired.CORE, stage)
+            web = packages / paired.WEB
+        else:
+            stage, web, report = staged_pair
         proof = verify(stage, args.commit, report["core"]["bundle_manifest_sha256"])
         if proof["release_digest"] != report["core"]["release_digest"]:
             raise LaunchBlocked("Core sürüm özeti eşleşmiyor.")
@@ -230,7 +234,7 @@ def run(args):
             "--cert", str(cert), "--tls-key", str(args.tls_key.absolute()),
             "--devices", str(args.devices.absolute()), "--core-key-file", str(key_path),
             "--core-port", str(args.core_port), "--port", str(args.port),
-            "--stock-web-bundle", str(packages / paired.WEB),
+            "--stock-web-bundle", str(web),
             "--stock-web-sha256", report["web"]["archive_sha256"],
         ]
         for option, path in (("--saved-chat-dir", args.saved_chat_dir), ("--tasks-dir", args.tasks_dir)):
@@ -254,20 +258,18 @@ def run(args):
                 raise LaunchBlocked("Core veya HTTPS geçidi kapandı; paket çifti birlikte durduruldu.")
 
 
-def main():
-    parser = Parser(description=__doc__)
-    for name in ("directory", "cert", "tls-key", "devices"):
+def runtime_options(parser):
+    for name in ("cert", "tls-key", "devices"):
         parser.add_argument("--" + name, type=Path, required=True)
-    for name in ("commit", "index-sha256", "model"):
-        parser.add_argument("--" + name, required=True)
+    parser.add_argument("--model", required=True)
     for name in ("trust-ca", "saved-chat-dir", "tasks-dir", "accept-device-key-file"):
         parser.add_argument("--" + name, type=Path)
     for name, default in (("port", 8443), ("core-port", 8000), ("ollama-port", 11434), ("timeout", 30)):
         parser.add_argument("--" + name, type=port, default=default)
     parser.add_argument("--check", action="store_true", help="Başlama kontrolünden sonra iki süreci kapat.")
-    args = parser.parse_args()
-    if args.timeout > 120:
-        parser.error("timeout")
+
+
+def guarded(operation):
     def stop(signum, _frame):
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -275,7 +277,7 @@ def main():
     signal.signal(signal.SIGINT, stop)
     signal.signal(signal.SIGTERM, stop)
     try:
-        return run(args)
+        return operation()
     except Stop as stop_request:
         return 128 + stop_request.args[0]
     except LaunchBlocked as blocked:
@@ -286,6 +288,18 @@ def main():
         print("Paket çifti doğrulanamadı veya başlatılamadı; paket kimliği, boş portlar, TLS, özel dosyalar ve yerel modeli kontrol et.",
               file=sys.stderr)
         return 2
+
+
+def main():
+    parser = Parser(description=__doc__)
+    parser.add_argument("--directory", type=Path, required=True)
+    parser.add_argument("--commit", required=True)
+    parser.add_argument("--index-sha256", required=True)
+    runtime_options(parser)
+    args = parser.parse_args()
+    if args.timeout > 120:
+        parser.error("timeout")
+    return guarded(lambda: run(args))
 
 
 if __name__ == "__main__":

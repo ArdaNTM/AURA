@@ -23,6 +23,7 @@ try {
     page.setDefaultTimeout(7500);
     const replies = [], requests = [], latencies = [];
     let session, arm = false, capturing = false, wakeCount = 0, releaseDelayed;
+    let interrupted = 0, finalizing = false, framesDuringFinalization = 0;
     const delayed = new Promise(resolve => { releaseDelayed = resolve; });
     let notifySpeak;
     const speakArrived = new Promise(resolve => { notifySpeak = resolve; });
@@ -46,7 +47,16 @@ try {
           return route.fulfill({ json: { wake_detected: true, listening: true, transcript: "" } });
         }
         const transcript = arm && body.end ? "Bugün hava nasıl?" : "";
-        if (transcript) { arm = false; capturing = false; }
+        if (!body.end && finalizing) framesDuringFinalization++;
+        if (transcript) {
+          arm = false;
+          capturing = false;
+          if (mode === "success") {
+            finalizing = true;
+            await new Promise(resolve => setTimeout(resolve, 1650));
+            finalizing = false;
+          }
+        }
         return route.fulfill({ json: { wake_detected: false, listening: arm, transcript } });
       }
       if (path === "/api/tasks/plan") return route.fulfill({ json: { resource_scope: "local-assistant", steps: [] } });
@@ -74,6 +84,7 @@ try {
         latencies.push(route.request().postDataJSON());
         return route.fulfill({ json: { accepted: true } });
       }
+      if (path === "/api/speech/sessions/interrupt") interrupted++;
       if (path.startsWith("/api/speech/sessions/")) return route.fulfill({ json: { ok: true } });
       return route.fulfill({ status: 503 });
     });
@@ -124,6 +135,8 @@ try {
     await review.getByRole("button", { name: "Bu metni gönder" }).click();
 
     if (mode === "success") {
+      assert.equal(interrupted, 0, "slow final STT must not spuriously interrupt");
+      assert.equal(framesDuringFinalization, 0, "no PCM uploads while final STT is outstanding");
       await page.waitForFunction(() => window.phases.length > 0);
       assert.equal(requests.length, 1, "do not request the second sentence before playing the first");
       await page.waitForFunction(() => window.phases.filter(item => item === "end").length === 2);

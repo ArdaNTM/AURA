@@ -78,14 +78,14 @@ export function useFullDuplexAura(
 
   const sessionIdRef = useRef<string | null>(null);
   const startingRef = useRef(false);
+  const stoppingRef = useRef(false);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const recorderBoundariesRef = useRef(new WeakMap<MediaRecorder, CaptureBoundary>());
   const pcmModeRef = useRef(false);
   const pcmNodeRef = useRef<AudioWorkletNode | null>(null);
   const pcmGainRef = useRef<GainNode | null>(null);
-  const pcmQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const pcmPendingRef = useRef(0);
+  const pcmAbortRef = useRef<AbortController | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
@@ -238,14 +238,78 @@ export function useFullDuplexAura(
     };
   }, [stopPlayer]);
 
+  const stop = useCallback(async (reason?: string) => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    pcmAbortRef.current?.abort();
+    pcmAbortRef.current = null;
+    pcmNodeRef.current?.port.close();
+    pcmNodeRef.current?.disconnect();
+    pcmGainRef.current?.disconnect();
+    pcmNodeRef.current = null;
+    pcmGainRef.current = null;
+    pcmModeRef.current = false;
+    setWakeDetected(false);
+    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+    frameRef.current = null;
+    if (recorderRef.current?.state === "recording") {
+      const recorder = recorderRef.current;
+      recorder.onstop = null;
+      recorder.stop();
+    }
+    recorderRef.current = null;
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    analyserRef.current = null;
+    amplitudeRef.current = 0;
+    const id = sessionIdRef.current;
+    sessionIdRef.current = null;
+    if (id) window.dispatchEvent(new Event("aura:voice-barge-in"));
+    stopPlayer();
+    const captureContext = audioContextRef.current;
+    audioContextRef.current = null;
+    setSessionId(null);
+    setActive(false);
+    setBusy(true);
+    setMessage(reason ?? "Ses oturumu kapatılıyor…");
+    processingRef.current = false;
+    speechStartedAtRef.current = null;
+    bargeInSentRef.current = false;
+    try {
+      await captureContext?.close().catch(() => undefined);
+      if (id) {
+        try {
+          await fetch(`${API_BASE}/api/speech/sessions/${encodeURIComponent(id)}`, {
+            method: "DELETE", credentials: "same-origin", signal: AbortSignal.timeout(8000),
+          });
+        } catch {
+          // Local resources are already released even if notification fails.
+        }
+      }
+    } finally {
+      // start() is blocked until this terminal update. The old DELETE can
+      // never overwrite the new session's status after it has started.
+      stoppingRef.current = false;
+      setBusy(false);
+      setMessage(reason ?? "FULL-DUPLEX OTURUM KAPANDI — MİKROFON SERBEST BIRAKILDI");
+      onSpeechStateRef.current?.("idle");
+    }
+  }, [stopPlayer]);
+
   const start = useCallback(async (allowWake = false) => {
-    if (sessionIdRef.current || startingRef.current || document.hidden) return;
+    if (sessionIdRef.current || startingRef.current || stoppingRef.current || document.hidden) return;
     let createdSessionId: string | null = null;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setMessage("FULL-DUPLEX SES İÇİN MEDİADEVICES VE MEDIARRECORDER GEREKLİ");
       return;
     }
     let stream: MediaStream | null = null;
+    const pcmAbort = new AbortController();
+    let pcmQueue = Promise.resolve();
+    let pcmPending = 0;
+    let pcmFinalizing = false;
+    const isCurrentPcm = () => createdSessionId !== null && sessionIdRef.current === createdSessionId
+      && pcmModeRef.current && !pcmAbort.signal.aborted;
     startingRef.current = true;
     try {
       const health = await getVoiceReadiness();
@@ -291,10 +355,10 @@ export function useFullDuplexAura(
         pcmNodeRef.current = node;
         pcmGainRef.current = silent;
         node.port.onmessage = (event: MessageEvent<ArrayBuffer>) => {
-          if (!sessionIdRef.current || !(event.data instanceof ArrayBuffer)) return;
-          if (pcmPendingRef.current >= 12) {
-            setMessage("MIC STREAM BACKPRESSURE — SESSION STOP REQUIRED");
-            void interrupt();
+          if (!isCurrentPcm() || pcmFinalizing || !(event.data instanceof ArrayBuffer)) return;
+          if (pcmPending >= 12) {
+            // A real transport stall cannot silently truncate and replay audio.
+            void stop("Mikrofon akışı yetişemedi; oturum kapatıldı. Yeniden başlatabilirsin.");
             return;
           }
           const bytes = new Uint8Array(event.data);
@@ -303,28 +367,29 @@ export function useFullDuplexAura(
             binary += String.fromCharCode(...bytes.subarray(offset, offset + 4096));
           }
           const encoded = btoa(binary);
-          pcmPendingRef.current++;
-          pcmQueueRef.current = pcmQueueRef.current.then(async () => {
-            if (sessionIdRef.current !== id || !pcmModeRef.current) return;
+          pcmPending++;
+          pcmQueue = pcmQueue.then(async () => {
+            if (!isCurrentPcm()) return;
             const result = await postJson<{
               wake_detected: boolean; transcript: string; listening: boolean;
             }>("/api/speech/sessions/pcm", {
               session_id: id, pcm_base64: encoded, end: false,
-            });
-            if (sessionIdRef.current !== id) return;
+            }, pcmAbort.signal);
+            if (!isCurrentPcm()) return;
             if (result.wake_detected) {
               setWakeDetected(true);
               setMessage("UYANDIRMA ALGILANDI — SES METNİ GÖNDERİLMEDİ");
             }
-          }).catch(error => {
-            setMessage(error instanceof Error ? error.message : "PCM STREAM ERROR");
+          }).catch(() => {
+            if (isCurrentPcm()) void stop("Mikrofon akışı kesildi; oturum kapatıldı. Yeniden başlatabilirsin.");
           }).finally(() => {
-            pcmPendingRef.current = Math.max(0, pcmPendingRef.current - 1);
+            pcmPending--;
           });
         };
       }
 
       sessionIdRef.current = id;
+      pcmAbortRef.current = pcmModeRef.current ? pcmAbort : null;
       setSessionId(id);
       streamRef.current = stream;
       audioContextRef.current = context;
@@ -435,26 +500,40 @@ export function useFullDuplexAura(
         ) {
           const boundary: CaptureBoundary = { lastVoice: lastVoiceAtRef.current, vadFinalized: now };
           if (pcmModeRef.current) {
-            const endingId = sessionIdRef.current;
-            pcmQueueRef.current = pcmQueueRef.current.then(async () => {
-              if (!endingId || endingId !== sessionIdRef.current) return;
-              const result = await postJson<{ transcript: string }>("/api/speech/sessions/pcm", {
-                session_id: endingId, pcm_base64: "", end: true,
-              });
-              if (endingId !== sessionIdRef.current) return;
+            // The final POST performs native STT and can take seconds. Do
+            // not enqueue ambient frames behind it: the next utterance needs
+            // to start fresh after this response, not replay stale PCM.
+            pcmFinalizing = true;
+            processingRef.current = true;
+            setBusy(true);
+            speechStartedAtRef.current = null;
+            setMessage("Konuşma yerel olarak çözümleniyor.");
+            pcmQueue = pcmQueue.then(async () => {
+              if (!isCurrentPcm()) return;
+              const result = await postJson<{ transcript: string; listening: boolean }>("/api/speech/sessions/pcm", {
+                session_id: id, pcm_base64: "", end: true,
+              }, pcmAbort.signal);
+              if (!isCurrentPcm()) return;
               const text = result.transcript.trim();
+              setWakeDetected(result.listening);
               if (text) {
-                setWakeDetected(false);
                 setTranscript(text);
                 onTranscriptRef.current(text, finishCapture(boundary, performance.now()));
                 setMessage("METİN İNCELEMEYE HAZIR — HENÜZ GÖNDERİLMEDİ");
+              } else {
+                setMessage(result.listening ? "Uyandırma algılandı; komutunu söyle." : "Hey AURA bekleniyor.");
               }
             }).catch(error => {
-              if (endingId !== sessionIdRef.current) return;
-              setMessage(error instanceof Error ? error.message : "ASR FINALIZE ERROR");
+              if (!isCurrentPcm()) return;
+              setWakeDetected(false);
+              setMessage(error instanceof Error ? error.message : "Konuşma çözümlenemedi.");
+            }).finally(() => {
+              if (!isCurrentPcm()) return;
+              pcmFinalizing = false;
+              processingRef.current = false;
+              bargeInSentRef.current = false;
+              setBusy(false);
             });
-            speechStartedAtRef.current = null;
-            bargeInSentRef.current = false;
           } else if (recorderRef.current?.state === "recording") {
             const recorder = recorderRef.current;
             recorderBoundariesRef.current.set(recorder, boundary);
@@ -476,53 +555,9 @@ export function useFullDuplexAura(
     } finally {
       startingRef.current = false;
     }
-  }, [interrupt]);
+  }, [interrupt, stop]);
 
-  const stop = useCallback(async () => {
-    pcmNodeRef.current?.port.close();
-    pcmNodeRef.current?.disconnect();
-    pcmGainRef.current?.disconnect();
-    pcmNodeRef.current = null;
-    pcmGainRef.current = null;
-    pcmModeRef.current = false;
-    setWakeDetected(false);
-    if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-    frameRef.current = null;
-    if (recorderRef.current?.state === "recording") {
-      const recorder = recorderRef.current;
-      recorder.onstop = null;
-      recorder.stop();
-    }
-    recorderRef.current = null;
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
-    analyserRef.current = null;
-    amplitudeRef.current = 0;
-    const id = sessionIdRef.current;
-    sessionIdRef.current = null;
-    if (id) window.dispatchEvent(new Event("aura:voice-barge-in"));
-    stopPlayer();
-    const captureContext = audioContextRef.current;
-    audioContextRef.current = null;
-    setSessionId(null);
-    setActive(false);
-    setBusy(false);
-    processingRef.current = false;
-    speechStartedAtRef.current = null;
-    await captureContext?.close().catch(() => undefined);
-    if (id) {
-      try {
-        await fetch(`${API_BASE}/api/speech/sessions/${encodeURIComponent(id)}`, {
-          method: "DELETE",
-          credentials: "same-origin",
-        });
-      } catch {
-        // Local resources are already released even if shutdown notification fails.
-      }
-    }
-    setMessage("FULL-DUPLEX OTURUM KAPANDI — MİKROFON SERBEST BIRAKILDI");
-    onSpeechStateRef.current?.("idle");
-  }, [stopPlayer]);
+
 
   useEffect(() => {
     const suspendCapture = () => {

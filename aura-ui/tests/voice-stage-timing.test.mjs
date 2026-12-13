@@ -35,7 +35,7 @@ test("a later recognition cannot relabel a transcript already awaiting explicit 
 test("live capture hands timings to review only after successful current-session result", () => {
   const hook = readFileSync(new URL("../src/voice/useFullDuplexAura.ts", import.meta.url), "utf8");
   assert.match(hook, /if \(!result \|\| sessionIdRef.current !== id\) return;\s+const value = result.transcript.trim\(\)/);
-  assert.match(hook, /if \(endingId !== sessionIdRef.current\) return;\s+const text = result.transcript.trim\(\)/);
+  assert.match(hook, /if \(!isCurrentPcm\(\)\) return;\s+const text = result.transcript.trim\(\)/);
   assert.match(hook, /recorderBoundariesRef.current.set\(recorder, boundary\);\s+recorder.stop/);
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
   assert.match(app, /function discardVoiceReview\(\) \{\s+setVoiceReview\(null\);\s+setLastVoiceTiming\(undefined\)/);

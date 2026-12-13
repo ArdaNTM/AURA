@@ -230,3 +230,46 @@ Sonucu kullanmak için, onaylı yerel başlatmada varsa
 seç; eski dizinleri sakla ve geri dönmek istersen sonraki başlatmada
 onları seç. Komut canlı bir geçidi yönlendirmez. Bu, uygulama sürümünün
 ve Core veritabanının birlikte geri alınması değildir.
+
+### Doğrulanmış ürünü özel Linux dizinine kur ve geri dön
+
+Kurulum, **henüz bulunmayan** bir dizine doğrulanmış Web ZIP'i ve Core
+ağacını yerleştirir. Üst dizin kurulum hesabına ait, bağlantısız ve 0700
+izinli olmalıdır. Bu komut sistem paketi, servis, Docker, model veya
+sertifika kurmaz; hiçbir port açmaz. Başlatmadan önce Core bağımlılıkları
+güvenilen Python ortamında, model de yerel Ollama'da hazır olmalıdır.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py install \
+  --prefix "$OZEL_UST_DIZIN/aura" --directory "$ADAY_DIZINI" \
+  --commit "$COMMIT" --index-sha256 "$ADAY_SHA256"
+
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py start \
+  --prefix "$OZEL_UST_DIZIN/aura" --index-sha256 "$ADAY_SHA256" \
+  --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+  --devices /guvenli/devices.json --model qwen3:4b-instruct-2507-q4_K_M
+```
+
+Her başlatma paketi ve Core ağacını yeniden denetler. TLS, cihaz ve
+veri dosyaları kurulum dizininin dışında kalır. Gerekirse mevcut
+başlatıcıdaki `--trust-ca`, `--tasks-dir`, `--saved-chat-dir`, portlar ve
+`--check` / `--accept-device-key-file` seçeneklerini aynı şekilde kullan.
+`status --prefix ...` seçili paketin kimliğini doğrular; çalışan süreç
+durumu göstermez. Sunucular yalnız 127.0.0.1 üzerinde çalışır.
+
+Yeni sürümü önceden `add` komutuyla (aynı `install` seçenekleri, bu
+kez yönetilen mevcut dizin) hazırla. Bu, çalışan ya da seçili ürünü
+değiştirmez. Durdurduktan sonra şu komutla **sonraki başlatmayı** seç:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py activate \
+  --prefix "$OZEL_UST_DIZIN/aura" --commit "$YENI_COMMIT" \
+  --index-sha256 "$YENI_SHA256" --expect-active "$ESKI_SHA256"
+```
+
+Geri dönmek için aynı komutta eski commit ve özeti hedef olarak,
+yeni özeti `--expect-active` olarak ver. Ardından eski bağımsız özetle
+`start` çalıştır. Eski dosyalar silinmez; beklenen etkin özet uyuşmazsa
+atomik geçiş yapılmaz. Bu yalnız uygulama paketinin geri alınmasıdır:
+Core geçici çalışma alanı kapanınca temizlenir. Ayrı cihaz verisini,
+Ollama modelini, PostgreSQL'i ve canlı Oracle servisini değiştirmez.

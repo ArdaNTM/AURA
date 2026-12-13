@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T05:40:07.945699+00:00",
-  "git_commit": "946f031395d4077b00c5ffff027e02830a06fa1d",
+  "generated_at": "2026-12-13T06:16:06.883802+00:00",
+  "git_commit": "a07484ce9d5b2a43de22b9142e59dd26df662e07",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:fe7cb21522912a8cf3e051b3dd5379358d2285151653108e2312de711c68e42f",
-  "file_count": 688,
+  "release_digest": "sha256:f3ec055d9361b83b0b951651dd25090a38ae497047ab80f3a1104afa18298923",
+  "file_count": 689,
   "files": [
     {
       "path": ".gitattributes",
@@ -454,7 +454,7 @@
     },
     {
       "path": "aura-ui/src/FullDuplexPanel.tsx",
-      "sha256": "a65bc63fbb0843aa639f5aea32ffcb1880e7d5b7ed5c4a57917ca56ee54c0137"
+      "sha256": "224784bf00e4045e469618e903122eb14fa3a9ff700bf0212b2c67e4735b1f80"
     },
     {
       "path": "aura-ui/src/hooks/useTaskEvents.ts",
@@ -642,7 +642,7 @@
     },
     {
       "path": "aura-ui/src/voice/useFullDuplexAura.ts",
-      "sha256": "20f921086a60d917a11908fcd5533925f01d5f6655aef48390b0b33953a951d6"
+      "sha256": "12bd46c6a7df10e0fbd785a9cd6bf992ebf40073d4da3d456c1e66a8d960c7d0"
     },
     {
       "path": "aura-ui/src/voice/useSpeechReplay.ts",
@@ -734,7 +734,7 @@
     },
     {
       "path": "aura-ui/tests/voice-stage-timing.test.mjs",
-      "sha256": "da1a1852bae548096e6e48c519cc02cd785ea44b10a59f913798791f48aeb232"
+      "sha256": "463fcfe21d7e2b62ad235d804311ef4e3984560830706489b5dd861f12b394e2"
     },
     {
       "path": "aura-ui/vite.config.ts",
@@ -750,7 +750,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "1e0f9003fa1a86cbb115952b4aead7b0bb66682db031b89811cab46179d126d3"
+      "sha256": "c58ded444dfc9a6ae052926c5bc4a5af254755f3a429ac095623a3d4fffccaf6"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -781,12 +781,16 @@
       "sha256": "6b171fea89c9adb1e0aef987bed2cb39977627900552264cb5e12f8a88515b50"
     },
     {
+      "path": "core/deployment/oci/oci_a1_install_pair.py",
+      "sha256": "ba93763a7dc704f93e2d078271feadd2a92ef5de50ded3b5c545040fa92316cb"
+    },
+    {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
       "sha256": "d3aaf95a82d3f72e5391dae31785921dbcaa8b84cca2943f112383427ea63368"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_pair.py",
-      "sha256": "e7821d0bd044cdc927146582c6dfbd00b983e4312bc9c3a80fc48cf76041ed34"
+      "sha256": "1f0a3176c196fd1c130dc63fc0c0a776c95bfff94346e53259a5270f6758f424"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",

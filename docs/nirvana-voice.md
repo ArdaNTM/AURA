@@ -176,3 +176,9 @@ doğrulanmadan verilen ortam dosyası değiştirilmez. Bir dosya bulunmadan veya
 model belleğe yüklenmeden gerçek mikrofon kabulü sayılmaz; çalışan Core'da
 ayrı onayla ses oturumu açın. İngilizce profil için önceki komutun varsayılanı
 değişmedi.
+
+Türkçe çözümleme tamamlanırken tarayıcı yeni PCM örneklerini sunucuya
+göndermez veya daha sonra yeniden oynatmak için biriktirmez. “Konuşma yerel
+olarak çözümleniyor” bitince tekrar konuşulabilir; metni gönderme onayı
+değişmez. Gerçek ağ duraklamasında yarım sesle devam etmek yerine mevcut
+mikrofon oturumu kapatılır.
