@@ -65,7 +65,7 @@ class ModelFixture(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def isolated_reply():
+def isolated_reply(*, service_token: str | None = None):
     with HTTPServer(("127.0.0.1", 0), ModelFixture) as model, socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -76,20 +76,24 @@ def isolated_reply():
         # This app contains no owner routes and the browser receives neither key.
         app.state.http_bearer_token = secrets.token_urlsafe(32)
         flag = "AURA_DEVICE_CONVERSATION_ENABLED"
-        previous = os.environ.get(flag)
-        os.environ[flag] = "1"
+        env_changes = {flag: "1"}
+        if service_token is not None:
+            env_changes["AURA_DEVICE_CONVERSATION_TOKEN"] = service_token
+        previous = {name: os.environ.get(name) for name in env_changes}
+        os.environ.update(env_changes)
         try:
             install_device_conversation(
                 app,
                 RuntimeConfig(runtime="ollama", model=MODEL, max_tokens=64),
                 BackendConfig(endpoint=f"http://127.0.0.1:{model.server_port}", timeout=3),
-                trusted_sessions=sessions,
+                trusted_sessions=sessions if service_token is None else None,
             )
         finally:
-            if previous is None:
-                os.environ.pop(flag, None)
-            else:
-                os.environ[flag] = previous
+            for name, old in previous.items():
+                if old is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = old
         if [route.path for route in app.routes] != [PATH]:
             raise RuntimeError("Demo yalnızca AURA metin kanalını açabilir.")
         upstream = uvicorn.Server(uvicorn.Config(
@@ -127,7 +131,7 @@ def isolated_reply():
                 time.sleep(.025)
             if not upstream.started:
                 raise RuntimeError("Yerel test kanalı başlatılamadı.")
-            yield reply
+            yield reply if service_token is None else port
         finally:
             upstream.should_exit = True
             worker.join(timeout=5)

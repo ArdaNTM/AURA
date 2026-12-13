@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AURA • Yerel sohbet önizlemesi</title>
+  <link rel="stylesheet" href="/demo.css">
+  <script defer src="/demo.js"></script>
+</head>
+<body data-chat-mode="preview">
+  <main>
+    <p class="badge">AURA · YEREL ÖNİZLEME</p>
+    <h1>Nasıl yardımcı olabilirim?</h1>
+    <p>Mesajın yalnızca bu bilgisayardaki AURA Core’un metin kanalına iletilir. Yanıtı, Core’da yapılandırdığın yerel model üretir. Bu önizlemede hesap, araçlar ve geçmiş paylaşımı yok.</p>
+    <ul id="messages" role="log" aria-label="Sohbet"></ul>
+    <p id="status" role="status"></p>
+    <form id="chat">
+      <label for="message">Mesajın</label>
+      <textarea id="message" rows="3" maxlength="1000" required aria-describedby="hint"></textarea>
+      <p class="hint" id="hint">Bu sayfa sohbeti saklamaz. Sayfayı kapatmak veya beklemeyi bırakmak modelin çalışmasını durdurmaz.</p>
+      <div class="actions">
+        <button id="send" type="submit">Gönder</button>
+        <button id="stop" type="button" hidden>Yanıtı beklemeyi bırak</button>
+        <button id="clear" type="button" disabled>Sohbeti temizle</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

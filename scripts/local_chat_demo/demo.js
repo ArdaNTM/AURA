@@ -7,6 +7,7 @@ const statusLine = document.querySelector("#status");
 const send = document.querySelector("#send");
 const stop = document.querySelector("#stop");
 const clear = document.querySelector("#clear");
+const preview = document.body.dataset.chatMode === "preview";
 let pending = null;
 
 function append(role, text) {
@@ -57,8 +58,8 @@ form.addEventListener("submit", async event => {
   send.disabled = true;
   stop.hidden = false;
   input.focus();
-  statusLine.textContent = "Demo yanıtı bekleniyor.";
-  const timeout = setTimeout(() => request.abort(), 8000);
+  statusLine.textContent = preview ? "AURA yanıtı bekleniyor." : "Demo yanıtı bekleniyor.";
+  const timeout = setTimeout(() => request.abort(), preview ? 45000 : 8000);
   try {
     const response = await fetch("/demo/reply", {
       method: "POST",
@@ -73,12 +74,14 @@ form.addEventListener("submit", async event => {
     const result = await response.json();
     if (pending !== request) return;
     if (typeof result.reply !== "string") throw new Error("Geçersiz yanıt.");
-    append("AURA demo", result.reply);
+    append(preview ? "AURA" : "AURA demo", result.reply);
     statusLine.textContent = "";
   } catch {
     if (pending !== request) return;
     if (!input.value.trim()) input.value = message;
-    statusLine.textContent = "Demo yanıt vermedi. Mesajı yeniden gönderebilirsin.";
+    statusLine.textContent = preview
+      ? "Yerel AURA yanıt vermedi. Core ve yerel modeli kontrol edip mesajı yeniden gönderebilirsin."
+      : "Demo yanıt vermedi. Mesajı yeniden gönderebilirsin.";
   } finally {
     clearTimeout(timeout);
     if (pending === request) endWait();
