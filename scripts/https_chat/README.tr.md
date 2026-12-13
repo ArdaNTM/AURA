@@ -31,5 +31,13 @@ Core’u veya modelini kurmaz, başlatmaz, yeniden yapılandırmaz.
    gerekmez. İptal, Core’a ulaşmış çıkarımı durdurmaz; ağ geçidi yanıtı
    göndermeden önce izni yeniden kontrol eder.
 
-Uç yalnızca metin sohbeti sunar. Streaming, ortak hafıza, kalıcı görevler,
+Uç yalnızca metin sohbeti sunar. Ortak hafıza, kalıcı görevler,
 cihazlar arası erişim, ana AURA arayüzü ve Oracle kurulumu bu sürümde yoktur.
+
+Tarayıcı yanıtı tamamlanmadan metin parçalarını gösterebilir. Akış için cihaz
+geçidi ile Core'u birlikte güncelle. Eski Core akış döndürmezse aynı istek
+otomatik tekrarlanmaz. Geçit her parçada cihaz iznini tekrar denetler; iptal
+edilen anahtara sonraki metin parçası gönderilmez. “Yanıtı durdur” tarayıcıda
+beklemeyi hemen bırakır; yerel sağlayıcının zaten başlamış işi, bağlantı
+kesildiğini fark etmesine veya zaman aşımına bağlı olarak sürebilir.
+Tamamlanmayan yanıtlar başarılı sayılmaz.

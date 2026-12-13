@@ -24,14 +24,14 @@ TWO = "aura-web-" + "b" * 43
 
 
 @contextmanager
-def conversation():
+def conversation(gate):
     if os.environ.get("AURA_GATEWAY_REAL_CORE_FIXTURE") == "1":
         sys.path.insert(0, str(ROOT / "scripts" / "local_chat_demo"))
         try:
             from core_fixture import isolated_reply
         finally:
             sys.path.pop(0)
-        with isolated_reply(service_token=CORE_KEY) as port:
+        with isolated_reply(service_token=CORE_KEY, stream_gate=gate) as port:
             yield port
         return
 
@@ -43,8 +43,21 @@ def conversation():
             if (self.path != "/api/device/conversation"
                     or self.headers.get("X-AURA-Conversation-Token") != CORE_KEY
                     or "Authorization" in self.headers or "Origin" in self.headers
-                    or json.loads(self.rfile.read(int(self.headers["Content-Length"]))) != {"message": "selam"}):
+                    or set(json.loads(self.rfile.read(int(self.headers["Content-Length"])))) != {"message"}):
                 self.send_error(403)
+                return
+            if self.headers.get("Accept") == "application/x-ndjson":
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson")
+                self.end_headers()
+                for idx, item in enumerate(({"delta": "Merhaba"}, {"delta": ", test yanıtı."}, {"done": True})):
+                    if idx == 1:
+                        gate.wait(timeout=2)
+                    try:
+                        self.wfile.write((json.dumps(item, ensure_ascii=False) + "\n").encode())
+                        self.wfile.flush()
+                    except OSError:
+                        return
                 return
             body = json.dumps({"assistant_reply": "Merhaba, test yanıtı."}).encode("utf-8")
             self.send_response(200)
@@ -66,7 +79,8 @@ def conversation():
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux/openssl")
 class GatewayEntry(unittest.TestCase):
     def test_https_fixed_core_conversation_and_revocation(self):
-        with tempfile.TemporaryDirectory() as tmp, conversation() as core_port:
+        gate = threading.Event()
+        with tempfile.TemporaryDirectory() as tmp, conversation(gate) as core_port:
             d = Path(tmp)
             cert, key = d / "tls.crt", d / "tls.key"
             subprocess.run(
@@ -126,6 +140,31 @@ class GatewayEntry(unittest.TestCase):
                     self.assertEqual(status, 200)
                     self.assertIn("Merhaba", json.loads(payload)["reply"])
                     self.assertEqual(request(token=TWO)[0], 200)
+
+                    def begin_stream(conn, token):
+                        conn.request("POST", "/chat/reply", body='{"message":"selam"}', headers={
+                            "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+                            "Origin": origin, "Accept": "application/x-ndjson",
+                        })
+                        stream = conn.getresponse()
+                        self.assertEqual(stream.status, 200)
+                        self.assertIn("application/x-ndjson", stream.getheader("Content-Type"))
+                        self.assertIn("Merhab", json.loads(stream.readline())["delta"])
+                        return stream
+
+                    with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)) as conn:
+                        # First text actually arrives while the provider still holds the remainder.
+                        with begin_stream(conn, ONE) as reply:
+                            self.assertFalse(gate.is_set())
+                            authorize(TWO)
+                            gate.set()
+                            self.assertEqual(json.loads(reply.readline()), {"error": "authorization_revoked"})
+                    self.assertEqual(request(token=ONE)[0], 401)
+                    with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)) as conn:
+                        with begin_stream(conn, TWO) as reply:
+                            tail = [json.loads(line) for line in reply]
+                            self.assertTrue(tail[-1]["done"])
+                            self.assertNotIn(CORE_KEY, str(tail))
                     if chrome := os.environ.get("AURA_GATEWAY_CHROMIUM"):
                         from playwright.sync_api import sync_playwright
                         with sync_playwright() as pw:
@@ -138,8 +177,12 @@ class GatewayEntry(unittest.TestCase):
                                 page.goto(origin)
                                 page.get_by_label("Bu cihazın sohbet anahtarı").fill(TWO)
                                 page.get_by_label("Mesajın").fill("Merhaba AURA")
+                                gate.clear()
                                 page.get_by_role("button", name="Gönder").click()
                                 page.get_by_role("log").get_by_text("AURA: ", exact=False).wait_for(timeout=7000)
+                                page.get_by_role("button", name="Yanıtı durdur").click(timeout=1500)
+                                self.assertIn("durduruldu", page.get_by_role("status").inner_text())
+                                gate.set()
                                 page.get_by_role("button", name="Anahtarı ve sohbeti temizle").click()
                                 self.assertEqual(page.get_by_label("Bu cihazın sohbet anahtarı").input_value(), "")
                                 self.assertEqual(page.get_by_role("log").inner_text(), "")

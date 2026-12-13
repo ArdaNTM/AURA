@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import aclosing
 import hmac
 import json
 import os
@@ -9,7 +10,7 @@ import re
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from aura_core.application.device_sessions import ConversationDeviceSessions
 from aura_core.application.semantic_intent_review import numeric_loopback_base
@@ -60,6 +61,78 @@ async def _read_json(response: httpx.Response) -> dict:
     return decoded
 
 
+async def _verified_model(client: httpx.AsyncClient, base: str, model: str) -> None:
+    async with client.stream("POST", base + "/api/show", json={"model": model}) as response:
+        metadata = await _read_json(response)
+    capabilities = metadata.get("capabilities")
+    info = metadata.get("model_info")
+    if (metadata.get("remote_host") or metadata.get("remote_model")
+            or not isinstance(capabilities, list) or "completion" not in capabilities
+            or not isinstance(info, dict) or not info):
+        raise ValueError("Local model not verified")
+
+
+def _model_request(model: str, max_tokens: int, message: str, *, stream: bool) -> dict:
+    return {
+        "model": model, "stream": stream,
+        "messages": [
+            {"role": "system", "content": _STATIC_PROMPT},
+            {"role": "user", "content": message},
+        ],
+        "options": {"temperature": 0.3, "num_predict": max_tokens},
+    }
+
+
+def _wire(event: dict) -> bytes:
+    return (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+
+
+async def _stream_infer(base: str, model: str, max_tokens: int, message: str, timeout: float):
+    async with asyncio.timeout(timeout), httpx.AsyncClient(
+        timeout=timeout, trust_env=False, follow_redirects=False,
+        headers={"Accept-Encoding": "identity"},
+    ) as client:
+        await _verified_model(client, base, model)
+        async with client.stream("POST", base + "/api/chat",
+                                 json=_model_request(model, max_tokens, message, stream=True)) as response:
+            response.raise_for_status()
+            if response.headers.get("content-encoding", "identity") != "identity":
+                raise ValueError("Invalid content encoding")
+            pending = b""
+            wire_bytes = characters = 0
+            visible = False
+            async for chunk in response.aiter_raw():
+                wire_bytes += len(chunk)
+                if wire_bytes > _MAX_BACKEND:
+                    raise ValueError("Stream byte limit")
+                lines = (pending + chunk).split(b"\n")
+                pending = lines.pop()
+                for line in lines:
+                    item = json.loads(line.decode("utf-8"), object_pairs_hook=_unique_pairs)
+                    if (not isinstance(item, dict) or type(item.get("done")) is not bool
+                            or any(item.get(k) for k in ("remote_host", "remote_model", "error"))):
+                        raise ValueError("Invalid stream reply")
+                    part = item.get("message")
+                    if (not isinstance(part, dict) or part.get("tool_calls")
+                            or not isinstance(part.get("content"), str)):
+                        raise ValueError("Expected text stream")
+                    delta = part["content"]
+                    delta.encode("utf-8")
+                    characters += len(delta)
+                    if characters > _MAX_REPLY:
+                        raise ValueError("Stream character limit")
+                    if delta:
+                        visible = visible or bool(delta.strip())
+                        yield {"delta": delta}
+                    if item["done"]:
+                        if not visible:
+                            raise ValueError("Empty stream")
+                        return
+                if len(pending) > _MAX_BACKEND:
+                    raise ValueError("Stream line limit")
+    raise ValueError("Incomplete stream")
+
+
 async def _infer(base: str, model: str, max_tokens: int, message: str, timeout: float) -> str:
     # Metadata must identify a local model before the prompt leaves this app.
     # A local Ollama daemon still must be operated with cloud disabled.
@@ -67,22 +140,8 @@ async def _infer(base: str, model: str, max_tokens: int, message: str, timeout: 
         timeout=timeout, trust_env=False, follow_redirects=False,
         headers={"Accept-Encoding": "identity"},
     ) as client:
-        async with client.stream("POST", base + "/api/show", json={"model": model}) as response:
-            metadata = await _read_json(response)
-        capabilities = metadata.get("capabilities")
-        info = metadata.get("model_info")
-        if (metadata.get("remote_host") or metadata.get("remote_model")
-                or not isinstance(capabilities, list) or "completion" not in capabilities
-                or not isinstance(info, dict) or not info):
-            raise ValueError("Local model not verified")
-        payload = {
-            "model": model, "stream": False,
-            "messages": [
-                {"role": "system", "content": _STATIC_PROMPT},
-                {"role": "user", "content": message},
-            ],
-            "options": {"temperature": 0.3, "num_predict": max_tokens},
-        }
+        await _verified_model(client, base, model)
+        payload = _model_request(model, max_tokens, message, stream=False)
         async with client.stream("POST", base + "/api/chat", json=payload) as response:
             result = await _read_json(response)
     answer = result.get("message")
@@ -125,7 +184,7 @@ def install_device_conversation(
     busy = asyncio.Lock()
 
     @app.post(PATH, include_in_schema=False)
-    async def device_conversation(request: Request) -> JSONResponse:
+    async def device_conversation(request: Request):
         if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
             return _error(403, "loopback_required")
 
@@ -185,6 +244,38 @@ def install_device_conversation(
             if session_bearer is not None and trusted_sessions is not None:
                 if trusted_sessions.authenticate(session_bearer) is None:
                     return _error(401, "conversation_auth_required")
+            if request.headers.getlist("accept") == ["application/x-ndjson"]:
+                async def events():
+                    def still_authorized() -> bool:
+                        return (session_bearer is None or
+                                trusted_sessions is not None and
+                                trusted_sessions.authenticate(session_bearer) is not None)
+
+                    if busy.locked():
+                        yield _wire({"error": "conversation_busy"})
+                        return
+                    async with busy:
+                        try:
+                            if not still_authorized():
+                                yield _wire({"error": "conversation_auth_required"})
+                                return
+                            async with aclosing(_stream_infer(
+                                base, model, min(runtime.max_tokens or 256, 256),
+                                message, min(backend.timeout, 30),
+                            )) as upstream:
+                                async for event in upstream:
+                                    if not still_authorized():
+                                        yield _wire({"error": "conversation_auth_required"})
+                                        return
+                                    yield _wire(event)
+                            if still_authorized():
+                                yield _wire({"done": True})
+                            else:
+                                yield _wire({"error": "conversation_auth_required"})
+                        except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
+                            yield _wire({"error": "conversation_model_unavailable"})
+
+                return StreamingResponse(events(), media_type="application/x-ndjson", headers=_HEADERS)
             try:
                 answer = await _infer(base, model, min(runtime.max_tokens or 256, 256),
                                       message, min(backend.timeout, 30))
