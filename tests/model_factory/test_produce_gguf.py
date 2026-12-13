@@ -22,6 +22,58 @@ class ProduceGgufTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
 
+    @unittest.skipUnless(sys.platform == "linux", "Atomic publication requires Linux")
+    def test_fetch_source_checks_detached_pin_and_keeps_existing_tree(self):
+        upstream = self.root / "upstream"
+        upstream.mkdir()
+        real_run = subprocess.run
+
+        def run_git(*args):
+            return real_run(["git", "-C", str(upstream), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+        run_git("init", "--template=")
+        (upstream / "convert_hf_to_gguf.py").write_text("# test converter\n", encoding="utf-8")
+        run_git("add", "convert_hf_to_gguf.py")
+        run_git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-m", "Pinned source")
+        commit = run_git("rev-parse", "HEAD")
+        output = self.root / "downloaded"
+        args = SimpleNamespace(output=output)
+        calls = []
+
+        def fixture_git(cmd, **kwargs):
+            calls.append(cmd)
+            if "fetch" in cmd:
+                self.assertIn("protocol.allow=never", cmd)
+                self.assertIn("protocol.https.allow=always", cmd)
+                self.assertEqual(cmd[-2:], [produce.LLAMA_UPSTREAM, produce.LLAMA_COMMIT])
+                self.assertEqual(kwargs["env"]["GIT_CONFIG_GLOBAL"], "/dev/null")
+                for name in ("HOME", "XDG_CONFIG_HOME"):
+                    config = Path(kwargs["env"][name])
+                    self.assertFalse(list(config.iterdir()))
+                    self.assertEqual(config.stat().st_mode & 0o777, 0o700)
+                    self.assertEqual(config.parent, Path(cmd[cmd.index("-C") + 1]).parent)
+                cmd = ["git", "-c", "protocol.file.allow=always", *cmd[1:-2],
+                       upstream.as_uri(), commit]
+            return real_run(cmd, **kwargs)
+
+        with patch.object(produce.subprocess, "run", side_effect=fixture_git):
+            # The fetch succeeds with different bytes, but does not publish
+            # or check out, and the same output remains available for retry.
+            with self.assertRaisesRegex(produce.Invalid, "eşleşmiyor"):
+                produce.fetch_source(args)
+            self.assertFalse(output.exists())
+            self.assertFalse(list(self.root.glob(".aura-llama-source-*")))
+            self.assertFalse(any("checkout" in cmd for cmd in calls))
+            with patch.object(produce, "LLAMA_COMMIT", commit):
+                self.assertEqual(produce.fetch_source(args),
+                                 {"status": "source_fetched_not_built", "llama_commit": commit})
+                self.assertEqual(output.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(produce.llama_source(output), output)
+                before = len(calls)
+                with self.assertRaisesRegex(produce.Invalid, "üzerine yazılmadı"):
+                    produce.fetch_source(args)
+                self.assertEqual(len(calls), before)
+
     def verify_cli(self, directory, sha):
         return subprocess.run([sys.executable, "-B", str(SCRIPTS / "produce_gguf.py"),
                                "verify-transfer", "--directory", str(directory),

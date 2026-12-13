@@ -79,6 +79,8 @@ daha büyük bağlam veya eğitim süresi için garanti verilmez.
 `bash "$ACT" gguf --help` ile sabit llama.cpp derlemesi, BF16 birleştirme,
 Importance Matrix, Q4_K_M/Q5_K_M, Ollama Modelfile ve SHA-256 aktarım
 paketi komutlarına eriş. [GGUF komutları](../../docs/22_IMPLEMENTATION/AURA_MODEL_FACTORY_GGUF.tr.md).
+Kaynağı elle tag seçmeden hazırlamak için `bash "$ACT" gguf fetch-source --output "$LLAMA_KAYNAK"`
+çalıştır. Bu adım yalnız sabit herkese açık Git commit’ini indirir; derleme ayrı komuttur.
 Sonra iki kurulmuş yerel model ve ayrı onaylı Türkçe test kümesiyle
 `bash "$ACT" evaluate --help` üzerinden gerçek model kıyasını çalıştır.
 Ne paket oluşturmak ne de aktarım özetini doğrulamak kendi başına model

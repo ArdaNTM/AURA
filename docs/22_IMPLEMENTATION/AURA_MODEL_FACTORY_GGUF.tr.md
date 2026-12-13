@@ -14,12 +14,14 @@ CUDA eğitim ortamı ve RAM/VRAM kabulü ayrıdır. Süre ve tepe bellek 4B ile 
 
 Ayrı Python 3.12 Model Factory ortamı, Git, C++ derleyicisi ve CMake gereklidir.
 Kurulum komutu git ile yalnızca herkese açık **kaynak kodunu indirir**.
-Tag'in hedefi sabit 40 haneli commit ile komut içinde ayrıca karşılaştırılır.
+Yalnız sabit 40 haneli commit indirilir ve checkout öncesinde doğrulanır.
+Başarılı kaynak ağacı özel bir dizine, mevcut dosyaların üzerine yazmadan
+yayımlanır. Kesilen indirmeyi aynı hedefle yeniden başlatabilirsin.
 Derleme için boş yeni bir dizin seç; kaynak ağacına derleme yapma.
 
 ```bash
-git clone --depth 1 --branch b7580 https://github.com/ggml-org/llama.cpp.git "$AURA_MF_ROOT/llama-b7580"
-python -B scripts/model_factory/produce_gguf.py build \
+bash "$ACT" gguf fetch-source --output "$AURA_MF_ROOT/llama-b7580"
+bash "$ACT" gguf build \
   --llama-src "$AURA_MF_ROOT/llama-b7580" --build-dir "$AURA_MF_ROOT/llama-build" --jobs 2
 ```
 

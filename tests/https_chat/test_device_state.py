@@ -1,5 +1,6 @@
 """Portable device records, with no transfer of the device credential registry."""
 import fcntl
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -62,6 +63,52 @@ class DeviceState(unittest.TestCase):
                         path = root / group / name
                         self.assertEqual(path.read_bytes(), raw.encode())
                         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+
+    def test_file_device_export_reads_only_chosen_account_and_publishes_sealed(self):
+        try:
+            import cryptography.hazmat.primitives.ciphers.aead  # noqa: F401
+        except ImportError:
+            self.skipTest("Encrypted device archives require cryptography")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            tasks, clips, keys, output = (root / name for name in ("tasks", "clips", "keys", "backup"))
+            for directory in (tasks, clips, keys, output):
+                directory.mkdir(mode=0o700)
+            other = clips / (sha256(b"other-account").hexdigest() + ".json")
+            other.write_bytes(b"malformed unrelated account is not part of this migration")
+            other.chmod(0o600)
+            task = tasks / ("tasks-" + sha256(b"my-account").hexdigest() + ".json")
+            task.write_text(TASKS, encoding="utf-8")
+            task.chmod(0o600)
+            key = keys / "device.key"
+            key.write_bytes(os.urandom(32))
+            key.chmod(0o600)
+            archive = output / "device.auraenc"
+            export = ["export-file-device-for-postgres", "--tasks-dir", tasks, "--saved-chat-dir", clips,
+                      "--target", archive, "--encryption-key-file", key, "--account"]
+            self.assertEqual(self.command(*export, "missing-account").returncode, 2)
+            self.assertFalse(archive.exists())
+            busy = os.open(tasks, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(busy, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertEqual(self.command(*export, "my-account").returncode, 2)
+                self.assertFalse(archive.exists())
+            finally:
+                os.close(busy)
+            proof = self.command(*export, "my-account")
+            self.assertEqual(proof.returncode, 0, proof.stderr)
+            manifest = json.loads(proof.stdout)
+            self.assertEqual(manifest["groups"], {"tasks": 1, "clips": 0})
+            self.assertEqual(archive.stat().st_mode & 0o777, 0o600)
+            ciphertext = archive.read_bytes()
+            self.assertNotIn(TASKS.encode(), ciphertext)
+            self.assertNotIn("my-account".encode(), proof.stdout + proof.stderr)
+            self.assertEqual(self.command(*export, "my-account").returncode, 2)
+            self.assertEqual(archive.read_bytes(), ciphertext)
+            self.assertEqual(task.read_text(encoding="utf-8"), TASKS)
+            verified = self.command("verify-postgres-device", "--source", archive, "--expected-fingerprint",
+                                    manifest["fingerprint"], "--encryption-key-file", key, "--account", "my-account")
+            self.assertEqual(verified.returncode, 0, verified.stderr)
 
     def test_reject_registry_files_symlink_and_invalid_schema(self):
         with tempfile.TemporaryDirectory() as td:

@@ -670,3 +670,33 @@ Kapsama oturum kayıtları, tarayıcı anahtarları, veritabanı parolaları,
 otomatik sohbet geçmişi, model ve Core depoları girmez. Araç canlı
 geçidi, Oracle'ı veya model bağlantısını değiştirmez. Geri gelen
 sohbetler ancak kullanıcı açıkça seçerse modele aktarılır.
+
+### Dosya tabanlı cihaz kayıtlarını PostgreSQL'e taşı
+
+Var olan AURA cihaz görevlerini ve elle kaydedilmiş sohbetleri yeni
+PostgreSQL kurulumuna taşımak için eski geçidin v1 hesap kimliğini ve
+iki özel kayıt dizinini kullan. Önce eski geçide yeni kayıt girişini
+durdur. Komut iki dizini aynı sırada kilitler, yalnız seçilen hesabın
+kayıtlarını okur ve aynı PostgreSQL kurtarma biçiminde tek şifreli dosya
+üretir. Eski veriler değiştirilmez; PostgreSQL bağlantısı, görev/sohbet
+anahtarları, tarayıcı oturumları veya Owner anahtarı aktarılmaz. İki
+kaynak dizin de zorunludur, ancak seçilen hesabın gruplarından biri
+boş olabilir. İki grup da boşsa dosya üretmez. Özgün kimlikler, içerik,
+görev durumları ve her listenin sırası korunur. Eski dosya biçiminde
+oluşturma tarihi bulunmadığından tarih alanı dışa aktarım sırasında
+listenin sırasına uygun olarak oluşturulur.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py export-file-device-for-postgres \
+  --tasks-dir "$ESKI_OZEL_GOREV_DIZINI" --saved-chat-dir "$ESKI_OZEL_SOHBET_DIZINI" \
+  --account "$AURA_CIHAZ_HESABI" --encryption-key-file "$OZEL_ANAHTAR_DIZINI/cihaz-kurtarma.key" \
+  --target "$OZEL_UST_DIZIN/aktarim.auraenc"
+```
+
+Makbuzdaki güvenilir özeti ayrı kanaldan taşı. Yukarıdaki
+`verify-postgres-device` komutuyla dosyayı çevrimdışı doğrula ve aynı
+hesap adıyla `restore-postgres-device` kullan. Hedefin iki tablosunda
+da bu hesap boş olmalı; ekleme atomiktir. Yeni geçide geçmeden önce
+iki cihaz anahtarıyla aynı görev durumlarını ve sohbet sırasını açıp
+kontrol et. Geçit ayarlarını bu komut değiştirmez. Geri dönüş için eski
+dizinleri ve eski kurulum ayarlarını ayrıca koru.

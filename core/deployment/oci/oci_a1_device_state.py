@@ -5,7 +5,7 @@ import argparse
 import asyncio
 from contextlib import ExitStack, contextmanager
 import ctypes
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import fcntl
 import hmac
 from hashlib import sha256
@@ -221,6 +221,7 @@ PG_DEVICE_MAGIC = b"AURA-PG-DEVICE-AES256GCM-V1\0"
 PG_DEVICE_SEALED_DOMAIN = b"aura-postgres-device-paired-aes-gcm-v1\0"
 PG_DEVICE_KEY_DOMAIN = b"aura-postgres-device-paired-aes-256-gcm-key-v1"
 PG_DEVICE_LIMIT = PG_LIMIT + PG_CLIP_LIMIT + 4096
+FILE_MIGRATION = "export-file-device-for-postgres"
 PG_ACTIONS = ("backup-postgres", "restore-postgres", "backup-postgres-clips", "restore-postgres-clips",
               "backup-postgres-device", "restore-postgres-device", "verify-postgres-device")
 
@@ -531,6 +532,50 @@ def pg_command(args):
             **({"cipher": "AES-256-GCM"} if sealed else {})}
 
 
+def export_file_device(args):
+    """Seal one legacy v1 account for the existing atomic PostgreSQL restore."""
+    if not SESSION_ID.fullmatch(args.account):
+        raise ValueError("Açık ve geçerli v1 sunucu hesap kimliği gerekli.")
+    locations = {"tasks": checked_dir(args.tasks_dir), "clips": checked_dir(args.saved_chat_dir)}
+    target, target_parent = pg_file(args.target, sealed=True)
+    key_parent = checked_dir(args.encryption_key_file.parent)
+    for location in locations.values():
+        if target.is_relative_to(location) or key_parent.is_relative_to(location):
+            raise ValueError("Yedek ve anahtar kaynak kayıt dizinlerinin dışında olmalı.")
+    key = pg_encryption_key(args.encryption_key_file, target_parent)
+    digest = sha256(args.account.encode("ascii")).hexdigest()
+    items = {}
+    with ExitStack() as stack:
+        directories = {name: stack.enter_context(private_directory(path)) for name, path in locations.items()}
+        if len(set(map(identity, directories.values()))) != len(directories):
+            raise ValueError("Görev ve sohbet kaynak dizinleri ayrı olmalı.")
+        for directory in sorted(directories.values(), key=identity):
+            lock(directory)
+        # Legacy file rows have no timestamps. The migration time plus row
+        # offsets preserves each original list order even for unordered IDs.
+        captured = datetime.now(timezone.utc)
+        for group, directory in directories.items():
+            tasks = group == "tasks"
+            filename = ("tasks-" if tasks else "") + digest + ".json"
+            try:
+                raw = saved_raw(directory, filename, tasks=tasks)
+            except FileNotFoundError:
+                rows = []
+            else:
+                rows = saved_decode(raw, tasks=tasks)
+            items[group] = [{**row, "created_at": pg_instant(captured + timedelta(microseconds=index))}
+                            for index, row in enumerate(rows)]
+    if not any(items.values()):
+        raise ValueError("Seçilen hesapta taşınabilir cihaz kaydı bulunmadı.")
+    plaintext = pg_encode({"schema": PG_DEVICE_SCHEMA, "account": args.account, **items})
+    rows = pg_device_document(plaintext, args.account)
+    envelope = pg_seal(plaintext, key, combined=True)
+    pg_write(target, envelope, sealed=True)
+    return {"status": "file_device_exported_offline", "scope": "one_postgres_device_task_and_clip_account",
+            "records": sum(map(len, rows.values())), "groups": {name: len(group) for name, group in rows.items()},
+            "fingerprint": pg_fingerprint(envelope, sealed=True, combined=True), "cipher": "AES-256-GCM"}
+
+
 def main():
     parser = argparse.ArgumentParser(description="Cihaz görevlerini ve sohbet kayıtlarını çevrimdışı yedekle.")
     commands = parser.add_subparsers(dest="action", required=True)
@@ -542,6 +587,10 @@ def main():
     load.add_argument("--source", type=Path, required=True)
     load.add_argument("--target", type=Path, required=True)
     load.add_argument("--expected-fingerprint", required=True)
+    migrate = commands.add_parser(FILE_MIGRATION)
+    for name in ("tasks-dir", "saved-chat-dir", "target", "encryption-key-file"):
+        migrate.add_argument("--" + name, type=Path, required=True)
+    migrate.add_argument("--account", required=True)
     for name in PG_ACTIONS:
         command = commands.add_parser(name)
         if name != "verify-postgres-device":
@@ -555,6 +604,9 @@ def main():
             command.add_argument("--expected-fingerprint", required=True)
     args = parser.parse_args()
     try:
+        if args.action == FILE_MIGRATION:
+            print(json.dumps(export_file_device(args), sort_keys=True))
+            return 0
         if args.action in PG_ACTIONS:
             print(json.dumps(pg_command(args), sort_keys=True))
             return 0
@@ -566,6 +618,8 @@ def main():
         else:
             snapshot = restore(args.source, args.target, args.expected_fingerprint)
     except (ImportError, OSError, ValueError, OverflowError, RecursionError):
+        if args.action == FILE_MIGRATION:
+            parser.exit(2, "Cihaz kayıtları dışa aktarılamadı. Hesabı, özel kaynak dizinlerini, ayrı anahtarı ve yeni .auraenc hedefini kontrol et.\n")
         if args.action == "verify-postgres-device":
             parser.exit(2, "Cihaz yedeği doğrulanamadı; özel dosyaları, hesabı, anahtarı ve güvenilen özeti kontrol et.\n")
         if args.action in PG_ACTIONS:

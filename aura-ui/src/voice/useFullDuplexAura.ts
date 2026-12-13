@@ -369,10 +369,12 @@ export function useFullDuplexAura(
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
       if (document.hidden) throw new Error("Mikrofon için AURA açık sekmede olmalı.");
-      // Explicitly require 16 kHz in PCM mode; never mislabel device PCM as 16k.
-      context = pcmModeRef.current ? new AudioContext({ sampleRate: 16000 }) : new AudioContext();
-      if (pcmModeRef.current && context.sampleRate !== 16000) {
-        throw new Error("16 kHz capture is not supported by the active audio device");
+      // Use the device's native rate, including browsers that reject a 16 kHz
+      // context. Only the worklet's downsampled 16 kHz packets reach the server.
+      context = new AudioContext();
+      if (pcmModeRef.current && (!Number.isInteger(context.sampleRate)
+        || context.sampleRate < 16000 || context.sampleRate > 192000)) {
+        throw new Error("Bu cihaz akustik uyandırma için uygun bir ses örnekleme hızı sunmuyor.");
       }
       const source = context.createMediaStreamSource(stream);
       const analyser = context.createAnalyser();
@@ -380,7 +382,7 @@ export function useFullDuplexAura(
       source.connect(analyser);
       if (pcmModeRef.current) {
         if (!context.audioWorklet) {
-          throw new Error("AudioWorklet is required for streaming 100ms PCM");
+          throw new Error("Bu tarayıcı akustik uyandırma için gereken ses işlemcisini desteklemiyor.");
         }
         await context.audioWorklet.addModule("/aura-pcm-worklet.js");
         if (document.hidden) throw new Error("Mikrofon için AURA açık sekmede olmalı.");

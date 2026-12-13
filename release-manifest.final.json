@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T14:50:24.891878+00:00",
-  "git_commit": "7f178e8e52f7a4cdbc25178511aa6bac1c47b9e5",
+  "generated_at": "2026-12-13T15:11:15.802055+00:00",
+  "git_commit": "6d2184b33aa38b532baeac613c96d014a9874f41",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:5a8d92bd2e2b4952d9d01ed8ba9fd8e67a8cd370096aad0cdcb0569329e95193",
+  "release_digest": "sha256:0ecee6901ad5fc7efba668ea6b734a919c5ae7968daf55f40909d444b295bfdb",
   "file_count": 696,
   "files": [
     {
@@ -110,7 +110,7 @@
     },
     {
       "path": "aura-ui/public/aura-pcm-worklet.js",
-      "sha256": "e214eb93c9e7e94fb8f2f2db458c8a0e300e799e2c811fdea3ea64ed3e19d88b"
+      "sha256": "5ca9fcf56b19a68e238b6a0b80c8a8d193e59d7575aa4c325777edf366338bd4"
     },
     {
       "path": "aura-ui/public/aura-recovery.css",
@@ -642,7 +642,7 @@
     },
     {
       "path": "aura-ui/src/voice/useFullDuplexAura.ts",
-      "sha256": "2206ee33f1274fc8ba33281303b771a3c9fa1278f77ce562e52e0b877f07e90c"
+      "sha256": "7f42cd47bb4a498606d44bc3f72f10190c2a915d10cf59e99f92cad9a94c2646"
     },
     {
       "path": "aura-ui/src/voice/useSpeechReplay.ts",
@@ -754,7 +754,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "e00aa94167f0f08755c55483b0b60626c2175ec9dfd32073f937f7775ceee786"
+      "sha256": "cee18c515e69ed6798575bf8d99641970cd4fe724081b728b8dc52fdc68ecbb9"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -778,7 +778,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_device_state.py",
-      "sha256": "3f04ff0c975f076af20fbddd28d3bc7a8b8acb97a884ad8e3bb94794a7657ff6"
+      "sha256": "dc2211d11c4fda497b695583051596e24b3916a28bcb3b7f9ae5db0eda5bacbe"
     },
     {
       "path": "core/deployment/oci/oci_a1_host.py",

@@ -23,6 +23,7 @@ from plan_training import MODEL_ID, bounded_int
 from verify_dataset import MAX_ARTIFACT_BYTES, verify
 
 LLAMA_COMMIT = "2d6c00a9b8bb4d72f4f43c6521ff1061088e2c2c"  # upstream b7580
+LLAMA_UPSTREAM = "https://github.com/ggml-org/llama.cpp.git"
 QUANTS = tuple(inspect_gguf.QUANTS)
 TOOLS = ("llama-imatrix", "llama-quantize")
 MANIFEST = "AURA-GGUF-TRANSFER.json"
@@ -182,6 +183,68 @@ def llama_source(path: Path) -> Path:
     if tracked != "convert_hf_to_gguf.py":
         raise Invalid("Sabit llama.cpp dönüştürücüsü bulunamadı.")
     return path
+
+
+def fetch_source(args) -> dict:
+    """Acquire the pinned converter and sources without changing an existing checkout."""
+    parent = trusted_dir(args.output.parent)
+    if args.output.name in {"", ".", ".."}:
+        raise Invalid("Yeni llama.cpp kaynak dizini adı gerekli.")
+    target = parent / args.output.name
+    if target.exists() or target.is_symlink():
+        raise Invalid("Kaynak dizini zaten var; üzerine yazılmadı.")
+
+    # Use only the fixed public HTTPS upstream. Do not use ambient Git config,
+    # credentials, hooks, checked-out submodules, or user checkout filters.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT="0",
+               GIT_NO_REPLACE_OBJECTS="1", GIT_ASKPASS="/bin/false")
+    options = [
+        "-c", "core.hooksPath=" + os.devnull, "-c", "credential.helper=",
+        "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+        "-c", "http.sslVerify=true", "-c", "http.followRedirects=false",
+        "-c", "core.fsync=committed", "-c", "submodule.recurse=false",
+    ]
+
+    def git(stage, *operation, capture=False, timeout=30):
+        result = subprocess.run(["git", *options, "-C", str(stage), *operation],
+                                env=env, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+                                check=True, timeout=timeout, text=True)
+        return result.stdout.strip() if capture else None
+
+    with tempfile.TemporaryDirectory(prefix=".aura-llama-source-", dir=parent) as work:
+        stage = Path(work) / "source"
+        home = Path(work) / "home"
+        xdg_config = Path(work) / "config"
+        for directory in (stage, home, xdg_config):
+            directory.mkdir(mode=0o700)
+        env.update(HOME=str(home), XDG_CONFIG_HOME=str(xdg_config))
+        git(stage, "init", "--template=")
+        print("Sabit llama.cpp kaynak kodu alınıyor…", file=sys.stderr, flush=True)
+        git(stage, "fetch", "--no-tags", "--no-recurse-submodules", "--depth=1", LLAMA_UPSTREAM,
+            LLAMA_COMMIT, timeout=300)
+        if git(stage, "rev-parse", "--verify", "FETCH_HEAD^{commit}", capture=True) != LLAMA_COMMIT:
+            raise Invalid("İndirilen llama.cpp commit'i sabit sürümle eşleşmiyor.")
+        git(stage, "checkout", "--detach", LLAMA_COMMIT, timeout=90)
+        if (git(stage, "rev-parse", "--verify", "HEAD", capture=True) != LLAMA_COMMIT
+                or git(stage, "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching",
+                       capture=True)
+                or git(stage, "ls-files", "convert_hf_to_gguf.py", capture=True) != "convert_hf_to_gguf.py"):
+            raise Invalid("Sabit llama.cpp kaynak ağacı eksik veya temiz değil.")
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        parent_fd = os.open(parent, flags)
+        try:
+            work_fd = os.open(work, flags)
+            try:
+                rename_no_replace(work_fd, stage.name, parent_fd, target.name)
+                os.fsync(parent_fd)
+                os.fsync(work_fd)
+            finally:
+                os.close(work_fd)
+        finally:
+            os.close(parent_fd)
+    return {"status": "source_fetched_not_built", "llama_commit": LLAMA_COMMIT}
 
 
 def invoke(label: str, cmd: list[str], cwd: Path) -> None:
@@ -590,6 +653,8 @@ def verify_transfer(args) -> dict:
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Yerel Model Factory: BF16, GGUF, Importance Matrix ve aktarım")
     commands = p.add_subparsers(dest="step", required=True)
+    src = commands.add_parser("fetch-source", help="Sabit llama.cpp commit’ini özel yeni dizine indir")
+    src.add_argument("--output", required=True, type=Path)
     b = commands.add_parser("build", help="Sabit llama.cpp kaynaklarından CPU araçlarını derle")
     b.add_argument("--llama-src", required=True, type=Path)
     b.add_argument("--build-dir", required=True, type=Path)
@@ -635,7 +700,7 @@ def main() -> int:
     if sys.platform != "linux":
         p.exit(2, "Ayrı Linux veya WSL2 Model Factory ortamı gerekli.\n")
     try:
-        report = {"build": build, "merge": merge, "quantize": quantize, "prepare": prepare,
+        report = {"fetch-source": fetch_source, "build": build, "merge": merge, "quantize": quantize, "prepare": prepare,
                   "quantize-prepared": quantize_prepared, "from-run": from_run, "verify-transfer": verify_transfer}[args.step](args)
     except (Invalid, gate.ValidationError, inspect_gguf.Invalid) as exc:
         p.exit(2, f"{exc}\n")

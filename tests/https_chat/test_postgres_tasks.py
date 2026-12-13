@@ -476,6 +476,60 @@ class PostgresTaskAcceptance(unittest.TestCase):
                         await admin.close()
 
                 asyncio.run(combined_roundtrip())
+
+                # Migrate real file-backed records to the empty account in
+                # native PostgreSQL, then read via the two device sessions.
+                select("migration-account", DEVICE_KEYS)
+                file_tasks, file_clips = folder / "legacy-tasks", folder / "legacy-clips"
+                for directory in (file_tasks, file_clips):
+                    directory.mkdir(mode=0o700)
+                endpoints = gateway[:-2]
+                with process([*endpoints, "--tasks-dir", str(file_tasks), "--saved-chat-dir", str(file_clips)]):
+                    self.assertEqual(await_rows(first), (200, {"tasks": []}))
+                    self.assertEqual(request(first, "create", {"title": "İlk görev"})[0], 200)
+                    self.assertEqual(request(first, "create", {"title": "İkinci görev"})[0], 200)
+                    old_tasks = await_rows(first)[1]["tasks"]
+                    self.assertEqual(request(first, "complete", {"id": old_tasks[0]["id"]})[0], 200)
+                    old_tasks = await_rows(first)
+                    for text in ("Önce bunu hatırla", "Sonra bunu hatırla"):
+                        self.assertEqual(request(first, "save", {"message": text, "answer": "Kaydettim."},
+                                                 category="/chat/saved/")[0], 200)
+                    old_clips = request(second, "list", category="/chat/saved/")
+                old_bytes = {path: path.read_bytes() for directory in (file_tasks, file_clips)
+                             for path in directory.iterdir()}
+                migration = clip_backup_dir / "migration.auraenc"
+                scope = ["--account", "migration-account", "--encryption-key-file", str(master)]
+                cmd = [*cli, "export-file-device-for-postgres", *scope, "--tasks-dir", str(file_tasks),
+                       "--saved-chat-dir", str(file_clips), "--target", str(migration)]
+                exported = subprocess.run(cmd, capture_output=True, timeout=8)
+                self.assertEqual(exported.returncode, 0, exported.stderr)
+                receipt_migration = json.loads(exported.stdout)
+                self.assertEqual(receipt_migration["groups"], {"tasks": 2, "clips": 2})
+                self.assertNotIn("İlk görev".encode(), migration.read_bytes())
+                self.assertEqual({path: path.read_bytes() for path in old_bytes}, old_bytes)
+                archive_inputs = ["--source", str(migration), "--expected-fingerprint", receipt_migration["fingerprint"]]
+                verification = subprocess.run([*cli, "verify-postgres-device", *scope, *archive_inputs],
+                                              capture_output=True, timeout=8)
+                self.assertEqual(verification.returncode, 0, verification.stderr)
+                migration_restore = [*cli, "restore-postgres-device", "--config", str(combined_target),
+                                     *scope, *archive_inputs]
+                imported = subprocess.run(migration_restore, capture_output=True, timeout=8)
+                self.assertEqual(imported.returncode, 0, imported.stderr)
+                self.assertEqual(subprocess.run(migration_restore, capture_output=True, timeout=8).returncode, 2)
+                pg_moved = [*endpoints, "--tasks-postgres-config", str(combined_target.with_name("migrated-tasks.json")),
+                            "--saved-chat-postgres-config", str(combined_target.with_name("migrated-clips.json"))]
+                for path, role in [(combined_target.with_name("migrated-tasks.json"), "aura_device_tasks"),
+                                   (combined_target.with_name("migrated-clips.json"), "aura_device_clips")]:
+                    path.write_text(json.dumps({**json.loads(combined_target.read_bytes()), "user": role}))
+                    path.chmod(0o600)
+                pg_second = [str(other_web_port) if value == str(web_port) else value for value in pg_moved]
+                with process(pg_moved), process(pg_second):
+                    self.assertEqual(await_rows(first), old_tasks)
+                    self.assertEqual(await_rows(second, other_web_port), old_tasks)
+                    self.assertEqual(request(second, "list", category="/chat/saved/", target_port=other_web_port),
+                                     old_clips)
+                    self.assertEqual(request(first, "list", category="/chat/saved/"), old_clips)
+                select("my-account", DEVICE_KEYS)
                 snapshot = folder / "snapshot.json"
                 export = [*cli, "backup-postgres", "--config", str(config), "--account", "my-account",
                           "--target", str(snapshot)]
