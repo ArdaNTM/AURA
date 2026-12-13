@@ -63,7 +63,12 @@ try {
       assert.equal(headers["content-type"], "audio/wav");
       assert.equal(wav.readUInt32LE(24), 16000);
       assert.equal(wav.readUInt32LE(40), wav.length - 44);
-      if (halt) { entered(); await halt; }
+      if (halt) {
+        entered();
+        await halt;
+        // Deliver a late response without blocking the new key's independent status check.
+        return route.fulfill({ json: { text: phrase } });
+      }
       if (sttError) return route.fulfill({ status: 503 });
       const runner = process.env.AURA_TEST_NATIVE_WHISPER_COMMAND;
       transcript = runner ? execFileSync(runner, [], { input: wav, encoding: "utf8", timeout: 20000 }).trim() : phrase;
@@ -89,7 +94,7 @@ try {
   const button = name => page.getByRole("button", { name, exact: true });
   const keyInput = page.getByLabel("Bu cihazın sohbet anahtarı");
   const mode = page.getByRole("checkbox", { name: /Tek adımda sesli sohbet/ });
-  const audio = page.getByRole("checkbox", { name: /Yeni yanıtları sesli oku/ });
+  const audio = page.getByRole("checkbox", { name: /^Yeni yanıtları sesli oku/ });
   const draft = page.getByLabel("Mesajın");
   const direct = button("Kaydı sohbete gönder");
   const review = page.getByLabel("Yazıya çevrilen kayıt");
