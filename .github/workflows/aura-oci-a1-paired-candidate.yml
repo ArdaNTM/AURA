@@ -1,0 +1,80 @@
+name: AURA Oracle paired candidate reproducibility
+on:
+  pull_request:
+    paths:
+      - ".gitattributes"
+      - ".github/workflows/aura-oci-a1-paired-candidate.yml"
+      - "aura-ui/**"
+      - "core/deployment/oci/**"
+      - "core/pyproject.toml"
+      - "core/scripts/**"
+      - "core/src/**"
+      - "core/tests/test_oci_a1_candidate.py"
+      - "core/tests/test_oci_a1_web_bundle.py"
+      - "core/uv.lock"
+      - "release-manifest.final.json"
+      - "scripts/aura_device_chat.py"
+      - "scripts/https_chat/**"
+      - "tests/https_chat/test_private_ingress.py"
+      - "scripts/check_offline_hand_wasm.mjs"
+      - "scripts/offline-hand-asset-pins.json"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reproducible-pair:
+    # Packaging-only on Linux. Native ARM64 execution is covered separately.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13.5"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "24.24.0"
+      - name: Require exact packager toolchain
+        run: |
+          set -euo pipefail
+          test "$(python -V)" = 'Python 3.13.5'
+          test "$(node --version)" = 'v24.24.0'
+          test "$(npm --version)" = '11.21.3'
+      - name: Exercise candidate verifier contracts
+        run: |
+          set -euo pipefail
+          python -B -m unittest discover -s core/tests -p test_oci_a1_candidate.py
+          python -B -m unittest discover -s tests/https_chat -p test_private_ingress.py
+      - name: Build, verify and compare both candidate sets
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d "$RUNNER_TEMP/aura-pair.XXXXXX")"
+          trap 'rm -rf -- "$temp_dir"' EXIT
+          pack='core/deployment/oci'
+          commit="$(git rev-parse --verify HEAD)"
+          build_set() {
+            local name="$1" index_sha
+            python -B "$pack/oci_a1_candidate.py" build --repo . --commit "$commit" \
+              --output-dir "$temp_dir/$name" --npm-cache "$temp_dir/npm-cache" > "$temp_dir/$name.log" 2>&1 || {
+                tail -n 40 "$temp_dir/$name.log" >&2
+                return 1
+              }
+            index_sha="$(tail -n 1 "$temp_dir/$name.log" | python -c 'import json, sys; print(json.load(sys.stdin)["index_sha256"])')"
+            python -B "$pack/oci_a1_candidate.py" verify --directory "$temp_dir/$name" \
+              --commit "$commit" --index-sha256 "$index_sha"
+          }
+          build_set first > "$temp_dir/first.json"
+          build_set second > "$temp_dir/second.json"
+          for file in AURA-A1-CANDIDATE.json AURA-A1-CORE.tar.gz AURA-A1-WEB.zip; do
+            cmp "$temp_dir/first/$file" "$temp_dir/second/$file"
+          done
+          python -B "$pack/oci_a1_web_bundle.py" verify --bundle "$temp_dir/first/AURA-A1-WEB.zip"
+          mkdir "$temp_dir/core-stage"
+          tar -xzf "$temp_dir/first/AURA-A1-CORE.tar.gz" -C "$temp_dir/core-stage" --no-same-owner --same-permissions
+          manifest_sha="$(python -c 'import json, sys; print(json.load(sys.stdin)["core"]["bundle_manifest_sha256"])' < "$temp_dir/first.json")"
+          python -B "$pack/oci_a1_verify_stage.py" --stage-dir "$temp_dir/core-stage" \
+            --commit "$commit" --bundle-manifest-sha256 "$manifest_sha"
+          printf '%s\n' 'Both candidate sets reproduced byte-for-byte; no artifacts published.'

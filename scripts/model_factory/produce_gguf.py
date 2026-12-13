@@ -1,0 +1,440 @@
+"""Owner-run local BF16 merge, llama.cpp build and GGUF production."""
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+import hashlib
+import hmac
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+import dataset_manifest as gate
+import inspect_gguf
+from plan_training import MODEL_ID, bounded_int
+from verify_dataset import verify
+
+LLAMA_COMMIT = "2d6c00a9b8bb4d72f4f43c6521ff1061088e2c2c"  # upstream b7580
+QUANTS = tuple(inspect_gguf.QUANTS)
+TOOLS = ("llama-imatrix", "llama-quantize")
+MANIFEST = "AURA-GGUF-TRANSFER.json"
+LICENSE_NAMES = ("LICENSE", "NOTICE")
+CHANGES = "AURA-MODEL-CHANGES.txt"
+MAX_CORPUS = 64 * 1024**2
+MAX_FILE = inspect_gguf.FILE_LIMIT
+RELEASE_NAMES = {f"aura-qwen3-4b-{quant}.gguf" for quant in QUANTS} | {
+    f"Modelfile.{quant}" for quant in QUANTS
+} | {"LICENSE", CHANGES}
+
+
+class Invalid(ValueError):
+    """Fixed diagnostics that do not disclose local paths or input text."""
+
+
+def trusted_dir(path: Path) -> Path:
+    if path.is_symlink() or not path.is_dir():
+        raise Invalid("Girdi normal bir yerel dizin olmalı.")
+    return path.resolve(strict=True)
+
+
+def open_regular(path: Path, limit: int):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+        raise Invalid("Dosya normal değil, boş veya boyut sınırı dışında.")
+    return os.fdopen(os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb")
+
+
+def file_summary(path: Path, limit: int = MAX_FILE) -> dict:
+    with open_regular(path, limit) as f:
+        start = os.fstat(f.fileno())
+        if not stat.S_ISREG(start.st_mode) or not 0 < start.st_size <= limit:
+            raise Invalid("Dosya okuma sırasında değişti.")
+        sha = hashlib.sha256()
+        total = 0
+        while buffer := f.read(1024**2):
+            total += len(buffer)
+            if total > start.st_size:
+                raise Invalid("Dosya okuma sırasında değişti.")
+            sha.update(buffer)
+        end = os.fstat(f.fileno())
+        if total != start.st_size or (start.st_mtime_ns, start.st_ctime_ns) != (end.st_mtime_ns, end.st_ctime_ns):
+            raise Invalid("Dosya okuma sırasında değişti.")
+    return {"bytes": total, "sha256": sha.hexdigest()}
+
+
+def read_json(path: Path, limit: int = 1024 * 1024, *, digest: str | None = None) -> dict:
+    with open_regular(path, limit) as f:
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise Invalid("JSON boyut sınırı aşıldı.")
+    if digest is not None and not hmac.compare_digest(hashlib.sha256(data).hexdigest(), digest):
+        raise Invalid("Bağımsız aktarım manifest özeti eşleşmiyor.")
+    obj = json.loads(data)
+    if not isinstance(obj, dict):
+        raise Invalid("JSON girdi nesne değil.")
+    return obj
+
+
+def write_json(path: Path, obj: dict) -> None:
+    with path.open("x", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, sort_keys=True, indent=2)
+        f.write("\n")
+
+
+@contextmanager
+def publish_dir(target: Path):
+    # Exclusive publication slot. Prepare files in private sibling scratch;
+    # copy nothing to the slot until the operation has successfully finished.
+    parent = trusted_dir(target.parent)
+    if target.name in {"", ".", ".."}:
+        raise Invalid("Yeni bir çıktı dizini adı gerekli.")
+    target = parent / target.name
+    target.mkdir(mode=0o700)
+    try:
+        with tempfile.TemporaryDirectory(prefix=".aura-gguf-", dir=parent) as tmp:
+            stage = Path(tmp)
+            yield stage
+            # The directory was exclusively created. Publish manifest last.
+            for path in sorted(stage.iterdir(), key=lambda p: p.name in {MANIFEST, ".aura-merge.json"}):
+                if path.name.startswith(".private-"):
+                    continue
+                out = target / path.name
+                if out.exists() or out.is_symlink():
+                    raise Invalid("Çıktı değişti; hiçbir dosyanın üzerine yazılmadı.")
+                # Files are regular and created by our fixed local tools.
+                os.link(path, out, follow_symlinks=False)
+    except BaseException:
+        # Never delete files that may have appeared in the reserved slot.
+        try:
+            target.rmdir()
+        except OSError:
+            pass
+        raise
+
+
+def git_output(path: Path, *args: str) -> str:
+    # Disable repository hooks and persistent environment overrides.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0")
+    result = subprocess.run(["git", "-c", "core.fsmonitor=false", "-C", str(path), *args],
+                            env=env, capture_output=True, check=True, text=True)
+    return result.stdout.strip()
+
+
+def llama_source(path: Path) -> Path:
+    path = trusted_dir(path)
+    if (git_output(path, "rev-parse", "--show-toplevel") != str(path)
+            or git_output(path, "rev-parse", "HEAD") != LLAMA_COMMIT
+            or git_output(path, "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching")
+            or any(line[:1] != "H" for line in git_output(path, "ls-files", "-v").splitlines())):
+        raise Invalid("llama.cpp tam sabit commit ve temiz kaynak ağacında olmalı.")
+    # Require the expected converter path in the pinned source tree.
+    tracked = git_output(path, "ls-files", "convert_hf_to_gguf.py")
+    if tracked != "convert_hf_to_gguf.py":
+        raise Invalid("Sabit llama.cpp dönüştürücüsü bulunamadı.")
+    return path
+
+
+def invoke(label: str, cmd: list[str], cwd: Path) -> None:
+    print(label + "…", file=sys.stderr, flush=True)
+    # Third-party model tools can print sample contents or local paths.
+    # Neither their stdout nor stderr crosses this operator boundary.
+    env = dict(os.environ, HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
+               HF_DATASETS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1",
+               PYTHONDONTWRITEBYTECODE="1")
+    env.pop("NO_LOCAL_GGUF", None)
+    if subprocess.run(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        raise Invalid(label + " başarısız; çıktı yayımlanmadı.")
+
+
+def build(args) -> dict:
+    source = llama_source(args.llama_src)
+    build_path = trusted_dir(args.build_dir.parent) / args.build_dir.name
+    if build_path.is_relative_to(source):
+        raise Invalid("Derleme dizini llama.cpp kaynak ağacının dışında olmalı.")
+    build_path.mkdir(mode=0o700)
+    cmake = shutil.which("cmake")
+    if cmake is None:
+        raise Invalid("Ayrı Model Factory ortamında CMake gerekli.")
+    invoke("llama.cpp CPU yapılandırması", [cmake, "-S", str(source), "-B", str(build_path),
+           "-DCMAKE_BUILD_TYPE=Release", "-DBUILD_SHARED_LIBS=OFF", "-DGGML_NATIVE=OFF",
+           "-DGGML_CUDA=OFF", "-DLLAMA_CURL=OFF", "-DLLAMA_BUILD_TESTS=OFF",
+           "-DLLAMA_BUILD_EXAMPLES=OFF", "-DLLAMA_BUILD_SERVER=OFF",
+           "-DLLAMA_BUILD_TOOLS=ON"], build_path)
+    invoke("llama.cpp CPU derlemesi", [cmake, "--build", str(build_path), "--config", "Release",
+           "--parallel", str(args.jobs), "--target", *TOOLS], build_path)
+    receipt = {"schema": 1, "llama_commit": LLAMA_COMMIT,
+               "tools": {name: file_summary(build_path / "bin" / name) for name in TOOLS}}
+    write_json(build_path / "aura-build.json", receipt)
+    return receipt
+
+
+def base_revision(base: Path) -> str:
+    source = read_json(base / ".aura-source.json")
+    revision = source.get("revision")
+    if (source.get("schema") != 1 or source.get("repo_id") != MODEL_ID
+            or not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision)
+            or revision == "0" * 40):
+        raise Invalid("Sabit Qwen3-4B-Instruct-2507 kaynak kaydı yok.")
+    return revision
+
+
+def model_license(source: Path) -> dict[str, bytes]:
+    files = {}
+    for name in LICENSE_NAMES:
+        path = source / name
+        if name == "NOTICE" and not path.exists() and not path.is_symlink():
+            continue
+        with open_regular(path, 64 * 1024) as stream:
+            content = stream.read(64 * 1024 + 1)
+        if not 0 < len(content) <= 64 * 1024:
+            raise Invalid("Model lisans veya bildirim dosyası sınır dışında.")
+        try:
+            content.decode("utf-8")
+        except UnicodeDecodeError:
+            raise Invalid("Model lisans veya bildirim metni UTF-8 değil.") from None
+        files[name] = content
+    if b"Apache License" not in files["LICENSE"] or b"Version 2.0" not in files["LICENSE"]:
+        raise Invalid("Kaynak Apache 2.0 LICENSE kaydı doğrulanamadı.")
+    return files
+
+
+def copy_license(files: dict[str, bytes], dest: Path) -> None:
+    for name, contents in files.items():
+        with (dest / name).open("xb") as stream:
+            stream.write(contents)
+
+
+def merge(args) -> dict:
+    base, adapter = trusted_dir(args.base), trusted_dir(args.adapter)
+    revision = base_revision(base)
+    adapter_config = read_json(adapter / "adapter_config.json")
+    configured_base = adapter_config.get("base_model_name_or_path")
+    if (adapter_config.get("peft_type") != "LORA" or not isinstance(configured_base, str)
+            or not Path(configured_base).is_absolute() or Path(configured_base).resolve() != base
+            or adapter_config.get("task_type") != "CAUSAL_LM"):
+        raise Invalid("LoRA adaptörü bu yerel temel modele ait değil.")
+    if (adapter / "adapter_model.bin").exists():
+        raise Invalid("Yalnız safetensors LoRA adaptörü destekleniyor.")
+    # Check metadata only; the fixed local loaders validate tensor payloads.
+    with open_regular(adapter / "adapter_model.safetensors", MAX_FILE):
+        pass
+    if read_json(base / "config.json").get("model_type") != "qwen3":
+        raise Invalid("Temel model Qwen3 değil.")
+    license_files = model_license(base)
+    # Force production weight loading to be offline, safe-unpickle-free and CPU-only.
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    with publish_dir(args.output) as stage:
+        print("Yerel BF16 model yükleniyor…", file=sys.stderr)
+        model = AutoModelForCausalLM.from_pretrained(
+            str(base), dtype=torch.bfloat16, device_map={"": "cpu"},
+            local_files_only=True, trust_remote_code=False, use_safetensors=True,
+        )
+        tokenizer = AutoTokenizer.from_pretrained(str(base), local_files_only=True, trust_remote_code=False)
+        merged = PeftModel.from_pretrained(model, str(adapter), is_trainable=False,
+                                           local_files_only=True).merge_and_unload(safe_merge=True)
+        if merged.dtype != torch.bfloat16:
+            raise Invalid("Birleşik model BF16 değil.")
+        merged.save_pretrained(stage, safe_serialization=True, max_shard_size="4GB")
+        tokenizer.save_pretrained(stage)
+        copy_license(license_files, stage)
+        receipt = {"schema": 1, "model": MODEL_ID, "revision": revision, "dtype": "BF16"}
+        write_json(stage / ".aura-merge.json", receipt)
+    return receipt
+
+
+def write_calibration(args, path: Path) -> int:
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(str(args.merged), local_files_only=True, trust_remote_code=False)
+    total = rows = 0
+    with path.open("xb") as f:
+        def observe(split, messages):
+            nonlocal total, rows
+            if split != "calibration":
+                return
+            rendered = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=False)
+            if not isinstance(rendered, str) or not rendered.strip():
+                raise Invalid("Model şablonu kalibrasyon metni üretmedi.")
+            data = (rendered + "\n\n").encode("utf-8")
+            total += len(data)
+            if total > MAX_CORPUS:
+                raise Invalid("Kalibrasyon metni boyut sınırını aştı.")
+            f.write(data)
+            rows += 1
+        verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe)
+    if rows < 8:
+        raise Invalid("Importance Matrix için en az sekiz onaylı calibration kaydı gerekli.")
+    return rows
+
+
+def imatrix_chunks(path: Path) -> int:
+    with open_regular(path, 512 * 1024**2) as stream:
+        header = inspect_gguf.Prefix(stream, os.fstat(stream.fileno()).st_size)
+        if header.take(4) != b"GGUF" or header.uint(4) != 3:
+            raise Invalid("Importance Matrix GGUF v3 üretilemedi.")
+        tensors, fields = header.uint(8), header.uint(8)
+        if not 1 <= tensors <= 20_000 or not 1 <= fields <= 4096:
+            raise Invalid("Importance Matrix üstverisi eksik.")
+        count = None
+        for _ in range(fields):
+            key, kind = header.string(256), header.uint(4)
+            if key == b"imatrix.chunk_count":
+                if kind != 4 or count is not None:
+                    raise Invalid("Importance Matrix parça sayısı geçersiz.")
+                count = header.uint(4)
+            else:
+                header.skip_value(kind)
+        if count is None or count < 4:
+            raise Invalid("Importance Matrix için en az dört dolu bağlam parçası gerekli.")
+        return count
+
+
+def modelfile(gguf_name: str, runtime_context: int) -> str:
+    # Plain text chat only: keep the Qwen3-Instruct turn boundaries explicit,
+    # even if a particular Ollama build does not know this embedded template.
+    return (
+        f"FROM ./{gguf_name}\n"
+        'TEMPLATE """{{ range .Messages }}<|im_start|>{{ .Role }}\n'
+        '{{ .Content }}<|im_end|>\n{{ end }}'
+        '{{ if not .Messages }}{{ if .System }}<|im_start|>system\n{{ .System }}<|im_end|>\n{{ end }}'
+        '<|im_start|>user\n{{ .Prompt }}<|im_end|>\n{{ end }}'
+        '<|im_start|>assistant\n"""\n'
+        f"PARAMETER num_ctx {runtime_context}\n"
+        'PARAMETER stop "<|im_end|>"\nPARAMETER stop "<|endoftext|>"\n'
+    )
+
+
+def quantize(args) -> dict:
+    source = llama_source(args.llama_src)
+    build_dir = trusted_dir(args.build_dir)
+    args.merged = trusted_dir(args.merged)
+    receipt = read_json(args.merged / ".aura-merge.json")
+    revision = receipt.get("revision")
+    if (receipt.get("model") != MODEL_ID or receipt.get("schema") != 1 or receipt.get("dtype") != "BF16"
+            or not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision)
+            or revision == "0" * 40):
+        raise Invalid("BF16 birleşim kaydı eksik veya geçersiz.")
+    build_info = read_json(build_dir / "aura-build.json")
+    if (build_info.get("schema") != 1 or build_info.get("llama_commit") != LLAMA_COMMIT
+            or build_info.get("tools") != {name: file_summary(build_dir / "bin" / name) for name in TOOLS}):
+        raise Invalid("llama.cpp derleme kaydı veya araç özetleri eşleşmiyor.")
+    license_files = model_license(args.merged)
+    imatrix, quant = (str(build_dir / "bin" / name) for name in TOOLS)
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+    with publish_dir(args.output) as stage:
+        bf16 = stage / ".private-base.gguf"
+        calibration = stage / ".private-calibration.txt"
+        matrix = stage / ".private-imatrix.gguf"
+        rows = write_calibration(args, calibration)
+        invoke("BF16 GGUF dönüşümü", [sys.executable, "-B", str(source / "convert_hf_to_gguf.py"),
+               str(args.merged), "--outfile", bf16.name, "--outtype", "bf16",
+               "--model-name", "AURA Qwen3 4B Instruct 2507"], stage)
+        invoke("Importance Matrix", [imatrix, "-m", bf16.name, "-f", calibration.name, "-o", matrix.name,
+               "--output-format", "gguf", "--parse-special", "--no-ppl", "--output-frequency", "10000",
+               "-ngl", "0", "-c", str(args.context), "--chunks", str(args.chunks),
+               "-t", str(args.threads)], stage)
+        chunks = imatrix_chunks(matrix)
+        for label in QUANTS:
+            name = f"aura-qwen3-4b-{label}.gguf"
+            output = stage / name
+            invoke(label + " nicemlemesi", [quant, "--imatrix", matrix.name, bf16.name, output.name,
+                   label, str(args.threads)], stage)
+            summary = file_summary(output)
+            inspect_gguf.inspect(output, summary["sha256"], label, MAX_FILE // 1024**2)
+            (stage / f"Modelfile.{label}").write_text(modelfile(name, args.runtime_context), encoding="ascii")
+        copy_license(license_files, stage)
+        (stage / CHANGES).write_text(
+            f"Base model: {MODEL_ID} ({revision})\n"
+            "Changes: merged a local LoRA adapter into BF16 weights, converted the result "
+            "to GGUF, then produced Q4_K_M and Q5_K_M using a calibration importance matrix.\n"
+            f"llama.cpp revision: {LLAMA_COMMIT}\n"
+            "Model quality and production deployment are not accepted by this transfer.\n",
+            encoding="ascii",
+        )
+        manifest = {"schema": 1, "model": MODEL_ID, "revision": revision,
+                    "llama_commit": LLAMA_COMMIT,
+                    "files": {name: file_summary(stage / name) for name in sorted(RELEASE_NAMES | set(license_files))}}
+        write_json(stage / MANIFEST, manifest)
+    return {"status": "generated_not_model_accepted", "calibration_rows": rows, "calibration_chunks": chunks,
+            "manifest_sha256": file_summary(args.output / MANIFEST)["sha256"], **manifest}
+
+
+def verify_transfer(args) -> dict:
+    directory = trusted_dir(args.directory)
+    if not re.fullmatch(r"[a-f0-9]{64}", args.manifest_sha256):
+        raise Invalid("Bağımsız aktarım manifest özeti eşleşmiyor.")
+    manifest = read_json(directory / MANIFEST, 64 * 1024, digest=args.manifest_sha256)
+    revision = manifest.get("revision")
+    expected_names = RELEASE_NAMES | ({"NOTICE"} if (directory / "NOTICE").exists() else set())
+    if (manifest.get("schema") != 1 or manifest.get("model") != MODEL_ID
+            or not isinstance(revision, str) or not re.fullmatch(r"[a-f0-9]{40}", revision)
+            or revision == "0" * 40 or manifest.get("llama_commit") != LLAMA_COMMIT
+            or not isinstance(manifest.get("files"), dict) or set(manifest["files"]) != expected_names
+            or {p.name for p in directory.iterdir()} != expected_names | {MANIFEST}):
+        raise Invalid("Beklenen tam aktarım dosya kümesi bulunamadı.")
+    for name in sorted(expected_names):
+        limit = MAX_FILE if name.endswith(".gguf") else 64 * 1024
+        info = file_summary(directory / name, limit)
+        if info != manifest["files"][name]:
+            raise Invalid("Aktarım dosyasının boyutu veya özeti eşleşmiyor.")
+    return {"status": "transfer_bytes_verified_not_model_accepted",
+            "manifest_sha256": args.manifest_sha256}
+
+
+def parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(description="Yerel Model Factory: BF16, GGUF, Importance Matrix ve aktarım")
+    commands = p.add_subparsers(dest="step", required=True)
+    b = commands.add_parser("build", help="Sabit llama.cpp kaynaklarından CPU araçlarını derle")
+    b.add_argument("--llama-src", required=True, type=Path)
+    b.add_argument("--build-dir", required=True, type=Path)
+    b.add_argument("--jobs", default=2, type=bounded_int(1, 16))
+    m = commands.add_parser("merge", help="Yerel LoRA adaptörünü BF16 birleştir")
+    for flag in ("base", "adapter", "output"):
+        m.add_argument("--" + flag, required=True, type=Path)
+    q = commands.add_parser("quantize", help="BF16 GGUF, imatrix, Q4_K_M/Q5_K_M ve aktarım adayını üret")
+    for flag in ("llama-src", "build-dir", "merged", "dataset", "output"):
+        q.add_argument("--" + flag, required=True, type=Path)
+    q.add_argument("--dataset-sha256", required=True)
+    q.add_argument("--allow-license", required=True, action="append")
+    q.add_argument("--context", type=bounded_int(256, 4096), default=512)
+    q.add_argument("--runtime-context", type=bounded_int(256, 32768), default=4096)
+    q.add_argument("--chunks", type=bounded_int(4, 256), default=32)
+    q.add_argument("--threads", type=bounded_int(1, 32), default=4)
+    v = commands.add_parser("verify-transfer", help="Oracle hazırlık dosyalarını çevrimdışı doğrula")
+    v.add_argument("--directory", required=True, type=Path)
+    v.add_argument("--manifest-sha256", required=True)
+    return p
+
+
+def main() -> int:
+    p = parser()
+    args = p.parse_args()
+    if sys.platform != "linux":
+        p.exit(2, "Ayrı Linux veya WSL2 Model Factory ortamı gerekli.\n")
+    try:
+        report = {"build": build, "merge": merge, "quantize": quantize,
+                  "verify-transfer": verify_transfer}[args.step](args)
+    except (Invalid, gate.ValidationError, inspect_gguf.Invalid) as exc:
+        p.exit(2, f"{exc}\n")
+    except (ImportError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        p.exit(2, "Yerel üretim adımı tamamlanmadı; bağımlılıkları, girişleri ve boş alanı kontrol et.\n")
+    print(json.dumps(report, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
