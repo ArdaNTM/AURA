@@ -15,9 +15,13 @@ from urllib.request import ProxyHandler, build_opener
 
 from fastapi.testclient import TestClient
 import pytest
+import httpx
+import uvicorn
 
 from aura_core.application.api import create_api
+from aura_core.application import device_conversation
 from aura_core.application.device_conversation import PATH
+from aura_core.application.device_sessions import ConversationDeviceSessions
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
 
@@ -57,12 +61,13 @@ def local_model():
             thread.join(timeout=3)
 
 
-def build(monkeypatch, endpoint, *, enabled="1", token=DEVICE, owner_token=OWNER, model="qwen3:4b"):
+def build(monkeypatch, endpoint, *, enabled="1", token=DEVICE, owner_token=OWNER, model="qwen3:4b", trusted_sessions=None):
     monkeypatch.setenv("AURA_DEVICE_CONVERSATION_ENABLED", enabled)
     monkeypatch.setenv("AURA_DEVICE_CONVERSATION_TOKEN", token)
     app = create_api(
         RuntimeConfig(runtime="ollama", model=model, max_tokens=1024),
         backend_config=BackendConfig(endpoint=endpoint, timeout=2),
+        trusted_device_sessions=trusted_sessions,
     )
     app.state.http_bearer_token = owner_token
     app.state.http_principal_id = "local_owner"
@@ -243,3 +248,96 @@ def test_real_core_entrypoint_serves_device_conversation(local_model, tmp_path):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=5)
+
+
+def session_headers(bearer: str) -> dict[str, str]:
+    return {"X-AURA-Device-Session": bearer}
+
+
+def test_trusted_session_mode_over_real_http_with_two_clients(local_model, monkeypatch):
+    backend, calls, _ = local_model
+    sessions = ConversationDeviceSessions(enabled=True, capacity=2)
+    first = sessions.issue("yerel", "masaustu")
+    second = sessions.issue("yerel", "telefon")
+    app = build(monkeypatch, backend, trusted_sessions=sessions)
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(
+            app, proxy_headers=False, access_log=False, lifespan="off", log_config=None,
+        ))
+        thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 8
+            while not server.started and thread.is_alive() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert server.started
+            base = f"http://127.0.0.1:{port}"
+            with httpx.Client(base_url=base, trust_env=False, timeout=5) as first_client, \
+                    httpx.Client(base_url=base, trust_env=False, timeout=5) as second_client:
+                body = {"message": "Merhaba"}
+                a, b = session_headers(first.bearer), session_headers(second.bearer)
+                assert first.bearer != second.bearer
+                for headers, status in (
+                    ({}, 401), (DEVICE_AUTH, 401), (session_headers(OWNER), 401),
+                    ({**a, **DEVICE_AUTH}, 401),
+                    ([*a.items(), *a.items()], 401),
+                    ({**a, "Origin": base}, 403),
+                    ({**a, "Sec-Fetch-Mode": "cors"}, 403),
+                ):
+                    assert first_client.post(PATH, json=body, headers=headers).status_code == status
+                assert first_client.post("/api/assistant/respond", json=body, headers={
+                    "Authorization": f"Bearer {first.bearer}",
+                }).status_code == 401
+                assert calls == []
+                for client, headers, message in (
+                    (first_client, a, "Masaüstünden merhaba"),
+                    (second_client, b, "Telefondan merhaba"),
+                ):
+                    response = client.post(PATH, json={"message": message}, headers=headers)
+                    assert response.status_code == 200
+                    assert response.json() == {"assistant_reply": "Yerel Türkçe yanıt."}
+                    assert response.headers["cache-control"] == "no-store"
+                    assert first.bearer not in response.text and second.bearer not in response.text
+                assert sessions.revoke("yerel", first.session.session_id)
+                assert first_client.post(PATH, json=body, headers=a).status_code == 401
+                assert second_client.post(PATH, json=body, headers=b).status_code == 200
+                assert [payload["messages"][1]["content"] for path, payload in calls if path == "/api/chat"] == [
+                    "Masaüstünden merhaba", "Telefondan merhaba", "Merhaba",
+                ]
+        finally:
+            server.should_exit = True
+            thread.join(timeout=8)
+            assert not thread.is_alive()
+
+
+def test_session_revoked_while_backend_is_busy_does_not_deliver_reply(local_model, monkeypatch):
+    endpoint, calls, _ = local_model
+    sessions = ConversationDeviceSessions(enabled=True)
+    issued = sessions.issue("yerel", "masaustu")
+    app = build(monkeypatch, endpoint, trusted_sessions=sessions)
+
+    async def infer(*_):
+        assert sessions.revoke("yerel", issued.session.session_id)
+        return "İptalden sonra teslim edilmemeli."
+
+    monkeypatch.setattr(device_conversation, "_infer", infer)
+    response = TestClient(app, client=("127.0.0.1", 50000)).post(
+        PATH, json={"message": "Merhaba"}, headers=session_headers(issued.bearer),
+    )
+    assert response.status_code == 401
+    assert response.json() == {"error": "conversation_auth_required"}
+    assert calls == []
+
+
+def test_session_registry_injection_never_overrides_opt_in_or_enables_remote(local_model, monkeypatch):
+    endpoint, calls, _ = local_model
+    sessions = ConversationDeviceSessions(enabled=True)
+    issued = sessions.issue("yerel", "masaustu")
+    body, headers = {"message": "Merhaba"}, session_headers(issued.bearer)
+    disabled = build(monkeypatch, endpoint, enabled="0", trusted_sessions=sessions)
+    assert TestClient(disabled, client=("127.0.0.1", 50000)).post(PATH, json=body, headers=headers).status_code == 404
+    enabled = build(monkeypatch, endpoint, token="", trusted_sessions=sessions)
+    assert TestClient(enabled, client=("192.0.2.31", 50000)).post(PATH, json=body, headers=headers).status_code == 403
+    assert calls == []
