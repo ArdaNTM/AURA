@@ -222,6 +222,36 @@ class PostgresTaskAcceptance(unittest.TestCase):
                                 category="/chat/", stream=True)
                         self.assertEqual(len(sent[-1]), 2)
                         self.assertEqual(len(clips(first, "list")[1]["snippets"]), 1)
+                        self.assertEqual(clips(first, "save", {"message": "A\x00", "answer": "B"})[0], 422)
+                        overflow_ids = [f"{i:032x}" for i in range(1, 15)]
+
+                        async def change_overflow(add):
+                            pg = await asyncpg.connect(host="127.0.0.1", port=db_port, user="aura_device_clips",
+                                                       database="postgres", timeout=1, ssl=False, password=DB_PASSWORD)
+                            try:
+                                if add:
+                                    await pg.executemany(
+                                        "INSERT INTO aura_device.saved_clips_v1 (account, id, message, answer) "
+                                        "VALUES ($1, $2, $3, $4)",
+                                        [("my-account", ident, chr(92) * 4000, chr(92) * 12000)
+                                         for ident in overflow_ids],
+                                    )
+                                else:
+                                    await pg.execute(
+                                        "DELETE FROM aura_device.saved_clips_v1 WHERE account = $1 AND id = ANY($2::text[])",
+                                        "my-account", overflow_ids,
+                                    )
+                            finally:
+                                await pg.close()
+
+                        asyncio.run(change_overflow(True))
+                        count_before = len(sent)
+                        self.assertEqual(clips(first, "list")[0], 503)
+                        self.assertEqual(request(second, "reply", selected, target_port=other_web_port,
+                                                 category="/chat/", stream=True)[0], 503)
+                        self.assertEqual(len(sent), count_before)
+                        asyncio.run(change_overflow(False))
+
                         prompts = len(sent)
                         select("other-account", [second])
                         self.assertEqual(clips(second, "list", dest=other_web_port), (200, {"snippets": []}))
