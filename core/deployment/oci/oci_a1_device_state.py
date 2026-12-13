@@ -216,10 +216,18 @@ PG_CLIP_SEALED_DOMAIN = b"aura-postgres-device-clips-aes-gcm-v1\0"
 PG_CLIP_KEY_DOMAIN = b"aura-postgres-device-clips-aes-256-gcm-key-v1"
 PG_CLIP_LIMIT = SAVED_BYTES + 4096
 PG_CLIP_FIELDS = {"id", "message", "answer", "created_at"}
-PG_ACTIONS = ("backup-postgres", "restore-postgres", "backup-postgres-clips", "restore-postgres-clips")
+PG_DEVICE_SCHEMA = "aura.device-postgres-snapshot.v1"
+PG_DEVICE_MAGIC = b"AURA-PG-DEVICE-AES256GCM-V1\0"
+PG_DEVICE_SEALED_DOMAIN = b"aura-postgres-device-paired-aes-gcm-v1\0"
+PG_DEVICE_KEY_DOMAIN = b"aura-postgres-device-paired-aes-256-gcm-key-v1"
+PG_DEVICE_LIMIT = PG_LIMIT + PG_CLIP_LIMIT + 4096
+PG_ACTIONS = ("backup-postgres", "restore-postgres", "backup-postgres-clips", "restore-postgres-clips",
+              "backup-postgres-device", "restore-postgres-device")
 
 
-def pg_sealed_limit(clips):
+def pg_sealed_limit(clips, combined=False):
+    if combined:
+        return PG_DEVICE_LIMIT + len(PG_DEVICE_MAGIC) + PG_NONCE_BYTES + PG_TAG_BYTES
     if not clips:
         return PG_SEALED_LIMIT
     return PG_CLIP_LIMIT + len(PG_CLIP_MAGIC) + PG_NONCE_BYTES + PG_TAG_BYTES
@@ -229,8 +237,9 @@ def pg_instant(value):
     return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
-def pg_fingerprint(raw, *, sealed=False, clips=False):
-    domain = PG_CLIP_SEALED_DOMAIN if clips else PG_SEALED_DOMAIN if sealed else PG_DOMAIN
+def pg_fingerprint(raw, *, sealed=False, clips=False, combined=False):
+    domain = (PG_DEVICE_SEALED_DOMAIN if combined else PG_CLIP_SEALED_DOMAIN if clips
+              else PG_SEALED_DOMAIN if sealed else PG_DOMAIN)
     return "sha256:" + sha256(domain + raw).hexdigest()
 
 
@@ -252,35 +261,36 @@ def pg_encryption_key(path, backup_parent):
     return key
 
 
-def pg_data_key(key, clips):
-    if not clips:
+def pg_data_key(key, clips, combined=False):
+    if not clips and not combined:
         return key  # Keep the existing task-envelope key and bytes compatible.
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=PG_CLIP_KEY_DOMAIN).derive(key)
+    domain = PG_DEVICE_KEY_DOMAIN if combined else PG_CLIP_KEY_DOMAIN
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=domain).derive(key)
 
 
-def pg_seal(payload, key, *, clips=False):
+def pg_seal(payload, key, *, clips=False, combined=False):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
     # Version marker is authenticated, while account and records are encrypted.
-    magic = PG_CLIP_MAGIC if clips else PG_SEALED_MAGIC
+    magic = PG_DEVICE_MAGIC if combined else PG_CLIP_MAGIC if clips else PG_SEALED_MAGIC
     nonce = os.urandom(PG_NONCE_BYTES)
-    return magic + nonce + AESGCM(pg_data_key(key, clips)).encrypt(nonce, payload, magic)
+    return magic + nonce + AESGCM(pg_data_key(key, clips, combined)).encrypt(nonce, payload, magic)
 
 
-def pg_unseal(envelope, key, *, clips=False):
+def pg_unseal(envelope, key, *, clips=False, combined=False):
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-    magic = PG_CLIP_MAGIC if clips else PG_SEALED_MAGIC
+    magic = PG_DEVICE_MAGIC if combined else PG_CLIP_MAGIC if clips else PG_SEALED_MAGIC
     offset = len(magic)
     end_nonce = offset + PG_NONCE_BYTES
-    if not envelope.startswith(magic) or not end_nonce + PG_TAG_BYTES < len(envelope) <= pg_sealed_limit(clips):
+    if not envelope.startswith(magic) or not end_nonce + PG_TAG_BYTES < len(envelope) <= pg_sealed_limit(clips, combined):
         raise ValueError("Şifreli PostgreSQL yedeği zarfı geçersiz.")
     try:
-        return AESGCM(pg_data_key(key, clips)).decrypt(envelope[offset:end_nonce], envelope[end_nonce:], magic)
+        return AESGCM(pg_data_key(key, clips, combined)).decrypt(envelope[offset:end_nonce], envelope[end_nonce:], magic)
     except InvalidTag:
         raise ValueError("Yedek anahtarı veya şifreli içerik doğrulanamadı.") from None
 
@@ -342,9 +352,9 @@ def pg_file(path, *, sealed=False):
     return path, parent
 
 
-def pg_read(source, *, sealed=False, clips=False):
+def pg_read(source, *, sealed=False, clips=False, combined=False):
     source, parent = pg_file(source, sealed=sealed)
-    limit = pg_sealed_limit(clips) if sealed else PG_LIMIT
+    limit = pg_sealed_limit(clips, combined) if sealed else PG_LIMIT
     with private_directory(parent) as directory:
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
         with os.fdopen(os.open(source.name, flags, dir_fd=directory), "rb") as file:
@@ -380,7 +390,7 @@ def pg_write(target, raw, *, sealed=False):
                 pass
 
 
-async def pg_capture(store, account, *, clips=False):
+async def pg_capture_rows(connection, account, *, clips):
     statement = (
         "SELECT id, message, answer, created_at FROM aura_device.saved_clips_v1 "
         "WHERE account = $1 ORDER BY created_at, id LIMIT 25"
@@ -388,21 +398,24 @@ async def pg_capture(store, account, *, clips=False):
         "SELECT id, title, completed, created_at FROM aura_device.tasks_v1 "
         "WHERE account = $1 ORDER BY created_at, id LIMIT 65"
     )
+    result = await connection.fetch(statement, account)
+    return [{**dict(row), "created_at": pg_instant(row["created_at"])} for row in result]
+
+
+async def pg_capture(store, account, *, clips=False, combined=False):
     connection = await store.connect()
     try:
-        # A read-only consistent snapshot of just this account.
+        # Both datasets use exactly the same database snapshot in combined mode.
         async with connection.transaction(isolation="repeatable_read", readonly=True):
-            result = await connection.fetch(statement, account)
-            return [{**dict(row), "created_at": pg_instant(row["created_at"])} for row in result]
+            if combined:
+                return {name: await pg_capture_rows(connection, account, clips=use_clips)
+                        for name, use_clips in (("tasks", False), ("clips", True))}
+            return await pg_capture_rows(connection, account, clips=clips)
     finally:
         await connection.close(timeout=2)
 
 
-async def pg_insert(store, account, rows, *, clips=False):
-    occupied = (
-        "SELECT EXISTS(SELECT 1 FROM aura_device.saved_clips_v1 WHERE account = $1)"
-        if clips else "SELECT EXISTS(SELECT 1 FROM aura_device.tasks_v1 WHERE account = $1)"
-    )
+async def pg_insert_rows(connection, rows, *, clips):
     insert = (
         "INSERT INTO aura_device.saved_clips_v1 (account, id, message, answer, created_at) "
         "VALUES ($1, $2, $3, $4, $5)"
@@ -410,18 +423,46 @@ async def pg_insert(store, account, rows, *, clips=False):
         "INSERT INTO aura_device.tasks_v1 (account, id, title, completed, created_at) "
         "VALUES ($1, $2, $3, $4, $5)"
     )
+    if rows:
+        await connection.executemany(insert, rows)
+
+
+async def pg_insert(store, account, rows, *, clips=False, combined=False):
+    groups = ((False, rows["tasks"]), (True, rows["clips"])) if combined else ((clips, rows),)
     connection = await store.connect()
     try:
         async with connection.transaction():
-            # Same serialization as normal HTTPS task writes, avoiding a race
-            # with a device creating the first task in this account.
-            await store.lock_account(connection, account)
-            if await connection.fetchval(occupied, account):
-                raise ValueError("Hedef hesabın mevcut kayıtları var; geri yükleme yapılmadı.")
-            if rows:
-                await connection.executemany(insert, rows)
+            # Same writer locks as HTTPS. Combined operations always lock tasks first.
+            for use_clips, _ in groups:
+                await (PostgresClips if use_clips else PostgresTasks).lock_account(connection, account)
+            for use_clips, _ in groups:
+                occupied = (
+                    "SELECT EXISTS(SELECT 1 FROM aura_device.saved_clips_v1 WHERE account = $1)"
+                    if use_clips else "SELECT EXISTS(SELECT 1 FROM aura_device.tasks_v1 WHERE account = $1)"
+                )
+                if await connection.fetchval(occupied, account):
+                    raise ValueError("Hedef hesabın mevcut kayıtları var; geri yükleme yapılmadı.")
+            for use_clips, items in groups:
+                await pg_insert_rows(connection, items, clips=use_clips)
     finally:
         await connection.close(timeout=2)
+
+
+def pg_encode(document):
+    return (json.dumps(document, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
+
+
+def pg_device_document(raw, account):
+    if not 1 <= len(raw) <= PG_DEVICE_LIMIT:
+        raise ValueError("Birleşik cihaz yedeği boyutu geçersiz.")
+    document = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+    if (not isinstance(document, dict) or set(document) != {"schema", "account", "tasks", "clips"}
+            or document["schema"] != PG_DEVICE_SCHEMA or document["account"] != account):
+        raise ValueError("Birleşik yedek sürümü veya açıkça seçilen hesap eşleşmiyor.")
+    return {
+        "tasks": pg_document(pg_encode({"schema": PG_SCHEMA, "account": account, "tasks": document["tasks"]}), account),
+        "clips": pg_clip_document(pg_encode({"schema": PG_CLIP_SCHEMA, "account": account, "clips": document["clips"]}), account),
+    }
 
 
 def pg_command(args):
@@ -429,10 +470,11 @@ def pg_command(args):
         raise ValueError("Açık ve geçerli v1 sunucu hesap kimliği gerekli.")
     exporting = args.action.startswith("backup-postgres")
     clips = args.action in {"backup-postgres-clips", "restore-postgres-clips"}
+    combined = args.action.endswith("-device")
     sealed = args.encryption_key_file is not None
-    if clips and not sealed:
-        raise ValueError("PostgreSQL sohbet yedeği yalnız şifreli biçimde desteklenir.")
-    document = pg_clip_document if clips else pg_document
+    if (clips or combined) and not sealed:
+        raise ValueError("Sohbet veya birleşik cihaz yedeği yalnız şifreli biçimde desteklenir.")
+    document = pg_device_document if combined else pg_clip_document if clips else pg_document
     schema, contents = (PG_CLIP_SCHEMA, "clips") if clips else (PG_SCHEMA, "tasks")
     artifact, parent = pg_file(args.target if exporting else args.source, sealed=sealed)
     encryption_key = pg_encryption_key(args.encryption_key_file, parent) if sealed else None
@@ -443,31 +485,36 @@ def pg_command(args):
         with private_directory(parent):
             pass
     else:
-        raw = pg_read(artifact, sealed=sealed, clips=clips)
+        raw = pg_read(artifact, sealed=sealed, clips=clips, combined=combined)
         if not DIGEST.fullmatch(args.expected_fingerprint) or not hmac.compare_digest(
-            pg_fingerprint(raw, sealed=sealed, clips=clips), args.expected_fingerprint,
+            pg_fingerprint(raw, sealed=sealed, clips=clips, combined=combined), args.expected_fingerprint,
         ):
             raise ValueError("PostgreSQL yedeği güvenilen özetle eşleşmiyor.")
-        plaintext = pg_unseal(raw, encryption_key, clips=clips) if sealed else raw
+        plaintext = pg_unseal(raw, encryption_key, clips=clips, combined=combined) if sealed else raw
         rows = document(plaintext, args.account)
     # This operator tool may use a narrowly scoped read-only export role.
     # PostgreSQL itself checks required table grants during the fixed SQL.
     store = (PostgresClips if clips else PostgresTasks)(args.config, check_ready=False)
     try:
         if exporting:
-            items = asyncio.run(pg_capture(store, args.account, clips=clips))
-            plaintext = (json.dumps({"schema": schema, "account": args.account, contents: items},
-                                    ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            items = asyncio.run(pg_capture(store, args.account, clips=clips, combined=combined))
+            plaintext = pg_encode(
+                {"schema": PG_DEVICE_SCHEMA, "account": args.account, **items} if combined
+                else {"schema": schema, "account": args.account, contents: items}
+            )
             rows = document(plaintext, args.account)
-            raw = pg_seal(plaintext, encryption_key, clips=clips) if sealed else plaintext
+            raw = pg_seal(plaintext, encryption_key, clips=clips, combined=combined) if sealed else plaintext
             pg_write(target, raw, sealed=sealed)
         else:
-            asyncio.run(pg_insert(store, args.account, rows, clips=clips))
+            asyncio.run(pg_insert(store, args.account, rows, clips=clips, combined=combined))
     except (store.driver.PostgresError, store.driver.InterfaceError, TimeoutError):
         raise ValueError("Yerel PostgreSQL isteği tamamlanamadı.") from None
     return {"status": "backed_up" if exporting else "restored",
-            "scope": "one_postgres_device_clip_account" if clips else "one_postgres_device_task_account",
-            "records": len(rows), "fingerprint": pg_fingerprint(raw, sealed=sealed, clips=clips),
+            "scope": ("one_postgres_device_task_and_clip_account" if combined
+                      else "one_postgres_device_clip_account" if clips else "one_postgres_device_task_account"),
+            "records": sum(map(len, rows.values())) if combined else len(rows),
+            **({"groups": {name: len(group) for name, group in rows.items()}} if combined else {}),
+            "fingerprint": pg_fingerprint(raw, sealed=sealed, clips=clips, combined=combined),
             **({"cipher": "AES-256-GCM"} if sealed else {})}
 
 
@@ -486,7 +533,7 @@ def main():
         command = commands.add_parser(name)
         command.add_argument("--config", type=Path, required=True)
         command.add_argument("--account", required=True)
-        command.add_argument("--encryption-key-file", type=Path, required=name.endswith("-clips"))
+        command.add_argument("--encryption-key-file", type=Path, required=name.endswith(("-clips", "-device")))
         if name.startswith("backup-postgres"):
             command.add_argument("--target", type=Path, required=True)
         else:
@@ -506,7 +553,7 @@ def main():
             snapshot = restore(args.source, args.target, args.expected_fingerprint)
     except (ImportError, OSError, ValueError, OverflowError, RecursionError):
         if args.action in PG_ACTIONS:
-            parser.exit(2, "Görev yedeği işlemi yapılmadı; özel dosyaları, varsa şifreleme anahtarını, hesabı ve özeti, boş hedef hesabı veya PostgreSQL izinlerini kontrol et.\n")
+            parser.exit(2, "PostgreSQL yedeği işlemi yapılmadı; özel dosyaları, varsa şifreleme anahtarını, hesabı ve özeti, boş hedef hesabı veya PostgreSQL izinlerini kontrol et.\n")
         parser.exit(2, "Cihaz kayıtları taşınamadı. Özel 0700 dizinleri, hedefin yeni olduğunu, yedek özeti ve kilidi kontrol et.\n")
     print(json.dumps({"status": "backed_up" if args.action == "backup" else "restored",
                       "scope": "local_device_records_only", "groups": sorted(snapshot),

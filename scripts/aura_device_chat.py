@@ -24,6 +24,7 @@ _STATUS_MESSAGES = {
     413: "Mesaj çok uzun.",
     422: "Mesaj biçimi kabul edilmedi.",
     429: "AURA şu anda meşgul. Biraz sonra tekrar dene.",
+    502: "Yanıt modelin çıktı sınırında kesildi.",
     503: "Yerel model kullanılamıyor. Core ve Ollama durumunu kontrol et.",
 }
 

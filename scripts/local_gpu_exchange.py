@@ -368,9 +368,11 @@ def pull(args, fd, auth):
         # Never trust admission as proof at inference time; the pinned worker
         # repeats checks both before it sends the prompt and after it gets text.
         receipt = run(args, fd, lease_fd=lease)
-        delivered = deliver(args, fd, context, auth, receipt["result_sha256"])
-        delivered["resource_limits"] = {name: getattr(args, name) for name in BUDGETS}
-        return delivered
+    # The worker has exited and saved the exact result. Waiting on the peer
+    # must not keep an independent local training or inference job from the GPU.
+    delivered = deliver(args, fd, context, auth, receipt["result_sha256"])
+    delivered["resource_limits"] = {name: getattr(args, name) for name in BUDGETS}
+    return delivered
 
 
 def main():

@@ -768,6 +768,11 @@ class Handler(BaseHTTPRequestHandler):
                             filtered("", flush=True)
                             self.send_event({"done": True})
                             return
+                        elif obj == {"error": "response_truncated"}:
+                            # Never flush a possible credential prefix at an
+                            # incomplete terminal. Only normalize the error.
+                            self.send_event({"error": "response_truncated"})
+                            return
                         else:
                             raise ValueError("Core stream error")
                     raise ValueError("Missing completion")

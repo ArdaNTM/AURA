@@ -598,3 +598,39 @@ okuma ve ekleme yeterlidir (ayrıca bağlantı ve şema erişimi gerekir).
 Geçit, hesap veya model bağlantısını değiştirmez. Geri gelen kısım
 kendiliğinden modele gönderilmez; kullanıcı daha sonra bir istekte
 tek bir parçayı açıkça seçerse kullanılır.
+
+### Bir hesap için görevleri ve kaydedilmiş sohbetleri birlikte kurtar
+
+Aynı yerel PostgreSQL **veritabanında** iki cihaz tablosu da kuruluysa,
+tek şifreli dosya ile bir v1 hesabının görev ve elle kaydedilmiş sohbet
+parçalarını birlikte taşı. Başka veritabanlarına dağılmış iki tabloyu
+bu araç tek işlem gibi ele almaz. Üretim geçidi için mevcut ayrı
+rolleri değiştirme. Ayrı operatör rolüne kaynakta iki tablo için
+`SELECT`, hedefte iki tablo için `SELECT, INSERT` ve gerekli bağlantı
+ve şema erişimini ver. Rolün DDL, `UPDATE`, `DELETE` veya Owner
+yetkisine ihtiyacı yoktur.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py backup-postgres-device \
+  --config /guvenli/kaynak-cihaz-kurtarma-pg.json --account "$AURA_CIHAZ_HESABI" \
+  --encryption-key-file "$OZEL_ANAHTAR_DIZINI/cihaz-kurtarma.key" \
+  --target "$OZEL_UST_DIZIN/cihaz-pg.auraenc"
+
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py restore-postgres-device \
+  --config /guvenli/hedef-cihaz-kurtarma-pg.json --account "$AURA_CIHAZ_HESABI" \
+  --encryption-key-file "$OZEL_ANAHTAR_DIZINI/cihaz-kurtarma.key" \
+  --source "$OZEL_UST_DIZIN/cihaz-pg.auraenc" \
+  --expected-fingerprint "$GUVENILEN_CIHAZ_PG_OZETI"
+```
+
+Her iki tablo aynı tutarlı anlık görünümden okunur. Aynı hesap için
+hedefte iki tablo da boş olmalı. Var olan kayda dokunulmaz; iki grubun
+yazımı tek PostgreSQL işlemidir, birinde hata olursa diğeri de yazılmaz.
+Çıktı iki grubun sayısını ve dosya özetini gösterir. Ayrı modlarla
+karışmayan, kendine ait bir AES-256-GCM zarfı kullanılır; açık dosya
+yazılmaz. 32 bayt ham anahtarı ve güvenilir özeti yedekten ayrı koru.
+
+Kapsama oturum kayıtları, tarayıcı anahtarları, veritabanı parolaları,
+otomatik sohbet geçmişi, model ve Core depoları girmez. Araç canlı
+geçidi, Oracle'ı veya model bağlantısını değiştirmez. Geri gelen
+sohbetler ancak kullanıcı açıkça seçerse modele aktarılır.

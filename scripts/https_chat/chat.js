@@ -66,6 +66,10 @@ $("chat").addEventListener("submit", async event => {
           if ($("message").value.trim() === message) $("message").value = "";
           $("status").textContent = "";
           return;
+        } else if (part.error === "response_truncated") {
+          if (answerRow) answerRow.textContent = "AURA (eksik yanıt): " + answer;
+          $("status").textContent = "Yanıt modelin çıktı sınırında kesildi.";
+          return;
         } else {
           throw new Error();
         }

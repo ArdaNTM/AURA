@@ -182,7 +182,9 @@ daha yüksek verebilirsin. Model soğuksa istersen boş yüklemeye
 Model yoksa, özet yanlışsa veya VRAM eşiği karşılanmadıysa teklif başka
 bir uygun, yetkili çalışana kullanılabilir kalır. Ana süreç beklenmeden
 kapanırsa bile çalışan işlem bitene kadar Linux kira kilidini bırakmaz;
-kilit dosyası silmek gerekmez.
+kilit dosyası silmek gerekmez. Çalışan tamamlanıp sonuç yerelde kaydedilince
+kira bırakılır; Oracle’dan HTTPS teslim onayı beklemek başka yerel GPU
+işlerini engellemez.
 Yalnız kayıtlı sonucu geri gönderme `--return-result-sha256` işlemi,
 GPU'ya bağlanmadığı için bu kirayı gerektirmez. Bu yöntem fiziksel toplam
 VRAM, tüm uygulamalar veya gerçek performans hakkında ölçüm değildir.

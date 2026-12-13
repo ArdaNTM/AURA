@@ -369,6 +369,75 @@ class PostgresTaskAcceptance(unittest.TestCase):
 
                 select("my-account", DEVICE_KEYS)
                 cli = [sys.executable, "-IB", str(ROOT / "core/deployment/oci/oci_a1_device_state.py")]
+                # The earlier clip test deliberately deleted the original; save a new
+                # clip via the real HTTPS entry before taking the combined snapshot.
+                with process(clip_gateway):
+                    await_rows(first)
+                    self.assertEqual(clips(first, "save", turn), (200, {"ok": True}))
+
+                combined_config = folder / "combined-pg.json"
+                combined_target = folder / "combined-target.json"
+                for path, db in ((combined_config, "postgres"), (combined_target, "aura_restore_combined")):
+                    path.write_text(json.dumps({**json.loads(config.read_bytes()),
+                                                "database": db, "user": "aura_device_recovery"}))
+                    path.chmod(0o600)
+
+                async def recovery_fixture():
+                    async def connect(database):
+                        return await asyncpg.connect(host="127.0.0.1", port=db_port, user="pgadmin",
+                                                     database=database, timeout=1, ssl=False, password=ADMIN_PASSWORD)
+                    admin = await connect("postgres")
+                    try:
+                        await admin.execute(f"CREATE ROLE aura_device_recovery LOGIN PASSWORD '{DB_PASSWORD}'")
+                        await admin.execute("CREATE DATABASE aura_restore_combined")
+                        await admin.execute("GRANT USAGE ON SCHEMA aura_device TO aura_device_recovery")
+                        await admin.execute("GRANT SELECT ON aura_device.tasks_v1, aura_device.saved_clips_v1 TO aura_device_recovery")
+                    finally:
+                        await admin.close()
+                    target = await connect("aura_restore_combined")
+                    await target.execute(sql)
+                    await target.execute(clip_sql)
+                    await target.execute("GRANT USAGE ON SCHEMA aura_device TO aura_device_recovery")
+                    await target.execute("GRANT SELECT, INSERT ON aura_device.tasks_v1 TO aura_device_recovery")
+                    await target.execute("GRANT SELECT ON aura_device.saved_clips_v1 TO aura_device_recovery")
+                    return target
+
+                async def combined_roundtrip():
+                    admin = await recovery_fixture()
+                    try:
+                        both = clip_backup_dir / "device.auraenc"
+                        save_both = [*cli, "backup-postgres-device", "--config", str(combined_config),
+                                     "--target", str(both), "--account", "my-account", "--encryption-key-file", str(master)]
+                        # Subprocesses use the installed operator entry point, not DB helper calls.
+                        report = subprocess.run(save_both, capture_output=True, timeout=8)
+                        self.assertEqual(report.returncode, 0, report.stderr)
+                        receipt_both = json.loads(report.stdout)
+                        self.assertEqual(receipt_both["groups"], {"tasks": 1, "clips": 1})
+                        self.assertEqual(both.stat().st_mode & 0o777, 0o600)
+                        for private in (title.encode(), turn["message"].encode(), DB_PASSWORD.encode(), b"my-account"):
+                            self.assertNotIn(private, both.read_bytes())
+                        load_both = [*cli, "restore-postgres-device", "--config", str(combined_target),
+                                     "--source", str(both), "--account", "my-account", "--expected-fingerprint",
+                                     receipt_both["fingerprint"]]
+                        def restore_with(key_file):
+                            return subprocess.run([*load_both, "--encryption-key-file", str(key_file)],
+                                                  capture_output=True, timeout=8)
+                        self.assertEqual(restore_with(wrong).returncode, 2)
+                        # SQL can insert tasks but not clips: the first insertion must also roll back.
+                        self.assertEqual(restore_with(master).returncode, 2)
+                        self.assertEqual(await admin.fetchval("SELECT count(*) FROM aura_device.tasks_v1"), 0)
+                        self.assertEqual(await admin.fetchval("SELECT count(*) FROM aura_device.saved_clips_v1"), 0)
+                        await admin.execute("GRANT INSERT ON aura_device.saved_clips_v1 TO aura_device_recovery")
+                        restored_both = restore_with(master)
+                        self.assertEqual(restored_both.returncode, 0, restored_both.stderr)
+                        self.assertEqual(json.loads(restored_both.stdout)["groups"], receipt_both["groups"])
+                        self.assertEqual(await admin.fetchval("SELECT title FROM aura_device.tasks_v1"), title)
+                        self.assertEqual(await admin.fetchval("SELECT message FROM aura_device.saved_clips_v1"), turn["message"])
+                        self.assertEqual(restore_with(master).returncode, 2)
+                    finally:
+                        await admin.close()
+
+                asyncio.run(combined_roundtrip())
                 snapshot = folder / "snapshot.json"
                 export = [*cli, "backup-postgres", "--config", str(config), "--account", "my-account",
                           "--target", str(snapshot)]

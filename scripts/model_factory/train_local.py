@@ -411,7 +411,7 @@ def lora_model(model):
                           target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], task_type="CAUSAL_LM", bias="none"))
 
 
-def cuda_smoke():
+def cuda_smoke(snapshot_path=None, revision=None, max_length=128):
     """Execute one real, bounded NF4 CUDA optimizer step without owner data."""
     require(sys.platform == "linux", "CUDA denemesi Linux veya WSL2 Ubuntu gerektirir.")
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1",
@@ -419,39 +419,64 @@ def cuda_smoke():
     import torch
 
     bf16 = require_cuda(torch)
+    if snapshot_path is not None:
+        snapshot_path = local(snapshot_path)
+        require(read_json(snapshot_path / SOURCE) == source(revision),
+                "Model kaynağı veya commit eşleşmiyor.")
+        base_ready(snapshot_path)
+        config = read_json(snapshot_path / "config.json")
+        require(config.get("hidden_size") == 2560 and config.get("num_hidden_layers") == 36
+                and config.get("vocab_size") == 151936
+                and sum(path.stat().st_size for path in snapshot_path.glob("model*.safetensors")) >= 7_000_000_000,
+                "Sabit 4B model yapısı ve ağırlık boyutu doğrulanamadı.")
     import bitsandbytes as bnb
     from datasets import Dataset
     from tokenizers import Tokenizer, models
-    from transformers import PreTrainedTokenizerFast, Qwen3Config, Qwen3ForCausalLM, TrainerCallback, set_seed
+    from transformers import (AutoTokenizer, PreTrainedTokenizerFast, Qwen3Config, Qwen3ForCausalLM,
+                              TrainerCallback, set_seed)
     from transformers.trainer_callback import PrinterCallback
     from trl import SFTConfig, SFTTrainer
 
-    # Synthetic token IDs, no owner text. The small model is produced locally
-    # and exercises the same load, quantization, LoRA, optimizer and save paths.
+    # Synthetic token IDs, no owner text. Both modes exercise the same NF4,
+    # LoRA, optimizer and checkpoint paths.
     tokens = ["[UNK]", col.PAD_TOKEN, tok.START, tok.END] + [f"probe{i}" for i in range(60)]
     tokenizer = PreTrainedTokenizerFast(tokenizer_object=Tokenizer(
         models.WordLevel({token: i for i, token in enumerate(tokens)}, unk_token="[UNK]")),
         pad_token=col.PAD_TOKEN, eos_token=tok.END, unk_token="[UNK]",
         additional_special_tokens=[tok.START], model_max_length=128)
-    fixture = Dataset.from_list([
+    rows = [
         {"input_ids": [2, 4, 5, 6, 7, 8, 9, 3], "labels": [-100, -100, -100, -100, 7, 8, 9, 3]},
         {"input_ids": [2, 5, 6, 7, 8, 9, 10, 3], "labels": [-100, -100, -100, -100, 8, 9, 10, 3]},
-    ])
+    ]
+    if snapshot_path is not None:
+        tokenizer = AutoTokenizer.from_pretrained(snapshot_path, use_fast=True,
+                                                  local_files_only=True, trust_remote_code=False)
+        require(tokenizer.is_fast and tokenizer.pad_token == col.PAD_TOKEN
+                and tokenizer.eos_token == tok.END and tokenizer.pad_token_id != tokenizer.eos_token_id,
+                "Qwen hızlı tokenizer sınırları eşleşmiyor.")
+        # Exercise the entire requested window without using any customer text or labels.
+        inputs = [2] + [4 + (i % 60) for i in range(max_length - 2)] + [3]
+        rows = [{"input_ids": inputs, "labels": [-100] * (max_length // 2) + inputs[max_length // 2:]}]
+    fixture = Dataset.from_list(rows)
     config = Qwen3Config(vocab_size=len(tokens), hidden_size=512, intermediate_size=1024,
                          num_hidden_layers=1, num_attention_heads=8, num_key_value_heads=4,
                          head_dim=64, max_position_embeddings=128, pad_token_id=1,
                          eos_token_id=3, use_cache=False)
-    args = argparse.Namespace(max_length=128, steps=1, save_steps=1, accumulate=1, seed=42)
+    args = argparse.Namespace(max_length=max_length, steps=1, save_steps=1, accumulate=1, seed=42)
     started = time.monotonic()
     free, total = torch.cuda.mem_get_info(0)
     torch.cuda.reset_peak_memory_stats(0)
     set_seed(args.seed)
     with tempfile.TemporaryDirectory(prefix="aura-nf4-smoke-") as work:
         path = Path(work)
-        cpu_model = Qwen3ForCausalLM(config)
-        cpu_model.save_pretrained(path / "base", safe_serialization=True)
-        del cpu_model
-        model = lora_model(qlora_base(path / "base", torch, bf16=bf16))
+        if snapshot_path is None:
+            base = path / "base"
+            cpu_model = Qwen3ForCausalLM(config)
+            cpu_model.save_pretrained(base, safe_serialization=True)
+            del cpu_model
+        else:
+            base = snapshot_path
+        model = lora_model(qlora_base(base, torch, bf16=bf16))
         require(any(isinstance(module, bnb.nn.Linear4bit) and module.weight.device.type == "cuda"
                     and module.weight.quant_state is not None and module.weight.quant_type == "nf4"
                     for module in model.modules()), "NF4 CUDA katmanı doğrulanamadı; CPU yerine geçmedi.")
@@ -478,7 +503,12 @@ def cuda_smoke():
                 and any(torch.count_nonzero(param).item() for param in learned),
                 "NF4 CUDA adımı LoRA ağırlıklarını değiştirmedi.")
         verify_checkpoint(checkpoints / "checkpoint-1", 1, require_scaler=not bf16)
-        return {"status": "cuda_nf4_smoke_pass_not_4b_accepted", "optimizer_steps": 1,
+        status = ("cuda_4b_one_step_fit_not_training_accepted" if snapshot_path is not None
+                  else "cuda_nf4_smoke_pass_not_4b_accepted")
+        return {"status": status, "optimizer_steps": 1,
+                **({"revision": revision, "synthetic_sequence_tokens": max_length,
+                    "scope": "one_optimizer_step_no_owner_data_no_published_adapter"}
+                   if snapshot_path is not None else {}),
                 "precision": "bf16" if bf16 else "fp16",
                 "cuda_capability": list(torch.cuda.get_device_capability(0)),
                 "free_cuda_bytes_before": free, "total_cuda_bytes": total,
@@ -617,7 +647,12 @@ def main():
     info = commands.add_parser("progress", help="Yerel eğitim adımını ve ölçümlerini oku")
     info.add_argument("--run-dir", required=True, type=Path)
     probe = commands.add_parser("cuda-smoke", allow_abbrev=False, help="Veri indirmeden gerçek, küçük NF4 CUDA eğitimi dene")
-    for entry in (build, probe):
+    fit = commands.add_parser("cuda-fit", allow_abbrev=False,
+                              help="Yerel sabit 4B modelde tek CUDA adımıyla bağlam boyutunu dene")
+    fit.add_argument("--base", required=True, type=Path)
+    fit.add_argument("--revision", required=True, type=pinned_revision)
+    fit.add_argument("--max-length", type=int, default=128)
+    for entry in (build, probe, fit):
         entry.add_argument("--gpu-lease-dir", type=Path,
                            help="Yerel GPU çıkarımıyla aynı, mevcut ve 0700 özel kira dizini")
     args = parser.parse_args()
@@ -625,6 +660,11 @@ def main():
         if args.command == "cuda-smoke":
             with gpu_lease(args.gpu_lease_dir):
                 result = cuda_smoke()
+        elif args.command == "cuda-fit":
+            require(128 <= args.max_length <= col.MAX_CONTEXT and args.max_length % 8 == 0,
+                    "CUDA sığma denemesi için bağlam 128–2048 arası ve 8’in katı olmalı.")
+            with gpu_lease(args.gpu_lease_dir):
+                result = cuda_smoke(args.base, args.revision, args.max_length)
         elif args.command == "progress":
             require(sys.platform == "linux", "Eğitim ilerlemesi Linux veya WSL2 Ubuntu gerektirir.")
             result = read_progress(local(args.run_dir))

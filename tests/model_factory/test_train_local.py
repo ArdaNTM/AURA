@@ -103,7 +103,9 @@ class TrainingContract(unittest.TestCase):
             before = shared.stat()
             with open_directory(worker) as fd:
                 with worker_lease(shared, fd):
-                    for command in (train_args, ["cuda-smoke", *common]):
+                    for command in (train_args, ["cuda-smoke", *common],
+                                    ["cuda-fit", "--base", owner / "no-model", "--revision", "a" * 40,
+                                     "--max-length", "128", *common]):
                         blocked = subprocess.run([*train_entry, *command], capture_output=True, timeout=5)
                         self.assertEqual(blocked.returncode, 2, blocked.stderr)
                         self.assertEqual(blocked.stdout, b"")

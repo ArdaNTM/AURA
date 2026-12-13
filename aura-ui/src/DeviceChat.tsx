@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 
-type Turn = { message: string; answer: string; complete?: boolean; usedClip?: boolean };
+type Turn = { message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
 const clipBound = (clip: Snippet) => new TextEncoder()
   .encode(JSON.stringify({ message: clip.message, answer: clip.answer })).byteLength <= 8192;
@@ -333,6 +333,10 @@ export default function DeviceChat() {
             setMessage(previous => previous.trim() === text ? "" : previous);
             setStatus("");
             return;
+          } else if (part.error === "response_truncated") {
+            setTurns(previous => [...previous.slice(0, -1), { message: text, answer, truncated: true, usedClip }]);
+            setStatus("Yanıt modelin çıktı sınırında kesildi.");
+            return;
           } else if (part.error === "authorization_revoked") {
             throw new Error("Cihaz anahtarı akış sırasında iptal edildi.");
           } else throw new Error();
@@ -360,6 +364,7 @@ export default function DeviceChat() {
       <ol role="log" aria-label="Sohbet" className="my-4 space-y-3">
         {turns.map((turn, i) => <li key={i} className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
           <p>Sen: {turn.message}</p>{turn.answer && <p className="mt-2 text-cyan-200">AURA: {turn.answer}</p>}
+          {turn.truncated && <p className="mt-2 text-sm text-cyan-200/80">Eksik yanıt</p>}
           {turn.usedClip && <p className="mt-2 text-sm text-cyan-200/80">Bu yanıtta kayıtlı alıntı kullanıldı.</p>}
           {turn.complete && <button type="button" disabled={saving || busy} className="astral-pill mt-2"
             onClick={() => void saved("save", { message: turn.message, answer: turn.answer })}>Bu konuşma parçasını kaydet</button>}

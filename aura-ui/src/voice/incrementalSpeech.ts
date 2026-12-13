@@ -26,7 +26,7 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
     // Do not speak partial Markdown/code/link spans. The complete input
     // will go through the same speech sanitizer as non-streamed replies.
     while (true) {
-      const match = /[.!?]+[”’"')\]]*\s+(?=[\p{Lu}\p{N}“‘"«])/u.exec(this.raw);
+      const match = /([.!?]+[”’"')\]]*)\s+(?:(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]\s*){1,16}(?=[\p{Lu}])|(?=[\p{Lu}\p{N}“‘"«]))/u.exec(this.raw);
       if (!match) {
         // A long plain leading clause can be read on a natural pause even
         // while the first sentence is still being generated. Require actual
@@ -42,8 +42,11 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
         continue;
       }
       const end = match.index + match[0].length;
-      const candidate = this.raw.slice(0, end);
+      // Decorative emoji after a sentence need not hold up the first clip.
+      // Keep the text stream intact; skip the decoration only in spoken chunks.
+      const candidate = this.raw.slice(0, match.index + match[1].length);
       if (/[`[\]<>*~_]|\b(?:https?:\/\/|www\.)/i.test(candidate)) return;
+      if (/\.{2,}[”’"')\]]*$/u.test(candidate)) return;
       if (/(?:^|\s)(?:dr|prof|doç|av|sn|bkz|vb|vs|örn|no|[A-ZÇĞİÖŞÜ])\.\s*$/iu.test(candidate)) {
         // Skip over a possible abbreviation; withhold this whole remaining
         // fragment until another sentence can be confirmed or the stream ends.

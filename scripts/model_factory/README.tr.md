@@ -197,8 +197,28 @@ Başarı çıktısı `cuda_nf4_smoke_pass_not_4b_accepted` durumunu, seçilen ha
 işlem süresini ve başlangıç/tepe CUDA bellek sayaçlarını verir. GPU görünmüyorsa
 CPU'ya düşmez ve başarı raporu vermez. Bu, küçük gerçek CUDA işinin kanıtıdır;
 4B modelinin GPU'ya sığdığının, onaylı Parquet ile tamamlandığının veya GGUF
-çıktısının kalitesinin kanıtı değildir. Bundan sonra 4B komutuyla kısa
-planlı checkpoint denemesi ve ayrı değerlendirme yapılır.
+çıktısının kalitesinin kanıtı değildir.
+
+Küçük adım geçerse ve sabit 4B snapshot zaten yereldeyse, ilk Parquet
+denemesinden önce 6 GB kartta en kısa pencereyi ölç:
+
+```bash
+./model-factory.sh cuda-fit --max-length 128
+# İlk deneme geçerse ve gerçek eğitimde 512 token kullanılacaksa:
+./model-factory.sh cuda-fit --max-length 512
+```
+
+Daha önce oluşturduğun ortak GPU kira diziniyle `--gpu-lease-dir` kullanabilirsin.
+Bu işlem ağırlık indirmez veya onaylı veri açmaz: sabit 4B snapshot'ı NF4 olarak
+yükler, seçilen uzunluktaki sentetik token dizisinde gerçek LoRA optimizer
+adımı ve geçici checkpoint çalıştırır. Sonuç `cuda_4b_one_step_fit_not_training_accepted`,
+başlangıç/tepe CUDA belleği ve hassasiyeti raporlar. Gerçek eğitim dizini veya
+adapter yayımlamaz. CUDA bellek hatasında başarı raporu vermez ve CPU'ya geçmez.
+Bir uzunluğun geçmesi, daha uzun pencereyi, Parquet doğrulamasını, devam
+etmeyi, GGUF'u ya da model kalitesini doğrulamaz. Gerçek eğitimde
+`--max-length` değerini açıkça ver ve Parquet'te etiketli içeriğin
+kırpılmadığını kontrol et; ardından kısa planlı checkpoint ve ayrı değerlendirme
+yap.
 
 ### Eğitim ve yerel çıkarım için ortak GPU kilidi
 

@@ -111,3 +111,23 @@ test("valid length terminal keeps a complete numeric sentence but not ambiguous 
     assert.deepEqual(spoken, expected, raw);
   }
 });
+
+test("spoken first sentence does not wait for terminal when a following sentence starts after an emoji", async () => {
+  const q = new IncrementalSpeechQueue(value => value.trim() ? [value.trim()] : []);
+  const i = q[Symbol.asyncIterator]();
+  q.push("İki iki kaç eder, 4. 😊");
+  q.push("\n\nAma senin kafanımda");
+  assert.deepEqual(await i.next(), { value: "İki iki kaç eder, 4.", done: false });
+  q.finish({ truncated: true });
+  assert.equal((await i.next()).done, true);
+});
+
+test("emoji does not turn a numeric/list ambiguity or abbreviation into a sentence", () => {
+  for (const raw of ["Kalem 4. 😊 5", "Dr. 😊 Selin", "Bir düşünelim... 😊 Şimdilik", "Bir [bağlantı](https://ornek.test). 😊 Sonra"]) {
+    const seen = [];
+    const q = new IncrementalSpeechQueue(value => { seen.push(value); return [value]; });
+    q.push(raw);
+    assert.deepEqual(seen, [], raw);
+    q.cancel();
+  }
+});

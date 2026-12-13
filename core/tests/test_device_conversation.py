@@ -40,8 +40,11 @@ def local_model():
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):  # noqa: N802
-            requests.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+            request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            requests.append((self.path, request))
             payload = json.dumps(replies[self.path]).encode("utf-8")
+            if self.path == "/api/chat" and request.get("stream") is True:
+                payload += b"\n"
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -187,6 +190,33 @@ def test_model_tools_are_not_returned_or_executed(monkeypatch, local_model):
     response = client.post(PATH, json={"message": "Test"}, headers=DEVICE_AUTH)
     assert response.status_code == 503
     assert response.json() == {"error": "conversation_model_unavailable"}
+
+
+@pytest.mark.parametrize(
+    ("reason", "terminal", "status"),
+    [("length", {"error": "response_truncated"}, 502),
+     ("stop", {"done": True}, 200),
+     ("load", {"error": "conversation_model_unavailable"}, 503)],
+)
+def test_incomplete_ollama_answer_is_not_marked_complete(
+    monkeypatch, local_model, reason, terminal, status,
+):
+    endpoint, _, replies = local_model
+    replies["/api/chat"] = {
+        "done": True, "done_reason": reason, "message": {"content": "Yanıtın başlangıcı."},
+    }
+    client = TestClient(build(monkeypatch, endpoint), client=("127.0.0.1", 50000))
+    response = client.post(PATH, json={"message": "Test"}, headers=DEVICE_AUTH)
+    assert response.status_code == status
+    if status != 200:
+        assert "assistant_reply" not in response.json()
+    response = client.post(
+        PATH, json={"message": "Test"},
+        headers={"Accept": "application/x-ndjson", **DEVICE_AUTH},
+    )
+    assert [json.loads(line) for line in response.text.splitlines()] == [
+        {"delta": "Yanıtın başlangıcı."}, terminal,
+    ]
 
 
 def test_route_is_not_registered_by_default(monkeypatch, local_model):

@@ -95,6 +95,10 @@ def _clip(data: object) -> dict[str, str]:
     return data
 
 
+class _ResponseTruncated(ValueError):
+    """Provider reached its output limit; the reply is not complete."""
+
+
 def _wire(event: dict) -> bytes:
     return (json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode()
 
@@ -137,8 +141,11 @@ async def _stream_infer(base: str, model: str, max_tokens: int, message: str, ti
                         visible = visible or bool(delta.strip())
                         yield {"delta": delta}
                     if item["done"]:
-                        if not visible:
-                            raise ValueError("Empty stream")
+                        reason = item.get("done_reason")
+                        if reason == "length":
+                            raise _ResponseTruncated
+                        if reason not in (None, "stop") or not visible:
+                            raise ValueError("Invalid stream completion")
                         return
                 if len(pending) > _MAX_BACKEND:
                     raise ValueError("Stream line limit")
@@ -161,6 +168,11 @@ async def _infer(base: str, model: str, max_tokens: int, message: str, timeout: 
             or not isinstance(answer, dict) or not isinstance(answer.get("content"), str)
             or answer.get("tool_calls")):
         raise ValueError("Not a completed plain text reply")
+    reason = result.get("done_reason")
+    if reason == "length":
+        raise _ResponseTruncated
+    if reason not in (None, "stop"):
+        raise ValueError("Invalid buffered completion")
     text = answer["content"].strip()
     if not text or len(text) > _MAX_REPLY:
         raise ValueError("Reply outside character limit")
@@ -291,6 +303,10 @@ def install_device_conversation(
                                 yield _wire({"done": True})
                             else:
                                 yield _wire({"error": "conversation_auth_required"})
+                        except _ResponseTruncated:
+                            code = ("response_truncated" if still_authorized()
+                                    else "conversation_auth_required")
+                            yield _wire({"error": code})
                         except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
                             yield _wire({"error": "conversation_model_unavailable"})
 
@@ -298,6 +314,11 @@ def install_device_conversation(
             try:
                 answer = await _infer(base, model, min(runtime.max_tokens or 256, 256),
                                       message, min(backend.timeout, 30))
+            except _ResponseTruncated:
+                if session_bearer is not None and trusted_sessions is not None:
+                    if trusted_sessions.authenticate(session_bearer) is None:
+                        return _error(401, "conversation_auth_required")
+                return _error(502, "response_truncated")
             except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
                 # Do not log request/response contents or exception bodies.
                 return _error(503, "conversation_model_unavailable")

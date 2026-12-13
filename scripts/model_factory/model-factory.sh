@@ -10,6 +10,7 @@ help() {
 AURA Model Factory (başka bir WSL dağıtımını değiştirmez)
   model-factory.sh init                           CUDA bağımlılıklarını doğrulayarak kur
   model-factory.sh cuda-smoke [--gpu-lease-dir DIZIN] Sahip onaylı ufak gerçek NF4 CUDA adımı
+  model-factory.sh cuda-fit [--max-length N]     Sabit 4B model ile tek gerçek CUDA adımı
   model-factory.sh snapshot                       Sabit Qwen 4B modelini indir
   model-factory.sh train [train_local seçenekleri] Onaylı Parquet ile eğit/devam et
   model-factory.sh gguf [produce_gguf seçenekleri] llama.cpp, birleştirme ve GGUF
@@ -155,10 +156,10 @@ case "$sub" in
     [[ $# == 0 ]] || fail 'Sabit model indirmesi ek seçenek kabul etmez.'
     exec "$python" -B "$here/train_local.py" snapshot --models-dir "$root/models" --revision "$hf_revision"
     ;;
-  train)
+  train|cuda-fit)
     for arg in "$@"; do case "$arg" in --base|--base=*|--revision|--revision=*) fail "Model ve revision bu giriş noktasında sabittir.";; esac; done
     # Scope the default immutable model. Python CLI validates dataset/run pins.
-    exec "$python" -B "$here/train_local.py" train --base "$root/models/$hf_revision" --revision "$hf_revision" "$@"
+    exec "$python" -B "$here/train_local.py" "$sub" --base "$root/models/$hf_revision" --revision "$hf_revision" "$@"
     ;;
   gguf)
     if [[ ${1:-} == from-run ]]; then

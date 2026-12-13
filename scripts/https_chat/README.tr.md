@@ -40,7 +40,9 @@ otomatik tekrarlanmaz. Geçit her parçada cihaz iznini tekrar denetler; iptal
 edilen anahtara sonraki metin parçası gönderilmez. “Yanıtı durdur” tarayıcıda
 beklemeyi hemen bırakır; yerel sağlayıcının zaten başlamış işi, bağlantı
 kesildiğini fark etmesine veya zaman aşımına bağlı olarak sürebilir.
-Tamamlanmayan yanıtlar başarılı sayılmaz.
+Model çıktı sınırına gelirse gelen metin görünür, ancak **Eksik yanıt**
+olarak işaretlenir ve konuşma kaydı düğmesi açılmaz. İstek otomatik
+tekrarlanmaz; mesaj alanında kalır.
 
 ### İsteğe bağlı: hesapta kayıtlı konuşma parçaları
 

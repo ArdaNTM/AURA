@@ -19,8 +19,10 @@ const lead = "Kısa bir yanıt vermek için önce en önemli ayrıntıyı ele al
 const tail = "sonra kalan seçenekleri birlikte değerlendirebiliriz.";
 const audioPaths = process.env.AURA_TEST_CLAUSE_AUDIO_DIR;
 const baseline = process.env.AURA_TEST_CLAUSE_BASELINE === "1";
-const cases = process.env.AURA_TEST_CLAUSE_ONLY === "1" ? ["lead-clause"]
-  : ["success", "barge", "partial-error", "lead-clause", "length"];
+const emojiBaseline = process.env.AURA_TEST_EMOJI_BASELINE === "1";
+const emojiWav = process.env.AURA_TEST_EMOJI_WAV;
+const cases = process.env.AURA_TEST_EMOJI_ONLY === "1" ? ["emoji"] : process.env.AURA_TEST_CLAUSE_ONLY === "1" ? ["lead-clause"]
+  : ["success", "barge", "partial-error", "lead-clause", "length", "emoji"];
 try {
   for (const mode of cases) {
     const page = await browser.newPage({ viewport: mode === "success" ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
@@ -38,7 +40,7 @@ try {
         requested.push(text);
         const clip = mode === "lead-clause" && audioPaths
           ? readFileSync(`${audioPaths}/${text === lead ? "lead" : text === tail ? "tail" : "full"}.wav`)
-          : audio;
+          : mode === "emoji" && emojiWav ? readFileSync(emojiWav) : audio;
         return route.fulfill({ json: { audio_base64: clip.toString("base64"), mime_type: "audio/wav" } });
       }
       return route.fulfill({ status: 503 });
@@ -50,6 +52,28 @@ try {
       AudioBufferSourceNode.prototype.start = function (...args) {
         state.starts++;
         state.firstAudioAt ??= performance.now();
+        if (mode === "emoji") {
+          const analyser = this.context.createAnalyser();
+          const silent = this.context.createGain();
+          analyser.fftSize = 256;
+          silent.gain.value = 0;
+          this.connect(analyser);
+          analyser.connect(silent);
+          silent.connect(this.context.destination);
+          const samples = new Float32Array(analyser.fftSize);
+          let ended = false;
+          this.addEventListener("ended", () => { ended = true; silent.disconnect(); analyser.disconnect(); });
+          const meter = () => {
+            if (ended) return;
+            analyser.getFloatTimeDomainData(samples);
+            const rms = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
+            if (rms > 0.003) {
+              state.firstSignalAt = performance.now();
+              state.terminalSeenAtFirstSignal = state.finished;
+            } else requestAnimationFrame(meter);
+          };
+          requestAnimationFrame(meter);
+        }
         return nativeStart.apply(this, args);
       };
       window.fetch = (input, options) => {
@@ -71,6 +95,16 @@ try {
                 send({ done: true, model: "fixture", finish_reason: "stop" });
                 controller.close();
               }, 1200);
+            } else if (mode === "emoji") {
+              send({ delta: "İki iki kaç eder, 4. 😊" });
+              state.leadAt = performance.now();
+              send({ delta: "\n\nAma senin kafanımda" });
+              setTimeout(() => {
+                if (state.aborted) return;
+                state.finished = true;
+                send({ done: true, model: "fixture", finish_reason: "length" });
+                controller.close();
+              }, 1400);
             } else if (mode === "length") {
               send({ delta: "İki iki kaç eder, 4. 😊\n\nAma senin kafanımda" });
               send({ done: true, model: "fixture", finish_reason: "length" });
@@ -100,6 +134,20 @@ try {
     await page.getByLabel("AURA komutu").fill("İki cümleyle Türkçe yanıt ver");
     await page.getByRole("button", { name: "Gönder", exact: true }).click();
     await page.waitForFunction(() => window.incrementalVoice.starts === 1);
+    if (mode === "emoji") {
+      await page.waitForFunction(() => window.incrementalVoice.firstSignalAt !== undefined);
+      const measured = await page.evaluate(() => ({
+        firstSignalMs: Math.round(window.incrementalVoice.firstSignalAt - window.incrementalVoice.leadAt),
+        modelFinishedAtSignal: window.incrementalVoice.terminalSeenAtFirstSignal,
+      }));
+      assert.equal(measured.modelFinishedAtSignal, emojiBaseline);
+      await page.getByText(/Model yanıtı token sınırında kesildi/).first().waitFor();
+      assert.deepEqual(requested, ["İki iki kaç eder, 4."]);
+      assert.equal(legacy, 0);
+      console.log(JSON.stringify({ mode, piperPcm: Boolean(emojiWav), ...measured }));
+      await page.close();
+      continue;
+    }
     if (mode === "length") {
       await page.getByText(/Model yanıtı token sınırında kesildi/).first().waitFor();
       assert.deepEqual(requested, ["İki iki kaç eder, 4."], "only the delimiter-confirmed prefix is spoken");

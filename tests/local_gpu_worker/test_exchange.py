@@ -33,6 +33,18 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 if drop == "before":
     module.Exchange.do_POST = lambda handler: None
+elif drop == "hold_post":
+    import pathlib
+    import time
+    handle_post = module.Exchange.do_POST
+    signals = pathlib.Path(sys.argv[sys.argv.index("--directory") + 1]).parent
+    def held_post(handler):
+        (signals / "receiving").touch()
+        until = time.monotonic() + 4
+        while not (signals / "deliver").exists() and time.monotonic() < until:
+            time.sleep(.02)
+        handle_post(handler)
+    module.Exchange.do_POST = held_post
 elif drop == "claimed":
     import os
     import signal
@@ -165,6 +177,34 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual(list((p / "reject").iterdir()), [])
                 self.assertNotIn("/api/chat", [name for name, _ in calls])
                 self.close_server(daemon)
+
+    def test_slow_tls_delivery_does_not_keep_local_gpu_lease(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p, drop="hold_post")
+            worker = subprocess.Popen(self.command(p / "worker", key, cert, cert_sha, port, args),
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(self.close_server, worker)
+            try:
+                until = time.monotonic() + 3
+                while not (p / "receiving").exists():
+                    self.assertLess(time.monotonic(), until, "TLS peer did not receive the POST")
+                    time.sleep(.02)
+                self.assertIsNone(worker.poll(), "HTTPS acknowledgement must still be pending")
+                self.assertTrue((p / "worker" / "result.json").is_file())
+                fd = os.open(p / "lease", os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    os.close(fd)
+            finally:
+                (p / "deliver").touch()
+            out, err = worker.communicate(timeout=5)
+            self.assertEqual(worker.returncode, 0, err)
+            remote_out, remote_err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, remote_err)
+            self.assertEqual(json.loads(out)["result_sha256"], json.loads(remote_out)["result_sha256"])
+            self.assertEqual([path for path, _ in calls], COMPLETED_CALLS)
 
     def test_return_existing_result_over_tls_without_repeating_inference(self):
         for drop in ("before", "after"):
