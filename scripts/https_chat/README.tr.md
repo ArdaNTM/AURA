@@ -41,3 +41,27 @@ edilen anahtara sonraki metin parçası gönderilmez. “Yanıtı durdur” tara
 beklemeyi hemen bırakır; yerel sağlayıcının zaten başlamış işi, bağlantı
 kesildiğini fark etmesine veya zaman aşımına bağlı olarak sürebilir.
 Tamamlanmayan yanıtlar başarılı sayılmaz.
+
+### İsteğe bağlı: hesapta kayıtlı konuşma parçaları
+
+Varsayılan olarak kapalıdır. Yalnızca aynı yerel HTTPS geçidinden, ayrı v1
+hesap cihaz anahtarlarıyla çalışır. Kayıtları açmak istiyorsan çalıştıran
+Linux kullanıcısına ait özel bir dizin oluştur ve doğrulanmış başlatıcıya
+(veya doğrudan `gateway.py serve` komutuna) `--saved-chat-dir` olarak ver:
+
+```bash
+mkdir -m 700 "$HOME/aura-saved-device-chat"
+# Mevcut başlatma komutuna şunu ekle:
+# --saved-chat-dir "$HOME/aura-saved-device-chat"
+```
+
+Derlenmiş `/cihaz` ekranında model yanıtı tamamlandıktan sonra **Bu konuşma
+parçasını kaydet** düğmesi çıkar. Aynı hesaba kayıtlı diğer etkin cihaz
+anahtarlarıyla parçayı **Kayıtlı konuşma parçalarını aç** düğmesinden
+görebilir ve silebilirsin. Hesap başına 24 parça saklanır. Hiçbir sohbet
+kendiliğinden kaydedilmez veya model bağlamına eklenmez. Anahtarı ekrandan
+temizlemek, daha önce açıkça kaydedilmiş parçaları diskten silmez.
+Diskteki parçalar özel dosya izinleriyle korunur, uygulama tarafından
+şifrelenmez; sunucu hesabına erişimi olan kişiler bunları okuyabilir.
+Bu özellik Owner hafızasına, araçlara veya görev yönetimine erişim vermez;
+geçidin loopback sınırı da değişmez.
