@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T01:39:05.914795+00:00",
-  "git_commit": "a75d642b581fd26eb0961c5a9d12a4746e0da491",
+  "generated_at": "2026-12-13T02:09:51.137466+00:00",
+  "git_commit": "7d9ffbb9a9b42ed6567558573e22b18f04317881",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:0686b9cff8e12ac72b7b99c6f0331947bbcef65a3b6d38b7bc99c8011eeeb584",
-  "file_count": 670,
+  "release_digest": "sha256:a06554280e65c2a7f521966f482dc1a6e7c5b84f480ad8964cbcd0bed61a66c0",
+  "file_count": 671,
   "files": [
     {
       "path": ".gitattributes",
@@ -138,7 +138,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "1279e31d32bef8607996f66441261ffebdcdd54de007d9c5cc62953b92945af3"
+      "sha256": "184b28dbf9023fd5fc693db124a129e01164210f99eb77203df01585d2c76906"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -283,6 +283,10 @@
     {
       "path": "aura-ui/src/components/LocalCalendarPreview.tsx",
       "sha256": "2e6dd823459895dcfe90226ee5077e492d41dc833f3f71132a77317fb43877fd"
+    },
+    {
+      "path": "aura-ui/src/components/LocalCoreConnectionCheck.tsx",
+      "sha256": "4db23153a2704442914373dbc0e55b52b48776c8a5e5f91dad844d80d2378803"
     },
     {
       "path": "aura-ui/src/components/LocalDocumentPreview.tsx",
@@ -650,7 +654,7 @@
     },
     {
       "path": "aura-ui/tests/browser-connection-smoke.mjs",
-      "sha256": "5a584261f694f65ed45623f73a47d35e5c9fb135fe6bd6b49028a8b879b446cb"
+      "sha256": "9a0cb6fd4f773dc40c1dba80e38fc415f339e7f90de38402e0e23c2869f6a968"
     },
     {
       "path": "aura-ui/tests/installable-web.test.mjs",

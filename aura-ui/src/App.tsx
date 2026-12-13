@@ -5,6 +5,7 @@ import "./astral-hud.css";
 import "./voice-home.css";
 import HomeActions from "./components/HomeActions";
 import BrowserConnectionNotice from "./components/BrowserConnectionNotice";
+import LocalCoreConnectionCheck from "./components/LocalCoreConnectionCheck";
 import { homeSessionLabel } from "./components/homeShortcuts";
 import DynamicHologram3D, { type VisualizationModelId } from "./components/DynamicHologram3D";
 import type { HologramControls } from "./components/DynamicHologram3D";
@@ -958,6 +959,7 @@ export default function App() {
         </div>}
         {localSceneStatus && <p className="astral-status" role="status">{localSceneStatus}</p>}
         <BrowserConnectionNotice />
+        {mainView === "hud" && <LocalCoreConnectionCheck />}
         <div className="aura-home-controls">
           <button type="button" className="astral-pill aura-home-mic"
             aria-pressed={micCapturing || continuousVoice.active} disabled={!continuousVoice.active && (!voice.available || blocked || fullDuplex.active || replay.active)}
