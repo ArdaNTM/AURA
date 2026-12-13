@@ -11,6 +11,7 @@ import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from aura_core.application.device_sessions import ConversationDeviceSessions
 from aura_core.application.semantic_intent_review import numeric_loopback_base
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
@@ -18,6 +19,7 @@ from aura_core.runtime.adapter import normalize_ollama_model
 
 PATH = "/api/device/conversation"
 _TOKEN_HEADER = "x-aura-conversation-token"
+_SESSION_HEADER = "x-aura-device-session"
 _TOKEN = re.compile(r"[A-Za-z0-9_-]{43,128}")
 _MAX_REQUEST = 24 * 1024
 _MAX_MESSAGE = 4000
@@ -95,7 +97,18 @@ async def _infer(base: str, model: str, max_tokens: int, message: str, timeout: 
     return text
 
 
-def install_device_conversation(app: FastAPI, runtime: RuntimeConfig, backend: BackendConfig) -> None:
+def install_device_conversation(
+    app: FastAPI,
+    runtime: RuntimeConfig,
+    backend: BackendConfig,
+    *,
+    trusted_sessions: ConversationDeviceSessions | None = None,
+) -> None:
+    """Only trusted host code can inject sessions; there is no HTTP enrollment.
+
+    Session mode replaces the host service token mode, not a second fallback.
+    It is a non-browser, direct loopback rehearsal; do not proxy this route.
+    """
     if os.getenv("AURA_DEVICE_CONVERSATION_ENABLED") != "1":
         return
     token = os.getenv("AURA_DEVICE_CONVERSATION_TOKEN", "")
@@ -104,7 +117,8 @@ def install_device_conversation(app: FastAPI, runtime: RuntimeConfig, backend: B
         model = normalize_ollama_model(runtime.model)
     except ValueError:
         model = ""
-    if (not _TOKEN.fullmatch(token) or runtime.runtime != "ollama" or base is None
+    if ((trusted_sessions is None and not _TOKEN.fullmatch(token))
+            or runtime.runtime != "ollama" or base is None
             or not model or model.lower().endswith(("-cloud", ":cloud"))):
         return
 
@@ -120,13 +134,27 @@ def install_device_conversation(app: FastAPI, runtime: RuntimeConfig, backend: B
         owner_token = getattr(app.state, "http_bearer_token", None)
         if not isinstance(owner_token, str) or not owner_token:
             return _error(503, "conversation_unavailable")
-        if hmac.compare_digest(token.encode(), owner_token.encode()):
-            return _error(503, "conversation_unavailable")
-
-        credentials = request.headers.getlist(_TOKEN_HEADER)
-        if (len(credentials) != 1 or not _TOKEN.fullmatch(credentials[0])
-                or not hmac.compare_digest(token, credentials[0])):
-            return _error(401, "conversation_auth_required")
+        session_bearer: str | None = None
+        if trusted_sessions is not None:
+            if "origin" in request.headers or any(
+                name.startswith("sec-fetch-") for name in request.headers.keys()
+            ):
+                return _error(403, "host_client_required")
+            credentials = request.headers.getlist(_SESSION_HEADER)
+            if (len(credentials) != 1 or _TOKEN_HEADER in request.headers
+                    or "authorization" in request.headers
+                    or hmac.compare_digest(credentials[0].encode(), owner_token.encode())
+                    or trusted_sessions.authenticate(credentials[0]) is None):
+                return _error(401, "conversation_auth_required")
+            session_bearer = credentials[0]
+        else:
+            if hmac.compare_digest(token.encode(), owner_token.encode()):
+                return _error(503, "conversation_unavailable")
+            credentials = request.headers.getlist(_TOKEN_HEADER)
+            if (len(credentials) != 1 or _SESSION_HEADER in request.headers
+                    or not _TOKEN.fullmatch(credentials[0])
+                    or not hmac.compare_digest(token, credentials[0])):
+                return _error(401, "conversation_auth_required")
         if (request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json"
                 or request.headers.get("content-encoding", "identity") != "identity"):
             return _error(415, "uncompressed_json_required")
@@ -154,10 +182,18 @@ def install_device_conversation(app: FastAPI, runtime: RuntimeConfig, backend: B
             except (ValueError, RecursionError):
                 return _error(422, "conversation_json_invalid")
 
+            if session_bearer is not None and trusted_sessions is not None:
+                if trusted_sessions.authenticate(session_bearer) is None:
+                    return _error(401, "conversation_auth_required")
             try:
                 answer = await _infer(base, model, min(runtime.max_tokens or 256, 256),
                                       message, min(backend.timeout, 30))
             except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
                 # Do not log request/response contents or exception bodies.
                 return _error(503, "conversation_model_unavailable")
+            # Revocation cannot stop already submitted inference; it can
+            # suppress delivery if detected before the reply is returned.
+            if session_bearer is not None and trusted_sessions is not None:
+                if trusted_sessions.authenticate(session_bearer) is None:
+                    return _error(401, "conversation_auth_required")
         return JSONResponse({"assistant_reply": answer}, headers=_HEADERS)

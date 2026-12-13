@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-12T23:39:38.077354+00:00",
-  "git_commit": "83bff8a3c35d071f26f731b6c8b3f4ca322308dd",
+  "generated_at": "2026-12-13T00:10:30.070112+00:00",
+  "git_commit": "456a9a43d42ae792d1f9cf69ed25cde78c89911f",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6764b57b19665f75797746dd02de637784259a681b380b2f4b4e321b2ae53ec3",
-  "file_count": 660,
+  "release_digest": "sha256:5e33d0ee73a194ac2ced5b706675cdb83bf26e3382724f5ace0ef4b0cd830f53",
+  "file_count": 661,
   "files": [
     {
       "path": ".gitattributes",
@@ -729,6 +729,10 @@
       "sha256": "c58717242a1fc12787bc077eb69e7b3eb49e36c58a6d8c2099e7e3103b8a9cbe"
     },
     {
+      "path": "core/deployment/oci/DEVICE-SESSION-LOCAL.tr.md",
+      "sha256": "b2403a199d2f40cdad086fd51fd04c524434d4e4bbca7d38b9fa3a2c52936339"
+    },
+    {
       "path": "core/deployment/oci/oci_a1_host.py",
       "sha256": "3305ebde4a3281b3089259106183883d33d0632faae2fa3c7ac76bf0f084fab9"
     },
@@ -950,7 +954,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "a12165f0434555fb739000599a5172cd8d24c17d27e71f45d038627f5a688eb0"
+      "sha256": "6a4b55c9adcb17642c77b2554e6de8c51cf297e672ab22c89a7e0d085d2e0a47"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -1022,7 +1026,7 @@
     },
     {
       "path": "core/src/aura_core/application/device_conversation.py",
-      "sha256": "64a69dede310688729ccf62647b07e5e77b552a08beb175409501b575beedde6"
+      "sha256": "f4b33460201a81e982e2ad379dbbb18b00923b8b2da95a36c3efcdc0cd264808"
     },
     {
       "path": "core/src/aura_core/application/device_sessions.py",
@@ -2466,7 +2470,7 @@
     },
     {
       "path": "core/tests/test_device_conversation.py",
-      "sha256": "a120c716d1ef5560b9acf467da692d3b1d32f3bb070147df6f4c73553efc6095"
+      "sha256": "8c184c1afe092af32e1893091dda8ff09c7e71ac4801246632e77a58eefeb905"
     },
     {
       "path": "core/tests/test_device_sessions.py",
