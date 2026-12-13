@@ -6,9 +6,10 @@ import binascii
 import os
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import BaseModel, Field, StrictBool
 
+from aura_core.application.full_duplex_session import SpeechPreparationError
 from aura_core.security.http_auth import authenticated_principal
 from aura_core.tts.offline_voice import OfflineVoiceConfig
 
@@ -47,10 +48,11 @@ class PCMChunkRequest(SessionRequest):
 
 class SpeakRequest(SessionRequest):
     text: str = Field(min_length=1, max_length=8000)
+    return_audio: StrictBool = False
 
 
 class LatencySampleRequest(SessionRequest):
-    stage: str = Field(pattern="^(llm_first_token|browser_first_audio|end_to_end)$")
+    stage: str = Field(pattern="^(llm_first_token|browser_first_audio|tts_browser_first_signal|end_to_end)$")
     milliseconds: float = Field(ge=0, le=600_000)
 
 
@@ -63,8 +65,16 @@ async def start_session(
     _require_local(request)
     if not body.confirmed:
         raise HTTPException(status_code=409, detail="Explicit confirmation is required to activate microphone processing")
+    config = getattr(request.app.state, "sherpa_onnx_config", None)
+    if (config is not None and config.enabled and config.asr_profile != "sherpa-en"
+            and not config.health()["available"]):
+        # Explicit non-default wake profiles must fail closed instead of
+        # opening a wake-free legacy recorder/inference session.
+        raise HTTPException(status_code=503, detail="Seçilen yerel uyandırma ve konuşma profili hazır değil.")
     try:
-        snapshot = await _manager(request).start(body.session_id)
+        snapshot = await _manager(request).start(body.session_id, disconnected=request.is_disconnected)
+    except SpeechPreparationError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"session_id": snapshot.session_id, "state": snapshot.state}
@@ -114,23 +124,30 @@ async def ingest_pcm_chunk(
 async def speak(
     body: SpeakRequest,
     request: Request,
+    response: Response,
     principal_id: str = Depends(authenticated_principal),
 ) -> dict[str, object]:
     _require_local(request)
+    if body.return_audio:
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if not body.confirmed:
+            raise HTTPException(status_code=409, detail="Sesli yanıt için açık onay gerekiyor.")
     manager = _manager(request)
     if manager.snapshot().session_id != body.session_id:
         raise HTTPException(status_code=404, detail="Speech session not found")
     if getattr(request.app.state, "tts_startup_available", None) is False:
         raise HTTPException(status_code=503, detail="Local TTS provider is unavailable")
     try:
-        await manager.speak(body.text)
+        audio = await manager.speak(body.text, return_audio=body.return_audio)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="TTS execution was not authorized") from exc
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="Local TTS deadline exceeded") from exc
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=502, detail="Local TTS provider failed") from exc
-    return {"session_id": body.session_id, "state": manager.snapshot().state}
+    return {"session_id": body.session_id, "state": manager.snapshot().state,
+            **({"audio": audio} if body.return_audio else {})}
 
 
 @router.post("/sessions/interrupt")
