@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 import fcntl
 import hmac
 import http.client
@@ -17,6 +17,7 @@ import ssl
 import stat
 import sys
 import time
+from types import SimpleNamespace
 
 # Allow the packaged entrypoint to run in isolated Python mode.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -25,7 +26,7 @@ from local_gpu_handoff import (
     encode, job, number, pin, present, read_at, require, run, unique_pairs,
     write_once,
 )
-from local_gpu_worker import TAG, timeout_handler
+from local_gpu_worker import TAG, Client, admit, timeout_handler
 
 HOST = "127.0.0.1"
 JOB = "/v1/job"
@@ -33,6 +34,9 @@ RETURN = "/v1/result"
 TOKEN = re.compile(rb"aura-gpu-[a-zA-Z0-9_-]{43}")
 PROFILE = "aura.local-gpu-result.v1"
 FIELDS = {"schema", "request_sha256", "model", "model_sha256", "reply"}
+PINS = (("X-Aura-Request-Sha256", "request_sha256"), ("X-Aura-Model-Sha256", "model_sha256"),
+        ("X-Aura-Model", "model"))
+MIN_VRAM_MIB = 256
 
 
 def approved_input(fd, expected):
@@ -54,7 +58,8 @@ def check_result(raw, args):
             and reply["ok"] is True and isinstance(reply["text"], str) and reply["text"].strip()
             and len(reply["text"].encode("utf-8")) <= 32768
             and reply["finish_reason"] in ("stop", "length")
-            and type(reply["ollama_reported_gpu_mib"]) is int and reply["ollama_reported_gpu_mib"] >= 256
+            and type(reply["ollama_reported_gpu_mib"]) is int
+            and reply["ollama_reported_gpu_mib"] >= getattr(args, "min_vram_mib", MIN_VRAM_MIB)
             and raw == encode(value), "Sonuç biçimi veya bildirilen VRAM geçersiz.")
     return value
 
@@ -106,6 +111,8 @@ class Exchange(BaseHTTPRequestHandler):
 
     def respond(self, code, raw=b"{}"):
         self.close_connection = True
+        if self.command == "HEAD" or code == 204:
+            raw = b""
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
@@ -124,6 +131,18 @@ class Exchange(BaseHTTPRequestHandler):
                             or name.lower().startswith(("x-forwarded-", "sec-fetch-"))
                             for name in headers)
                 and not headers.get_all("Content-Encoding"))
+
+    def do_HEAD(self):
+        # Admission can check authenticated identities without exposing or
+        # claiming the one-shot request. It does not reserve anything remotely.
+        if not self.allowed():
+            return self.respond(403)
+        if self.path != JOB or self.server.expected.recover_result_sha256 is not None:
+            return self.respond(404)
+        if self.headers.get_all("Content-Length", []) not in ([], ["0"]) or any(
+                self.headers.get_all(header) != [getattr(self.server.expected, arg)] for header, arg in PINS):
+            return self.respond(422)
+        self.respond(409 if self.server.claimed else 204)
 
     def do_GET(self):
         if not self.allowed():
@@ -209,10 +228,15 @@ def exchange(args, context, auth, method, path, body=None):
         require(hmac.compare_digest(digest(conn.sock.getpeercert(binary_form=True)), args.server_cert_sha256),
                 "Sunucu sertifikası sabitlenen özetle eşleşmedi.")
         headers = {"Host": args.channel_host, "Authorization": auth, "Accept": "application/json"}
+        if method == "HEAD":
+            headers.update((header, getattr(args, name)) for header, name in PINS)
         if body is not None:
             headers["Content-Type"] = "application/json"
         conn.request(method, path, body, headers)
         with conn.getresponse() as response:
+            if method == "HEAD":
+                require(response.status == 204, "Onaylı GPU işi çekilmeye hazır değil.")
+                return None
             maximum = INPUT_LIMIT if method == "GET" else 512
             require(response.status == 200 and response.headers.get_all("Content-Type") == ["application/json"]
                     and response.length is not None and 0 < response.length <= maximum,
@@ -239,22 +263,45 @@ def deliver(args, fd, context, auth, expected):
     return {"status": "worker_result_delivered", "result_sha256": expected}
 
 
+@contextmanager
+def worker_lease(path, job_fd):
+    with directory(path) as lease:
+        owner, job = os.fstat(lease), os.fstat(job_fd)
+        require((owner.st_dev, owner.st_ino) != (job.st_dev, job.st_ino),
+                "GPU kira dizini tekil iş dizini olamaz.")
+        try:
+            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise WorkerError("Yerel GPU kira dizini meşgul; uzak istek alınmadı.") from None
+        yield lease
+
+
+def preadmit(args):
+    check = SimpleNamespace(model=args.model, digest=args.model_sha256,
+                            min_vram_mib=args.min_vram_mib, warmup=args.warmup,
+                            context=2048, max_tokens=256)
+    admit(check, Client(args.port, time.monotonic() + min(12, args.timeout)))
+
+
 def pull(args, fd, auth):
     if args.return_result_sha256 is not None:
         approved_input(fd, args.request_sha256)
         return deliver(args, fd, verified_tls_context(args), auth, args.return_result_sha256)
     require(not present(fd, REQUEST) and not present(fd, RESULT),
             "Bu giriş noktası her çekişte yeni ve boş iş dizini gerektirir.")
-    context = verified_tls_context(args)
-    raw = exchange(args, context, auth, "GET", JOB)
-    require(hmac.compare_digest(digest(raw), args.request_sha256), "Uzak iş onaylanan özetle eşleşmedi.")
-    request = {"message": job(io.BytesIO(raw))}
-    require(raw == encode(request), "Uzak iş standart biçimde değil.")
-    require(write_once(fd, REQUEST, request) == args.request_sha256, "İş kayıt özeti uyuşmadı.")
-    # No worker options are supplied by the channel. The existing worker enforces
-    # local Ollama pinned GGUF and reported VRAM before sending user text.
-    receipt = run(args, fd)
-    return deliver(args, fd, context, auth, receipt["result_sha256"])
+    with worker_lease(args.gpu_lease_dir, fd) as lease:
+        context = verified_tls_context(args)
+        exchange(args, context, auth, "HEAD", JOB)
+        preadmit(args)
+        raw = exchange(args, context, auth, "GET", JOB)
+        require(hmac.compare_digest(digest(raw), args.request_sha256), "Uzak iş onaylanan özetle eşleşmedi.")
+        request = {"message": job(io.BytesIO(raw))}
+        require(raw == encode(request), "Uzak iş standart biçimde değil.")
+        require(write_once(fd, REQUEST, request) == args.request_sha256, "İş kayıt özeti uyuşmadı.")
+        # Never trust admission as proof at inference time; the pinned worker
+        # repeats checks both before it sends the prompt and after it gets text.
+        receipt = run(args, fd, lease_fd=lease)
+        return deliver(args, fd, context, auth, receipt["result_sha256"])
 
 
 def main():
@@ -282,6 +329,9 @@ def main():
             p.add_argument("--port", type=number(1, 65535), default=11434, help="Yerel Ollama portu.")
             p.add_argument("--timeout", type=number(1, 120), default=45)
             p.add_argument("--warmup", action="store_true")
+            p.add_argument("--gpu-lease-dir", type=Path,
+                           help="Aynı fiziksel GPU için bütün çekişlerin ortak özel dizini.")
+            p.add_argument("--min-vram-mib", type=number(MIN_VRAM_MIB, 1024 * 1024), default=MIN_VRAM_MIB)
             p.add_argument("--return-result-sha256", type=pin,
                            help="Ollama çalıştırmadan mevcut ve sabitlenmiş sonucu geri gönder.")
     args = parser.parse_args()
@@ -292,12 +342,14 @@ def main():
             "Teklif tarafında gerçek yerel portu kullan.")
     require(args.action != "pull" or args.return_result_sha256 is None or not args.warmup,
             "Sonuç gönderiminde model ısıtılamaz.")
+    require(args.action != "pull" or args.return_result_sha256 is not None or args.gpu_lease_dir is not None,
+            "Yeni iş için ortak --gpu-lease-dir gerekli.")
     args.channel_host = f"{HOST}:{args.offer_host_port or args.channel_port}"
     auth = private_token(args.channel_key_file)
     previous = signal.signal(signal.SIGALRM, timeout_handler)
     try:
         seconds = (args.offer_seconds + 1 if args.action == "offer"
-                   else 10 if args.return_result_sha256 is not None else args.timeout + 22)
+                   else 10 if args.return_result_sha256 is not None else args.timeout + 42)
         signal.setitimer(signal.ITIMER_REAL, seconds)
         with directory(args.directory) as fd:
             result = offer(args, fd, auth) if args.action == "offer" else pull(args, fd, auth)

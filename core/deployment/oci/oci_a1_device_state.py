@@ -203,12 +203,60 @@ PG_LIMIT = 96 * 1024
 PG_FIELDS = {"id", "title", "completed", "created_at"}
 
 
+PG_SEALED_MAGIC = b"AURA-PG-TASKS-AES256GCM-V1\0"
+PG_SEALED_DOMAIN = b"aura-postgres-device-tasks-aes-gcm-v1\0"
+PG_NONCE_BYTES = 12
+PG_TAG_BYTES = 16
+PG_SEALED_LIMIT = PG_LIMIT + len(PG_SEALED_MAGIC) + PG_NONCE_BYTES + PG_TAG_BYTES
+PG_SEALED_SUFFIX = ".auraenc"
+
+
 def pg_instant(value):
     return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
-def pg_fingerprint(raw):
-    return "sha256:" + sha256(PG_DOMAIN + raw).hexdigest()
+def pg_fingerprint(raw, *, sealed=False):
+    return "sha256:" + sha256((PG_SEALED_DOMAIN if sealed else PG_DOMAIN) + raw).hexdigest()
+
+
+def pg_encryption_key(path, backup_parent):
+    path = path.absolute()
+    parent = checked_dir(path.parent)
+    if parent.is_relative_to(backup_parent) or backup_parent.is_relative_to(parent):
+        raise ValueError("Yedek ve şifreleme anahtarı ayrı özel dizinlerde olmalı.")
+    with private_directory(parent) as directory:
+        flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+        with os.fdopen(os.open(path.name, flags, dir_fd=directory), "rb") as file:
+            info = os.fstat(file.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size != 32):
+                raise ValueError("Anahtar kullanıcıya ait, bağlantısız 0600 kipli 32 bayt dosya olmalı.")
+            key = file.read(33)
+    if len(key) != 32:
+        raise ValueError("256 bit ham yedekleme anahtarı gerekli.")
+    return key
+
+
+def pg_seal(payload, key):
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    # Version marker is authenticated, while account and records are encrypted.
+    nonce = os.urandom(PG_NONCE_BYTES)
+    return PG_SEALED_MAGIC + nonce + AESGCM(key).encrypt(nonce, payload, PG_SEALED_MAGIC)
+
+
+def pg_unseal(envelope, key):
+    from cryptography.exceptions import InvalidTag
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+    offset = len(PG_SEALED_MAGIC)
+    end_nonce = offset + PG_NONCE_BYTES
+    if not envelope.startswith(PG_SEALED_MAGIC) or not end_nonce + PG_TAG_BYTES < len(envelope) <= PG_SEALED_LIMIT:
+        raise ValueError("Şifreli PostgreSQL görev yedeği zarfı geçersiz.")
+    try:
+        return AESGCM(key).decrypt(envelope[offset:end_nonce], envelope[end_nonce:], PG_SEALED_MAGIC)
+    except InvalidTag:
+        raise ValueError("Yedek anahtarı veya şifreli içerik doğrulanamadı.") from None
 
 
 def pg_document(raw, account):
@@ -235,16 +283,17 @@ def pg_document(raw, account):
     return rows
 
 
-def pg_file(path):
+def pg_file(path, *, sealed=False):
     path = path.absolute()
     parent = checked_dir(path.parent)
-    if path.suffix != ".json":
-        raise ValueError("Ayrı bir .json görev yedeği dosyası gerekli.")
+    if path.suffix != (PG_SEALED_SUFFIX if sealed else ".json"):
+        raise ValueError("Dosya uzantısı seçilen yedek biçimine uymuyor.")
     return path, parent
 
 
-def pg_read(source):
-    source, parent = pg_file(source)
+def pg_read(source, *, sealed=False):
+    source, parent = pg_file(source, sealed=sealed)
+    limit = PG_SEALED_LIMIT if sealed else PG_LIMIT
     with private_directory(parent) as directory:
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
         with os.fdopen(os.open(source.name, flags, dir_fd=directory), "rb") as file:
@@ -252,14 +301,14 @@ def pg_read(source):
             if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
                     or stat.S_IMODE(info.st_mode) != 0o600):
                 raise ValueError("Yedek kullanıcıya ait, bağlantısız 0600 kipli normal dosya olmalı.")
-            raw = file.read(PG_LIMIT + 1)
-    if len(raw) > PG_LIMIT:
+            raw = file.read(limit + 1)
+    if len(raw) > limit:
         raise ValueError("PostgreSQL görev yedeği çok büyük.")
     return raw
 
 
-def pg_write(target, raw):
-    target, parent = pg_file(target)
+def pg_write(target, raw, *, sealed=False):
+    target, parent = pg_file(target, sealed=sealed)
     if target.exists() or target.is_symlink():
         raise ValueError("Var olan yedek dosyasının üzerine yazılmaz.")
     with private_directory(parent) as directory:
@@ -316,36 +365,42 @@ def pg_command(args):
     if not SESSION_ID.fullmatch(args.account):
         raise ValueError("Açık ve geçerli v1 sunucu hesap kimliği gerekli.")
     exporting = args.action == "backup-postgres"
+    sealed = args.encryption_key_file is not None
+    artifact, parent = pg_file(args.target if exporting else args.source, sealed=sealed)
+    encryption_key = pg_encryption_key(args.encryption_key_file, parent) if sealed else None
     if exporting:
-        target, parent = pg_file(args.target)
+        target = artifact
         if target.exists() or target.is_symlink():
             raise ValueError("Var olan yedek dosyasının üzerine yazılmaz.")
         with private_directory(parent):
             pass
     else:
-        raw = pg_read(args.source)
+        raw = pg_read(artifact, sealed=sealed)
         if not DIGEST.fullmatch(args.expected_fingerprint) or not hmac.compare_digest(
-            pg_fingerprint(raw), args.expected_fingerprint,
+            pg_fingerprint(raw, sealed=sealed), args.expected_fingerprint,
         ):
             raise ValueError("PostgreSQL görev yedeği güvenilen özetle eşleşmiyor.")
-        rows = pg_document(raw, args.account)
+        plaintext = pg_unseal(raw, encryption_key) if sealed else raw
+        rows = pg_document(plaintext, args.account)
     # This operator tool may use a narrowly scoped read-only export role.
     # PostgreSQL itself checks required table grants during the fixed SQL.
     store = PostgresTasks(args.config, check_ready=False)
     try:
         if exporting:
             items = asyncio.run(pg_capture(store, args.account))
-            raw = (json.dumps({"schema": PG_SCHEMA, "account": args.account, "tasks": items},
-                              ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
-            rows = pg_document(raw, args.account)
-            pg_write(target, raw)
+            plaintext = (json.dumps({"schema": PG_SCHEMA, "account": args.account, "tasks": items},
+                                    ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode()
+            rows = pg_document(plaintext, args.account)
+            raw = pg_seal(plaintext, encryption_key) if sealed else plaintext
+            pg_write(target, raw, sealed=sealed)
         else:
             asyncio.run(pg_insert(store, args.account, rows))
     except (store.driver.PostgresError, store.driver.InterfaceError, TimeoutError):
         raise ValueError("Yerel görev veritabanı isteği tamamlanamadı.") from None
     return {"status": "backed_up" if exporting else "restored",
             "scope": "one_postgres_device_task_account", "records": len(rows),
-            "fingerprint": pg_fingerprint(raw)}
+            "fingerprint": pg_fingerprint(raw, sealed=sealed),
+            **({"cipher": "AES-256-GCM"} if sealed else {})}
 
 
 def main():
@@ -363,6 +418,7 @@ def main():
         command = commands.add_parser(name)
         command.add_argument("--config", type=Path, required=True)
         command.add_argument("--account", required=True)
+        command.add_argument("--encryption-key-file", type=Path)
         if name == "backup-postgres":
             command.add_argument("--target", type=Path, required=True)
         else:
@@ -382,7 +438,7 @@ def main():
             snapshot = restore(args.source, args.target, args.expected_fingerprint)
     except (ImportError, OSError, ValueError, OverflowError, RecursionError):
         if args.action in {"backup-postgres", "restore-postgres"}:
-            parser.exit(2, "Görev yedeği işlemi yapılmadı; özel dosyaları, hesap ve özeti, boş hedef hesabı veya PostgreSQL izinlerini kontrol et.\n")
+            parser.exit(2, "Görev yedeği işlemi yapılmadı; özel dosyaları, varsa şifreleme anahtarını, hesabı ve özeti, boş hedef hesabı veya PostgreSQL izinlerini kontrol et.\n")
         parser.exit(2, "Cihaz kayıtları taşınamadı. Özel 0700 dizinleri, hedefin yeni olduğunu, yedek özeti ve kilidi kontrol et.\n")
     print(json.dumps({"status": "backed_up" if args.action == "backup" else "restored",
                       "scope": "local_device_records_only", "groups": sorted(snapshot),

@@ -103,15 +103,17 @@ class PostgresTaskAcceptance(unittest.TestCase):
                                                   password=ADMIN_PASSWORD)
                     try:
                         await admin.execute("CREATE DATABASE aura_restore")
+                        await admin.execute("CREATE DATABASE aura_restore_sealed")
                     finally:
                         await admin.close()
-                    target = await asyncpg.connect(host="127.0.0.1", port=db_port, user="pgadmin",
-                                                   database="aura_restore", timeout=1, ssl=False,
-                                                   password=ADMIN_PASSWORD)
-                    try:
-                        await target.execute(sql)
-                    finally:
-                        await target.close()
+                    for database in ("aura_restore", "aura_restore_sealed"):
+                        target = await asyncpg.connect(host="127.0.0.1", port=db_port, user="pgadmin",
+                                                       database=database, timeout=1, ssl=False,
+                                                       password=ADMIN_PASSWORD)
+                        try:
+                            await target.execute(sql)
+                        finally:
+                            await target.close()
 
 
             cert, key = folder / "tls.crt", folder / "tls.key"
@@ -126,7 +128,9 @@ class PostgresTaskAcceptance(unittest.TestCase):
                                           "user": "aura_device_tasks", "password": DB_PASSWORD}))
             target_config = folder / "target-pg.json"
             target_config.write_text(json.dumps({**json.loads(config.read_bytes()), "database": "aura_restore"}))
-            for path in (config, target_config, core_key, key):
+            sealed_config = folder / "sealed-pg.json"
+            sealed_config.write_text(json.dumps({**json.loads(config.read_bytes()), "database": "aura_restore_sealed"}))
+            for path in (config, target_config, sealed_config, core_key, key):
                 path.chmod(0o600)
 
             def select(account, keys):
@@ -228,6 +232,65 @@ class PostgresTaskAcceptance(unittest.TestCase):
                 with process(moved), process(independent):
                     self.assertEqual(await_rows(first), (200, {"tasks": [task]}))
                     self.assertEqual(await_rows(second, other_web_port), (200, {"tasks": [task]}))
+                # Exercise a separate empty database without ever writing the
+                # decrypted artifact alongside the sealed backup.
+                sealed_dir, key_dir = folder / "sealed", folder / "keys"
+                sealed_dir.mkdir(mode=0o700)
+                key_dir.mkdir(mode=0o700)
+                encryption_key, wrong_key = key_dir / "backup.key", key_dir / "wrong.key"
+                for helper in (encryption_key, wrong_key):
+                    helper.write_bytes(os.urandom(32))
+                    helper.chmod(0o600)
+                sealed = sealed_dir / "tasks.auraenc"
+                sealed_flags = ["--encryption-key-file", str(encryption_key)]
+                save_sealed = [*cli, "backup-postgres", "--config", str(config), "--account", "my-account",
+                               *sealed_flags, "--target"]
+                result = subprocess.run([*save_sealed, str(sealed)], capture_output=True, timeout=8)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                sealed_receipt = json.loads(result.stdout)
+                self.assertEqual(sealed_receipt["cipher"], "AES-256-GCM")
+                envelope = sealed.read_bytes()
+                self.assertEqual(sealed.stat().st_mode & 0o777, 0o600)
+                self.assertNotIn(title.encode(), envelope)
+                self.assertNotIn(b"my-account", envelope)
+                self.assertNotIn(DB_PASSWORD.encode(), envelope)
+                self.assertNotIn(encryption_key.read_bytes(), envelope)
+                # Repeated exports get independent nonces and never replace.
+                again = sealed_dir / "another.auraenc"
+                self.assertEqual(subprocess.run([*save_sealed, str(sealed)], capture_output=True, timeout=8).returncode, 2)
+                self.assertEqual(subprocess.run([*save_sealed, str(again)], capture_output=True, timeout=8).returncode, 0)
+                self.assertNotEqual(again.read_bytes(), envelope)
+                locked_base = [*cli, "restore-postgres", "--config", str(sealed_config), "--account", "my-account"]
+                fail_no_key = [*locked_base, "--source", str(sealed), "--expected-fingerprint",
+                               sealed_receipt["fingerprint"]]
+                self.assertEqual(subprocess.run(fail_no_key, capture_output=True, timeout=8).returncode, 2)
+                self.assertEqual(subprocess.run([*fail_no_key, "--encryption-key-file", str(wrong_key)],
+                                                capture_output=True, timeout=8).returncode, 2)
+                tampered = sealed_dir / "tampered.auraenc"
+                bad = envelope[:-1] + bytes([envelope[-1] ^ 1])
+                tampered.write_bytes(bad)
+                tampered.chmod(0o600)
+                # Even refreshing the separately saved digest does not bypass
+                # ciphertext authentication. The correct restore following
+                # these denials proves the target account was still empty.
+                tampered_digest = "sha256:" + hashlib.sha256(
+                    b"aura-postgres-device-tasks-aes-gcm-v1\0" + bad
+                ).hexdigest()
+                self.assertEqual(subprocess.run([*locked_base, *sealed_flags, "--source", str(tampered),
+                                                "--expected-fingerprint", tampered_digest],
+                                                capture_output=True, timeout=8).returncode, 2)
+                wrong_account = [value if value != "my-account" else "other-account" for value in fail_no_key]
+                self.assertEqual(subprocess.run([*wrong_account, *sealed_flags], capture_output=True,
+                                                timeout=8).returncode, 2)
+                correct = subprocess.run([*fail_no_key, *sealed_flags], capture_output=True, timeout=8)
+                self.assertEqual(correct.returncode, 0, correct.stderr)
+                self.assertEqual(json.loads(correct.stdout)["fingerprint"], sealed_receipt["fingerprint"])
+                self.assertEqual(subprocess.run([*fail_no_key, *sealed_flags], capture_output=True, timeout=8).returncode, 2)
+                sealed_gateway = [str(sealed_config) if value == str(config) else value for value in gateway]
+                with process(sealed_gateway):
+                    self.assertEqual(await_rows(first), (200, {"tasks": [task]}))
+                    self.assertEqual(await_rows(second), (200, {"tasks": [task]}))
+                self.assertEqual({entry.suffix for entry in sealed_dir.iterdir()}, {".auraenc"})
             select("my-account", DEVICE_KEYS)
             with process(postgres):
                 asyncio.run(setup(False))

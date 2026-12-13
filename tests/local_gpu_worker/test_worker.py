@@ -16,7 +16,7 @@ ANSWER = "Çalışma tamamlandı."
 
 
 @contextmanager
-def endpoint(mode):
+def endpoint(mode, *, first_chat_release=None):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -67,6 +67,8 @@ def endpoint(mode):
             calls.append((self.path, data))
             if mode == "timeout":
                 time.sleep(2)
+            if first_chat_release is not None and sum(url == "/api/chat" for url, _ in calls) == 1:
+                first_chat_release.wait(6)
             result = {"model": TAG, "done": True, "done_reason": "stop",
                       "message": {"role": "assistant", "content": ANSWER}}
             if data["messages"] == []:

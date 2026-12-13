@@ -21,6 +21,16 @@ class TrainingContract(unittest.TestCase):
         self.assertEqual(ans.returncode, 2)
         self.assertNotIn(b"model_snapshot_ready", ans.stdout)
 
+    def test_cuda_gate_never_falls_back_to_cpu_or_accepts_unqualified_cards(self):
+        from types import SimpleNamespace
+        for available, device_count, capability in ((False, 0, (0, 0)), (True, 2, (8, 0)),
+                                                    (True, 1, (7, 0))):
+            with self.subTest(available=available, devices=device_count, capability=capability):
+                cuda = SimpleNamespace(is_available=lambda: available, device_count=lambda: device_count,
+                                       get_device_capability=lambda _: capability)
+                with self.assertRaises(train.gate.ValidationError):
+                    train.require_cuda(SimpleNamespace(cuda=cuda))
+
     def test_checkpoint_must_complete_and_match_exact_step(self):
         with tempfile.TemporaryDirectory() as scratch:
             p = Path(scratch) / "checkpoint-2"

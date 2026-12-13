@@ -113,7 +113,9 @@ python3 -IB scripts/local_gpu_exchange.py offer --directory "$ORACLE_IS_DIZINI" 
 
 # Ayrı Linux/WSL2 çalışanında; önce onaylı tünelden 18445 → Oracle 127.0.0.1:18445.
 # GPU_IS_DIZINI, mevcut fakat boş ve 0700 kipli olmalı.
+# GPU_KIRA_DIZINI, bu GPU'ya başvuran bütün çalışanların ortak özel dizini.
 python3 -IB scripts/local_gpu_exchange.py pull --directory "$GPU_IS_DIZINI" \
+  --gpu-lease-dir "$GPU_KIRA_DIZINI" --min-vram-mib 256 \
   --channel-port 18445 --channel-key-file "$GPU_KANAL_ANAHTAR_DOSYASI" \
   --trust-ca "$GUVENILIR_CA" --server-cert-sha256 "$YAPRAK_DER_SHA" \
   --request-sha256 "$ONAYLI_IS_SHA" --model aura-qwen:q4 --model-sha256 "$OLLAMA_MODEL_SHA"
@@ -156,3 +158,29 @@ başka bir sonuç veya model kabul etmez. Oracle'da sonuç yoksa tam dosya
 bir kez yazılır. Sonuç zaten aynı baytlarla kaydedilmişse yalnız teslim
 özeti geri verilir; farklı bir dosyanın üzerine yazılmaz. Çalışanda
 sonuç yoksa bu yöntem işlemi yeniden başlatmaz.
+
+### Çalışan GPU kapasitesini önceden ayırma
+
+Yeni bir iş çekmek için çalışan Linux hesabında **bir defa** yerel dosya
+sisteminde, bu fiziksel GPU'ya ait ayrı bir 0700 dizin hazırla. Aynı GPU'ya
+ait bütün `pull` komutlarına bu **aynı** yolu `--gpu-lease-dir` olarak
+ver. Her iş için farklı kira dizini kullanma; bu bir sistem geneli GPU
+kilidi değildir ve bu protokole katılmayan uygulamaları durdurmaz.
+Desteklenen sürümü hem teklif hem çalışan ucunda birlikte güncelle.
+
+Çalışan bu dizini başka bir iş kilitlediyse beklemez; uzaktaki teklife
+bağlanmadan durur. Kimliği doğrulanmış, içeriği taşımayan ön kontrol,
+istek ve model özetlerinin aynı olduğunu doğrular. Ardından yerel model
+özeti ve Ollama'nın bildirdiği VRAM, tek seferlik isteği **çekmeden önce**
+sınanır. `--min-vram-mib` en az 256; iş istasyonunun gereksinimine göre
+daha yüksek verebilirsin. Model soğuksa istersen boş yüklemeye
+`--warmup` ile açıkça izin ver. Yerel çalışan gerçek metni göndermeden
+önce ve yanıtı teslim etmeden önce model/VRAM kontrollerini tekrar yapar.
+
+Model yoksa, özet yanlışsa veya VRAM eşiği karşılanmadıysa teklif başka
+bir uygun, yetkili çalışana kullanılabilir kalır. Ana süreç beklenmeden
+kapanırsa bile çalışan işlem bitene kadar Linux kira kilidini bırakmaz;
+kilit dosyası silmek gerekmez.
+Yalnız kayıtlı sonucu geri gönderme `--return-result-sha256` işlemi,
+GPU'ya bağlanmadığı için bu kirayı gerektirmez. Bu yöntem fiziksel toplam
+VRAM, tüm uygulamalar veya gerçek performans hakkında ölçüm değildir.

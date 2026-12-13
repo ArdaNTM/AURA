@@ -39,6 +39,7 @@ from aura_core.evolution.external_staging import (
     local_staging_policy,
 )
 from aura_core.application.autonomous_adapters import AllowedOperation, CapabilityDrivenPlanner
+from aura_core.application.local_model_preload import preload_local_chat_model
 from aura_core.application.ollama_completion import OllamaJSONCompletionProvider
 from aura_core.application.local_synthesis_mcp import (
     LocalSynthesisMCPProvider, CAPABILITY as SYNTH_CAPABILITY, TOOL as SYNTH_TOOL,
@@ -969,6 +970,13 @@ def build_app() -> FastAPI:
         event_coordinator = None
         activation_start_task = None
         initialized_stores = []
+
+        # Explicit fail-closed operator mode; a missing or mismatched local
+        # model must not advertise this startup as voice ready.
+        await preload_local_chat_model(
+            kernel_config.runtime, kernel_config.backend,
+            os.getenv("AURA_LOCAL_CHAT_PRELOAD_SHA256", "").strip(),
+        )
 
         async def close_store(store):
             close = getattr(store, "close", None)

@@ -176,3 +176,26 @@ saklanmaz. Bu dizini Oracle'a aktarma veya paylaşma.
 sonra özel hazırlığa dokunmadan yeni bir aktarım dizinine tekrar deneyebilir veya
 `--runtime-context` değerini değiştirebilirsin. Aktarım için yalnız ikinci
 komutun yayımladığı dizini kullan. Tek seferlik `gguf quantize` akışı da çalışır.
+
+### 4B modelden önce gerçek CUDA çalıştırma denemesi
+
+Owner, mevcut D: üzerindeki ayrı `AURA-Model-Factory` WSL2 ortamında ve
+`init` bağımlılıkları hazırken şu tek komutu bilerek çalıştırabilir:
+
+```bash
+./model-factory.sh cuda-smoke
+```
+
+Bu komut ağırlık veya veri indirmez; onaylı eğitim verisini de açmaz. Geçici küçük
+bir Qwen3 modeli ve sabit token dizileriyle asıl eğitimdeki NF4 katmanını,
+LoRA güncellemesini, PagedAdamW8bit optimizer adımını ve checkpoint kaydını
+gerçek CUDA üzerinde dener. FP16 kullanıldığında scaler checkpoint'i de
+doğrulanır. Geçici ağırlıklar ve checkpoint normal kapanışta silinir; mevcut
+eğitim dizinlerine, Ollama'ya veya 4B modeline dokunulmaz.
+
+Başarı çıktısı `cuda_nf4_smoke_pass_not_4b_accepted` durumunu, seçilen hassasiyeti,
+işlem süresini ve başlangıç/tepe CUDA bellek sayaçlarını verir. GPU görünmüyorsa
+CPU'ya düşmez ve başarı raporu vermez. Bu, küçük gerçek CUDA işinin kanıtıdır;
+4B modelinin GPU'ya sığdığının, onaylı Parquet ile tamamlandığının veya GGUF
+çıktısının kalitesinin kanıtı değildir. Bundan sonra 4B komutuyla kısa
+planlı checkpoint denemesi ve ayrı değerlendirme yapılır.

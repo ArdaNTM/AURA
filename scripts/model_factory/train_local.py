@@ -340,6 +340,111 @@ def recover_final_adapter(model, checkpoint):
                                     local_files_only=True)
 
 
+def require_cuda(torch):
+    require(torch.cuda.is_available() and torch.cuda.device_count() == 1,
+            "Tek görünen NVIDIA CUDA aygıtı gerekli; CPU eğitimi yapılmadı.")
+    require(torch.cuda.get_device_capability(0) >= (7, 5), "GPU NF4 için desteklenen CUDA yeteneğine sahip değil.")
+    return torch.cuda.is_bf16_supported(including_emulation=False)
+
+
+def qlora_base(base, torch, *, bf16):
+    from peft import prepare_model_for_kbit_training
+    from transformers import AutoModelForCausalLM, BitsAndBytesConfig
+
+    dtype = torch.bfloat16 if bf16 else torch.float16
+    model = AutoModelForCausalLM.from_pretrained(
+        base, quantization_config=BitsAndBytesConfig(load_in_4bit=True,
+            bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=dtype),
+        dtype=dtype, local_files_only=True, trust_remote_code=False, use_safetensors=True,
+        device_map={"": 0}, attn_implementation="sdpa")
+    model.config.use_cache = False
+    return prepare_model_for_kbit_training(model, use_gradient_checkpointing=True,
+                                          gradient_checkpointing_kwargs={"use_reentrant": False})
+
+
+def lora_model(model):
+    from peft import LoraConfig, get_peft_model
+
+    return get_peft_model(model, LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,
+                          target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], task_type="CAUSAL_LM", bias="none"))
+
+
+def cuda_smoke():
+    """Execute one real, bounded NF4 CUDA optimizer step without owner data."""
+    require(sys.platform == "linux", "CUDA denemesi Linux veya WSL2 Ubuntu gerektirir.")
+    os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1",
+                      HF_HUB_DISABLE_TELEMETRY="1")
+    import torch
+
+    bf16 = require_cuda(torch)
+    import bitsandbytes as bnb
+    from datasets import Dataset
+    from tokenizers import Tokenizer, models
+    from transformers import PreTrainedTokenizerFast, Qwen3Config, Qwen3ForCausalLM, TrainerCallback, set_seed
+    from transformers.trainer_callback import PrinterCallback
+    from trl import SFTConfig, SFTTrainer
+
+    # Synthetic token IDs, no owner text. The small model is produced locally
+    # and exercises the same load, quantization, LoRA, optimizer and save paths.
+    tokens = ["[UNK]", col.PAD_TOKEN, tok.START, tok.END] + [f"probe{i}" for i in range(60)]
+    tokenizer = PreTrainedTokenizerFast(tokenizer_object=Tokenizer(
+        models.WordLevel({token: i for i, token in enumerate(tokens)}, unk_token="[UNK]")),
+        pad_token=col.PAD_TOKEN, eos_token=tok.END, unk_token="[UNK]",
+        additional_special_tokens=[tok.START], model_max_length=128)
+    fixture = Dataset.from_list([
+        {"input_ids": [2, 4, 5, 6, 7, 8, 9, 3], "labels": [-100, -100, -100, -100, 7, 8, 9, 3]},
+        {"input_ids": [2, 5, 6, 7, 8, 9, 10, 3], "labels": [-100, -100, -100, -100, 8, 9, 10, 3]},
+    ])
+    config = Qwen3Config(vocab_size=len(tokens), hidden_size=512, intermediate_size=1024,
+                         num_hidden_layers=1, num_attention_heads=8, num_key_value_heads=4,
+                         head_dim=64, max_position_embeddings=128, pad_token_id=1,
+                         eos_token_id=3, use_cache=False)
+    args = argparse.Namespace(max_length=128, steps=1, save_steps=1, accumulate=1, seed=42)
+    started = time.monotonic()
+    free, total = torch.cuda.mem_get_info(0)
+    torch.cuda.reset_peak_memory_stats(0)
+    set_seed(args.seed)
+    with tempfile.TemporaryDirectory(prefix="aura-nf4-smoke-") as work:
+        path = Path(work)
+        cpu_model = Qwen3ForCausalLM(config)
+        cpu_model.save_pretrained(path / "base", safe_serialization=True)
+        del cpu_model
+        model = lora_model(qlora_base(path / "base", torch, bf16=bf16))
+        require(any(isinstance(module, bnb.nn.Linear4bit) and module.weight.device.type == "cuda"
+                    and module.weight.quant_state is not None and module.weight.quant_type == "nf4"
+                    for module in model.modules()), "NF4 CUDA katmanı doğrulanamadı; CPU yerine geçmedi.")
+        checkpoints = path / "checkpoints"
+        options = trainer_options(args, checkpoints, bf16=bf16)
+        # One training step and its checkpoint suffice; no validation corpus.
+        options["eval_strategy"] = "no"
+        trainer = SFTTrainer(model=model, processing_class=tokenizer,
+                             data_collator=make_collator(torch, tokenizer, args.max_length),
+                             args=SFTConfig(**options), train_dataset=fixture,
+                             callbacks=[checkpoint_callback(TrainerCallback, require_scaler=not bf16)])
+        trainer.remove_callback(PrinterCallback)
+        result = trainer.train()
+        torch.cuda.synchronize(0)
+        require(trainer.state.global_step == 1 and progress_number(result.training_loss) is not None,
+                "NF4 CUDA adımı tamamlanmadı veya kayıp geçersiz.")
+        require(trainer.optimizer is not None and any(
+            torch.is_tensor(state.get("state1")) and state["state1"].dtype == torch.uint8
+            and state["state1"].device.type == "cuda" for state in trainer.optimizer.state.values()),
+            "8-bit CUDA optimizer durumu doğrulanamadı.")
+        learned = [param.detach() for name, param in model.named_parameters() if ".lora_B." in name]
+        require(learned and all(param.device.type == "cuda" and torch.isfinite(param).all().item()
+                                for param in learned)
+                and any(torch.count_nonzero(param).item() for param in learned),
+                "NF4 CUDA adımı LoRA ağırlıklarını değiştirmedi.")
+        verify_checkpoint(checkpoints / "checkpoint-1", 1, require_scaler=not bf16)
+        return {"status": "cuda_nf4_smoke_pass_not_4b_accepted", "optimizer_steps": 1,
+                "precision": "bf16" if bf16 else "fp16",
+                "cuda_capability": list(torch.cuda.get_device_capability(0)),
+                "free_cuda_bytes_before": free, "total_cuda_bytes": total,
+                "peak_cuda_allocated_bytes": torch.cuda.max_memory_allocated(0),
+                "peak_cuda_reserved_bytes": torch.cuda.max_memory_reserved(0),
+                "elapsed_seconds": round(time.monotonic() - started, 3)}
+
+
 def train(args):
     require(sys.platform == "linux", "Bu eğitim Linux veya WSL2 Ubuntu gerektirir.")
     require(128 <= args.max_length <= col.MAX_CONTEXT and args.max_length % 8 == 0
@@ -351,17 +456,14 @@ def train(args):
     import pyarrow.parquet as pq
     import torch
     from datasets import Dataset
-    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
-    from transformers import AutoModelForCausalLM, AutoTokenizer, BitsAndBytesConfig, TrainerCallback, set_seed
+    from transformers import AutoTokenizer, TrainerCallback, set_seed
     from transformers.trainer_callback import PrinterCallback
     from trl import SFTConfig, SFTTrainer
 
     base, run = local(args.base), local(args.run_dir)
     require(read_json(base / SOURCE) == source(args.revision), "Model kaynağı veya commit eşleşmiyor.")
     base_ready(base)
-    require(torch.cuda.is_available() and torch.cuda.device_count() == 1,
-            "Tek görünen NVIDIA CUDA aygıtı gerekli; CPU eğitimi yapılmadı.")
-    require(torch.cuda.get_device_capability(0) >= (7, 5), "GPU NF4 için desteklenen CUDA yeteneğine sahip değil.")
+    bf16 = require_cuda(torch)
     tokenizer = AutoTokenizer.from_pretrained(base, use_fast=True, local_files_only=True, trust_remote_code=False)
     require(tokenizer.is_fast and tokenizer.pad_token == col.PAD_TOKEN
             and tokenizer.eos_token == tok.END and tokenizer.pad_token_id != tokenizer.eos_token_id,
@@ -381,8 +483,6 @@ def train(args):
 
     counts = data.verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe)
     require(all(split_rows.values()), "Eğitim ve doğrulama verisi gerekli.")
-    bf16 = torch.cuda.is_bf16_supported(including_emulation=False)
-    dtype = torch.bfloat16 if bf16 else torch.float16
     identity = {**source(args.revision), "dataset_sha256": args.dataset_sha256,
                 "licenses": sorted(set(args.allow_license)), "max_length": args.max_length,
                 "max_steps": args.steps, "save_steps": args.save_steps, "accumulate": args.accumulate,
@@ -411,14 +511,7 @@ def train(args):
         progress = TrainingProgress(run, args.steps, args.resume_step or 0, torch.cuda)
         with progress.track():
             set_seed(args.seed)
-            model = AutoModelForCausalLM.from_pretrained(
-                base, quantization_config=BitsAndBytesConfig(load_in_4bit=True,
-                    bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=dtype),
-                dtype=dtype, local_files_only=True, trust_remote_code=False, use_safetensors=True,
-                device_map={"": 0}, attn_implementation="sdpa")
-            model.config.use_cache = False
-            model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=True,
-                                                   gradient_checkpointing_kwargs={"use_reentrant": False})
+            model = qlora_base(base, torch, bf16=bf16)
             if args.resume_step == args.steps:
                 # Trainer.train() can execute another step when the checkpoint was
                 # saved at max_steps mid-epoch. Re-export the verified final LoRA
@@ -426,8 +519,7 @@ def train(args):
                 model = recover_final_adapter(model, resume)
                 completed_steps = args.steps
             else:
-                model = get_peft_model(model, LoraConfig(r=8, lora_alpha=16, lora_dropout=0.05,
-                             target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], task_type="CAUSAL_LM", bias="none"))
+                model = lora_model(model)
 
                 trainer = SFTTrainer(model=model, processing_class=tokenizer,
                     data_collator=make_collator(torch, tokenizer, args.max_length),
@@ -482,9 +574,12 @@ def main():
                        help="Toplam eğitim planını değiştirmeden seçilen ara checkpoint tamamlanınca dur")
     info = commands.add_parser("progress", help="Yerel eğitim adımını ve ölçümlerini oku")
     info.add_argument("--run-dir", required=True, type=Path)
+    commands.add_parser("cuda-smoke", help="Veri indirmeden gerçek, küçük NF4 CUDA eğitimi dene")
     args = parser.parse_args()
     try:
-        if args.command == "progress":
+        if args.command == "cuda-smoke":
+            result = cuda_smoke()
+        elif args.command == "progress":
             require(sys.platform == "linux", "Eğitim ilerlemesi Linux veya WSL2 Ubuntu gerektirir.")
             result = read_progress(local(args.run_dir))
         elif args.command == "snapshot":

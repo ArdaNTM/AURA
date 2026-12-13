@@ -113,34 +113,44 @@ class Client:
             conn.close()
 
 
-def work(args, text, client):
-    def tags():
-        model_row(client.request("GET", "/api/tags"), args.model, args.digest)
+def running_vram(args, client):
+    row = model_row(client.request("GET", "/api/ps"), args.model, args.digest, missing=True)
+    if row is None:
+        return 0
+    size = row.get("size_vram")
+    if type(size) is not int or not 0 <= size <= 1024 ** 4:
+        raise WorkerError("Ollama GPU bellek miktarı doğrulanamadı.")
+    return size
 
-    def running():
-        row = model_row(client.request("GET", "/api/ps"), args.model, args.digest, missing=True)
-        if row is None:
-            return 0
-        size = row.get("size_vram")
-        if type(size) is not int or not 0 <= size <= 1024 ** 4:
-            raise WorkerError("Ollama GPU bellek miktarı doğrulanamadı.")
-        return size
 
-    common = {"model": args.model, "stream": False, "keep_alive": "2m",
-              "options": {"num_ctx": args.context, "num_predict": args.max_tokens, "temperature": 0.0}}
-    tags()
-    before = running()
+def model_pin(args, client):
+    model_row(client.request("GET", "/api/tags"), args.model, args.digest)
+
+
+def local_options(args):
+    return {"model": args.model, "stream": False, "keep_alive": "2m",
+            "options": {"num_ctx": args.context, "num_predict": args.max_tokens, "temperature": 0.0}}
+
+
+def admit(args, client):
+    model_pin(args, client)
+    before = running_vram(args, client)
     if before < args.min_vram_mib * MIB and args.warmup:
         # Never pass actual user content before verifying GPU residency.
-        warm = client.request("POST", "/api/chat", {**common, "messages": []})
+        warm = client.request("POST", "/api/chat", {**local_options(args), "messages": []})
         if warm.get("done") is not True or warm.get("model") != args.model or warm.get("done_reason") != "load":
             raise WorkerError("Modelin yükleme yanıtı doğrulanamadı.")
-        tags()
-        before = running()
+        model_pin(args, client)
+        before = running_vram(args, client)
     if before < args.min_vram_mib * MIB:
         raise WorkerError("Yeterli GPU belleği bildirilmedi; kullanıcı metni gönderilmedi.")
+    return before
+
+
+def work(args, text, client):
+    before = admit(args, client)
     result = client.request("POST", "/api/chat", {
-        **common, "messages": [{"role": "user", "content": text}],
+        **local_options(args), "messages": [{"role": "user", "content": text}],
     })
     message = result.get("message")
     if (result.get("model") != args.model or result.get("done") is not True
@@ -149,8 +159,8 @@ def work(args, text, client):
             or not isinstance(message.get("content"), str) or not message["content"].strip()
             or len(message["content"].encode("utf-8")) > 32768):
         raise WorkerError("Modelin tamamlanmış metin yanıtı doğrulanamadı.")
-    tags()
-    after = running()
+    model_pin(args, client)
+    after = running_vram(args, client)
     if after < args.min_vram_mib * MIB:
         raise WorkerError("GPU bellek doğrulaması değişti; yanıt yayımlanmadı.")
     return {"ok": True, "text": message["content"], "finish_reason": result["done_reason"],

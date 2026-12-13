@@ -190,3 +190,23 @@ durağı ve ardından başlayan sözcükler geldiğinde, ses için cümlenin tam
 beklenmez. Yalnızca ilk bölüm bu şekilde erken okunur; kalan metin sıradan
 okunur. Kısa, bağlantılı veya biçimlendirilmiş metin önceki cümle sınırı
 kuralını kullanmaya devam eder. Bu, uyandırma veya tanıma hızını değiştirmez.
+
+### İsteğe bağlı: yerel sohbet modelini açılışta yükleme
+
+`AURA_LOCAL_CHAT_PRELOAD_SHA256` varsayılan olarak boştur. Yalnızca
+`AURA_RUNTIME=ollama` ile, `AURA_MODEL` olarak seçilen ve yerel Ollama'ya
+önceden kurulmuş modelin **manifest SHA-256** değeriyle etkinleştirin
+(`/api/tags` yanıtındaki 64 karakterlik `digest`; GGUF dosyasının özeti değil).
+Ollama'yı yalnız loopback'e bağlayın ve Ollama Cloud'u kapatın
+(`OLLAMA_NO_CLOUD=1`). AURA model indirmez veya bir konuşma metni yollamaz;
+açılışta eşleşen tek modeli bir kez yükler, beş dakika bellekte kalmasını ister.
+Uyuşmayan özet, eksik model veya yükleme hatası bu isteğe bağlı profilde
+başlamayı durdurur. 60 saniyelik yükleme sınırı aşılırsa ayarı kapatın veya
+sunucu kaynaklarını kontrol edin. Bu yöntem ilk isteğin model yükleme maliyetini
+açılışa taşır; model bellekten düşerse kazanım kaybolur ve sesli uçtan uca
+gecikme için tek başına yeterli değildir.
+
+Eşlenmiş Oracle adayında `start` veya `stage-unit` komutuna
+`--local-chat-preload-sha256 <özet>` verin. Soğuk açılış 30 saniyeyi
+aşabiliyorsa işlem için `--timeout 90` seçin. Bu seçenek verilmemişse
+`--check` yeni bir model yükleme çağrısı yapmaz.

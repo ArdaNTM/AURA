@@ -434,3 +434,44 @@ güncellenmez ya da silinmez. Kimlikler, tamamlanma durumları ve
 sıralama zamanları korunur. Başka hesaplar taşınmaz veya değiştirilmez.
 Bu işlem canlı geçidi hedefe yönlendirmez, anahtar üretmez, Oracle'da
 kurulum veya veri tabanı geri dönüşü yapmaz.
+
+### PostgreSQL görev yedeğini anahtarla şifrele
+
+Mevcut JSON biçimi geriye dönük uyumluluk içindir ve şifreli değildir.
+Gerçek kişisel görev yedeği için yeni **.auraenc** hedefi ve ayrı bir
+256 bit anahtar kullan. Anahtar dizinini yedek dizininden ayrı, hizmeti
+çalıştıran operatöre ait 0700 izinle oluştur. Anahtar dosyası varsa aşağıdaki
+komut üzerine yazmaz:
+
+```sh
+(umask 077; set -C; openssl rand 32 > "$OZEL_ANAHTAR_DIZINI/gorev-yedek.key")
+```
+
+Anahtar ham 32 bayttır, metin/parola değildir ve 0600 izinli kalmalıdır.
+Terminale, servis birimine, tarayıcıya, görev veritabanına veya yedek
+paketine kopyalama. Anahtarı yedekten ayrı, erişim denetimli ve güvenli
+bir kurtarma yerinde sakla; kaybedilirse şifreli dosya geri açılamaz.
+Anahtarı değiştirmek eski yedeklere uygulanmaz; eski anahtarın güvenli
+kurtarma kopyası gerekir. Aynı anahtar ve şifreli yedeği aynı yerde paylaşma.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py backup-postgres \
+  --config /guvenli/kaynak-tasks-pg.json --account "$AURA_CIHAZ_HESABI" \
+  --encryption-key-file "$OZEL_ANAHTAR_DIZINI/gorev-yedek.key" \
+  --target "$OZEL_UST_DIZIN/gorevler-pg.auraenc"
+
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py restore-postgres \
+  --config /guvenli/hedef-tasks-pg.json --account "$AURA_CIHAZ_HESABI" \
+  --encryption-key-file "$OZEL_ANAHTAR_DIZINI/gorev-yedek.key" \
+  --source "$OZEL_UST_DIZIN/gorevler-pg.auraenc" \
+  --expected-fingerprint "$GUVENILEN_SIFRELI_YEDEK_OZETI"
+```
+
+AES-256-GCM her yedek için işletim sisteminden yeni rastgele nonce alır
+ve sürümlü zarfı doğrular. Yedekleme aracı geçici dosyaya da yalnız
+şifreli baytları yazar; açık görev metni yedek olarak diske yazılmaz.
+Şifreli dosyanın çıktıda verilen özetini ayrı güvenilir kayda koy.
+Geri yükleme anahtarı, özet veya hesap uyuşmazsa uygulama veritabanına
+yazmaz; mevcut görevlerin üzerine yazmaz. Bu yalnız yedek dosyasını
+korur. PostgreSQL diski, bellek, varsa işletim sistemi takası,
+cihaz oturumları, kayıtlı sohbet ve tam sistem yedeği ayrı kapsamdadır.

@@ -1,7 +1,9 @@
 from contextlib import closing
+import fcntl
 import hashlib
 import http.client
 import json
+import os
 from pathlib import Path
 import selectors
 import shutil
@@ -10,6 +12,8 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 
 from test_worker import ANSWER, DIGEST, TAG, endpoint
@@ -19,6 +23,7 @@ SCRIPT = SCRIPTS / "local_gpu_exchange.py"
 HANDOFF = SCRIPTS / "local_gpu_handoff.py"
 MESSAGE = '{"message":"Bu sabit Türkçe GPU aktarım testi."}'
 TOKEN = "aura-gpu-" + "x" * 43
+COMPLETED_CALLS = ["/api/tags", "/api/ps", "/api/tags", "/api/ps", "/api/chat", "/api/tags", "/api/ps"]
 DROP = """
 import importlib.util
 import sys
@@ -42,8 +47,8 @@ sys.exit(module.main())
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux and OpenSSL")
 class LocalHttpsWorker(unittest.TestCase):
-    def profile(self, root, *, drop=None):
-        for name in ("controller", "worker", "reject"):
+    def profile(self, root, *, drop=None, message=MESSAGE):
+        for name in ("controller", "worker", "reject", "lease"):
             (root / name).mkdir(mode=0o700)
         key = root / "channel-key"
         key.write_text(TOKEN + "\n", encoding="ascii")
@@ -58,7 +63,7 @@ class LocalHttpsWorker(unittest.TestCase):
         tls_key.chmod(0o600)
         cert_sha = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
         prep = subprocess.run([sys.executable, "-B", HANDOFF, "prepare", "--directory", root / "controller"],
-                              input=MESSAGE, text=True, capture_output=True, check=True, timeout=5)
+                              input=message, text=True, capture_output=True, check=True, timeout=5)
         request_sha = json.loads(prep.stdout)["request_sha256"]
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -90,10 +95,14 @@ class LocalHttpsWorker(unittest.TestCase):
             daemon.terminate()
         daemon.communicate(timeout=5)
 
-    def invoke(self, directory, key, cert, cert_sha, ollama_port, args):
-        return subprocess.run([sys.executable, "-IB", SCRIPT, "pull", "--directory", directory,
-                               "--channel-key-file", key, "--trust-ca", cert, "--server-cert-sha256", cert_sha,
-                               "--port", str(ollama_port), "--timeout", "8", *args],
+    def command(self, directory, key, cert, cert_sha, ollama_port, args, *, lease=None):
+        flags = [] if "--return-result-sha256" in args else ["--gpu-lease-dir", lease or directory.parent / "lease"]
+        return [sys.executable, "-IB", SCRIPT, "pull", "--directory", directory,
+                "--channel-key-file", key, "--trust-ca", cert, "--server-cert-sha256", cert_sha,
+                "--port", str(ollama_port), "--timeout", "8", *flags, *args]
+
+    def invoke(self, directory, key, cert, cert_sha, ollama_port, args, *, lease=None):
+        return subprocess.run(self.command(directory, key, cert, cert_sha, ollama_port, args, lease=lease),
                               capture_output=True, text=True, timeout=12)
 
     def test_exact_tls_offer_real_worker_cli_and_authenticated_result_no_replay(self):
@@ -112,7 +121,7 @@ class LocalHttpsWorker(unittest.TestCase):
             one = json.loads(worker.stdout)
             self.assertEqual(json.loads(server_out)["result_sha256"], one["result_sha256"])
             self.assertEqual(one["status"], "worker_result_delivered")
-            self.assertEqual([path for path, _ in calls], ["/api/tags", "/api/ps", "/api/chat", "/api/tags", "/api/ps"])
+            self.assertEqual([path for path, _ in calls], COMPLETED_CALLS)
             controller = (p / "controller" / "result.json").read_bytes()
             self.assertEqual(controller, (p / "worker" / "result.json").read_bytes())
             self.assertEqual(hashlib.sha256(controller).hexdigest(), one["result_sha256"])
@@ -121,7 +130,7 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertNotIn(TOKEN, worker.stdout + worker.stderr + server_out + server_err)
             self.assertNotIn(ANSWER, worker.stdout + worker.stderr + server_out + server_err)
             self.assertEqual(self.invoke(p / "worker", key, cert, cert_sha, port, args).returncode, 2)
-            self.assertEqual(len(calls), 5)
+            self.assertEqual(len(calls), len(COMPLETED_CALLS))
 
     def test_unapproved_digest_and_cpu_do_not_send_user_prompt(self):
         for mismatch in (True, False):
@@ -137,8 +146,8 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual([name for name, _ in calls], [] if mismatch else ["/api/tags", "/api/ps"])
                 self.assertFalse((p / "controller" / "result.json").exists())
                 self.assertFalse((p / "worker" / "result.json").exists())
-                # Once the authenticated channel handed out its one request,
-                # a second clean worker cannot trigger another inference.
+                # Neither a mismatched request fingerprint nor rejected
+                # VRAM admission allows user data to reach local inference.
                 replay = self.invoke(p / "reject", key, cert, cert_sha, port, approved)
                 self.assertEqual(replay.returncode, 2, replay.stderr)
                 self.assertEqual(list((p / "reject").iterdir()), [])
@@ -190,4 +199,92 @@ class LocalHttpsWorker(unittest.TestCase):
                 if prior is not None:
                     self.assertEqual(controller.stat().st_ino, prior)
                 self.assertEqual([path for path, _ in calls],
-                                 ["/api/tags", "/api/ps", "/api/chat", "/api/tags", "/api/ps"])
+                                 COMPLETED_CALLS)
+
+    def test_threshold_refusal_does_not_consume_offer(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p)
+            denied = self.invoke(p / "reject", key, cert, cert_sha, port, [*args, "--min-vram-mib", "1600"])
+            self.assertEqual(denied.returncode, 2)
+            self.assertIn("GPU belleği", denied.stderr)
+            self.assertEqual(list((p / "reject").iterdir()), [])
+            self.assertEqual([url for url, _ in calls], ["/api/tags", "/api/ps"])
+            allowed = self.invoke(p / "worker", key, cert, cert_sha, port, [*args, "--min-vram-mib", "1024"])
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.assertEqual([url for url, _ in calls], ["/api/tags", "/api/ps", *COMPLETED_CALLS])
+            daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0)
+
+    def test_one_shared_gpu_lease_keeps_second_tls_offer_unclaimed(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("timeout") as (port, calls):
+            root = Path(name)
+            a, b = root / "a", root / "b"
+            a.mkdir(mode=0o700)
+            b.mkdir(mode=0o700)
+            a_key, _, a_cert, a_sha, _, a_args, a_offer = self.profile(a)
+            b_key, _, b_cert, b_sha, _, b_args, b_offer = self.profile(b, message='{"message":"İkinci açık iş."}')
+            with subprocess.Popen(self.command(a / "worker", a_key, a_cert, a_sha, port, a_args),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+                until = time.monotonic() + 5
+                while not any(url == "/api/chat" for url, _ in calls) and time.monotonic() < until:
+                    time.sleep(.025)
+                self.assertIn("/api/chat", [url for url, _ in calls])
+                before = list(calls)
+                denied = self.invoke(b / "reject", b_key, b_cert, b_sha, port, b_args, lease=a / "lease")
+                self.assertEqual(denied.returncode, 2, denied.stderr)
+                self.assertIn("meşgul", denied.stderr)
+                self.assertEqual(list((b / "reject").iterdir()), [])
+                self.assertEqual(calls, before)
+                _, failure = first.communicate(timeout=6)
+                self.assertEqual(first.returncode, 0, failure)
+            allowed = self.invoke(b / "worker", b_key, b_cert, b_sha, port, b_args, lease=a / "lease")
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            a_offer.communicate(timeout=5)
+            b_offer.communicate(timeout=5)
+            self.assertEqual(a_offer.returncode, 0)
+            self.assertEqual(b_offer.returncode, 0)
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS * 2)
+
+    def test_worker_keeps_gpu_lease_when_pull_parent_is_killed(self):
+        release = threading.Event()
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", first_chat_release=release) as (port, calls):
+            root = Path(name)
+            a, b = root / "a", root / "b"
+            a.mkdir(mode=0o700)
+            b.mkdir(mode=0o700)
+            a_key, _, a_cert, a_sha, _, a_args, a_offer = self.profile(a)
+            b_key, _, b_cert, b_sha, _, b_args, b_offer = self.profile(b, message='{"message":"Sonraki planlı iş."}')
+            with subprocess.Popen(self.command(a / "worker", a_key, a_cert, a_sha, port, a_args),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as first:
+                until = time.monotonic() + 5
+                while not any(url == "/api/chat" for url, _ in calls) and time.monotonic() < until:
+                    time.sleep(.025)
+                self.assertIn("/api/chat", [url for url, _ in calls])
+                first.kill()
+                first.communicate(timeout=3)
+                try:
+                    denied = self.invoke(b / "reject", b_key, b_cert, b_sha, port, b_args, lease=a / "lease")
+                    self.assertEqual(denied.returncode, 2, denied.stderr)
+                    self.assertIn("meşgul", denied.stderr)
+                    self.assertEqual(list((b / "reject").iterdir()), [])
+                finally:
+                    release.set()
+            until = time.monotonic() + 5
+            fd = os.open(a / "lease", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                while True:
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        self.assertLess(time.monotonic(), until, "worker did not release inherited lease")
+                        time.sleep(.025)
+            finally:
+                os.close(fd)
+            allowed = self.invoke(b / "worker", b_key, b_cert, b_sha, port, b_args, lease=a / "lease")
+            self.assertEqual(allowed.returncode, 0, allowed.stderr)
+            self.close_server(a_offer)
+            b_offer.communicate(timeout=5)
+            self.assertEqual(b_offer.returncode, 0)
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS * 2)

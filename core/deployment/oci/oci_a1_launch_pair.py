@@ -38,6 +38,7 @@ CORE_HEADER = "X-AURA-Conversation-Token"
 CORE_ROUTE = "/api/device/conversation"
 PROMPT = "Türkçe ve tek kısa cümleyle yanıtla: AURA bağlantı kontrolü başarılı mı?"
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,117}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+PRELOAD_DIGEST = re.compile(r"[a-f0-9]{64}", flags=re.ASCII)
 LAUNCH_CORE = "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('aura_core',run_name='__main__')"
 
 
@@ -233,6 +234,8 @@ def run(args, *, staged_pair=None):
             "AURA_API_BEARER_TOKEN": secrets.token_hex(32),
             "AURA_DEVICE_CONVERSATION_ENABLED": "1", "AURA_DEVICE_CONVERSATION_TOKEN": core_key,
         })
+        if args.local_chat_preload_sha256:
+            env["AURA_LOCAL_CHAT_PRELOAD_SHA256"] = args.local_chat_preload_sha256
         for feature in (
             "STAGE_C", "STAGE_C_BROWSER", "SCREEN_CONTROL", "SCREEN_READ", "SCREEN_VISION",
             "MANAGED_APPLICATIONS", "DOCKER_TERMINAL", "COMMAND_SEQUENCES", "SELF_DISCOVERY",
@@ -274,10 +277,18 @@ def run(args, *, staged_pair=None):
                 raise RuntimeExited("Core veya HTTPS geçidi kapandı; paket çifti birlikte durduruldu.")
 
 
+def preload_digest(raw):
+    if not PRELOAD_DIGEST.fullmatch(raw):
+        raise argparse.ArgumentTypeError("Ollama manifest özeti 64 küçük onaltılık karakter olmalı.")
+    return raw
+
+
 def runtime_options(parser, *, probes=True):
     for name in ("cert", "tls-key", "devices"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--model", required=True)
+    parser.add_argument("--local-chat-preload-sha256", type=preload_digest,
+                        help="İsteğe bağlı: bu yerel model özetiyle açılışta yalnız bir kez yükle.")
     for name in ("trust-ca", "saved-chat-dir"):
         parser.add_argument("--" + name, type=Path)
     task_store = parser.add_mutually_exclusive_group()
