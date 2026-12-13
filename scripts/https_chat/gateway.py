@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import closing
+from contextlib import closing, contextmanager
 import http.client
 import io
 import mimetypes
@@ -33,6 +33,7 @@ MAX_BODY = 17000
 SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete"}
 TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "complete", "reopen", "rename", "delete")}
 DEVICE_SESSIONS_ROUTE = "/chat/device-sessions/list"
+DEVICE_LOGOUT_ROUTE = "/chat/device-sessions/revoke-current"
 TASK_LIMIT = 64
 TASK_BYTES = 48000
 SNIPPET_ID = re.compile(r"[0-9a-f]{32}")
@@ -330,25 +331,17 @@ def publish_session_key(output, key):
     return directory, path.name
 
 
-def session_command(args):
-    """Update an owner-private registry without exposing an HTTP admin route."""
+@contextmanager
+def session_write_lock(path):
+    """Serialize device self-revocation and Owner commands with one private flock."""
     import fcntl
-    import os
-    from tempfile import NamedTemporaryFile
-    import time
 
-    path = args.registry.absolute()
     parent = path.parent
-    if not SESSION_ID.fullmatch(args.identity):
-        raise ValueError("Kimlik küçük harf, sayı, alt çizgi veya tire olmalı.")
     if parent.resolve(strict=True) != parent:
         raise ValueError("Özel kayıt dizini bağlantı olmamalı.")
     info = parent.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
         raise ValueError("Cihaz kayıt dizini bu hesaba ait ve 0700 kipli olmalı.")
-    output = args.key_file if args.command == "issue-session" else None
-    if args.command == "issue-session" and output is None and not sys.stdout.isatty():
-        raise ValueError("Yeni anahtar yalnızca etkileşimli terminalde gösterilir.")
     lock = parent / (path.name + ".lock")
     fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     with os.fdopen(fd, "wb") as lease:
@@ -356,6 +349,70 @@ def session_command(args):
         if not stat.S_ISREG(ls.st_mode) or ls.st_uid != os.getuid() or ls.st_nlink != 1 or ls.st_mode & 0o077:
             raise ValueError("Özel kayıt kilidi geçersiz.")
         fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def write_session_snapshot(stream, registry):
+    payload = (json.dumps(registry, separators=(",", ":"), sort_keys=True) + "\n").encode("ascii")
+    if len(payload) > 8192:
+        raise ValueError("Cihaz kaydı çok büyük.")
+    stream.write(payload)
+    stream.flush()
+    os.fsync(stream.fileno())
+
+
+def fsync_session_directory(parent):
+    directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def revoke_current_session(path, key):
+    """A device can revoke only the exact live credential it presented."""
+    from tempfile import NamedTemporaryFile
+
+    if not DEVICE_KEY.fullmatch(key):
+        return False
+    path = path.absolute()
+    parent = path.parent
+    digest = sha256(key.encode("ascii")).hexdigest()
+    with session_write_lock(path):
+        # Re-read after acquiring the lock: a rotation of this device label
+        # must not let an old request remove the newly issued credential.
+        registry = session_registry(path)
+        now = time.time()
+        sessions = registry["sessions"]
+        retained = [
+            entry for entry in sessions
+            if not (now < entry["expires"] and hmac.compare_digest(digest, entry["digest"]))
+        ]
+        if len(retained) == len(sessions):
+            return False
+        with NamedTemporaryFile(mode="wb", prefix=".aura-sessions-", dir=parent, delete=False) as out:
+            staged = Path(out.name)
+            try:
+                write_session_snapshot(out, {**registry, "sessions": retained})
+                os.replace(staged, path)
+                fsync_session_directory(parent)
+            finally:
+                staged.unlink(missing_ok=True)
+        return True
+
+
+def session_command(args):
+    """Update an owner-private registry without exposing an HTTP admin route."""
+    from tempfile import NamedTemporaryFile
+
+    path = args.registry.absolute()
+    parent = path.parent
+    if not SESSION_ID.fullmatch(args.identity):
+        raise ValueError("Kimlik küçük harf, sayı, alt çizgi veya tire olmalı.")
+    output = args.key_file if args.command == "issue-session" else None
+    if args.command == "issue-session" and output is None and not sys.stdout.isatty():
+        raise ValueError("Yeni anahtar yalnızca etkileşimli terminalde gösterilir.")
+    with session_write_lock(path):
         key = None
         if args.command == "init-sessions":
             registry = {"version": 1, "account": args.identity, "sessions": []}
@@ -381,12 +438,7 @@ def session_command(args):
             delivery = None
             preserve_key = False
             try:
-                payload = (json.dumps(registry, separators=(",", ":"), sort_keys=True) + "\n").encode("ascii")
-                if len(payload) > 8192:
-                    raise ValueError("Cihaz kaydı çok büyük.")
-                out.write(payload)
-                out.flush()
-                os.fsync(out.fileno())
+                write_session_snapshot(out, registry)
                 if output is not None:
                     delivery = publish_session_key(output, key)
                 if args.command == "init-sessions":
@@ -396,11 +448,7 @@ def session_command(args):
                     # key. Never delete its only copy after attempting the swap.
                     preserve_key = True
                     os.replace(staged, path)
-                directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(directory)
-                finally:
-                    os.close(directory)
+                fsync_session_directory(parent)
             finally:
                 try:
                     if delivery is not None:
@@ -886,6 +934,20 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             self.fail(422)
             return
+        if self.path == DEVICE_LOGOUT_ROUTE:
+            if active_account(self.server.devices, key) is None:
+                self.fail(401)
+                return
+            try:
+                revoked = revoke_current_session(self.server.devices, key)
+            except (OSError, ValueError, RecursionError):
+                self.fail(503)
+                return
+            if revoked:
+                self.reply(200, {"ok": True})
+            else:
+                self.fail(401)
+            return
         rows = visible_device_sessions(self.server.devices, key)
         if rows is None:
             self.fail(401)
@@ -1061,7 +1123,7 @@ class Handler(BaseHTTPRequestHandler):
         rejected = None
         if not self.correct_host() or self.headers.get_all("Origin") != ["https://" + self.server.host]:
             rejected = 403
-        elif self.path not in (SAVED_ROUTES | TASK_ROUTES | {"/chat/reply", DEVICE_SESSIONS_ROUTE}):
+        elif self.path not in (SAVED_ROUTES | TASK_ROUTES | {"/chat/reply", DEVICE_SESSIONS_ROUTE, DEVICE_LOGOUT_ROUTE}):
             rejected = 404
         elif not self.device_allowed(key):
             rejected = 401
@@ -1086,7 +1148,7 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, TimeoutError):
             self.fail(422)
             return
-        if self.path == DEVICE_SESSIONS_ROUTE:
+        if self.path in {DEVICE_SESSIONS_ROUTE, DEVICE_LOGOUT_ROUTE}:
             self.device_sessions(key, raw)
             return
         if self.path in (SAVED_ROUTES | TASK_ROUTES):

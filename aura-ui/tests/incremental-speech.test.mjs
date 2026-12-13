@@ -131,3 +131,42 @@ test("emoji does not turn a numeric/list ambiguity or abbreviation into a senten
     q.cancel();
   }
 });
+
+test("Turkish titles and initials stay attached, without delaying a later complete sentence", async () => {
+  for (const [prefix, remaining] of [
+    ["Dr. Ayşe yarın burada olacak.", "Ardından ayrıntıları paylaşacak."],
+    ["Prof. Dr. Kaya bugün konuşacak.", "Program saat üçte başlayacak."],
+    ["T.C. Kimlik Kartı gerekli.", "Yanına bir kopyasını da al."],
+    ["Bir bakalım... Önce ayarları aç.", "Sonra bağlantıyı denetle."],
+  ]) {
+    const queue = q();
+    const iterator = queue[Symbol.asyncIterator]();
+    let released = false;
+    const pending = iterator.next().then(result => { released = true; return result; });
+    queue.push(prefix);
+    await Promise.resolve();
+    assert.equal(released, false, prefix);
+    queue.push(" " + remaining.slice(0, 1));
+    await new Promise(setImmediate);
+    assert.equal(released, true, prefix);
+    assert.deepEqual(await pending, { value: prefix, done: false });
+    queue.push(remaining.slice(1));
+    queue.finish();
+    assert.deepEqual(await iterator.next(), { value: remaining, done: false });
+    assert.equal((await iterator.next()).done, true);
+  }
+});
+
+test("period recovery still withholds unfinished URLs, code and Markdown", async () => {
+  for (const source of [
+    "Dr. Ayşe, https://ornek.test adresini paylaştı. Ardından",
+    "T.C. kimlik belgesi [bağlantısı. Ardından",
+    "Bir bakalım... `bilgi. Ardından",
+  ]) {
+    const seen = [];
+    const queue = new IncrementalSpeechQueue(value => { seen.push(value); return [value]; });
+    queue.push(source);
+    assert.deepEqual(seen, [], source);
+    queue.cancel();
+  }
+});

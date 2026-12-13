@@ -133,9 +133,17 @@ ait etkin cihazların kayıt adları ve yerel saatte bitiş zamanları görünü
 okunmaz, tarayıcıya kaydedilmez ve anahtar alanı değişince temizlenir.
 Eski izin listesi, süresi dolan veya iptal edilen anahtar bu listeyi açamaz.
 
-Bu bölüm salt okunurdur; cihaz anahtarları, özetleri ve Owner bilgileri
-gösterilmez. Yeni anahtar verme, değiştirme veya iptal yalnız mevcut
-`issue-session` ve `revoke-session` operatör komutlarıyla yapılır.
+**Bu cihazın oturumunu kapat** düğmesini kullanıp **Anahtarımı iptal et**
+ile onaylarsan, sayfa yalnızca kullandığın anahtarı sunucudan kaldırır.
+Kopyalanmış nüshası da çalışmaz. Diğer cihazların oturumlarına, ortak
+görevlere ve kayıtlara dokunulmaz. **Anahtarı ve sohbeti temizle** ise
+yalnızca sayfayı temizler, anahtarı sunucuda iptal etmez.
+Buradan cihaz anahtarları, özetleri ve Owner bilgileri gösterilmez.
+Yeni anahtar vermek, anahtarı değiştirmek veya başka bir cihazı iptal
+etmek yalnız mevcut `issue-session` ve `revoke-session` operatör
+komutlarıyla yapılır. Sunucu aynı 0700 cihaz kayıt dizininde Owner
+komutuyla ortak özel kilidi kullanır; dizin yazılamıyorsa iptal
+doğrulanmaz ve mevcut erişim kontrolleri değişmez.
 
 Yeni cihaza veya `--accept-device-key-file` kullanan yerel kurulum
 kontrolüne anahtar vermek için operatör doğrudan **henüz bulunmayan**

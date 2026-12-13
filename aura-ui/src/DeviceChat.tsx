@@ -130,10 +130,13 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
 
 type DeviceSession = { device: string; expires: number; current: boolean };
 
-function DeviceSessions({ getKey, available }: { getKey: () => string; available: boolean }) {
+function DeviceSessions({ getKey, available, onLogout }: {
+  getKey: () => string; available: boolean; onLogout: () => void;
+}) {
   const [sessions, setSessions] = useState<DeviceSession[] | null>(null);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState(false);
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
 
@@ -144,6 +147,7 @@ function DeviceSessions({ getKey, available }: { getKey: () => string; available
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
+    setConfirmLogout(false);
     setSessions(null);
     setNotice("");
     const timeout = setTimeout(() => controller.abort(), 15000);
@@ -176,9 +180,41 @@ function DeviceSessions({ getKey, available }: { getKey: () => string; available
     }
   }
 
+  async function logout() {
+    if (!available || active.current || !confirmLogout || !sessions?.some(item => item.current)) return;
+    const key = getKey();
+    if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
+    const controller = new AbortController();
+    active.current = controller;
+    setBusy(true);
+    setConfirmLogout(false);
+    setNotice("");
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const result = await fetch("/chat/device-sessions/revoke-current", {
+        method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        body: "{}",
+      });
+      if (active.current !== controller || getKey() !== key) return;
+      if (result.status === 401) {
+        setSessions(null);
+        setNotice("Anahtar artık etkin değil. Bu sayfayı temizleyebilirsin.");
+        return;
+      }
+      if (!result.ok || (await result.json()).ok !== true) throw new Error();
+      if (active.current === controller && getKey() === key) onLogout();
+    } catch {
+      if (active.current === controller) setNotice("Oturumun iptali doğrulanamadı. Oturum listesini yeniden getir.");
+    } finally {
+      clearTimeout(timeout);
+      if (active.current === controller) { active.current = null; setBusy(false); }
+    }
+  }
+
   return <details className="mt-5 space-y-3 rounded-lg border border-cyan-900/70 p-3">
     <summary className="cursor-pointer font-semibold">Cihaz oturumları</summary>
-    <p className="text-sm text-cyan-200/80">Bu hesaptaki etkin anahtarların cihaz adını ve bitiş saatini gör. Buradan anahtar oluşturulmaz ya da iptal edilmez.</p>
+    <p className="text-sm text-cyan-200/80">Bu hesaptaki etkin cihazları gör veya yalnızca bu cihazın anahtarını iptal et.</p>
     <button type="button" disabled={!available || busy} className="astral-pill"
       onClick={() => void load()}>Cihaz oturumlarını getir</button>
     {sessions !== null && <ul aria-label="Etkin cihazlar" className="space-y-2">{sessions.map(session => {
@@ -190,6 +226,18 @@ function DeviceSessions({ getKey, available }: { getKey: () => string; available
           : "Saat gösterilemiyor"}</p>
       </li>;
     })}</ul>}
+    {sessions?.some(item => item.current) && (confirmLogout
+      ? <div className="space-y-2" role="group" aria-label="Oturumu kapatma onayı">
+        <p>Bu anahtar yeniden kullanılamaz. Tekrar bağlanmak için yeni anahtar gerekir. Diğer cihazlar ve kayıtlı içerikler etkilenmez.</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="astral-pill" disabled={busy} onClick={() => void logout()}>
+            Anahtarımı iptal et
+          </button>
+          <button type="button" className="astral-pill" onClick={() => setConfirmLogout(false)}>Vazgeç</button>
+        </div>
+      </div>
+      : <button type="button" className="astral-pill" disabled={!available || busy}
+          onClick={() => setConfirmLogout(true)}>Bu cihazın oturumunu kapat</button>)}
     <p aria-live="polite" className="text-sm text-cyan-200">{notice}</p>
   </details>;
 }
@@ -435,7 +483,8 @@ export default function DeviceChat() {
         </li>)}</ul>}
       </section>
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""} />
-      <DeviceSessions key={"sessions-" + taskSession} available={available} getKey={() => credential.current?.value ?? ""} />
+      <DeviceSessions key={"sessions-" + taskSession} available={available} getKey={() => credential.current?.value ?? ""}
+        onLogout={() => { stop(true); setStatus("Bu cihazın oturumu sunucuda kapatıldı. Diğer cihazlar etkilenmedi."); }} />
       <p role="status" className="mt-3 text-sm text-cyan-200">{status}</p>
     </section>
   </main>;

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import fnmatch
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,7 @@ import time
 
 import dataset_manifest as gate
 from plan_training import MODEL_ID, pinned_revision
+from produce_gguf import file_summary, flush_directory, rename_no_replace
 import verify_collator as col
 import verify_dataset as data
 import verify_tokenizer as tok
@@ -25,6 +27,15 @@ MODEL_FILES = ("LICENSE", "NOTICE", "config.json", "generation_config.json", "to
                "tokenizer_config.json", "special_tokens_map.json", "vocab.json",
                "merges.txt", "chat_template.jinja", "model*.safetensors",
                "model.safetensors.index.json")
+# Content-addressed LFS objects from the fixed official Hub revision.
+# The transfer cache is not an integrity authority.
+PRODUCTION_REVISION = "cdbee75f17c01a7cc42f958dc650907174af0554"
+PRODUCTION_LFS = {
+    "model-00001-of-00003.safetensors": (3957900840, "75311d91bb08cf0b882913da464a1e722a31fb44db35208663487efb7a3d8ed6"),
+    "model-00002-of-00003.safetensors": (3987450520, "0b48adbb1f60e901153d91907ba11ce63bd4b8b584482e730f48808d055dfba1"),
+    "model-00003-of-00003.safetensors": (99630640, "7dd39ccca5e4de123c74c14af44c9bf2eb75df33b4614382af0134528e060d5d"),
+    "tokenizer.json": (11422654, "aeb13307a71acd8fe81861d94ad54ab689df773318809eed3cbe794b4492dae4"),
+}
 CHECKPOINT_FILES = ("adapter_config.json", "adapter_model.safetensors", "optimizer.pt",
                     "scheduler.pt", "trainer_state.json", "rng_state.pth")
 MAX_PREPARED_TOKENS = 2_000_000
@@ -126,8 +137,28 @@ def base_ready(path):
         require(len(shards) == 1 and shards[0].name == "model.safetensors", "Model parça dizini eksik.")
 
 
+def snapshot_files(download, revision):
+
+    base_ready(download)
+    entries = sorted(p for p in download.iterdir() if p.name != ".cache")
+    require(all(any(fnmatch.fnmatchcase(p.name, pattern) for pattern in MODEL_FILES)
+                and file_ready(p) for p in entries), "İndirme alanında beklenmeyen dosya var.")
+    require(file_ready(download / "LICENSE", max_bytes=64 * 1024),
+            "Temel modelin lisans dosyası eksik.")
+    if revision == PRODUCTION_REVISION:
+        for name, (size, sha) in PRODUCTION_LFS.items():
+            path = download / name
+            require(file_ready(path) and path.stat().st_size == size
+                    and file_summary(path, size)["sha256"] == sha,
+                    "Sabit Qwen ağırlığı veya tokenizer SHA-256 ile eşleşmedi.")
+    return entries
+
+
 def snapshot(args):
+    require(sys.platform == "linux", "Model indirmesi Linux veya WSL2 Ubuntu gerektirir.")
+    import fcntl
     from huggingface_hub import snapshot_download
+
     identity = source(args.revision)
     os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
@@ -135,25 +166,76 @@ def snapshot(args):
     models.mkdir(parents=True, mode=0o700, exist_ok=True)
     private_dir(models)
     dest = models / args.revision
-    lock = models / (args.revision + ".lock")
-    fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    os.close(fd)
+    pending = models / (".aura-download-" + args.revision)
+    flags = os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(models, os.O_RDONLY | flags)
     try:
+        try:
+            # A directory inode lease is automatically released after SIGKILL.
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise gate.ValidationError("Model alanı meşgul; başka bir indirme başlatılmadı.") from None
         require(not dest.exists() and not dest.is_symlink(), "Model hedefi zaten var; üzerine yazılmadı.")
-        with tempfile.TemporaryDirectory(prefix=".aura-model-", dir=models) as tmp:
-            stage = Path(tmp) / "snapshot"
-            snapshot_download(repo_id=MODEL_ID, revision=args.revision, local_dir=stage,
-                              endpoint="https://huggingface.co", allow_patterns=list(MODEL_FILES),
-                              token=False, max_workers=2)
-            base_ready(stage)
-            if (stage / ".cache").is_dir():
-                shutil.rmtree(stage / ".cache")
+        legacy = models / (args.revision + ".lock")
+        require(not legacy.exists() and not legacy.is_symlink(),
+                "Önceki indiricinin kilidi var. Eski işlem yoksa kilidi ayrı bir konuma taşı.")
+        resumed = pending.exists() or pending.is_symlink()
+        if not resumed:
+            with tempfile.TemporaryDirectory(prefix=".aura-download-setup-", dir=models) as tmp:
+                stage = Path(tmp) / "pending"
+                stage.mkdir(mode=0o700)
+                (stage / "download").mkdir(mode=0o700)
+                write_json(stage / SOURCE, identity)
+                with (stage / SOURCE).open("rb") as stream:
+                    os.fsync(stream.fileno())
+                flush_directory(stage)
+                src_fd = os.open(tmp, os.O_RDONLY | flags)
+                try:
+                    rename_no_replace(src_fd, stage.name, fd, pending.name)
+                    os.fsync(fd)
+                finally:
+                    os.close(src_fd)
+        private_dir(pending)
+        require(read_json(pending / SOURCE) == identity, "Devam alanının indirme kimliği eşleşmiyor.")
+        download = pending / "download"
+        private_dir(download)
+        def inaccessible(exc):
+            raise exc
+
+        for root, dirs, filenames in os.walk(download, followlinks=False, onerror=inaccessible):
+            require(all(stat.S_ISDIR((Path(root) / name).lstat().st_mode) for name in dirs)
+                    and all(stat.S_ISREG((Path(root) / name).lstat().st_mode) for name in filenames),
+                    "Devam alanında bağlantı veya özel dosya var; indirme başlatılmadı.")
+        snapshot_download(repo_id=MODEL_ID, revision=args.revision, local_dir=download,
+                          endpoint="https://huggingface.co", allow_patterns=list(MODEL_FILES),
+                          token=False, max_workers=2)
+        entries = snapshot_files(download, args.revision)
+        with tempfile.TemporaryDirectory(prefix=".aura-download-publish-", dir=models) as tmp:
+            stage = Path(tmp) / "model"
+            stage.mkdir(mode=0o700)
+            for original in entries:
+                # Same local filesystem; no second 8 GB copy. The Hub's
+                # metadata and partial data remain in the private work area.
+                os.link(original, stage / original.name, follow_symlinks=False)
+                with (stage / original.name).open("rb") as stream:
+                    os.fsync(stream.fileno())
             write_json(stage / SOURCE, identity)
-            require(not dest.exists() and not dest.is_symlink(), "Model hedefi zaten var.")
-            stage.rename(dest)
+            with (stage / SOURCE).open("rb") as stream:
+                os.fsync(stream.fileno())
+            flush_directory(stage)
+            src_fd = os.open(tmp, os.O_RDONLY | flags)
+            try:
+                rename_no_replace(src_fd, stage.name, fd, dest.name)
+                os.fsync(fd)
+                os.fsync(src_fd)
+            finally:
+                os.close(src_fd)
+        # Publication has succeeded. An operator can still use the model
+        # if a crash or cleanup failure leaves the private resumable area.
+        shutil.rmtree(pending, ignore_errors=True)
     finally:
-        lock.unlink()
-    return {"status": "model_snapshot_ready", **identity}
+        os.close(fd)
+    return {"status": "model_snapshot_ready", "reused_download_area": resumed, **identity}
 
 
 def encode_chat(tokenizer, messages, max_length):

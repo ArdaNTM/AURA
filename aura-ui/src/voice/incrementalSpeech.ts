@@ -26,7 +26,7 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
     // Do not speak partial Markdown/code/link spans. The complete input
     // will go through the same speech sanitizer as non-streamed replies.
     while (true) {
-      const match = /([.!?]+[”’"')\]]*)\s+(?:(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]\s*){1,16}(?=[\p{Lu}])|(?=[\p{Lu}\p{N}“‘"«]))/u.exec(this.raw);
+      const match = this.nextSentence();
       if (!match) {
         // A long plain leading clause can be read on a natural pause even
         // while the first sentence is still being generated. Require actual
@@ -42,26 +42,24 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
         continue;
       }
       const end = match.index + match[0].length;
-      // Decorative emoji after a sentence need not hold up the first clip.
-      // Keep the text stream intact; skip the decoration only in spoken chunks.
+      // Do not speak formatting or link spans prematurely; only omit the
+      // decoration consumed *after* a confirmed sentence.
       const candidate = this.raw.slice(0, match.index + match[1].length);
-      if (/[`[\]<>*~_]|\b(?:https?:\/\/|www\.)/i.test(candidate)) return;
-      if (/\.{2,}[”’"')\]]*$/u.test(candidate)) return;
-      if (/(?:^|\s)(?:dr|prof|doç|av|sn|bkz|vb|vs|örn|no|[A-ZÇĞİÖŞÜ])\.\s*$/iu.test(candidate)) {
-        // Skip over a possible abbreviation; withhold this whole remaining
-        // fragment until another sentence can be confirmed or the stream ends.
-        const after = this.raw.slice(end);
-        const next = /[!?]+[”’"')\]]*\s+(?=[\p{Lu}\p{N}“‘"«])/u.exec(after);
-        if (!next) return;
-        const through = end + next.index + next[0].length;
-        if (/[`[\]<>*~_]|\b(?:https?:\/\/|www\.)/i.test(this.raw.slice(0, through))) return;
-        this.add(this.raw.slice(0, through));
-        this.raw = this.raw.slice(through);
-      } else {
-        this.add(candidate);
-        this.raw = this.raw.slice(end);
-      }
+      if (unsafeSpeechMarkup.test(candidate)) return;
+      this.add(candidate);
+      this.raw = this.raw.slice(end);
     }
+  }
+
+  private nextSentence(): RegExpExecArray | null {
+    const boundary = /([.!?]+[”’"')\]]*)\s+(?:(?:[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D]\s*){1,16}(?=[\p{Lu}])|(?=[\p{Lu}\p{N}“‘"«]))/gu;
+    for (let match = boundary.exec(this.raw); match; match = boundary.exec(this.raw)) {
+      const through = match.index + match[1].length;
+      if (!ambiguousPeriod.test(this.raw.slice(Math.max(through - 20, 0), through))) return match;
+      // The period belongs to the title, initials, or ellipsis. Keep that
+      // text, but keep looking for a real boundary in the same fragment.
+    }
+    return null;
   }
 
   finish({ truncated = false }: { truncated?: boolean } = {}) {
@@ -96,11 +94,14 @@ export class IncrementalSpeechQueue implements AsyncIterable<string> {
   }
 }
 
+const unsafeSpeechMarkup = /[`[\]<>*~_]|\b(?:https?:\/\/|www\.)/i;
+const ambiguousPeriod = /(?:\.{2,}|(?:^|\s)(?:dr|prof|doç|av|sn|bkz|vb|vs|örn|no|[A-ZÇĞİÖŞÜ](?:\.[A-ZÇĞİÖŞÜ])*)\.)[”’"')\]]*$/iu;
+
 /** A valid length terminal may speak complete plain sentences, not a cut tail. */
 function stableTruncatedPrefix(text: string): string {
   let end = 0;
   // Do not run presentation cleanup over any incomplete Markdown/URL tail.
-  const mark = /[`[\]<>*~_]|\b(?:https?:\/\/|www\.)/i.exec(text);
+  const mark = unsafeSpeechMarkup.exec(text);
   // Only terminal punctuation or a cleared boundary before a new word counts.
   // Optional emoji decoration after a finished sentence need not delay it.
   const boundary = /[.!?]+[”’"')]*/gu;
@@ -114,8 +115,7 @@ function stableTruncatedPrefix(text: string): string {
     const next = decoration ? after.slice(decoration[0].length) : after;
     if (after && (!decoration || (next && !nextSentence.test(next)))) continue;
     const tail = text.slice(Math.max(through - 20, 0), through);
-    if (/\.{2,}[”’"')]*$/u.test(tail) ||
-        /(?:^|\s)(?:dr|prof|doç|av|sn|bkz|vb|vs|örn|no|[A-ZÇĞİÖŞÜ])\.[”’"')]*$/iu.test(tail)) continue;
+    if (ambiguousPeriod.test(tail)) continue;
     if (/\d\.[”’"')]*$/u.test(tail) && /^\d/u.test(next)) continue;
     end = through;
   }

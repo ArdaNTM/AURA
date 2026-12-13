@@ -32,8 +32,18 @@ sürümlerin işaretsiz veya başka derlemenin ortamı yerinde kalır; araç
 dosyaları sahiplenmez veya silmez. Böyle bir ortam varsa inceleyip ayrı
 bir dizine taşıdıktan sonra yeni kurulum başlat.
 `snapshot` yalnız [Qwen3-4B-Instruct-2507’nin sabit sürümünü](https://huggingface.co/Qwen/Qwen3-4B-Instruct-2507/tree/cdbee75f17c01a7cc42f958dc650907174af0554)
-indirir. Model, geçici veri, önbellek ve checkpoint’ler D:’deki VHDX içinde
-kalır. Üretim ortamı/driver kurulumu ve indirme bu teslim hazırlanırken
+indirir. Ağ kesilirse veya süreç kapanırsa aynı `snapshot` komutunu yeniden
+çalıştır; özel, commit’e bağlı indirme alanındaki sağlam parçalar ve Hugging
+Face kontrol noktası verisi korunur. İkinci eşzamanlı çağrı beklemeden
+reddedilir; yeni sürümde süreç kapanınca kilit kendiliğinden kalkar. Önceki
+indiriciden kalan bir `.lock` görülürse, eski işlem çalışmadığını doğruladıktan
+sonra kilidi elle ayrı bir konuma taşı; yeni komut eski kilide dokunmaz.
+
+Üç ağırlık parçası ve tokenizer, sabit sürümün yayımlanmış SHA-256 değerleriyle
+eşleşmeden model hazır dizinine alınmaz. Yarım dosya veya farklı bir model
+yerine geçmez; tamamlanmış dizinin üzerine yazılmaz. Son dizinde indirme
+önbelleği yoktur. Model, geçici veri, önbellek ve checkpoint’ler D:’deki VHDX
+içinde kalır. Üretim ortamı/driver kurulumu ve indirme bu teslim hazırlanırken
 kullanıcının bilgisayarında çalıştırılmadı.
 
 ## Kısa GPU kabulü ve devam

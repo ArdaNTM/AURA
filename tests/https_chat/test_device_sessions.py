@@ -97,11 +97,11 @@ class Sessions(unittest.TestCase):
                        "--tls-key", str(key), "--devices", str(registry), "--core-key-file",
                        str(core_key), "--port", str(port), "--core-port", str(core_port)]
             with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
-                def request(token, path, body, *, stream=False):
+                def request(token, path, body, *, stream=False, request_origin=None):
                     client = http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=5)
                     try:
                         client.request("POST", path, body=json.dumps(body),
-                                       headers={"Authorization": f"Bearer {token}", "Origin": origin,
+                                       headers={"Authorization": f"Bearer {token}", "Origin": request_origin or origin,
                                                 "Content-Type": "application/json",
                                                 **({"Accept": "application/x-ndjson"} if stream else {})})
                         with client.getresponse() as response:
@@ -128,6 +128,7 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(request(tablet, "/chat/saved/list", {})[0], 404)
                     self.assertEqual(request(tablet, "/chat/tasks/list", {})[0], 404)
                     session_path = "/chat/device-sessions/list"
+                    logout_path = "/chat/device-sessions/revoke-current"
                     original_registry = registry.read_bytes()
                     status, metadata = request(pc, session_path, {})
                     self.assertEqual(status, 200)
@@ -181,6 +182,27 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(request(tablet, session_path, {})[1]["devices"][0]["device"], "tablet")
                     self.assertEqual(len(request(tablet, session_path, {})[1]["devices"]), 1)
                     self.assertEqual(chat(tablet), 200)
+                    self.assertEqual(request(tablet, logout_path, {}, request_origin="https://elsewhere.invalid")[0], 403)
+                    self.assertEqual(request(tablet, logout_path, {"device": "pc"})[0], 422)
+                    self.assertEqual(request(tablet, logout_path, {"account": "other-account"})[0], 422)
+                    from concurrent.futures import ThreadPoolExecutor
+                    revoked = issue("secondary", tty=True)
+                    before_lock = registry.read_bytes()
+                    import fcntl
+                    with (d / "registry.json.lock").open("rb") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        self.assertEqual(request(revoked, logout_path, {})[0], 503)
+                        self.assertEqual(registry.read_bytes(), before_lock)
+                    # Two copies of the same key cannot both mutate the registry.
+                    with ThreadPoolExecutor(max_workers=2) as pool:
+                        statuses = [result[0] for result in pool.map(
+                            lambda _: request(revoked, logout_path, {}), range(2))]
+                    self.assertIn(200, statuses)
+                    self.assertTrue(all(result in {200, 401, 503} for result in statuses), statuses)
+                    self.assertEqual(statuses.count(200), 1)
+                    self.assertEqual(chat(revoked), 401)
+                    self.assertEqual(request(revoked, logout_path, {})[0], 401)
+                    self.assertEqual(chat(tablet), 200)
                     # Atomically simulate clock reaching this session's expiry.
                     expired = json.loads(registry.read_bytes())
                     expired["sessions"][0]["expires"] = int(time.time()) - 1
@@ -190,6 +212,7 @@ class Sessions(unittest.TestCase):
                     replacement.replace(registry)
                     self.assertEqual(chat(tablet), 401)
                     self.assertEqual(request(tablet, session_path, {})[0], 401)
+                    self.assertEqual(request(tablet, logout_path, {})[0], 401)
                 finally:
                     gateway.terminate()
                     gateway.wait(timeout=5)
@@ -310,9 +333,28 @@ class Sessions(unittest.TestCase):
                                 tablet_page.get_by_role("button", name="Görevi sil").click()
                                 tablet_page.get_by_text("Görev silindi.", exact=True).wait_for()
                                 self.assertEqual(task(pc, "list"), (200, {"tasks": []}))
+                                other = issue("temp-browser", tty=True)
                                 page.get_by_role("button", name="Anahtarı ve sohbeti temizle").click()
                                 page.get_by_label("Görev başlığı").wait_for(state="hidden")
                                 view.wait_for(state="hidden")
+                                self.assertEqual(chat(pc), 200, "clearing a page is not a server-side logout")
+                                page.get_by_label("Bu cihazın sohbet anahtarı").fill(other)
+                                page.get_by_text("Cihaz oturumları", exact=True).click()
+                                page.get_by_role("button", name="Cihaz oturumlarını getir").click()
+                                page.get_by_role("button", name="Bu cihazın oturumunu kapat").click()
+                                page.get_by_role("button", name="Vazgeç").click()
+                                self.assertEqual(chat(other), 200)
+                                page.get_by_role("button", name="Bu cihazın oturumunu kapat").click()
+                                page.get_by_role("button", name="Anahtarımı iptal et").click()
+                                page.get_by_text("Bu cihazın oturumu sunucuda kapatıldı. Diğer cihazlar etkilenmedi.",
+                                                 exact=True).wait_for()
+                                self.assertEqual(page.get_by_label("Bu cihazın sohbet anahtarı").input_value(), "")
+                                self.assertEqual(chat(other), 401)
+                                tablet_page.get_by_role("button", name="Cihaz oturumlarını getir").click()
+                                tablet_view = tablet_page.get_by_role("list", name="Etkin cihazlar")
+                                tablet_view.get_by_text("device-1 (Bu cihaz)", exact=True).wait_for()
+                                self.assertEqual(tablet_view.get_by_text("temp-browser", exact=True).count(), 0)
+                                self.assertEqual(chat(tablet), 200)
                             browser.close()
                     self.assertEqual(task(pc, "create", {"title": tablet})[0], 422)
                     self.assertEqual(task(pc, "create", {"title": "Gizli görev", "account": "other-account"})[0], 422)
@@ -370,6 +412,9 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(snippet(tablet, "delete", {"id": entry["id"]})[0], 404)
                     install({"device_sha256": [hashlib.sha256(tablet.encode()).hexdigest()]})
                     self.assertEqual(chat(tablet), 200)
+                    before_legacy_logout = registry.read_bytes()
+                    self.assertEqual(request(tablet, logout_path, {})[0], 401)
+                    self.assertEqual(registry.read_bytes(), before_legacy_logout)
                     self.assertEqual(request(tablet, session_path, {})[0], 401)
                     self.assertEqual(snippet(tablet, "list")[0], 401)
                     self.assertEqual(task(tablet, "list")[0], 401)
@@ -404,6 +449,29 @@ class Sessions(unittest.TestCase):
                             time.sleep(.05)
                     self.assertEqual(task(tablet, "delete", {"id": task_id}), (200, {"tasks": []}))
                     self.assertEqual(task(pc, "list"), (200, {"tasks": []}))
+                    self.assertEqual(request(tablet, logout_path, {}), (200, {"ok": True}))
+                    self.assertEqual(task(tablet, "list")[0], 401)
+                    self.assertEqual(task(pc, "list"), (200, {"tasks": []}))
+                    self.assertEqual(registry.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual([row["digest"] for row in json.loads(registry.read_bytes())["sessions"]],
+                                     [hashlib.sha256(pc.encode()).hexdigest()])
+                finally:
+                    gateway.terminate()
+                    gateway.wait(timeout=5)
+
+            with subprocess.Popen(saved_command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
+                try:
+                    deadline = time.monotonic() + 5
+                    while True:
+                        try:
+                            self.assertEqual(chat(tablet), 401, "the old key is rejected after restart")
+                            break
+                        except ConnectionRefusedError:
+                            if time.monotonic() >= deadline:
+                                raise
+                            time.sleep(.05)
+                    self.assertEqual(task(pc, "list"), (200, {"tasks": []}))
+                    self.assertEqual(chat(pc), 200)
                 finally:
                     gateway.terminate()
                     gateway.wait(timeout=5)
