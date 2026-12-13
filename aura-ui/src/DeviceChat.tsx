@@ -6,6 +6,7 @@ import DeviceVision from "./DeviceVision";
 type Turn = { message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
 const emptyDraft = { text: "", accountDerived: false };
+const clipSearchText = (text: string) => text.normalize("NFC").toLocaleLowerCase("tr-TR").replace(/\s+/gu, " ").trim();
 const clipBound = (clips: Snippet[]) => {
   const values = clips.map(({ message, answer }) => ({ message, answer }));
   return clips.length <= 3 && new TextEncoder()
@@ -265,6 +266,13 @@ export default function DeviceChat() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[] | null>(null);
+  const [clipQuery, setClipQuery] = useState("");
+  const clipTerms = clipSearchText(clipQuery).split(" ").filter(Boolean);
+  const visibleSnippets = !clipTerms.length ? snippets : snippets?.filter(item => {
+    const message = clipSearchText(item.message);
+    const answer = clipSearchText(item.answer);
+    return clipTerms.every(term => message.includes(term) || answer.includes(term));
+  });
   const [selectedClips, setSelectedClips] = useState<Snippet[]>([]);
   const [taskSession, setTaskSession] = useState(0);
   const [visionSession, setVisionSession] = useState(0);
@@ -290,6 +298,7 @@ export default function DeviceChat() {
     clearRestoredDraft();
     setSelectedClips([]);
     setSnippets(null);
+    setClipQuery("");
     setVisionSession(previous => previous + 1);
     voice.forget();
     transcription.reset();
@@ -324,6 +333,7 @@ export default function DeviceChat() {
     savedRequest.current = null;
     setSaving(false);
     setSnippets(null);
+    setClipQuery("");
     setSelectedClips([]);
   }
 
@@ -651,7 +661,17 @@ export default function DeviceChat() {
         <button type="button" disabled={!available || busy || saving} className="astral-pill"
           onClick={() => void saved("list", {})}>Kayıtlı konuşma parçalarını aç</button>
         {snippets?.length === 0 && <p>Henüz kayıt yok.</p>}
-        {snippets && <ul className="space-y-3">{snippets.map(item => <li key={item.id}
+        {snippets && snippets.length > 0 && <div>
+          <label htmlFor="device-clip-query">Kayıtlarda ara</label>
+          <input id="device-clip-query" type="search" maxLength={160} value={clipQuery}
+            placeholder="Soru veya yanıtta ara" onChange={event => setClipQuery(event.target.value)}
+            className="mt-1 w-full rounded-lg border border-cyan-900 bg-slate-950 p-3" />
+          <p role="status" className="mt-1 text-sm text-cyan-200/80">
+            {visibleSnippets?.length === 0 ? "Aramaya uyan kayıt yok." : clipTerms.length
+              ? `${visibleSnippets?.length} / ${snippets.length} kayıt eşleşiyor.` : `${snippets.length} kayıt.`}
+          </p>
+        </div>}
+        {visibleSnippets && <ul className="space-y-3">{visibleSnippets.map(item => <li key={item.id}
           className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
           <p>Sen: {item.message}</p><p className="mt-2 text-cyan-200">AURA: {item.answer}</p>
           <div className="mt-2 flex flex-wrap gap-2">

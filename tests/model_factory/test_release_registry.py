@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test_inspect_gguf import candidate
 
@@ -111,6 +112,23 @@ class ReleaseRegistry(unittest.TestCase):
         (b[0] / "aura-qwen3-4b-Q5_K_M.gguf").write_bytes(b"tampered")
         lookup(b, expected=2)
         self.assertEqual(state.read_bytes(), before)
+
+    def test_selected_model_is_inspected_without_hashing_it_twice(self):
+        directory, pin = self.transfer("single-pass")
+        q4 = directory / "aura-qwen3-4b-Q4_K_M.gguf"
+        q5 = directory / "aura-qwen3-4b-Q5_K_M.gguf"
+        with patch.object(produce, "file_summary", wraps=produce.file_summary) as hashed, \
+                patch.object(produce.inspect_gguf, "inspect", wraps=produce.inspect_gguf.inspect) as inspected:
+            registry.checked_transfer(directory, pin, selected="Q4_K_M")
+        inspected.assert_called_once()
+        self.assertEqual(inspected.call_args.args[0], q4)
+        self.assertNotIn(q4, [call.args[0] for call in hashed.call_args_list])
+        self.assertIn(q5, [call.args[0] for call in hashed.call_args_list])
+        # Inactive variant is still digest checked; same-size corruption denies selection.
+        data = q5.read_bytes()
+        q5.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        with self.assertRaises(produce.Invalid):
+            registry.checked_transfer(directory, pin, selected="Q4_K_M")
 
     def test_failed_rollback_keeps_previous_selection(self):
         a, b = self.transfer("first"), self.transfer("second")

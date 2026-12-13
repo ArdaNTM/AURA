@@ -14,7 +14,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-from types import SimpleNamespace
 
 import inspect_gguf
 import produce_gguf as produce
@@ -104,14 +103,11 @@ def checked_transfer(directory: Path, sha: str, *, selected=None) -> dict:
     checked_dir = private_dir(directory)
     os.close(checked_dir)
     directory = directory.absolute()
-    produce.verify_transfer(SimpleNamespace(directory=directory, manifest_sha256=sha))
-    manifest = produce.read_json(directory / produce.MANIFEST, 64 * 1024, digest=sha)
-    for quant in (selected,) if selected else produce.QUANTS:
+    quants = (selected,) if selected else produce.QUANTS
+    manifest = produce.verified_transfer_manifest(directory, sha, inspect_quants=quants)
+    for quant in quants:
         model = f"aura-qwen3-4b-{quant}.gguf"
-        model_path = directory / model
         file_path = directory / f"Modelfile.{quant}"
-        inspect_gguf.inspect(model_path, manifest["files"][model]["sha256"], quant,
-                             produce.MAX_FILE // 1024**2)
         with produce.open_regular(file_path, 64 * 1024) as stream:
             wire = stream.read(64 * 1024 + 1)
         require({"bytes": len(wire), "sha256": hashlib.sha256(wire).hexdigest()}

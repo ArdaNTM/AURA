@@ -108,6 +108,9 @@ SHA-256 değerini üretim kaydından al; teslim edilen dosyadan yeni güven kök
 
 `show` aktif sürümün doğrulanmış Modelfile yolunu, GGUF özetini ve ayrı Ollama
 etiketini döndürür. `candidate`, aynı doğrulamayı seçimi değiştirmeden yapar.
+Seçilen GGUF'un yapısı ve SHA-256 değeri aynı güvenli okumada kontrol edilir.
+Diğer quantization dosyası ve aktarım dosyalarının özetleri de doğrulanır;
+ikinci bir büyük dosya okumasını kaldırmak bütünlük kontrolünü kaldırmaz.
 Bunlar yalnız dosya seçimi yapar; Ollama kurulumu veya modelin çalıştığına
 dair kabul değildir.
 

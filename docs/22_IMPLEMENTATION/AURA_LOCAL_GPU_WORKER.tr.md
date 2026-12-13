@@ -412,7 +412,28 @@ Kalıcı durumlar `ready`, `cancelled`, `attempted_no_result`,
 `local_result_not_confirmed` ve `delivered` olarak gösterilir. İstek ve
 yanıt metni, anahtarlar ve özel yollar yazdırılmaz. `pull-batch` tüm
 satırlar teslim edilmiş veya yerelde iptal edilmişse 0, bitmemiş satır
-varsa 3, plan veya güvenlik kontrolü reddedildiyse 2 ile çıkar. Sadece aynı
-özetle bağımsız doğrulanmış sonuç mevcutsa, eski tekli
-`--return-result-sha256` ve `--recover-result-sha256` adımlarını kullan;
-yerel fişi elle oluşturma.
+varsa 3, plan veya güvenlik kontrolü reddedildiyse 2 ile çıkar.
+
+### Toplu işte yalnız mevcut sonucu yeniden teslim et
+
+`local_result_not_confirmed` durumunda `inspect-batch` çıktısındaki
+iş ve sonuç özetlerini operatör kaydıyla doğrula. Oracle tarafında aynı
+iş dizini, iş ve model özetleri, bütçe, sertifika ve portla
+`offer ... --recover-result-sha256 "$ONAYLI_SONUC_SHA"` aç.
+İki uçta bu iş için **yeni**, ayrı 0600 kipli kanal anahtarı kullan.
+Çalışanda anahtar dosyası planın yanında olmalı; planı veya eski
+anahtar dosyasını değiştirme.
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py recover-batch-result \
+  --plan "$GPU_PLAN" --plan-sha256 "$ONAYLI_PLAN_SHA256" \
+  --request-sha256 "$ONAYLI_ISTEK_SHA" --result-sha256 "$ONAYLI_SONUC_SHA" \
+  --recovery-key-name sonuc-anahtari
+```
+
+Bu komut seçilen tek işte yalnız var olan ve özeti eşleşen sonucu
+gönderir. Karşı uç aynı özeti onaylayınca toplu iş fişi yazar.
+Başlamamış, iptal edilmiş veya yerel sonucu olmayan iş açılamaz.
+İstek tekrar çekilmez, Ollama çalıştırılmaz ve GPU kirası alınmaz.
+Fiş yazıldıktan sonra aynı işlem ağ veya anahtar kullanmadan
+`delivered` döndürür; fişi elle oluşturma.

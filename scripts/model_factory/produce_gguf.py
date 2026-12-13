@@ -744,11 +744,15 @@ def from_run(args) -> dict:
     return {**result, "source_optimizer_steps": steps, "adapter_sha256": trained["sha256"]}
 
 
-def verify_transfer(args) -> dict:
-    directory = trusted_dir(args.directory)
-    if not re.fullmatch(r"[a-f0-9]{64}", args.manifest_sha256):
+def verified_transfer_manifest(directory: Path, manifest_sha256: str, *, inspect_quants=()) -> dict:
+    """Verify every file; a selected GGUF can be parsed and hashed in one pass."""
+    directory = trusted_dir(directory)
+    if any(quant not in QUANTS for quant in inspect_quants):
+        raise Invalid("Beklenen GGUF biçimi geçersiz.")
+    inspected = {f"aura-qwen3-4b-{quant}.gguf": quant for quant in inspect_quants}
+    if not re.fullmatch(r"[a-f0-9]{64}", manifest_sha256):
         raise Invalid("Bağımsız aktarım manifest özeti eşleşmiyor.")
-    manifest = read_json(directory / MANIFEST, 64 * 1024, digest=args.manifest_sha256)
+    manifest = read_json(directory / MANIFEST, 64 * 1024, digest=manifest_sha256)
     revision = manifest.get("revision")
     expected_names = RELEASE_NAMES | ({"NOTICE"} if (directory / "NOTICE").exists() else set())
     if (manifest.get("schema") != 1 or manifest.get("model") != MODEL_ID
@@ -759,9 +763,23 @@ def verify_transfer(args) -> dict:
         raise Invalid("Beklenen tam aktarım dosya kümesi bulunamadı.")
     for name in sorted(expected_names):
         limit = MAX_FILE if name.endswith(".gguf") else 64 * 1024
-        info = file_summary(directory / name, limit)
-        if info != manifest["files"][name]:
+        expected = manifest["files"][name]
+        if name in inspected:
+            if (not isinstance(expected, dict) or type(expected.get("bytes")) is not int
+                    or not isinstance(expected.get("sha256"), str)):
+                raise Invalid("GGUF aktarım kaydı geçersiz.")
+            model = inspect_gguf.inspect(directory / name, expected["sha256"], inspected[name],
+                                         MAX_FILE // 1024**2)
+            info = {"bytes": model["bytes"], "sha256": model["sha256"]}
+        else:
+            info = file_summary(directory / name, limit)
+        if info != expected:
             raise Invalid("Aktarım dosyasının boyutu veya özeti eşleşmiyor.")
+    return manifest
+
+
+def verify_transfer(args) -> dict:
+    verified_transfer_manifest(args.directory, args.manifest_sha256)
     return {"status": "transfer_bytes_verified_not_model_accepted",
             "manifest_sha256": args.manifest_sha256}
 

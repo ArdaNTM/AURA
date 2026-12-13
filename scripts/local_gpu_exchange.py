@@ -593,6 +593,55 @@ def cancel_batch_row(args, opened):
         fcntl.flock(fd, fcntl.LOCK_UN)
 
 
+def record_batch_delivery(plan_sha, row, fd, result_sha):
+    write_once(fd, BATCH_RECEIPT, {"schema": "aura.local-gpu-batch-receipt.v1",
+               "plan_sha256": plan_sha, "request_sha256": row.request_sha256,
+               "result_sha256": result_sha})
+
+
+def recover_batch_result(args):
+    # Reuse the same pinned job and peer from the approved plan. Recovery
+    # can only POST the exact existing result; it never enters pull/admission.
+    parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    targets = [row for row in jobs if hmac.compare_digest(row.request_sha256, args.request_sha256)]
+    require(len(targets) == 1, "Kurtarılacak istek onaylı toplu iş planında yer almalı.")
+    row = targets[0]
+    with directory(row.directory) as fd:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise WorkerError("İş kilitli; sonuç kurtarma başlatılmadı.") from None
+        current = batch_state(args.plan_sha256, row, fd)
+        require(current["status"] in {"local_result_not_confirmed", "delivered"}
+                and hmac.compare_digest(current["result_sha256"], args.result_sha256),
+                "İşin mevcut ve tam onaylanmış sonucu kurtarma özetiyle eşleşmedi.")
+        if current["status"] == "delivered":
+            # Make a verified rerun purely local, even after key disposal.
+            return {"plan_sha256": args.plan_sha256, "job": current}
+        key = parent / batch_name(args.recovery_key_name)
+        reserved = {args.plan.absolute()}
+        for planned in jobs:
+            reserved.update((planned.directory, planned.channel_key_file, planned.trust_ca))
+        require(key not in reserved, "Kurtarma için plan yanında yeni ve ayrı kanal anahtarı gerekli.")
+        auth = private_token(key)
+        # A retained original key must not also become a recovery key.
+        with directory(parent) as root_fd:
+            for planned in jobs:
+                if present(root_fd, planned.channel_key_file.name):
+                    require(not hmac.compare_digest(auth, private_token(planned.channel_key_file)),
+                            "Kurtarma için yeni kanal anahtarı gerekli.")
+        previous = signal.signal(signal.SIGALRM, exchange_timeout)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, 10)
+            deliver(row, fd, verified_tls_context(row), auth, args.result_sha256)
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+        record_batch_delivery(args.plan_sha256, row, fd, args.result_sha256)
+        return {"plan_sha256": args.plan_sha256, "job": batch_state(args.plan_sha256, row, fd)}
+
+
+
 def batch_exit(states):
     return 0 if all(row["status"] in {"delivered", "cancelled"} for row in states) else 3
 
@@ -664,9 +713,7 @@ def process_batch(args):
 
                     delivered = pull(row, fd, auth_by_request[row.request_sha256],
                                      reserve_disclosure=reserve)
-                    write_once(fd, BATCH_RECEIPT, {"schema": "aura.local-gpu-batch-receipt.v1",
-                               "plan_sha256": args.plan_sha256, "request_sha256": row.request_sha256,
-                               "result_sha256": delivered["result_sha256"]})
+                    record_batch_delivery(args.plan_sha256, row, fd, delivered["result_sha256"])
                 except LeaseBusy:
                     current["status"] = "waiting_for_gpu"
                 except (WorkerError, OSError, ValueError, RecursionError, http.client.HTTPException,
@@ -690,7 +737,7 @@ def process_batch(args):
 def main():
     parser = argparse.ArgumentParser(description="Tek onaylı GPU işini kapalı HTTPS kanalında taşı.")
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("pull-batch", "inspect-batch"):
+    for name in ("pull-batch", "inspect-batch", "recover-batch-result"):
         batch = sub.add_parser(name)
         batch.add_argument("--plan", type=Path, required=True)
         batch.add_argument("--plan-sha256", type=pin, required=True)
@@ -699,9 +746,14 @@ def main():
             batch.add_argument("--port", type=number(1, 65535), default=11434)
             batch.add_argument("--timeout", type=number(1, 120), default=45)
             batch.add_argument("--batch-seconds", type=number(1, 600), default=180)
-        else:
+        elif name == "inspect-batch":
             batch.add_argument("--cancel-request-sha256", type=pin,
                                help="Yalnız açıklama başlamamış, tam özeti verilen işi yerelde iptal et.")
+        else:
+            batch.add_argument("--request-sha256", type=pin, required=True)
+            batch.add_argument("--result-sha256", type=pin, required=True)
+            batch.add_argument("--recovery-key-name", required=True,
+                               help="Planın yanında ayrı, yeni tek kullanımlık kanal anahtarının dosya adı.")
     for name in ("offer", "pull", "inspect"):
         p = sub.add_parser(name)
         p.add_argument("--directory", type=Path, required=True)
@@ -746,6 +798,9 @@ def main():
         report, status = process_batch(args)
         sys.stdout.write(encode(report).decode("utf-8"))
         return status
+    if args.action == "recover-batch-result":
+        sys.stdout.write(encode(recover_batch_result(args)).decode("utf-8"))
+        return 0
     require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model),
             "Sabit yerel model etiketi gerekli.")
     require(valid_budgets(args),

@@ -60,7 +60,11 @@ mkdir -m 700 "$HOME/aura-saved-device-chat"
 Derlenmiş `/cihaz` ekranında model yanıtı tamamlandıktan sonra **Bu konuşma
 parçasını kaydet** düğmesi çıkar. Aynı hesaba kayıtlı diğer etkin cihaz
 anahtarlarıyla parçayı **Kayıtlı konuşma parçalarını aç** düğmesinden
-görebilir ve silebilirsin. Hesap başına 24 parça saklanır. Hiçbir sohbet
+görebilir ve silebilirsin. **Kayıtlarda ara**, bu cihazda zaten açılmış
+parçaları Türkçe harfleri dikkate alarak soru ve yanıt içinde arar. Arama
+metni sunucuya gönderilmez veya tarayıcıya kaydedilmez; cihaz anahtarı
+değiştiğinde temizlenir. Arama, açıkça seçilmiş sohbet alıntılarını
+değiştirmez. Hesap başına 24 parça saklanır. Hiçbir sohbet
 kendiliğinden kaydedilmez veya model bağlamına eklenmez. Diğer cihazda
 **Bu kayıttan devam et** düğmesi, mesaj alanı boşsa önceki soruyu
 düzenlenebilir taslağa getirir; doluysa taslağı korur. Kayıt bir sonraki

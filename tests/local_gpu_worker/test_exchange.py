@@ -199,6 +199,74 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(json.loads(stale.stdout)["jobs"][0]["status"], "local_result_not_confirmed")
             self.assertEqual([route for route, _ in calls].count("/api/chat"), 2)
 
+    def test_batch_recovers_exact_result_after_lost_tls_ack_without_retrying_gpu(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            workers, lease, rows, peers, run, inspect = self.batch_fixture(Path(name), port, (("a", "after"),))
+            server, original = peers[0]
+            job_dir = workers / "worker-a"
+            row = rows[0]
+
+            def call(argv, code=0):
+                result = subprocess.run(argv, capture_output=True, text=True, timeout=16)
+                self.assertEqual(result.returncode, code, result.stderr)
+                for private in (ANSWER, "Türkçe güvenli ürün özeti", "aura-gpu-", str(workers)):
+                    self.assertNotIn(private, result.stdout + result.stderr)
+                if code != 2:
+                    return json.loads(result.stdout)
+
+            failed = call(run, 3)["jobs"][0]
+            self.assertEqual(failed["status"], "local_result_not_confirmed")
+            result_sha = failed["result_sha256"]
+            original.communicate(timeout=5)
+            self.assertEqual(original.returncode, 0)
+            controller_result = server / "controller" / "result.json"
+            original_result = controller_result.read_bytes()
+            self.assertEqual(hashlib.sha256(original_result).hexdigest(), result_sha)
+            attempted = (job_dir / "batch-attempt.json").read_bytes()
+            original_calls = list(calls)
+
+            key = workers / "recovery-key"
+            shutil.copyfile(workers / "token-a", key)
+            key.chmod(0o600)
+            recover = [*inspect[:2], SCRIPT, "recover-batch-result", *inspect[4:],
+                       "--request-sha256", row["request_sha256"],
+                       "--result-sha256", result_sha, "--recovery-key-name", key.name]
+            call(recover, 2)  # a copied original token is not accepted
+            shutil.copyfile(server / "other-key", key)
+            call([*recover, "--result-sha256", "9" * 64], 2)
+            call([*recover, "--request-sha256", "8" * 64], 2)
+            call([*recover, "--recovery-key-name", "ca-a.crt"], 2)
+            self.assertFalse((job_dir / "batch-receipt.json").exists())
+
+            args = ["--model", TAG, "--model-sha256", DIGEST, "--request-sha256", row["request_sha256"],
+                    "--channel-port", str(row["channel_port"])]
+            peer = self.offer(server, server / "other-key", server / "tls.crt", args, recover=result_sha)
+            job_lock = os.open(job_dir, os.O_RDONLY | os.O_DIRECTORY)
+            gpu_lock = os.open(lease, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(job_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                call(recover, 2)
+                self.assertFalse((job_dir / "batch-receipt.json").exists())
+                fcntl.flock(job_lock, fcntl.LOCK_UN)
+                fcntl.flock(gpu_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                recovered = call(recover)
+            finally:
+                os.close(job_lock)
+                os.close(gpu_lock)
+            out, err = peer.communicate(timeout=5)
+            self.assertEqual(peer.returncode, 0, err)
+            self.assertEqual(json.loads(out)["result_sha256"], result_sha)
+            expected = {**failed, "status": "delivered"}
+            self.assertEqual(recovered["job"], expected)
+            self.assertEqual(call(inspect)["jobs"], [expected])
+            self.assertEqual(call(run)["jobs"], [expected])
+            key.unlink()
+            self.assertEqual(call(recover), recovered)
+            self.assertEqual(controller_result.read_bytes(), original_result)
+            self.assertEqual((job_dir / "batch-attempt.json").read_bytes(), attempted)
+            self.assertEqual((job_dir / "batch-receipt.json").stat().st_mode & 0o777, 0o600)
+            self.assertEqual(calls, original_calls)
+
     def test_batch_cancel_and_lost_get_remain_distinct_after_restart(self):
         with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
             workers, lease, rows, peers, run, inspect = self.batch_fixture(
