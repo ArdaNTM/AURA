@@ -459,7 +459,14 @@ def checked_revision(receipt: dict) -> str:
 def conversion(args, source, imatrix, stage, *, bf16_name, matrix_name):
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
     calibration = stage / ".private-calibration.txt"
-    rows = write_calibration(args, calibration)
+    prepared = getattr(args, "_calibration", None)
+    if prepared is None:
+        rows = write_calibration(args, calibration)
+    else:
+        corpus, rows = prepared
+        # Both directories are private siblings on the output filesystem.
+        # Move the exact approved corpus; keep the same relative CLI input.
+        os.rename(corpus, calibration)
     invoke("BF16 GGUF dönüşümü", [sys.executable, "-B", str(source / "convert_hf_to_gguf.py"),
            str(args.merged), "--outfile", bf16_name, "--outtype", "bf16",
            "--model-name", "AURA Qwen3 4B Instruct 2507"], stage)
@@ -608,8 +615,7 @@ def from_run(args) -> dict:
         training.private_dir(checkpoints)
         training.verify_checkpoint(checkpoints / f"checkpoint-{steps}", steps, require_scaler=precision == "fp16")
         trained = file_summary(adapter / "adapter_model.safetensors")
-        # Validate supplied bytes before spending CPU time in BF16 merge. The
-        # quantizer reuses verification when it reads calibration rows.
+        # Reject the wrong artifact before loading third-party dependencies.
         snapshot = file_summary(args.dataset, MAX_ARTIFACT_BYTES)
         if not hmac.compare_digest(snapshot["sha256"], digest):
             raise Invalid("Parquet, eğitimdeki onaylı SHA-256 ile eşleşmiyor.")
@@ -617,6 +623,13 @@ def from_run(args) -> dict:
         build_tools(args.build_dir)
         with tempfile.TemporaryDirectory(prefix=".aura-run-merge-", dir=target_parent) as work:
             merged = Path(work) / "merged"
+            corpus = Path(work) / ".private-calibration.txt"
+            os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
+            # merge() loads and saves this same local tokenizer unchanged.
+            # Reject unusable calibration before allocating BF16 model weights.
+            calibrated = write_calibration(argparse.Namespace(
+                merged=base, dataset=args.dataset, dataset_sha256=digest, allow_license=licenses,
+            ), corpus)
             merge(argparse.Namespace(base=base, adapter=adapter, output=merged))
             if file_summary(adapter / "adapter_model.safetensors") != trained:
                 raise Invalid("Adapter BF16 birleştirme sırasında değişti.")
@@ -624,6 +637,7 @@ def from_run(args) -> dict:
             result = transform(argparse.Namespace(**{
                 **vars(args), "llama_src": source, "merged": merged, "output": output,
                 "dataset_sha256": digest, "allow_license": licenses,
+                "_calibration": (corpus, calibrated),
             }))
     return {**result, "source_optimizer_steps": steps, "adapter_sha256": trained["sha256"]}
 

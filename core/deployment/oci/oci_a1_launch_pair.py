@@ -46,6 +46,8 @@ LAUNCH_CORE = (
     "from aura_core.application.local_model_preload import preload_from_environment; "
     "preload_from_environment(); runpy.run_module('aura_core',run_name='__main__')"
 )
+VOICE_INIT = ("from aura_core.application.paired_device_voice import install_from_environment; "
+              "install_from_environment(); ")
 LEGACY_LAUNCH_CORE = "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); runpy.run_module('aura_core',run_name='__main__')"
 
 
@@ -231,6 +233,8 @@ def run(args, *, staged_pair=None):
         ctx = ssl.create_default_context(cafile=str(trust_ca))
         regular_input(args.tls_key, stage, private=True)
         regular_input(args.devices, stage, private=True)
+        piper_config = (regular_input(args.device_piper_config, stage, private=True)
+                        if args.device_piper_config is not None else None)
         # Shared between Core and gateway only for this process lifetime. The
         # browser never receives this or the unrelated private Core Owner token.
         core_key = "aura-chat-" + secrets.token_urlsafe(32)
@@ -282,6 +286,10 @@ def run(args, *, staged_pair=None):
             if path is not None:
                 launcher.extend((option, str(regular_input(path, stage, private=True))))
         core_entry = LAUNCH_CORE if args.local_chat_preload_sha256 else LEGACY_LAUNCH_CORE
+        if piper_config is not None:
+            env["AURA_PAIRED_DEVICE_PIPER_CONFIG"] = str(piper_config)
+            launcher.append("--device-voice")
+            core_entry = core_entry.replace("runpy.run_module(", VOICE_INIT + "runpy.run_module(", 1)
         core = [sys.executable, "-IB", "-c", core_entry, str(stage / "core" / "src")]
         with child(core, work=runtime, env=env) as core_process:
             wait_core(core_process, args.core_port, args.timeout)
@@ -322,6 +330,8 @@ def runtime_options(parser, *, probes=True, isolated_check=False):
         task_store = parser.add_mutually_exclusive_group()
         task_store.add_argument("--tasks-dir", type=Path)
         task_store.add_argument("--tasks-postgres-config", type=Path)
+        parser.add_argument("--device-piper-config", type=Path,
+                            help="İsteğe bağlı: cihaz sohbetinde sabit yerel Türkçe Piper yanıtı.")
         parser.add_argument("--private-ip")
         parser.add_argument("--private-network")
     if probes:
@@ -334,7 +344,7 @@ def runtime_options(parser, *, probes=True, isolated_check=False):
     if isolated_check:
         parser.set_defaults(check=True, private_ip=None, private_network=None,
                             saved_chat_dir=None, tasks_dir=None, tasks_postgres_config=None,
-                            saved_chat_postgres_config=None)
+                            saved_chat_postgres_config=None, device_piper_config=None)
     elif probes:
         parser.add_argument("--check", action="store_true", help="Başlama kontrolünden sonra iki süreci kapat.")
 

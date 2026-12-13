@@ -106,6 +106,25 @@ class A1SourceBundleTest(unittest.TestCase):
         self.assertEqual(report.returncode, expected, report.stdout + report.stderr)
         return json.loads(report.stdout)
 
+    def test_optional_paired_voice_ships_only_with_both_locked_sources(self):
+        voice = {"core/src/aura_core/application/paired_device_voice.py", "core/scripts/piper_tts_mcp.py"}
+        for path in voice:
+            self.write(path, b"source fixture")
+        self.lock(self.files | voice)
+        commit = self.commit()
+        output = self.root / "voice.tar.gz"
+        self.pack(commit, output)
+        with tarfile.open(output) as packed:
+            self.assertTrue(voice.issubset(packed.getnames()))
+        self.lock(self.files | {"core/src/aura_core/application/paired_device_voice.py"})
+        rejected = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", str(self.repo), "--commit", self.commit(),
+             "--output", str(self.root / "missing.tar.gz")],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(rejected.returncode, 1)
+        self.assertFalse((self.root / "missing.tar.gz").exists())
+
     def test_exact_commit_reproduces_bytes_and_ships_only_verified_sources(self):
         manifest = self.lock()
         commit = self.commit()

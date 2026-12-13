@@ -276,6 +276,55 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
                                chunks=4, threads=2)
         return args, identity
 
+    def write_fixture_calibration(self, call, path):
+        self.assertEqual(call.merged.name, "base")
+        self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+        path.write_bytes(b"approved calibration text")
+        return 12
+
+    @unittest.skipUnless(sys.platform == "linux", "The production training lock is Linux-only")
+    def test_invalid_calibration_is_rejected_without_bf16_merge(self):
+        args, _ = self.completed_training()
+        for prepare_only in (False, True):
+            with self.subTest(prepare_only=prepare_only):
+                args.prepare_only = prepare_only
+                def reject(call, path):
+                    self.write_fixture_calibration(call, path)
+                    raise produce.Invalid("Importance Matrix için en az sekiz onaylı calibration kaydı gerekli.")
+                with patch.object(produce, "llama_source", return_value=args.llama_src), \
+                        patch.object(produce, "build_tools"), patch.object(produce, "merge") as merger, \
+                        patch.object(produce, "write_calibration", side_effect=reject) as calibrator:
+                    with self.assertRaisesRegex(produce.Invalid, "sekiz"):
+                        produce.from_run(args)
+                calibrator.assert_called_once()
+                merger.assert_not_called()
+                self.assertFalse(args.output.exists())
+                self.assertFalse(list(self.root.glob(".aura-run-merge-*")))
+
+    def test_conversion_uses_prepared_corpus_once_and_removes_plaintext(self):
+        corpus = self.root / "private.txt"
+        corpus.write_bytes(b"approved calibration text")
+        stage = self.root / "work"
+        stage.mkdir(mode=0o700)
+        args = SimpleNamespace(merged=self.root / "merged", context=256, chunks=4, threads=2,
+                               _calibration=(corpus, 12))
+
+        def invoke(label, command, folder):
+            self.assertEqual(folder, stage)
+            self.assertEqual((stage / ".private-calibration.txt").read_bytes(), b"approved calibration text")
+            if label == "Importance Matrix":
+                self.assertEqual(command[command.index("-f") + 1], ".private-calibration.txt")
+
+        with patch.object(produce, "invoke", side_effect=invoke) as invocations, \
+                patch.object(produce, "write_calibration") as calibrator, \
+                patch.object(produce, "imatrix_chunks", return_value=4):
+            self.assertEqual(produce.conversion(args, self.root, "imatrix", stage,
+                                                bf16_name="model", matrix_name="matrix"), (12, 4))
+        self.assertEqual(invocations.call_count, 2)
+        calibrator.assert_not_called()
+        self.assertFalse(corpus.exists())
+        self.assertFalse((stage / ".private-calibration.txt").exists())
+
     @unittest.skipUnless(sys.platform == "linux", "The production training lock is Linux-only")
     def test_completed_run_production_chains_private_merge_and_pinned_calibration(self):
         args, identity = self.completed_training()
@@ -292,12 +341,17 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
             self.assertEqual(call.dataset_sha256, identity["dataset_sha256"])
             self.assertEqual(call.allow_license, identity["licenses"])
             self.assertTrue(call.merged.is_dir())
+            corpus, rows = call._calibration
+            self.assertEqual(corpus.read_bytes(), b"approved calibration text")
+            self.assertEqual(rows, 12)
             return {"status": "generated_not_model_accepted"}
 
         with patch.object(produce, "llama_source", return_value=args.llama_src), \
                 patch.object(produce, "build_tools"), patch.object(produce, "merge", side_effect=merge), \
-                patch.object(produce, "quantize", side_effect=quantize):
+                patch.object(produce, "quantize", side_effect=quantize), \
+                patch.object(produce, "write_calibration", side_effect=self.write_fixture_calibration) as calibrator:
             receipt = produce.from_run(args)
+        calibrator.assert_called_once()
         self.assertEqual(receipt["source_optimizer_steps"], 2)
         self.assertEqual(receipt["adapter_sha256"], produce.file_summary(
             args.run_dir / "adapter/adapter_model.safetensors")["sha256"])
@@ -338,6 +392,7 @@ with produce.publish_dir(Path(sys.argv[2])) as stage:
                 patch.object(produce, "build_tools", return_value=("imatrix", "quant")), \
                 patch.object(produce, "merge", side_effect=merge) as merger, \
                 patch.object(produce, "conversion", side_effect=convert) as converter, \
+                patch.object(produce, "write_calibration", side_effect=self.write_fixture_calibration), \
                 patch.object(produce, "imatrix_chunks", return_value=4), \
                 patch.object(produce, "produce_pair", side_effect=produce_pair):
             receipt = produce.from_run(args)

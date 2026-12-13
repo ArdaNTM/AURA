@@ -700,3 +700,36 @@ da bu hesap boş olmalı; ekleme atomiktir. Yeni geçide geçmeden önce
 iki cihaz anahtarıyla aynı görev durumlarını ve sohbet sırasını açıp
 kontrol et. Geçit ayarlarını bu komut değiştirmez. Geri dönüş için eski
 dizinleri ve eski kurulum ayarlarını ayrıca koru.
+
+### İsteğe bağlı: cihaz sohbetindeki Türkçe yanıtı sesli dinle
+
+Cihaz sohbeti varsayılan olarak sessizdir. Kurulu paket `start` veya
+`stage-unit` komutuna `--device-piper-config /guvenli/cihaz-piper.json`
+eklediğinde, uyumlu v1 cihaz oturumları kendi tamamlanmış kısa yanıtlarını
+açıkça dinleyebilir. Mikrofon izni veya arka plan dinleme açılmaz.
+Arka uç başka metinleri, kayıtları veya başka bir cihazın yanıtını
+seslendirmez. Son tamamlanan yanıtın yalnızca özeti, oturuma özel
+bellekte beş dakika tutulur ve yeni istekle geçersiz hale gelir.
+
+Güvenilir Core çalıştırıcısında uyumlu Piper bağımlılıkları ayrı
+kurulmuş olmalı (yerel deneme: `piper-tts==1.9.1`). Modeli ve
+yapılandırmasını lisansını inceleyerek kendin edin; paket bunları
+indirmez veya içermez. Aynı çalıştırma hesabına ait 0600 kipli,
+normal ve mutlak yol üzerinden erişilen örnek yapılandırma:
+
+```json
+{
+  "version": 1,
+  "model_path": "/guvenli/tr_TR-ses.onnx",
+  "model_sha256": "<güvenilen 64 haneli SHA-256>",
+  "config_path": "/guvenli/tr_TR-ses.onnx.json",
+  "config_sha256": "<güvenilen 64 haneli SHA-256>"
+}
+```
+
+İki ses dosyası da aynı hesaba ait, bağlantısız, grup ve diğer
+kullanıcılarca yazılamayan ve güvenli dizinlerde olmalı. Başlatmada ses
+doğrulanamadıysa metin sohbeti çalışır ama ses sunulmaz. Türkçe
+Piper ayrı, sadece seslendirme yetkili MCP akışından çağrılır;
+Core/Ollama/Owner ağ kapsamı genişlemez. Bu seçenek uyandırma kelimesi,
+mikrofon aktarımı, fiziksel cihaz veya canlı Oracle kabulü değildir.

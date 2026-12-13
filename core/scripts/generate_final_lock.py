@@ -73,6 +73,7 @@ def files_to_hash() -> list[Path]:
         ROOT / "core" / "tests" / "test_voice_transcription_api.py",
         ROOT / "core" / "tests" / "test_jarvis_new_subsystems.py",
         ROOT / "core" / "scripts" / "prepare_stt.py",
+        ROOT / "core" / "scripts" / "piper_tts_mcp.py",
         ROOT / "docs" / "22_IMPLEMENTATION" / "AURA_JARVIS_LOCAL_SUBSYSTEMS.md",
         ROOT / "core" / "tests" / "test_mcp_timeout_real_sdk.py",
         ROOT / "core" / "tests" / "test_full_duplex_session.py",

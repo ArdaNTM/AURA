@@ -285,6 +285,12 @@ paketleyebilirsin. Önce ayrı ve sabit llama.cpp derlemesi hazır olmalıdır:
   --dataset "$AYNI_ONAYLI_PARQUET" --output "$YENI_AKTARIM"
 ```
 
+`gguf from-run`, onaylı Parquet’in kalibrasyon satırlarını BF16 birleştirmesinden
+önce sabit modelin tokenizer’ıyla hazırlar. Sekizden az kalibrasyon satırı veya
+geçersiz veri varsa model ağırlıklarını yüklemeden durur. Geçen aynı metin
+yerel, özel çalışma dizininde Importance Matrix adımına devredilir; aktarım
+paketine girmez.
+
 Asıl eğitim kilitliyken işlem başlamaz. Son checkpoint ve yayımlanmış
 safetensors adapter, sabit temel model, onaylı Parquet özeti ve eğitimdeki
 lisanslar birlikte kontrol edilir. Optimizer veya RNG durumunu açmaz.

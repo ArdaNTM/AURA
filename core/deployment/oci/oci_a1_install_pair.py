@@ -183,10 +183,10 @@ def rendered_unit(args, stage, prefix):
     # symlink to a system Python that does not contain the locked dependencies.
     argv = [str(interpreter), "-IB", str(launcher), "start",
             "--prefix", str(prefix), "--index-sha256", args.index_sha256]
-    for name in ("cert", "tls-key", "devices", "trust-ca", "tasks-postgres-config", "saved-chat-postgres-config"):
+    for name in ("cert", "tls-key", "devices", "trust-ca", "tasks-postgres-config", "saved-chat-postgres-config", "device-piper-config"):
         path = getattr(args, name.replace("-", "_"))
         if path is not None:
-            checked = launch.regular_input(path, stage, private=name in {"tls-key", "devices", "tasks-postgres-config", "saved-chat-postgres-config"})
+            checked = launch.regular_input(path, stage, private=name in {"tls-key", "devices", "tasks-postgres-config", "saved-chat-postgres-config", "device-piper-config"})
             if checked.is_relative_to(prefix):
                 raise launch.LaunchBlocked("TLS ve cihaz girdileri kurulum dizini dışında olmalı.")
             if name in {"tasks-postgres-config", "saved-chat-postgres-config"}:
@@ -274,7 +274,7 @@ def stage_unit(args, stage, prefix):
 
 def runtime_inputs_outside_prefix(args, prefix):
     for name in ("cert", "tls_key", "devices", "trust_ca", "saved_chat_dir", "tasks_dir", "tasks_postgres_config",
-                 "saved_chat_postgres_config", "accept_device_key_file"):
+                 "saved_chat_postgres_config", "accept_device_key_file", "device_piper_config"):
         value = getattr(args, name)
         if value is not None and value.resolve(strict=True).is_relative_to(prefix):
             raise launch.LaunchBlocked("TLS, oturum ve veri dosyaları kurulum dizini dışında olmalı.")

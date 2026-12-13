@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections import OrderedDict
 from contextlib import closing, contextmanager
 import http.client
 import io
@@ -42,6 +43,11 @@ SAVED_BYTES = 440000
 MAX_CLIP_BYTES = 8192
 MAX_SELECTED_CLIPS = 3
 CORE_BODY_BYTES = 24 * 1024
+VOICE_STATUS = "/chat/voice/status"
+VOICE_SYNTH = "/chat/voice/synthesize"
+VOICE_ROUTES = {VOICE_STATUS, VOICE_SYNTH}
+MAX_VOICE_TEXT = 800
+MAX_VOICE_AUDIO = 4 * 1024 * 1024
 
 
 DEVICE_PATH = "/cihaz"
@@ -745,6 +751,10 @@ class Gateway(ThreadingHTTPServer):
         self.context = context
         self.slots = threading.BoundedSemaphore(16)
         self.inference = threading.BoundedSemaphore(1)
+        self.voice_audio = False
+        self.voice_inference = threading.BoundedSemaphore(1)
+        self.voice_replies = OrderedDict()
+        self.voice_lock = threading.Lock()
 
     def verify_request(self, request, client_address):
         if self.peer_network is not None and IPv4Address(client_address[0]) not in self.peer_network:
@@ -779,14 +789,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Connection", "close")
             self.close_connection = True
         for k, v in {
-            "Content-Type": kind + "; charset=utf-8",
+            "Content-Type": kind if kind == "audio/wav" else kind + "; charset=utf-8",
             "Cache-Control": "no-store",
             "Strict-Transport-Security": "max-age=31536000",
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; "
                                        "style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; "
-                                       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                                       + ("media-src 'self' blob:; " if self.server.voice_audio and self.path == DEVICE_PATH else "")
+                                       + "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
         }.items():
             self.send_header(k, v)
@@ -805,6 +816,7 @@ class Handler(BaseHTTPRequestHandler):
         held = ""
         secrets_ = (key, self.server.core_key)
         total_bytes = total_chars = 0
+        spoken = []
 
         def filtered(text, *, flush=False):
             nonlocal held
@@ -820,6 +832,8 @@ class Handler(BaseHTTPRequestHandler):
             out = held[:-keep] if keep else held
             held = held[-keep:] if keep else ""
             if out:
+                if self.server.voice_audio:
+                    spoken.append(out)
                 self.send_event({"delta": out})
 
         def authorized():
@@ -880,6 +894,8 @@ class Handler(BaseHTTPRequestHandler):
                             filtered(delta)
                         elif obj == {"done": True} and obj["done"] is True:
                             filtered("", flush=True)
+                            if self.server.voice_audio:
+                                self.voice_reply(key, "".join(spoken))
                             self.send_event({"done": True})
                             return
                         elif obj == {"error": "response_truncated"}:
@@ -899,6 +915,114 @@ class Handler(BaseHTTPRequestHandler):
                     self.fail(503)
             except OSError:
                 pass
+
+    def voice_reply(self, key, answer=None):
+        """Retain only a bounded hash of this live device's completed answer."""
+        session = sha256(key.encode("ascii")).digest()
+        account = active_account(self.server.devices, key)
+        with self.server.voice_lock:
+            self.server.voice_replies.pop(session, None)
+            now = time.monotonic()
+            while self.server.voice_replies and next(iter(self.server.voice_replies.values()))[1] <= now:
+                self.server.voice_replies.popitem(last=False)
+            if account is not None and answer is not None:
+                text = answer.strip().encode("utf-8")
+                if 1 <= len(text) <= MAX_VOICE_TEXT:
+                    self.server.voice_replies[session] = (account, now + 300, sha256(text).digest())
+                    if len(self.server.voice_replies) > 32:
+                        self.server.voice_replies.popitem(last=False)
+
+    def voice_request(self, key, raw):
+        account = active_account(self.server.devices, key)
+        if account is None:
+            self.fail(401)
+            return
+        try:
+            if len(raw) > 4096:
+                raise ValueError("Invalid voice body length")
+            data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+            if self.path == VOICE_STATUS:
+                if data != {}:
+                    raise ValueError("Invalid status body")
+            else:
+                if not isinstance(data, dict) or set(data) != {"text"} or not isinstance(data["text"], str):
+                    raise ValueError("Invalid voice body")
+                text = data["text"].strip()
+                encoded = text.encode("utf-8")
+                if (not 1 <= len(encoded) <= MAX_VOICE_TEXT or
+                        DEVICE_KEY.search(text) or _SERVICE_KEY.search(text) or self.server.core_key in text):
+                    raise ValueError("Invalid voice content")
+        except (ValueError, RecursionError):
+            self.fail(422)
+            return
+
+        def authorized():
+            return active_account(self.server.devices, key) == account
+
+        if self.path == VOICE_STATUS:
+            available = False
+            if self.server.voice_audio:
+                try:
+                    with closing(http.client.HTTPConnection("127.0.0.1", self.server.core_port, timeout=1)) as core:
+                        core.request("GET", "/api/device/voice/status", headers={_KEY_HEADER: self.server.core_key})
+                        with core.getresponse() as response:
+                            available = response.status == 200 and json.loads(response.read(256)) == {"available": True}
+                except (OSError, ValueError, http.client.HTTPException):
+                    pass
+            if authorized():
+                self.reply(200, {"available": available})
+            else:
+                self.fail(401)
+            return
+
+        if not self.server.voice_audio:
+            self.fail(404)
+            return
+        session = sha256(key.encode("ascii")).digest()
+        with self.server.voice_lock:
+            completed = self.server.voice_replies.get(session)
+        if (completed is None or completed[0] != account or completed[1] <= time.monotonic()
+                or not hmac.compare_digest(completed[2], sha256(encoded).digest())):
+            self.fail(409)
+            return
+        if not self.server.voice_inference.acquire(blocking=False):
+            self.fail(429)
+            return
+        try:
+            if not authorized():
+                self.fail(401)
+                return
+            body = json.dumps({"text": text}, ensure_ascii=False).encode("utf-8")
+            with closing(http.client.HTTPConnection("127.0.0.1", self.server.core_port, timeout=11)) as core:
+                core.request("POST", "/api/device/voice/synthesize", body, {
+                    _KEY_HEADER: self.server.core_key, "Content-Type": "application/json",
+                    "Accept": "audio/wav", "Accept-Encoding": "identity",
+                })
+                with core.getresponse() as response:
+                    length = response.getheader("Content-Length", "")
+                    if (response.status != 200 or response.getheader("Content-Type") != "audio/wav"
+                            or response.getheader("Content-Encoding", "identity") != "identity"
+                            or re.fullmatch(r"[0-9]{1,7}", length) is None
+                            or not 44 <= int(length) <= MAX_VOICE_AUDIO):
+                        self.fail(response.status if response.status == 429 else 503)
+                        return
+                    audio = response.read(int(length))
+                    if len(audio) != int(length) or audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+                        self.fail(503)
+                        return
+            if not authorized():
+                self.fail(401)
+                return
+            with self.server.voice_lock:
+                current = self.server.voice_replies.get(session)
+            if current is not completed or completed[1] <= time.monotonic():
+                self.fail(409)
+                return
+            self.send_data(200, audio, "audio/wav")
+        except (OSError, ValueError, http.client.HTTPException):
+            self.fail(503)
+        finally:
+            self.server.voice_inference.release()
 
     def reply(self, code, payload):
         self.send_data(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
@@ -949,6 +1073,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.fail(503)
                 return
             if revoked:
+                if self.server.voice_audio:
+                    self.voice_reply(key)
                 self.reply(200, {"ok": True})
             else:
                 self.fail(401)
@@ -1130,7 +1256,7 @@ class Handler(BaseHTTPRequestHandler):
         rejected = None
         if not self.correct_host() or self.headers.get_all("Origin") != ["https://" + self.server.host]:
             rejected = 403
-        elif self.path not in (SAVED_ROUTES | TASK_ROUTES | {"/chat/reply", DEVICE_SESSIONS_ROUTE, DEVICE_LOGOUT_ROUTE}):
+        elif self.path not in (SAVED_ROUTES | TASK_ROUTES | VOICE_ROUTES | {"/chat/reply", DEVICE_SESSIONS_ROUTE, DEVICE_LOGOUT_ROUTE}):
             rejected = 404
         elif not self.device_allowed(key):
             rejected = 401
@@ -1154,6 +1280,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Incomplete body")
         except (ValueError, TimeoutError):
             self.fail(422)
+            return
+        if self.path in VOICE_ROUTES:
+            self.voice_request(key, raw)
             return
         if self.path in {DEVICE_SESSIONS_ROUTE, DEVICE_LOGOUT_ROUTE}:
             self.device_sessions(key, raw)
@@ -1196,6 +1325,8 @@ class Handler(BaseHTTPRequestHandler):
             if key in data["message"] or self.server.core_key in data["message"]:
                 self.fail(422)
                 return
+            if self.server.voice_audio:
+                self.voice_reply(key)
             if self.headers.get_all("Accept") == ["application/x-ndjson"]:
                 account = clips = None
                 if ids is not None:
@@ -1213,7 +1344,10 @@ class Handler(BaseHTTPRequestHandler):
             if not self.device_allowed(key):
                 self.fail(401)
                 return
-            self.reply(200, {"reply": reply.replace(key, "[gizli anahtar]")})
+            reply = reply.replace(key, "[gizli anahtar]").replace(self.server.core_key, "[gizli anahtar]")
+            if self.server.voice_audio:
+                self.voice_reply(key, reply)
+            self.reply(200, {"reply": reply})
         finally:
             self.server.inference.release()
 
@@ -1255,6 +1389,7 @@ def main():
     task_store.add_argument("--tasks-dir", type=Path)
     task_store.add_argument("--tasks-postgres-config", type=Path)
     serve.add_argument("--private-ip")
+    serve.add_argument("--device-voice", action="store_true")
     serve.add_argument("--private-network")
     args = parser.parse_args()
     if args.command in {"init-sessions", "issue-session", "revoke-session"}:
@@ -1297,7 +1432,7 @@ def main():
         stock = load_stock(*identities) if all(identities) else {}
         canonical = bind if args.port == 443 else f"{bind}:{args.port}"
         select_stock_scope(stock, "https://" + canonical if peers is not None else None)
-        if args.tasks_postgres_config is not None or args.saved_chat_postgres_config is not None:
+        if args.device_voice or args.tasks_postgres_config is not None or args.saved_chat_postgres_config is not None:
             session_registry(args.devices)
         if args.tasks_postgres_config is not None:
             pg_tasks = PostgresTasks(args.tasks_postgres_config)
@@ -1311,6 +1446,7 @@ def main():
             gateway.pg_clips = pg_clips
             gateway.tasks_lock = threading.Lock()
             gateway.stock_assets = stock
+            gateway.voice_audio = args.device_voice
             gateway.host = canonical
             gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices
             path = DEVICE_PATH if peers is not None else "/"

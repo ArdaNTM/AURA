@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { deviceReplyCanBeSpoken, useDeviceReplyAudio } from "./voice/useDeviceReplyAudio";
 
 type Turn = { message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
@@ -24,7 +25,9 @@ const keyPattern = /^aura-web-[A-Za-z0-9_-]{43}$/;
 
 type PersonalTask = { id: string; title: string; completed: boolean };
 
-function PersonalTasks({ getKey, available }: { getKey: () => string; available: boolean }) {
+function PersonalTasks({ getKey, available, onInvalidKey }: {
+  getKey: () => string; available: boolean; onInvalidKey: () => void;
+}) {
   const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
   const [title, setTitle] = useState("");
   const [edit, setEdit] = useState<{ id: string; previousTitle: string; title: string } | null>(null);
@@ -49,6 +52,7 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
       });
       if (active.current !== controller) return;
       if (!result.ok) {
+        if (result.status === 401) onInvalidKey();
         if (result.status === 401 || result.status === 404 || (result.status === 409 && operation === "rename")) {
           setTasks(null);
           setEdit(null);
@@ -133,8 +137,9 @@ function PersonalTasks({ getKey, available }: { getKey: () => string; available:
 
 type DeviceSession = { device: string; expires: number; current: boolean };
 
-function DeviceSessions({ getKey, available, onLogout }: {
+function DeviceSessions({ getKey, available, onLogout, beforeLogout, onInvalidKey }: {
   getKey: () => string; available: boolean; onLogout: () => void;
+  beforeLogout: () => void; onInvalidKey: () => void;
 }) {
   const [sessions, setSessions] = useState<DeviceSession[] | null>(null);
   const [notice, setNotice] = useState("");
@@ -162,6 +167,7 @@ function DeviceSessions({ getKey, available, onLogout }: {
       });
       if (active.current !== controller) return;
       if (!result.ok) {
+        if (result.status === 401) onInvalidKey();
         setNotice(result.status === 401 ? "Etkin v1 cihaz anahtarı gerekli; anahtar eski veya iptal edilmiş olabilir."
           : result.status === 404 ? "Bu geçit cihaz oturumlarını göstermiyor." : "Cihaz oturumları okunamadı.");
         return;
@@ -185,6 +191,7 @@ function DeviceSessions({ getKey, available, onLogout }: {
 
   async function logout() {
     if (!available || active.current || !confirmLogout || !sessions?.some(item => item.current)) return;
+    beforeLogout();
     const key = getKey();
     if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
     const controller = new AbortController();
@@ -201,6 +208,7 @@ function DeviceSessions({ getKey, available, onLogout }: {
       });
       if (active.current !== controller || getKey() !== key) return;
       if (result.status === 401) {
+        onInvalidKey();
         setSessions(null);
         setNotice("Anahtar artık etkin değil. Bu sayfayı temizleyebilirsin.");
         return;
@@ -258,9 +266,11 @@ export default function DeviceChat() {
   const credential = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController | null>(null);
   const available = supportedHttpsHost();
+  const voice = useDeviceReplyAudio();
   useEffect(() => () => { pending.current?.abort(); savedRequest.current?.abort(); pending.current = null; savedRequest.current = null; }, []);
 
   function stop(clear: boolean) {
+    voice.reset();
     pending.current?.abort();
     pending.current = null;
     setBusy(false);
@@ -284,6 +294,7 @@ export default function DeviceChat() {
   }
 
   function changeCredential() {
+    voice.reset();
     pending.current?.abort();
     pending.current = null;
     setBusy(false);
@@ -312,6 +323,7 @@ export default function DeviceChat() {
       });
       if (savedRequest.current !== controller) return;
       if (!response.ok) {
+        if (response.status === 401) voice.reset();
         setSnippets(null);
         setSelectedClips([]);
         const reason = response.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
@@ -362,6 +374,7 @@ export default function DeviceChat() {
       setStatus("Geçerli cihaz anahtarını ayrı alana, mesajını mesaj alanına gir.");
       return;
     }
+    voice.reset();
     const controller = new AbortController();
     pending.current = controller;
     const clipIds = selectedClips.map(clip => clip.id);
@@ -409,6 +422,7 @@ export default function DeviceChat() {
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer, complete: true, usedClip }]);
             setMessage(previous => previous.trim() === text ? "" : previous);
             setStatus("");
+            void voice.check(key);
             return;
           } else if (part.error === "response_truncated") {
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer, truncated: true, usedClip }]);
@@ -443,8 +457,20 @@ export default function DeviceChat() {
           <p>Sen: {turn.message}</p>{turn.answer && <p className="mt-2 text-cyan-200">AURA: {turn.answer}</p>}
           {turn.truncated && <p className="mt-2 text-sm text-cyan-200/80">Eksik yanıt</p>}
           {turn.usedClip && <p className="mt-2 text-sm text-cyan-200/80">Bu yanıtta seçtiğin kayıtlar bağlam olarak kullanıldı.</p>}
-          {turn.complete && <button type="button" disabled={saving || busy} className="astral-pill mt-2"
-            onClick={() => void saved("save", { message: turn.message, answer: turn.answer })}>Bu konuşma parçasını kaydet</button>}
+          {turn.complete && <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button type="button" disabled={saving || busy} className="astral-pill"
+              onClick={() => void saved("save", { message: turn.message, answer: turn.answer })}>Bu konuşma parçasını kaydet</button>
+            {i === turns.length - 1 && !busy && (voice.available || voice.state !== "idle") &&
+              (deviceReplyCanBeSpoken(turn.answer) ? <>
+                {voice.state === "idle" && <button type="button" className="astral-pill"
+                  onClick={() => void voice.listen(credential.current?.value ?? "", turn.answer)}>Yanıtı dinle</button>}
+                {voice.state === "ready" && <button type="button" className="astral-pill"
+                  onClick={voice.playReady}>Sesi başlat</button>}
+                {voice.state !== "idle" && <button type="button" className="astral-pill"
+                  onClick={voice.stop}>Sesi durdur</button>}
+              </> : <span className="text-sm text-cyan-200/80">Bu yanıt sesli okumak için fazla uzun.</span>)}
+          </div>}
+          {i === turns.length - 1 && voice.notice && <p aria-live="polite" className="mt-2 text-sm text-cyan-200">{voice.notice}</p>}
         </li>)}
       </ol>
       <form onSubmit={send} className="grid gap-3">
@@ -497,8 +523,10 @@ export default function DeviceChat() {
           </div>
         </li>)}</ul>}
       </section>
-      <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""} />
+      <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""}
+        onInvalidKey={voice.reset} />
       <DeviceSessions key={"sessions-" + taskSession} available={available} getKey={() => credential.current?.value ?? ""}
+        beforeLogout={voice.reset} onInvalidKey={voice.reset}
         onLogout={() => { stop(true); setStatus("Bu cihazın oturumu sunucuda kapatıldı. Diğer cihazlar etkilenmedi."); }} />
       <p role="status" className="mt-3 text-sm text-cyan-200">{status}</p>
     </section>

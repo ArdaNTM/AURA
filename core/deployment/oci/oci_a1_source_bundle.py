@@ -69,6 +69,9 @@ GPU_EXCHANGE = {"scripts/" + name for name in (
 )}
 
 
+PAIRED_VOICE = {CORE_PREFIX + "application/paired_device_voice.py", "core/scripts/piper_tts_mcp.py"}
+
+
 class BundleError(ValueError):
     """Report a safe packaging error without exposing file contents."""
 
@@ -198,6 +201,10 @@ def _selected_paths(entries: dict[str, GitEntry], locked: dict[str, str]) -> lis
     paths = REQUIRED | OPTIONAL.intersection(entries) | preview | gateway | gpu_exchange
     if gateway and "aura-ui/src/DeviceChat.tsx" in locked:
         paths.add(OCI_PREFIX + "oci_a1_web_bundle.py")
+    if CORE_PREFIX + "application/paired_device_voice.py" in entries:
+        if not PAIRED_VOICE.issubset(entries) or not PAIRED_VOICE.issubset(locked):
+            raise BundleError("Yerel Piper cihaz sesi kaynak grubu eksik.")
+        paths |= PAIRED_VOICE
     runtime = {path for path in entries if path.startswith(CORE_PREFIX)}
     if CORE_PREFIX + "__main__.py" not in runtime:
         raise BundleError("Temel AURA Core giriş dosyası eksik.")

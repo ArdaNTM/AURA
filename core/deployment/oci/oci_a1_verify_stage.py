@@ -14,7 +14,7 @@ from typing import BinaryIO
 
 from oci_a1_source_bundle import (
     BUNDLE_MANIFEST, COMMIT, CORE_PREFIX, GPU_EXCHANGE, HTTPS_CHAT, MAX_BYTES, MAX_PATHS,
-    OPTIONAL, PREVIEW, REQUIRED, RUNTIME_RESOURCES, SHA256, _safe_path,
+    OPTIONAL, PAIRED_VOICE, PREVIEW, REQUIRED, RUNTIME_RESOURCES, SHA256, _safe_path,
 )
 
 MAX_METADATA_BYTES = 2 * 1024 * 1024
@@ -67,7 +67,7 @@ def _metadata(raw: bytes, expected_commit: str, expected_digest: str) -> tuple[d
                 or mode not in ("0644", "0755")):
             raise StageBlocked("Paketin dosya kimliği veya kipi geçersiz.")
         rel = path.removeprefix(CORE_PREFIX)
-        allowed = REQUIRED | OPTIONAL | PREVIEW | HTTPS_CHAT | GPU_EXCHANGE | {"core/deployment/oci/oci_a1_web_bundle.py"}
+        allowed = REQUIRED | OPTIONAL | PREVIEW | HTTPS_CHAT | GPU_EXCHANGE | PAIRED_VOICE | {"core/deployment/oci/oci_a1_web_bundle.py"}
         if path not in allowed and (
             path == rel or any(part.startswith(".") for part in rel.split("/"))
             or (not rel.endswith(".py") and rel not in RUNTIME_RESOURCES)
@@ -83,6 +83,8 @@ def _metadata(raw: bytes, expected_commit: str, expected_digest: str) -> tuple[d
         raise StageBlocked("Yerel HTTPS sohbetinin dosya grubu eksik.")
     if GPU_EXCHANGE.intersection(files) and not GPU_EXCHANGE.issubset(files):
         raise StageBlocked("Yerel GPU iş kanalının dosya grubu eksik.")
+    if PAIRED_VOICE.intersection(files) and not PAIRED_VOICE.issubset(files):
+        raise StageBlocked("Yerel Piper cihaz sesi kaynak grubu eksik.")
     return files, release
 
 

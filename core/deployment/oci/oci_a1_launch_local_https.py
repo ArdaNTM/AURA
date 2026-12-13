@@ -52,6 +52,7 @@ def main() -> int:
     task_store.add_argument("--tasks-dir", type=Path)
     task_store.add_argument("--tasks-postgres-config", type=Path)
     parser.add_argument("--private-ip")
+    parser.add_argument("--device-voice", action="store_true")
     parser.add_argument("--private-network")
     args = parser.parse_args()
     stage = args.stage_dir.absolute()
@@ -98,6 +99,8 @@ def main() -> int:
         # -I ignores ambient Python imports. The default gateway uses only
         # stdlib and its verified sibling; opt-in PostgreSQL uses asyncpg from
         # this launcher's already locked Core interpreter.
+        if args.device_voice:
+            launch.append("--device-voice")
         os.chdir(stage)
         os.execve(sys.executable, launch, {"PATH": os.defpath, "LANG": "C.UTF-8"})
     except StageBlocked as exc:
