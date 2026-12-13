@@ -85,6 +85,31 @@ class ReleaseRegistry(unittest.TestCase):
         self.assertTrue(all(path.stat().st_mode & 0o777 == 0o600 for path in self.registry.iterdir()))
         self.assertTrue((a[0] / produce.MANIFEST).is_file())
 
+    def test_candidate_rechecks_registered_model_without_changing_activation(self):
+        a, b = self.transfer("first"), self.transfer("second")
+        self.register(a)
+        self.register(b)
+
+        def lookup(transfer, *, expected=0):
+            return self.call("candidate", "--manifest-sha256", transfer[1], "--quantization",
+                             "Q5_K_M", expected=expected)
+
+        inspected = lookup(b)
+        self.assertEqual(inspected["status"], "registered_candidate_not_model_accepted")
+        self.assertEqual(inspected["candidate"]["ollama_tag"], f"aura-local:{b[1]}-q5_k_m")
+        self.assertEqual(inspected["candidate"]["modelfile"], str(b[0] / "Modelfile.Q5_K_M"))
+        self.assertEqual(inspected["candidate"]["gguf_sha256"],
+                         produce.file_summary(b[0] / "aura-qwen3-4b-Q5_K_M.gguf")["sha256"])
+        state = self.registry / "selection.json"
+        self.assertFalse(state.exists())
+        self.select(a[1], "Q4_K_M")
+        before = state.read_bytes()
+        self.assertEqual(lookup(b), inspected)
+        lookup((None, "0" * 64), expected=2)
+        (b[0] / "aura-qwen3-4b-Q5_K_M.gguf").write_bytes(b"tampered")
+        lookup(b, expected=2)
+        self.assertEqual(state.read_bytes(), before)
+
     def test_failed_rollback_keeps_previous_selection(self):
         a, b = self.transfer("first"), self.transfer("second")
         self.register(a)

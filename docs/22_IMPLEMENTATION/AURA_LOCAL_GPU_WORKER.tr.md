@@ -174,6 +174,32 @@ bir kez yazılır. Sonuç zaten aynı baytlarla kaydedilmişse yalnız teslim
 özeti geri verilir; farklı bir dosyanın üzerine yazılmaz. Çalışanda
 sonuç yoksa bu yöntem işlemi yeniden başlatmaz.
 
+### Alınan iş kaydedildi fakat yerel sonuç yoksa
+
+Çalışan koptuğunda özel iş dizininde doğrulanabilir `request.json` var
+ama `result.json` yoksa Oracle'dan işi tekrar çekme. Oracle'ın kalıcı
+ayırma kaydı aynı isteğin yeniden açıklanmasını engeller. İlk yerel
+çalışan hâlâ GPU kilidini tutuyorsa bekle; yerel sonuç oluşmuşsa onu
+geri gönder. Sonuç oluşmadıysa ve operatör ilk iş için **yerel çıkarımı
+tekrar çalıştırmayı açıkça onayladıysa**, ilk isteğin ve modelin özetlerini
+ve **aynı** yerel GPU kilidi, bağlam, çıktı ve VRAM sınırlarını kullan:
+
+```bash
+python3 -B scripts/local_gpu_handoff.py run \
+  --directory "$GPU_IS_DIZINI" --gpu-lease-dir "$AURA_GPU_LEASE_DIR" \
+  --request-sha256 "$ISTEK_SHA" --model "$MODEL" --model-sha256 "$MODEL_SHA" \
+  --context "$IS_BAGLAM" --max-tokens "$IS_TOKEN" \
+  --min-vram-mib "$IS_VRAM_ALT" --max-vram-mib "$IS_VRAM_UST"
+```
+
+Bunlar ilk onaylı işten alınır; değişen sınırlarla yeniden çalıştırma.
+İlk iş özel Ollama portu kullandıysa aynı `--port` değerini de ver.
+İş dizini veya GPU hâlâ kilitliyse komut başlamaz. Bu adım ağdan yeni
+istek çekmez ama önceki süreç sonuç yazamadan Ollama'ya ulaştıysa
+**çıkarım yerelde ikinci kez çalışabilir**. Doğrulanmış yerel sonuç
+yazılınca yukarıdaki yalnız-sonuç kurtarma akışını uygula. Yerel
+`request.json` yoksa veya özeti uyuşmuyorsa bu yolla devam edilemez.
+
 ### Çalışan GPU kapasitesini önceden ayırma
 
 Yeni bir iş çekmek için çalışan Linux hesabında **bir defa** yerel dosya

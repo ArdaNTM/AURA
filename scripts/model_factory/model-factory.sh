@@ -16,7 +16,7 @@ AURA Model Factory (başka bir WSL dağıtımını değiştirmez)
   model-factory.sh gguf [produce_gguf seçenekleri] llama.cpp, birleştirme ve GGUF
   model-factory.sh progress --run-dir DIZIN      Aktif/son eğitimin özel ilerleme kaydı
   model-factory.sh evaluate [değerlendirme seçenekleri]
-  model-factory.sh release init|register|show|select|rollback [seçenekler]
+  model-factory.sh release init|register|candidate|show|select|rollback [seçenekler]
 İşlem kendiliğinden başlamaz. Windows kurulumu ayrı, açık onay gerektirir.
 Ayrıntılar: README.tr.md
 HELP
@@ -177,7 +177,7 @@ case "$sub" in
     ;;
   release)
     operation=${1:-}
-    [[ -n "$operation" ]] || fail 'Sürüm işlemi gerekli: init, register, show, select veya rollback.'
+    [[ -n "$operation" ]] || fail 'Sürüm işlemi gerekli: init, register, candidate, show, select veya rollback.'
     shift
     for arg in "$@"; do case "$arg" in --registry|--registry=*|--reg*) fail 'Kayıt dizini bu giriş noktasında sabittir.';; esac; done
     exec "$python" -B "$here/release_registry.py" "$operation" "$@" --registry "$root/releases"

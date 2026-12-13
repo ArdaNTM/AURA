@@ -281,7 +281,7 @@ def runtime_inputs_outside_prefix(args, prefix):
 
 
 def manage(args):
-    chosen = identity(args.commit, args.index_sha256) if args.action in {"install", "add", "activate", "activate-checked"} else None
+    chosen = identity(args.commit, args.index_sha256) if args.action in {"install", "add", "activate", "activate-checked", "check-release"} else None
     if args.action == "install":
         install(args, chosen)
         return summarize("installed", chosen)
@@ -312,7 +312,7 @@ def manage(args):
                     publish(staged.name, target.name, directory)
                     os.fsync(directory)
                 return summarize("added_not_active", chosen)
-            if args.action in {"activate", "activate-checked", "rollback"}:
+            if args.action in {"activate", "activate-checked", "check-release", "rollback"}:
                 expect_digest(previous, args.expect_active,
                               "Etkin paket beklenen sürüm değil. Durumu yeniden kontrol et.")
                 if args.action == "rollback":
@@ -328,11 +328,13 @@ def manage(args):
                         and chosen["index_sha256"] == previous["index_sha256"]):
                     raise launch.LaunchBlocked("Kontrollü geçiş için farklı bir aday sürüm gerekli.")
                 candidate = installed(prefix, chosen)
-                if args.action == "activate-checked":
+                if args.action in {"activate-checked", "check-release"}:
                     runtime_inputs_outside_prefix(args, prefix)
                     session_registry(args.devices)
                     if launch.run(args, staged_pair=candidate) != 0:
                         raise launch.LaunchBlocked("Paket sohbet kontrolünü geçmedi; etkin seçim değiştirilmedi.")
+                    if args.action == "check-release":
+                        return summarize("local_model_check_passed_selection_unchanged", chosen)
                     chosen = {**chosen, "schema": CHECKED_SCHEMA, "checked_at_unix": int(time.time()),
                               "previous": identity(previous["commit"], previous["index_sha256"])}
                 select(prefix, prefix_fd, chosen)
@@ -362,22 +364,22 @@ def summarize(status, chosen):
 def main():
     root = launch.Parser(description=__doc__)
     commands = root.add_subparsers(dest="action", required=True)
-    for name in ("install", "add", "activate", "activate-checked", "rollback", "status", "start", "stage-unit"):
+    for name in ("install", "add", "activate", "activate-checked", "check-release", "rollback", "status", "start", "stage-unit"):
         command = commands.add_parser(name)
         command.add_argument("--prefix", type=Path, required=True)
         if name in {"install", "add"}:
             command.add_argument("--directory", type=Path, required=True)
-        if name in {"install", "add", "activate", "activate-checked"}:
+        if name in {"install", "add", "activate", "activate-checked", "check-release"}:
             command.add_argument("--commit", required=True)
         if name not in {"status", "rollback"}:
             command.add_argument("--index-sha256", required=True)
-        if name in {"activate", "activate-checked", "rollback"}:
+        if name in {"activate", "activate-checked", "check-release", "rollback"}:
             command.add_argument("--expect-active", required=True)
         if name == "rollback":
             command.add_argument("--expect-previous", required=True)
         if name in {"start", "stage-unit"}:
             launch.runtime_options(command, probes=(name == "start"))
-        if name == "activate-checked":
+        if name in {"activate-checked", "check-release"}:
             launch.runtime_options(command, isolated_check=True)
         if name == "stage-unit":
             command.add_argument("--target", type=Path, required=True)

@@ -175,6 +175,9 @@ def run(args) -> dict:
             checked_transfer(directory, sha)
             publish(fd, f"{sha}.json", {"schema": 1, "directory": str(directory)}, replace=False)
             return {"status": "registered_not_model_accepted", "manifest_sha256": sha}
+        if operation == "candidate":
+            candidate = {"manifest_sha256": digest(args.manifest_sha256), "quantization": args.quantization}
+            return {"status": "registered_candidate_not_model_accepted", "candidate": details(fd, candidate)}
         current = state(fd)
         active = current["active"]
         if operation == "show":
@@ -203,14 +206,14 @@ def selection_id(value: dict) -> str:
 def main():
     parser = argparse.ArgumentParser(description="Yerel Model Factory: doğrulanmış GGUF seçimi ve geri alma")
     commands = parser.add_subparsers(dest="operation", required=True)
-    for operation in ("init", "register", "select", "show", "rollback"):
+    for operation in ("init", "register", "select", "show", "candidate", "rollback"):
         sub = commands.add_parser(operation)
         sub.add_argument("--registry", required=True, type=Path)
-        if operation in ("register", "select"):
+        if operation in ("register", "select", "candidate"):
             sub.add_argument("--manifest-sha256", required=True)
         if operation == "register":
             sub.add_argument("--directory", required=True, type=Path)
-        if operation == "select":
+        if operation in ("select", "candidate"):
             sub.add_argument("--quantization", required=True, choices=produce.QUANTS)
         if operation in ("select", "rollback"):
             sub.add_argument("--expect-active", required=True, help="none veya SHA-256:Q4_K_M/Q5_K_M")

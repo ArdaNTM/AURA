@@ -164,6 +164,36 @@ class LaunchPair(unittest.TestCase):
             self.assertEqual(script.read_bytes(), unit)
             self.assertEqual(len(server.sent), 1)
             assert_stopped()
+            # A useful runtime rehearsal must leave the selector and staged
+            # unit byte-for-byte unchanged, including on failed acceptance.
+            active_path = prefix / "active.json"
+            original = active_path.read_bytes()
+            rehearsal = [*install_cli, "check-release", *location, "--commit", COMMIT,
+                         "--expect-active", identity, *cmd[9:],
+                         "--accept-device-key-file", str(device_key_path)]
+            stale = rehearsal.copy()
+            stale[stale.index("--expect-active") + 1] = "0" * 64
+            self.assertEqual(subprocess.run(stale, env=env, capture_output=True, timeout=20).returncode, 2)
+            self.assertEqual(len(server.sent), 1)
+            result = subprocess.run(rehearsal, env=env, capture_output=True, timeout=50)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            check, receipt = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertIn("total_ms", check["model_acceptance"])
+            self.assertEqual(receipt["status"], "local_model_check_passed_selection_unchanged")
+            self.assertEqual(receipt["index_sha256"], identity)
+            self.assertEqual(active_path.read_bytes(), original)
+            self.assertEqual(script.read_bytes(), unit)
+            self.assertNotIn(KEY.encode(), result.stdout + result.stderr)
+            assert_stopped()
+            result = subprocess.run(rehearsal + ["--require-turkish-answer"], env=env,
+                                    capture_output=True, timeout=50)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b"")
+            self.assertIn("Türkçe kısa yanıt".encode(), result.stderr)
+            self.assertEqual(active_path.read_bytes(), original)
+            self.assertEqual(script.read_bytes(), unit)
+            self.assertEqual(len(server.sent), 3)
+            assert_stopped()
             if analyzer := shutil.which("systemd-analyze"):
                 result = subprocess.run([analyzer, "--user", "verify", str(script)], env={**env, "XDG_RUNTIME_DIR": td},
                                         capture_output=True, timeout=20)
@@ -206,7 +236,7 @@ class LaunchPair(unittest.TestCase):
                         pair_process.terminate()
                         pair_process.wait(timeout=12)
             self.assertEqual(server.sent[-1], "Staged ExecStart testi")
-            self.assertEqual(len(server.sent), 2)
+            self.assertEqual(len(server.sent), 4)
             assert_stopped()
             # Simulate the already-tested product selector changing after a
             # unit was generated; the stale unit cannot choose a new release.
@@ -217,7 +247,7 @@ class LaunchPair(unittest.TestCase):
             account_state.write_text(json.dumps(selected))
             result = subprocess.run(exec_start, env=env, capture_output=True, timeout=12)
             self.assertEqual(result.returncode, 2)
-            self.assertEqual(len(server.sent), 2)
+            self.assertEqual(len(server.sent), 4)
             assert_stopped()
 
             # A complete, nonempty NDJSON response or a prompt echo is not
@@ -225,7 +255,7 @@ class LaunchPair(unittest.TestCase):
             strict = [*cmd, "--check", "--require-turkish-answer"]
             result = subprocess.run(strict, env=env, capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 2)
-            self.assertEqual(len(server.sent), 2)
+            self.assertEqual(len(server.sent), 4)
             strict.extend(("--accept-device-key-file", str(device_key_path)))
             for answer in (lambda _: "İstanbul", lambda prompt: prompt):
                 server.reply_override = answer

@@ -45,6 +45,10 @@ elif drop == "hold_post":
             time.sleep(.02)
         handle_post(handler)
     module.Exchange.do_POST = held_post
+elif drop == "staged":
+    import os
+    import signal
+    module.run = lambda *a, **k: os.kill(os.getpid(), signal.SIGKILL)
 elif drop == "claimed":
     import os
     import signal
@@ -248,6 +252,47 @@ class LocalHttpsWorker(unittest.TestCase):
                              "claim_record_present": True, "result_file_present": True,
                              "result_sha256": expected})
             self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+
+    def test_resume_saved_request_locally_without_redisclosure(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", context_length=512) as (port, calls):
+            p = Path(name)
+            key, recovery_key, cert, cert_sha, request_sha, args, offer = self.profile(
+                p, resource_limits=("--context", "512", "--max-tokens", "24", "--max-vram-mib", "1600"))
+            command = self.command(p / "worker", key, cert, cert_sha, port, args)
+            staged = subprocess.run([*command[:2], "-c", DROP, SCRIPT, "staged", *command[3:]],
+                                    capture_output=True, timeout=12)
+            self.assertEqual(staged.returncode, -9, staged.stderr)
+            request, result = [p / "worker" / f for f in ("request.json", "result.json")]
+            self.assertEqual(hashlib.sha256(request.read_bytes()).hexdigest(), request_sha)
+            self.assertFalse(result.exists())
+            self.assertEqual([url for url, _ in calls], ["/api/tags", "/api/ps"])
+            self.close_server(offer)
+
+            replay = subprocess.run(self.offer_command(p, recovery_key, cert, args),
+                                    capture_output=True, timeout=5)
+            self.assertEqual(replay.returncode, 2, replay.stderr)
+            self.assertIn("daha önce ayrıldı".encode(), replay.stderr)
+            port_arg = args.index("--channel-port")
+            local_flags = [*args[:port_arg], *args[port_arg + 2:]]
+            resumed = subprocess.run([sys.executable, "-B", HANDOFF, "run",
+                                      "--directory", p / "worker", "--gpu-lease-dir", p / "lease",
+                                      "--port", str(port), "--timeout", "8", *local_flags],
+                                     capture_output=True, text=True, timeout=12)
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            result_sha = json.loads(resumed.stdout)["result_sha256"]
+            self.assertEqual(hashlib.sha256(result.read_bytes()).hexdigest(), result_sha)
+
+            recovered = self.offer(p, recovery_key, cert, args, recover=result_sha)
+            sent = self.invoke(p / "worker", recovery_key, cert, cert_sha, port,
+                               [*args, "--return-result-sha256", result_sha])
+            self.assertEqual(sent.returncode, 0, sent.stderr)
+            recovered.communicate(timeout=5)
+            self.assertEqual(recovered.returncode, 0)
+            self.assertEqual((p / "controller" / "result.json").read_bytes(), result.read_bytes())
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+            chat, = [body for url, body in calls if url == "/api/chat"]
+            self.assertEqual(chat["options"]["num_ctx"], 512)
+            self.assertEqual(chat["options"]["num_predict"], 24)
 
     def test_return_existing_result_over_tls_without_repeating_inference(self):
         for drop in ("before", "after"):

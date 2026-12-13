@@ -87,20 +87,24 @@ SHA-256 değerini üretim kaydından al; teslim edilen dosyadan yeni güven kök
 ./model-factory.sh release register --directory "$ILK_AKTARIM" --manifest-sha256 "$ILK_SHA"
 ./model-factory.sh release select --manifest-sha256 "$ILK_SHA" --quantization Q4_K_M --expect-active none
 ./model-factory.sh release register --directory "$YENI_AKTARIM" --manifest-sha256 "$YENI_SHA"
+./model-factory.sh release candidate --manifest-sha256 "$YENI_SHA" --quantization Q5_K_M
+# Önce aday etiketini ayrı kur ve değerlendir; ancak kabul edersen seç:
 ./model-factory.sh release select --manifest-sha256 "$YENI_SHA" --quantization Q5_K_M --expect-active "${ILK_SHA}:Q4_K_M"
 ./model-factory.sh release show
 ./model-factory.sh release rollback --expect-active "${YENI_SHA}:Q5_K_M"
 ```
 
 `show` aktif sürümün doğrulanmış Modelfile yolunu, GGUF özetini ve ayrı Ollama
-etiketini döndürür; etiket bir çalışma ortamının aktif modeli değildir. İncelenmiş
+etiketini döndürür. `candidate`, henüz seçmediğin kayıtlı sürüm için aynı
+doğrulamayı yapar; etkin veya önceki seçimi değiştirmez. Dönen etiket
+bir çalışma ortamının aktif modeli değildir. İncelenmiş
 sürümü **yerel değerlendirmeye almak** için aşağıdaki komutu ayrı ve açık bir adım
 olarak çalıştır. Var olan aktif model etiketini hedefleme. Sonra mevcut
 `evaluate` komutuyla temel model ve yeni etiketi karşılaştır; kalıcı sunucu
 ayarlarını yalnız kabulden sonra ayrıca değiştir.
 
 ```bash
-# TAG ve MODELFILE: release show çıktısındaki ollama_tag ve modelfile.
+# TAG ve MODELFILE: release candidate çıktısındaki candidate.ollama_tag ve candidate.modelfile.
 ollama create "$TAG" -f "$MODELFILE"
 ```
 
@@ -297,7 +301,7 @@ model kalitesini kabul edilmiş saymaz.
 ### Türkçe değerlendirmeyi yayımlanan GGUF'a bağlama
 
 Önce temel modeli ve adayın inceleme etiketini açıkça yerel Ollama'ya kur.
-Adayın etiketi için `release show` çıktısındaki `ollama_tag` kullanılabilir.
+Adayın etiketini, aktif sürümü değiştirmeden `release candidate` çıktısından al.
 Ollama'nın kurulu model özeti, GGUF bayt özeti ve aktarım manifest özeti
 farklı kimliklerdir; birini ötekinin yerine kullanma.
 

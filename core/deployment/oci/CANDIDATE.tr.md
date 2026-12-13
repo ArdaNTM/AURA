@@ -292,9 +292,20 @@ ağ erişimi açılmaz; Ollama modelini indirmez veya güncellemez ama yükünü
 artırabilir. Bu bir sohbet duman testi, yanıt kalitesi ya da canlı Oracle
 kontrolü değildir. Mevcut çalışan sürece ve servis tanımına dokunulmaz.
 
+Aynı kontrolü **seçimi hiç değiştirmeden** yapmak için yukarıdaki komutta
+`activate-checked` yerine `check-release` kullan. Adayı veya olası geri
+dönüş paketini `--commit` ve bağımsız `--index-sha256` ile, değişmemesi
+gereken etkin sürümü bağımsız `--expect-active` ile belirt. Ayrı boş
+loopback portları, v1 deneme kaydı ve kısa ömürlü cihaz anahtarı yine
+gerekli. Son satırdaki `local_model_check_passed_selection_unchanged`
+yalnız yerel sohbet provasını bildirir. Seçim, önceki sürüm kaydı ve
+servis dosyası değişmez; prova sonucu sonraki geçişin kontrolü yerine
+geçmez. Prova çalışan servise bağlanmaz ancak aynı yerel Ollama'yı
+kullanıyorsa model yükünü artırabilir.
+
 Sadece akışın tamamlanmasını değil, anlamlı bir kısa yanıtı da şart
 koşmak için `--require-turkish-answer` ekle. Bu seçenek
-`activate-checked`, `start` ve doğrudan çift başlatıcı ile çalışır;
+`activate-checked`, `check-release`, `start` ve doğrudan çift başlatıcı ile çalışır;
 `--accept-device-key-file` zorunludur. Araç cihazın gerçek HTTPS sohbet
 yolundan Türkçe, tek kelimelik bir bilgi sorusu sorar. Yanlış yanıt,
 sorunun tekrarı veya istenenden farklı biçim kontrolü geçmez.
