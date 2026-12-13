@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { deviceMicrophoneSupported, useDeviceMicrophone } from "./useDeviceMicrophone";
+import { WHISPER_TERMS_HEADER, whisperTermsWire } from "./whisperTerms";
 import { MAX_WAV, trimWav, validSelection, validWav, WAV_HEADER } from "./deviceWavSelection";
 
 const DEVICE_KEY = /^aura-web-[A-Za-z0-9_-]{43}$/;
@@ -22,11 +23,14 @@ async function transcriptionStatus(key: string, signal: AbortSignal) {
   if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/json") return null;
   const result: unknown = await response.json();
   if (!record(result) || Object.keys(result).length !== 1 || result.available !== true) return null;
-  return { microphone: response.headers.get("X-AURA-Device-Microphone") === "1" };
+  return { microphone: response.headers.get("X-AURA-Device-Microphone") === "1",
+    glossary: response.headers.get(WHISPER_TERMS_HEADER) === "1" };
 }
 
 export function useDeviceFileTranscription() {
   const [available, setAvailable] = useState(false);
+  const [glossaryAllowed, setGlossaryAllowed] = useState(false);
+  const [glossary, setGlossary] = useState("");
   const [microphoneAllowed, setMicrophoneAllowed] = useState(false);
   const microphone = useDeviceMicrophone();
   const cancelMicrophone = microphone.cancel;
@@ -55,6 +59,7 @@ export function useDeviceFileTranscription() {
   }, []);
   const clearFile = useCallback(() => {
     setFile(null);
+    setGlossary("");
     setRevision(value => value + 1);
   }, []);
   const clearAudio = useCallback(() => {
@@ -81,6 +86,7 @@ export function useDeviceFileTranscription() {
     clearReview();
   }, [cancelMicrophone, clearFile, clearReview, release]);
   const closePanel = useCallback(() => {
+    setGlossary("");
     if (conversion.current && !retrying.current) stop();
     else clearAudio();
   }, [clearAudio, stop]);
@@ -88,6 +94,8 @@ export function useDeviceFileTranscription() {
     stop();
     releaseProbe();
     setAvailable(false);
+    setGlossaryAllowed(false);
+    setGlossary("");
     setMicrophoneAllowed(false);
   }, [releaseProbe, stop]);
 
@@ -116,6 +124,7 @@ export function useDeviceFileTranscription() {
       const ready = await transcriptionStatus(key, controller.signal);
       if (probe.current === controller && ready) {
         setAvailable(true);
+        setGlossaryAllowed(ready.glossary);
         setMicrophoneAllowed(ready.microphone && deviceMicrophoneSupported());
       }
     } catch { /* Older or text-only servers leave the optional panel hidden. */ }
@@ -127,6 +136,7 @@ export function useDeviceFileTranscription() {
 
   function choose(candidate: File | null) {
     if (conversion.current || review !== null) return;
+    setGlossary("");
     if (candidate && (candidate.size <= WAV_HEADER || candidate.size > MAX_WAV)) {
       clearFile();
       setNotice("En fazla 15 saniyelik bir WAV dosyası seç.");
@@ -146,10 +156,13 @@ export function useDeviceFileTranscription() {
     }, choose, pauseStop);
   }
 
-  async function convert(key: string) {
+  async function convert(key: string, useGlossary = false) {
     if (!available || !file || review !== null || conversion.current || microphone.phase !== "idle" ||
         document.hidden || !DEVICE_KEY.test(key)) return;
-    return convertFile(key, file);
+    const supplied = useGlossary && glossaryAllowed ? whisperTermsWire(glossary) : null;
+    if (useGlossary && !supplied) return;
+    setGlossary("");
+    return convertFile(key, file, undefined, undefined, supplied ?? undefined);
   }
 
   function stopAndConvert(key: string, handoff?: (text: string) => boolean, settled?: () => void) {
@@ -184,7 +197,7 @@ export function useDeviceFileTranscription() {
   }
 
   async function convertFile(key: string, file: File, handoff?: (text: string) => boolean,
-                             range?: { start: number; end: number }) {
+                             range?: { start: number; end: number }, supplied?: string) {
     const controller = new AbortController();
     conversion.current = controller;
     retrying.current = !!range;
@@ -203,14 +216,16 @@ export function useDeviceFileTranscription() {
       if (controller.signal.aborted || document.hidden) throw new Error("cancel");
       const response = await fetch("/chat/voice/transcribe", {
         method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: controller.signal,
-        headers: sameOriginHeaders(key, "audio/wav"), body: payload,
+        headers: { ...sameOriginHeaders(key, "audio/wav"),
+          ...(supplied ? { [WHISPER_TERMS_HEADER]: supplied } : {}) }, body: payload,
       });
       if (conversion.current !== controller) return;
       if (response.status === 401) {
         reset();
         return;
       }
-      if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/json") {
+      if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/json"
+          || (supplied && response.headers.get(WHISPER_TERMS_HEADER) !== "1")) {
         throw new Error("response");
       }
       const result: unknown = await response.json();
@@ -247,6 +262,7 @@ export function useDeviceFileTranscription() {
 
   return { available, file, revision, review, working, notice, choose, convert, check, setReview, stop, reset,
     clearReview, microphoneAllowed, microphone, startMicrophone, stopAndConvert,
+    glossaryAllowed, glossary, setGlossary, glossaryUsable: whisperTermsWire(glossary) !== null,
     reviewAudio, closePanel, retryCount, retrySelection, alternative, acceptAlternative,
     clearAudio: () => { clearAudio(); setNotice("Yerel ses kaldırıldı. İnceleme metni korundu."); },
     dismissAlternative: () => { setAlternative(null); setNotice("Mevcut metin korundu."); } };

@@ -685,4 +685,14 @@ class PostgresTaskAcceptance(unittest.TestCase):
                     self.assertEqual(request(first, "reopen", {"id": task["id"]}), (200, {"tasks": [task]}))
                     self.assertEqual(request(first, "reopen", {"id": task["id"]}), (200, {"tasks": [task]}))
                     self.assertEqual(request(second, "list"), (200, {"tasks": [task]}))
+                    batch = {"titles": ["İlk adım", "İkinci adım", "Üçüncü adım"]}
+                    status, body = request(first, "create-list", batch)
+                    self.assertEqual(status, 200)
+                    created = body["tasks"]
+                    self.assertEqual([row["title"] for row in created], [task["title"], *batch["titles"]])
+                    self.assertEqual(request(second, "create-list", {"titles": ["Yazılmayacak", "İkinci adım"]})[0], 409)
+                    self.assertEqual(request(second, "create-list", {"titles": ["Yazılmayacak", first]})[0], 422)
+                    self.assertEqual(request(second, "list"), (200, {"tasks": created}))
+                    for row in created[1:]:
+                        self.assertEqual(request(first, "delete", {"id": row["id"]})[0], 200)
                     self.assertEqual(request(first, "delete", {"id": task["id"]}), (200, {"tasks": []}))

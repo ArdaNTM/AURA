@@ -37,3 +37,27 @@ test("crop preserves native selected pixels beyond column 1280 and refuses overl
   assert.deepEqual(initialOcrImageRegion(3840, 2160), { x: 0, y: 0, width: 1280, height: 1280 });
   assert.throws(() => copyWindowOcrRegion({ width, height, data }, { x: 0, y: 0, width: 1281, height: 2 }));
 });
+
+test("JPEG inspection reads SOF dimensions, keeps no EXIF, and rejects broken or unsupported frames", async () => {
+  const { localJpegSize } = await import("../src/vision/localOcrImage.ts");
+  function jpeg(marker, width, height, appLength = 6) {
+    const b = Buffer.from([255,216,255,225,0,appLength,69,120,105,102,255,marker,0,11,8,
+      height >> 8,height & 255,width >> 8,width & 255,1,1,0x11,0,255,218,0,8,1,1,0,0,63,0]);
+    return b.buffer.slice(b.byteOffset,b.byteOffset + b.byteLength);
+  }
+  assert.deepEqual(localJpegSize(jpeg(0xc0, 1860, 140)), { width: 1860, height: 140 });
+  assert.deepEqual(localJpegSize(jpeg(0xc2, 140, 1860)), { width: 140, height: 1860 });
+  assert.throws(() => localJpegSize(jpeg(0xc1, 50, 50)), /JPEG/);
+  assert.throws(() => localJpegSize(jpeg(0xc0, 4000, 4000)), /JPEG boyutu/);
+  assert.throws(() => localJpegSize(jpeg(0xc0, 100, 100, 127)), /JPEG/);
+  assert.throws(() => localJpegSize(jpeg(0xc0, 100, 100).slice(0, 24)), /JPEG/);
+});
+
+test("keeps local pages in picker order and bounds sessions before opening any page", async () => {
+  const { selectLocalOcrPages } = await import("../src/vision/localOcrImage.ts");
+  const png = { size: 60, type: "image/png" }, jpg = { size: 65, type: "image/jpeg" };
+  assert.deepEqual(selectLocalOcrPages([jpg,png]), [jpg,png]);
+  assert.throws(() => selectLocalOcrPages(Array(7).fill(png)), /6 belge/);
+  assert.throws(() => selectLocalOcrPages(Array(4).fill({size:8 * 1024 * 1024,type:"image/jpeg"})), /24 MB/);
+  assert.throws(() => selectLocalOcrPages([{ size: 60, type: "image/svg+xml" }]), /PNG veya JPEG/);
+});

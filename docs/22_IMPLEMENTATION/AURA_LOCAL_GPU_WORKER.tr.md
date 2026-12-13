@@ -595,3 +595,20 @@ Hazırlık sırasında ağ, model veya ek işlem çalışmaz; cevaplar güvenilm
 metin olarak kalır. İsteği gönderme kararı ayrı bir yeni kanal anahtarı
 ve açık teklif/çekme onayı gerektirir. Bunlar yerel dosya kanıtlarıdır,
 fiziksel GPU kimlik doğrulaması değildir.
+
+### İş almadan yerel işçi hazırlığını denetle
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py preflight-batch-worker \
+  --plan /ozel/isci/approved.json --plan-sha256 "$PLAN_SHA" \
+  --gpu-lease-dir /ozel/ortak-gpu-kirasi --port 11434 --timeout 4
+```
+
+Bu komut onaylı planın modelini ve kaynak sınırlarını yerel Ollama'nın
+`/api/tags` ve `/api/ps` gözlemleriyle karşılaştırır. İş, anahtar veya TLS teklifini
+okumaz; model yüklemez, istem göndermez, iş almaz. Ortak GPU kira kilidi
+tutulmuşsa Ollama'ya da erişmez. Çıkış kodu 0 yalnız `ready_snapshot`, 3 meşgul
+veya model/VRAM/bağlam koşulu sağlanmamış, 2 geçersiz plan ya da komut girdisi
+anlamına gelir. Gözlenen VRAM Ollama'nın o an bildirdiği bayt sayısıdır;
+fiziksel GPU kimlik kanıtı, rezervasyon veya daha sonra çekme yetkisi değildir.
+İşin ayrı onaylı TLS çekişi bütün mevcut kontrolleri yeniden uygular.

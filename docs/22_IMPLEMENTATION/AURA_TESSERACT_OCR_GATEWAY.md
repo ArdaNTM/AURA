@@ -57,14 +57,19 @@ dosyaya eklenmez. Kırpım, dil veya satır seçimi değiştiğinde önceki
 indirme önizlemesi geçersiz olur. Dosya şifrelenmemiş yerel JSON’dur;
 AURA notu otomatik olarak saklamaz, yüklemez ya da yürütmez.
 
-### Yerel PNG'den seçili satırları okuma
+### Yerel belge sayfalarından seçili satırları okuma
 
-Owner ekranındaki **Yerel OCR için PNG dosyası** alanı, ekran paylaşımı açmadan
-bir ekran görüntüsünü veya belge fotoğrafının PNG kopyasını yerelde önizler.
-8 MB dosya, 4096 piksel kenar ve 8.294.400 piksel alan sınırı açmadan önce
-denetlenir. Görüntü orijinal piksel boyutunda kalır. En çok 1280 × 1280
-piksellik bir alan seç, kırpımını önizle ve ayrıca **Önizlemedeki metni yerelde oku**
-düğmesine bas. Orijinal dosya, dosya adı ve görüntü metaverisi gönderilmez;
-yalnız önizlenen kırpımdan üretilen PNG, mevcut yetkili yerel OCR yoluna girer.
-Satır kutularını açarsan seçili satırları mevcut yerel JSON notu olarak da
-indirebilirsin. Başka bir dosya seçmek veya sayfayı gizlemek eski seçimi temizler.
+Owner ekranındaki **Yerel OCR için belge görüntüleri** alanında, ekran
+paylaşımı açmadan en çok altı PNG veya JPEG sayfası seç. Toplam sınır 24 MB,
+sayfa başına sınır 8 MB, 4096 piksel kenar ve 8.294.400 piksel alandır.
+İlk aşamada yalnız tarayıcıda sayfalar listelenir; **Sayfa** düğmesi yalnız o
+görüntüyü çözer. JPEG yön bilgisi (EXIF) uygulanır, ancak piksel ölçüsü
+küçültülmez. OCR koordinatları ekranda görünen yönü temel alır.
+
+En çok 1280 × 1280 piksellik alanı seç, kırpımını önizle, sonra ayrıca
+**Önizlemedeki metni yerelde oku** düğmesine bas. Orijinal dosya, dosya adı ve
+görüntü metaverisi gönderilmez; yalnız kırpımdan üretilen PNG, mevcut yetkili
+yerel OCR yoluna girer. Satır kutularını açarsan seçili satırları o sayfaya ait
+yerel JSON notu olarak indirebilirsin. Sayfa geçişi önceki kırpımı, OCR sonucunu ve
+indirme önizlemesini geçersiz kılar. Sayfa gizlenir veya oturum temizlenirse
+seçili dosya listesi de bırakılır; belge öyküsü tutulmaz.

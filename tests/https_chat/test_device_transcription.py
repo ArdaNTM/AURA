@@ -23,6 +23,7 @@ ONE = "aura-web-" + "a" * 43
 TWO = "aura-web-" + "b" * 43
 STATE = "/chat/voice/transcribe-status"
 WAV = "/chat/voice/transcribe"
+TERMS = "X-AURA-Whisper-Terms"
 
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux/openssl")
@@ -36,13 +37,17 @@ class TranscriptionTLS(unittest.TestCase):
         entered, release = threading.Event(), threading.Event()
         recognizer_ready = threading.Event()
         recognizer_ready.set()
+        ack = threading.Event()
+        observed_terms = []
 
         class Local(BaseHTTPRequestHandler):
             def log_message(self, *_):
                 pass
 
-            def answer(self, body):
+            def answer(self, body, terms=False):
                 self.send_response(200)
+                if terms:
+                    self.send_header(TERMS, "1")
                 # Match the installed Core's UTF-8 JSON middleware, not just
                 # bare ASGI or a generic stdlib JSON response.
                 self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -57,16 +62,19 @@ class TranscriptionTLS(unittest.TestCase):
             def do_GET(self):
                 if self.path != "/api/device/voice/transcribe-status" or not self.allowed():
                     return self.send_error(403)
-                self.answer(b'{"available":true}' if recognizer_ready.is_set() else b'{"available":false}')
+                self.answer(b'{"available":true}' if recognizer_ready.is_set() else b'{"available":false}',
+                            terms=ack.is_set())
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers["Content-Length"]))
                 if (self.path != "/api/device/voice/transcribe" or not self.allowed() or raw != audio
                         or self.headers.get("Content-Type") != "audio/wav"):
                     return self.send_error(403)
+                terms = self.headers.get(TERMS)
+                observed_terms.append(terms)
                 entered.set()
                 release.wait(5)
-                self.answer('{"text":"Merhaba, bugün nasılsın?"}'.encode())
+                self.answer('{"text":"Merhaba, bugün nasılsın?"}'.encode(), terms=bool(terms) and ack.is_set())
 
         with tempfile.TemporaryDirectory() as work, ThreadingHTTPServer(("127.0.0.1", 0), Local) as core:
             thread = threading.Thread(target=core.serve_forever, daemon=True)
@@ -101,10 +109,11 @@ class TranscriptionTLS(unittest.TestCase):
                     with conn.getresponse() as resp:
                         return resp.status, dict(resp.getheaders()), resp.read()
 
-            def post(path, body=b"{}", token=ONE, dest=origin, kind=None, return_headers=False):
+            def post(path, body=b"{}", token=ONE, dest=origin, kind=None, return_headers=False, terms=None):
                 status, headers, data = request("POST", path, body, {
                     "Authorization": f"Bearer {token}", "Origin": dest,
                     "Content-Type": kind or ("audio/wav" if path == WAV else "application/json"),
+                    **({TERMS: terms} if terms is not None else {}),
                 })
                 return (status, headers, data) if return_headers else (status, data)
 
@@ -185,6 +194,19 @@ class TranscriptionTLS(unittest.TestCase):
                     release.set()
                     result = post(WAV, audio)
                     self.assertEqual((result[0], json.loads(result[1])), (200, {"text": "Merhaba, bugün nasılsın?"}))
+                    self.assertIsNone(observed_terms[-1])
+                    wire = "İğdır,AURA".encode().hex()
+                    self.assertNotIn(TERMS, post(STATE, return_headers=True)[1])
+                    self.assertEqual(post(WAV, audio, terms=wire)[0], 503, "an older Core cannot silently ignore the glossary")
+                    ack.set()
+                    self.assertEqual(post(STATE, return_headers=True)[1][TERMS], "1")
+                    self.assertEqual(post(STATE, terms=wire)[0], 422)
+                    self.assertEqual(post(WAV, audio, terms="not-hex")[0], 422)
+                    self.assertEqual(post(WAV, audio, terms=wire, token=CORE)[0], 401)
+                    self.assertEqual(post(WAV, audio, terms=wire, return_headers=True)[1][TERMS], "1")
+                    self.assertEqual(observed_terms, [None, wire, wire])
+                    self.assertNotIn(TERMS, post(WAV, audio, return_headers=True)[1])
+                    self.assertIsNone(observed_terms[-1])
                     entered.clear()
                     release.clear()
                     outcome = []

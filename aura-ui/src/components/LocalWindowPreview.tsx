@@ -5,7 +5,7 @@ import { copyWindowOcrRegion, encodeWindowOcr, type WindowOcrRegion } from "../v
 import { parseOcrPreviewLines, type OcrPreviewLine } from "../vision/localOcrLines";
 import { verifyLocalOcrCrop, type LocalOcrSource } from "../vision/localOcrEvidence";
 import LocalOcrEvidenceExport from "./LocalOcrEvidenceExport";
-import { initialOcrImageRegion, MAX_LOCAL_OCR_CROP_SIDE, readLocalOcrImage } from "../vision/localOcrImage";
+import { initialOcrImageRegion, MAX_LOCAL_OCR_CROP_SIDE, readLocalOcrImage, selectLocalOcrPages } from "../vision/localOcrImage";
 import { captureWindowPreview } from "../vision/localWindowPreview";
 
 const REGION_LABELS = {
@@ -37,6 +37,8 @@ export default function LocalWindowPreview() {
   const [frame, setFrame] = useState<ImageData | null>(null);
   const [working, setWorking] = useState<"window" | "file" | null>(null);
   const [fileSource, setFileSource] = useState(false);
+  const [pages, setPages] = useState<File[]>([]);
+  const [currentPage, setCurrentPage] = useState<number | null>(null);
   const [consent, setConsent] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => {
@@ -52,6 +54,8 @@ export default function LocalWindowPreview() {
       setReadingText(false);
       setFrame(null);
       setFileSource(false);
+      setPages([]);
+      setCurrentPage(null);
       setResult("");
       setLines([]);
       setEvidenceSource(null);
@@ -146,6 +150,8 @@ export default function LocalWindowPreview() {
     active.current = operation;
     setWorking("window");
     setFileSource(false);
+    setPages([]);
+    setCurrentPage(null);
     clearCrop();
     drawn.current = null;
     setFrame(null);
@@ -174,12 +180,13 @@ export default function LocalWindowPreview() {
     }
   }
 
-  async function pickImage(file: File) {
+  async function pickImage(file: File, pageIndex: number) {
     if (!canReadLocal || active.current || document.visibilityState !== "visible") return;
     const operation = new AbortController();
     active.current = operation;
     setWorking("file");
     setFileSource(false);
+    setCurrentPage(null);
     clearCrop();
     drawn.current = null;
     setFrame(null);
@@ -189,11 +196,12 @@ export default function LocalWindowPreview() {
       const result = await readLocalOcrImage(file, operation.signal);
       if (active.current !== operation || operation.signal.aborted || document.visibilityState !== "visible") return;
       setFileSource(true);
+      setCurrentPage(pageIndex);
       setFrame(result);
       setRegion(initialOcrImageRegion(result.width, result.height));
     } catch (error) {
       if (!operation.signal.aborted) {
-        setProblem(error instanceof Error ? error.message : "PNG önizlemesi hazırlanamadı.");
+        setProblem(error instanceof Error ? error.message : "Belge sayfası önizlenemedi.");
       }
     } finally {
       if (active.current === operation) {
@@ -258,24 +266,38 @@ export default function LocalWindowPreview() {
     // Native picker cancellation may resolve later; don't start a second picker.
     setFrame(null);
     setFileSource(false);
+    setPages([]);
+    setCurrentPage(null);
     setProblem("");
     setConsent(false);
   }
 
+  function pickPages(files: FileList | null, input: HTMLInputElement) {
+    if (!files || !files.length || active.current) { input.value = ""; return; }
+    cancelOrClear();
+    try { setPages(selectLocalOcrPages(files)); }
+    catch (error) {
+      setProblem(error instanceof Error ? error.message : "Belge sayfaları açılamadı.");
+    } finally { input.value = ""; }
+  }
+
   return <section aria-label="Yerel pencere önizlemesi" className="space-y-3 rounded border border-cyan-900 p-4">
-    <h3 className="font-semibold text-cyan-100">Pencereden tek kare</h3>
+    <h3 className="font-semibold text-cyan-100">Yerel belge veya pencere OCR’si</h3>
     <p className="text-sm text-slate-400">Seçtiğin uygulama penceresinden bir kare alır, paylaşımı hemen durdurur. Kamera, ses veya kalıcı kayıt kullanılmaz. Metin okuma ayrı bir tıklama gerektirir.</p>
     {!supported && <p role="status">Bu ortam pencere seçimini desteklemiyor.</p>}
-    {canReadLocal && <label className="block text-sm text-slate-300">
-      Pencere paylaşmadan yerel PNG aç
-      <input type="file" aria-label="Yerel OCR için PNG dosyası" accept="image/png,.png"
-        className="block" disabled={!!working} onChange={event => {
-          const selected = event.currentTarget.files?.[0];
-          event.currentTarget.value = "";
-          if (selected) void pickImage(selected);
-        }} />
-      <span className="block text-xs text-slate-400">Dosya burada önizlenir. Yalnız ayrıca onayladığın piksel bölgesi yerel OCR tarafından okunur.</span>
-    </label>}
+    {canReadLocal && <>
+      <label className="block text-sm text-slate-300">
+        Pencere paylaşmadan yerel belge sayfalarını seç
+        <input type="file" aria-label="Yerel OCR için belge görüntüleri" multiple accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+          className="block" disabled={!!working} onChange={event => pickPages(event.currentTarget.files, event.currentTarget)} />
+        <span className="block text-xs text-slate-400">En çok 6 PNG/JPEG sayfası, toplam 24 MB. Sayfayı açmak veri göndermez; yalnız onayladığın kırpım yerel OCR tarafından okunur.</span>
+      </label>
+      {pages.length > 0 && <div className="flex flex-wrap gap-2" role="group" aria-label="Belge sayfaları">
+        {pages.map((file, index) => <button key={index} type="button" className="astral-pill"
+          aria-pressed={currentPage === index} disabled={!!working || currentPage === index}
+          onClick={() => void pickImage(file, index)}>Sayfa {index + 1} / {pages.length}</button>)}
+      </div>}
+    </>}
     {supported && <>
       <label className="flex items-start gap-2 text-sm text-slate-300">
         <input type="checkbox" checked={consent} disabled={!!working} onChange={event => setConsent(event.currentTarget.checked)} />
@@ -285,14 +307,14 @@ export default function LocalWindowPreview() {
         {working === "window" ? "Pencere seçimi bekleniyor…" : "Pencereyi seç ve tek kare al"}
       </button>
     </>}
-    {(frame || working) && <button type="button" className="astral-pill" onClick={cancelOrClear}>
-      {working ? "Önizlemeyi iptal et" : fileSource ? "Görseli temizle" : "Kareyi temizle"}
+    {(frame || working || pages.length > 0) && <button type="button" className="astral-pill" onClick={cancelOrClear}>
+      {working ? "Önizlemeyi iptal et" : pages.length ? "Belge oturumunu temizle" : "Kareyi temizle"}
     </button>}
     {problem && <p role="alert" className="text-amber-300">{problem}</p>}
     {frame && <>
-      <p role="status" className="text-xs text-slate-400">{fileSource ? "PNG yerelde hazır. Pencere paylaşımı açılmadı." : "Tek kare yerelde hazır. Pencere paylaşımı kapatıldı."}</p>
+      <p role="status" className="text-xs text-slate-400">{fileSource ? `Sayfa ${(currentPage ?? 0) + 1} yerelde hazır. Pencere paylaşımı açılmadı.` : "Tek kare yerelde hazır. Pencere paylaşımı kapatıldı."}</p>
       <canvas ref={canvas} width={frame.width} height={frame.height} role="img"
-        aria-label={fileSource ? "Kullanıcının seçtiği PNG" : "Kullanıcının seçtiği pencerenin tek karesi"}
+        aria-label={fileSource ? "Kullanıcının seçtiği belge sayfası" : "Kullanıcının seçtiği pencerenin tek karesi"}
         className={canReadLocal ? "h-auto max-w-full touch-none cursor-crosshair outline outline-1 outline-cyan-950" : "h-auto max-w-full rounded border border-cyan-950"}
         onPointerDown={event => {
           if (!canReadLocal || !event.isPrimary || event.button !== 0 || !event.currentTarget.clientWidth) return;

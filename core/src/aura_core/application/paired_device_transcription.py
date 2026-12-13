@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 import hmac
 import json
 import os
+import re
 from pathlib import Path
 import stat
 from struct import unpack_from
@@ -30,6 +31,20 @@ CAPABILITY = "speech.transcribe"
 SCOPE = "paired_turkish_pcm_import"
 BASE_FILES = {"model.bin", "config.json", "tokenizer.json"}
 VOCABULARIES = {"vocabulary.txt", "vocabulary.json"}
+TERMS_HEADER = "X-AURA-Whisper-Terms"
+_TERM_WIRE = re.compile(r"(?:[0-9a-f]{2}){1,160}")
+_TERM = re.compile(r"[A-Za-z0-9ÇĞİÖŞÜÂÎÛçğıöşüâîû]{1,24}(?:[ -][A-Za-z0-9ÇĞİÖŞÜÂÎÛçğıöşüâîû]{1,24})*")
+
+
+def _terms(value: str) -> tuple[str, ...]:
+    # The wire field is ASCII-only, and decode rejects a prompt or markup.
+    if not _TERM_WIRE.fullmatch(value):
+        raise ValueError("Invalid Whisper terms")
+    values = tuple(bytes.fromhex(value).decode("utf-8").split(","))
+    if (not 1 <= len(values) <= 3 or len(set(v.casefold() for v in values)) != len(values)
+            or any(len(term) > 24 or not _TERM.fullmatch(term) for term in values)):
+        raise ValueError("Invalid Whisper terms")
+    return values
 
 
 def _model_path(filename):
@@ -78,7 +93,7 @@ class LocalWhisper:
             raise ValueError("Expected local multilingual Whisper model")
         get_vad_model()
 
-    def transcribe(self, audio):
+    def transcribe(self, audio, terms: tuple[str, ...] = ()):
         import numpy as np
 
         pcm = _pcm(audio)
@@ -86,6 +101,7 @@ class LocalWhisper:
         segments, _ = self.model.transcribe(
             samples, language="tr", task="transcribe", beam_size=2, temperature=0.0, vad_filter=True,
             condition_on_previous_text=False, max_new_tokens=192,
+            **({"hotwords": ", ".join(terms)} if terms else {}),
         )
         pieces = []
         size = 0
@@ -147,7 +163,10 @@ def install(app, filename, token):
     async def status(request: Request):
         if not authorized(request):
             return Response(status_code=401)
-        return JSONResponse({"available": adapter is not None}, headers={"Cache-Control": "no-store"})
+        headers = {"Cache-Control": "no-store"}
+        if adapter is not None:
+            headers[TERMS_HEADER] = "1"
+        return JSONResponse({"available": adapter is not None}, headers=headers)
 
     @app.post(TRANSCRIBE, include_in_schema=False)
     async def transcribe(request: Request):
@@ -162,6 +181,10 @@ def install(app, filename, token):
         if native is not None and not native.done():
             return Response(status_code=429)
         try:
+            wire = request.headers.getlist(TERMS_HEADER)
+            if len(wire) > 1:
+                return Response(status_code=422)
+            terms = _terms(wire[0]) if wire else ()
             raw = bytearray()
             async with asyncio.timeout(4):
                 async for chunk in request.stream():
@@ -181,7 +204,7 @@ def install(app, filename, token):
             return Response(status_code=403)
         if adapter is None:
             return Response(status_code=503)
-        task = asyncio.create_task(asyncio.to_thread(adapter.transcribe, raw))
+        task = asyncio.create_task(asyncio.to_thread(adapter.transcribe, raw, terms))
         native = task
 
         def release(finished):
@@ -198,7 +221,10 @@ def install(app, filename, token):
             text = await asyncio.wait_for(asyncio.shield(task), timeout=12)
         except Exception:
             return Response(status_code=503)
-        return JSONResponse({"text": text}, headers={"Cache-Control": "no-store"})
+        headers = {"Cache-Control": "no-store"}
+        if terms:
+            headers[TERMS_HEADER] = "1"
+        return JSONResponse({"text": text}, headers=headers)
 
 
 def install_from_environment():

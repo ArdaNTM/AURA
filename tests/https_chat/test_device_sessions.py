@@ -293,6 +293,33 @@ class Sessions(unittest.TestCase):
                                 tablet_page.get_by_role("button", name="Cihaz oturumlarını getir").click()
                                 tablet_page.get_by_role("list", name="Etkin cihazlar").get_by_text(
                                     "device-1 (Bu cihaz)", exact=True).wait_for()
+                                sent_before = len(observed)
+                                page.get_by_role("button", name="Görev listesini aç").click()
+                                page.get_by_text("Henüz görev yok.", exact=True).wait_for()
+                                page.get_by_text("Bir görev planını listeye ekle", exact=True).click()
+                                page.get_by_label("Her satıra bir görev yaz (2–12 görev)").fill(
+                                    "Oracle adayını aç\nTürkçe sonucu incele")
+                                page.get_by_role("button", name="Planı incele").click()
+                                review = page.get_by_role("region", name="İncelenen görev planı")
+                                review.get_by_text("Türkçe sonucu incele", exact=True).wait_for()
+                                self.assertEqual(task(tablet, "list"), (200, {"tasks": []}))
+                                page.get_by_role("button", name="Plan onayından vazgeç").click()
+                                review.wait_for(state="hidden")
+                                self.assertEqual(task(tablet, "list"), (200, {"tasks": []}))
+                                page.get_by_role("button", name="Planı incele").click()
+                                page.get_by_role("button", name="İncelenen planı listeye ekle").click()
+                                page.get_by_text("İncelenen görevlerin tamamı eklendi.", exact=True).wait_for()
+                                tablet_page.get_by_role("button", name="Görev listesini aç").click()
+                                tablet_page.get_by_text("Türkçe sonucu incele", exact=False).wait_for()
+                                titles = ["Oracle adayını aç", "Türkçe sonucu incele"]
+                                batch_rows = task(tablet, "list")[1]["tasks"]
+                                self.assertEqual([row["title"] for row in batch_rows], titles)
+                                self.assertEqual(task(pc, "create-list", {"titles": titles})[0], 409)
+                                self.assertEqual(task(pc, "create-list", {"titles": ["Geçerli", tablet]})[0], 422)
+                                self.assertEqual(task(tablet, "list"), (200, {"tasks": batch_rows}))
+                                self.assertEqual(len(observed), sent_before)
+                                for row in batch_rows:
+                                    self.assertEqual(task(pc, "delete", {"id": row["id"]})[0], 200)
                                 tablet_page.get_by_role("button", name="Kayıtlı konuşma parçalarını aç").click()
                                 tablet_page.get_by_text("Sen: İki cihaz için sentetik Merhaba", exact=True).wait_for()
                                 tablet_page.get_by_role("button", name="Sonraki mesaja alıntı ekle").click()
@@ -365,6 +392,19 @@ class Sessions(unittest.TestCase):
                                 self.assertEqual(tablet_view.get_by_text("temp-browser", exact=True).count(), 0)
                                 self.assertEqual(chat(tablet), 200)
                             browser.close()
+                    for invalid in (["Yalnız"], ["A", "A"], ["Geçerli", tablet], ["A", 2],
+                                    ["Geçerli", "satır\nsonu"], [str(i) for i in range(13)]):
+                        self.assertEqual(task(pc, "create-list", {"titles": invalid})[0], 422)
+                    self.assertEqual(task(tablet, "list"), (200, {"tasks": []}))
+                    batch = {"titles": ["Önce aç", "Sonra incele"]}
+                    status, payload = task(pc, "create-list", batch)
+                    self.assertEqual(status, 200)
+                    rows = payload["tasks"]
+                    self.assertEqual([row["title"] for row in rows], batch["titles"])
+                    self.assertEqual(task(tablet, "create-list", {"titles": ["Ek kayıt", "Sonra incele"]})[0], 409)
+                    self.assertEqual(task(tablet, "list"), (200, {"tasks": rows}))
+                    for row in rows:
+                        self.assertEqual(task(pc, "delete", {"id": row["id"]})[0], 200)
                     self.assertEqual(task(pc, "create", {"title": tablet})[0], 422)
                     self.assertEqual(task(pc, "create", {"title": "Gizli görev", "account": "other-account"})[0], 422)
                     self.assertEqual(task(pc, "create", {"title": "geçersiz\nbaşlık"})[0], 422)

@@ -34,10 +34,11 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javascript")}
 MAX_BODY = 17000
 SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete"}
-TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "complete", "reopen", "rename", "delete")}
+TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "create-list", "complete", "reopen", "rename", "delete")}
 DEVICE_SESSIONS_ROUTE = "/chat/device-sessions/list"
 DEVICE_LOGOUT_ROUTE = "/chat/device-sessions/revoke-current"
 TASK_LIMIT = 64
+TASK_BATCH_LIMIT = 12
 TASK_BYTES = 48000
 SNIPPET_ID = re.compile(r"[0-9a-f]{32}")
 SAVED_LIMIT = 24
@@ -50,6 +51,7 @@ VOICE_SYNTH = "/chat/voice/synthesize"
 VOICE_ROUTES = {VOICE_STATUS, VOICE_SYNTH}
 TRANSCRIPTION_STATUS = "/chat/voice/transcribe-status"
 TRANSCRIPTION = "/chat/voice/transcribe"
+WHISPER_TERMS_HEADER = "X-AURA-Whisper-Terms"
 VISION_STATUS = "/chat/vision/status"
 VISION = "/chat/vision/describe"
 MAX_VISION = 2 * 1024 * 1024
@@ -359,6 +361,13 @@ def snippet_text(text, limit):
 
 def task_title(title):
     return snippet_text(title, 640) and title == title.strip() and len(title) <= 160 and title.isprintable()
+
+
+def new_task_list(rows, titles):
+    """Check under the same account write lock; a repeat never adds duplicates."""
+    if len(rows) + len(titles) > TASK_LIMIT or set(titles) & {row["title"] for row in rows}:
+        return None
+    return [{"id": secrets.token_hex(16), "title": title, "completed": False} for title in titles]
 
 
 def saved_write(directory, name, rows, *, tasks=False):
@@ -695,6 +704,24 @@ class PostgresTasks(DevicePostgres):
                         if not authorized():
                             raise TaskSessionRevoked
                         return 200, [*rows, entry]
+                    if operation == "create-list":
+                        entries = new_task_list(rows, data["titles"])
+                        if entries is None:
+                            return 409, None
+                        # Pin row order explicitly: PostgreSQL's statement timestamp
+                        # is the same for all rows in a transaction.
+                        await connection.execute(
+                            "INSERT INTO aura_device.tasks_v1 (account, id, title, created_at) "
+                            "SELECT $1, batch.id, batch.title, clock.base + batch.position * INTERVAL '1 microsecond' "
+                            "FROM unnest($2::text[], $3::text[]) WITH ORDINALITY AS batch(id, title, position) "
+                            "CROSS JOIN (SELECT GREATEST(statement_timestamp(), MAX(created_at)) AS base "
+                            "FROM aura_device.tasks_v1 WHERE account = $1) AS clock",
+                            account, [entry["id"] for entry in entries], [entry["title"] for entry in entries],
+                        )
+                        updated = await self.snapshot(connection, account)
+                        if not authorized():
+                            raise TaskSessionRevoked
+                        return 200, updated
                     item = next((row for row in rows if row["id"] == data["id"]), None)
                     if item is None:
                         return 404, None
@@ -861,7 +888,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def start_response(self, code, kind, size=None, *, microphone_page=False, microphone_ready=False):
+    def start_response(self, code, kind, size=None, *, microphone_page=False, microphone_ready=False, terms_ready=False):
         self.send_response(code)
         if size is not None:
             self.send_header("Content-Length", str(size))
@@ -884,11 +911,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(k, v)
         if microphone_ready:
             self.send_header("X-AURA-Device-Microphone", "1")
+        if terms_ready:
+            self.send_header(WHISPER_TERMS_HEADER, "1")
         self.end_headers()
 
-    def send_data(self, code, payload, kind="application/json", *, microphone_page=False, microphone_ready=False):
+    def send_data(self, code, payload, kind="application/json", *, microphone_page=False, microphone_ready=False, terms_ready=False):
         self.start_response(code, kind, len(payload), microphone_page=microphone_page,
-                            microphone_ready=microphone_ready)
+                            microphone_ready=microphone_ready, terms_ready=terms_ready)
         self.wfile.write(payload)
 
     def send_event(self, event):
@@ -1110,8 +1139,9 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             self.server.voice_inference.release()
 
-    def reply(self, code, payload, *, microphone_ready=False):
-        self.send_data(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"), microphone_ready=microphone_ready)
+    def reply(self, code, payload, *, microphone_ready=False, terms_ready=False):
+        self.send_data(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                       microphone_ready=microphone_ready, terms_ready=terms_ready)
 
     def fail(self, code):
         self.reply(code, {"error": "AURA sohbet isteği tamamlanamadı."})
@@ -1205,6 +1235,13 @@ class Handler(BaseHTTPRequestHandler):
                         or DEVICE_KEY.search(data["title"]) or _SERVICE_KEY.search(data["title"])
                         or self.server.core_key in data["title"]):
                     raise ValueError()
+            if operation == "create-list":
+                if (set(data) != {"titles"} or not isinstance(data["titles"], list)
+                        or not 2 <= len(data["titles"]) <= TASK_BATCH_LIMIT
+                        or any(not task_title(title) or DEVICE_KEY.search(title) or _SERVICE_KEY.search(title)
+                               or self.server.core_key in title for title in data["titles"])
+                        or len(set(data["titles"])) != len(data["titles"])):
+                    raise ValueError()
             if operation == "save":
                 if (set(data) != {"message", "answer"} or not snippet_text(data["message"], 4000)
                         or not snippet_text(data["answer"], 12000)
@@ -1250,6 +1287,12 @@ class Handler(BaseHTTPRequestHandler):
                     if tasks:
                         entry["completed"] = False
                     rows.append(entry)
+                elif operation == "create-list":
+                    entries = new_task_list(rows, data["titles"])
+                    if entries is None:
+                        self.fail(409)
+                        return
+                    rows.extend(entries)
                 elif operation in {"complete", "reopen"}:
                     entry = next((row for row in rows if row["id"] == data["id"]), None)
                     if entry is None:
@@ -1384,6 +1427,11 @@ class Handler(BaseHTTPRequestHandler):
                 or any(name in self.headers for name in ("Content-Encoding", "Transfer-Encoding", "Expect"))):
             self.reject_media(415)
             return
+        terms = self.headers.get_all(WHISPER_TERMS_HEADER, [])
+        if terms and (vision or status or len(terms) != 1
+                      or not re.fullmatch(r"(?:[0-9a-f]{2}){1,160}", terms[0])):
+            self.reject_media(422, limit=maximum)
+            return
         if not status and not enabled:
             self.reject_media(404, limit=maximum)
             return
@@ -1391,12 +1439,12 @@ class Handler(BaseHTTPRequestHandler):
             self.reject_media(429, limit=maximum)
             return
         try:
-            self.read_media(key, status, length, authorized, mediatype, enabled, vision)
+            self.read_media(key, status, length, authorized, mediatype, enabled, vision, terms[0] if terms else None)
         finally:
             if not status:
                 slot.release()
 
-    def read_media(self, key, status, length, authorized, mediatype, enabled, vision):
+    def read_media(self, key, status, length, authorized, mediatype, enabled, vision, terms):
         raw = bytearray()
         try:
             deadline = time.monotonic() + 4
@@ -1437,6 +1485,8 @@ class Handler(BaseHTTPRequestHandler):
                     core.request("GET", "/api/device/voice/transcribe-status", headers=headers)
                 else:
                     headers["Content-Type"] = mediatype
+                    if terms:
+                        headers[WHISPER_TERMS_HEADER] = terms
                     core.request("POST", "/api/device/voice/transcribe", raw, headers)
                 with core.getresponse() as response:
                     if response.status != 200:
@@ -1448,6 +1498,10 @@ class Handler(BaseHTTPRequestHandler):
                         else:
                             self.fail(code)
                         return
+                    acknowledged = not vision and [value for name, value in response.getheaders()
+                                                   if name.lower() == WHISPER_TERMS_HEADER.lower()] == ["1"]
+                    if terms and not acknowledged:
+                        raise ValueError("Whisper terms unsupported")
                     # Core's JSON middleware explicitly adds the UTF-8 charset.
                     if (response.getheader("Content-Type", "").lower() not in
                             {"application/json", "application/json; charset=utf-8"}
@@ -1472,7 +1526,8 @@ class Handler(BaseHTTPRequestHandler):
         if status:
             available = isinstance(payload, dict) and set(payload) == {"available"} and payload["available"] is True
             self.reply(200, {"available": available},
-                       microphone_ready=not vision and available and self.server.device_microphone)
+                       microphone_ready=not vision and available and self.server.device_microphone,
+                       terms_ready=available and acknowledged)
         else:
             name = "description" if vision else "text"
             text = payload.get(name) if isinstance(payload, dict) and set(payload) == {name} else None
@@ -1483,7 +1538,7 @@ class Handler(BaseHTTPRequestHandler):
                     or self.server.core_key in text):
                 self.fail(503)
                 return
-            self.reply(200, {name: text})
+            self.reply(200, {name: text}, terms_ready=bool(terms) and acknowledged)
 
     def do_POST(self):
         if self.path in {TRANSCRIPTION_STATUS, TRANSCRIPTION}:

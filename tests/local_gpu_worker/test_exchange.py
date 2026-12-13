@@ -137,6 +137,78 @@ class LocalHttpsWorker(unittest.TestCase):
 
         return workers, lease, rows, peers, run, inspect
 
+    def test_preflight_observes_only_fixed_inventory_without_credentials_or_offers(self):
+        def probe(root, port, *, pin_offset=0, lease_path=None, expected_code=0, **limits):
+            budget = {"context": 2048, "max_tokens": 64, "min_vram_mib": 256, "max_vram_mib": 1600}
+            plan = root / "approved.json"
+            raw = json.dumps({"version": 1, "model": TAG, "model_sha256": DIGEST,
+                              "budget": {**budget, **limits}, "jobs": [
+                {"directory": "task", "channel_key": "missing-channel-key",
+                 "channel_port": 43205, "offer_host_port": 43206, "trust_ca": "missing-ca",
+                 "server_cert_sha256": "1" * 64, "request_sha256": "a" * 64},
+            ]}).encode()
+            plan.write_bytes(raw)
+            plan.chmod(0o600)
+            before = {name: (root / name).read_bytes() for name in ("approved.json", "task/request.json")}
+            approved = "b" * 64 if pin_offset else hashlib.sha256(raw).hexdigest()
+            result = subprocess.run([sys.executable, "-IB", SCRIPT, "preflight-batch-worker",
+                                     "--plan", plan, "--plan-sha256", approved,
+                                     "--gpu-lease-dir", lease_path or root / "lease", "--port", str(port)],
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(result.returncode, expected_code, result.stderr)
+            self.assertNotIn("DO NOT READ THIS REQUEST", result.stdout + result.stderr)
+            self.assertNotIn("missing-channel-key", result.stdout + result.stderr)
+            self.assertEqual({name: (root / name).read_bytes() for name in before}, before)
+            self.assertEqual({path.name for path in (root / "task").iterdir()}, {"request.json"})
+            return json.loads(result.stdout) if result.stdout else None
+
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            (root / "lease").mkdir(mode=0o700)
+            (root / "task").mkdir(mode=0o700)
+            request = root / "task" / "request.json"
+            request.write_bytes(b"DO NOT READ THIS REQUEST")
+            request.chmod(0o600)
+            statuses = [
+                ("warm", {}, "ready_snapshot", 0),
+                ("cold", {}, "vram_below_floor", 3),
+                ("cpu", {}, "vram_below_floor", 3),
+                ("warm", {"vram_mib": 1700}, "vram_above_ceiling", 3),
+                ("warm", {"context_length": 4096}, "resident_context_mismatch", 3),
+                ("warm", {"context_length": None}, "resident_context_mismatch", 3),
+                ("remote", {}, "local_model_unverified", 3),
+                ("redirect", {}, "local_model_unverified", 3),
+            ]
+            for mode, opts, status, code in statuses:
+                with self.subTest(mode=mode, opts=opts), endpoint(mode, **opts) as (port, calls):
+                    report = probe(root, port, expected_code=code)
+                    self.assertEqual(report["status"], status)
+                    self.assertFalse(report["job_claimed"])
+                    self.assertFalse(report["model_invoked"])
+                    self.assertEqual(report["approved_job_count"], 1)
+                    self.assertEqual(report["schema"], "aura.local-gpu-worker-preflight.v1")
+                    self.assertEqual(report["model_sha256"], DIGEST)
+                    expected = [("/api/tags", None)]
+                    if status != "local_model_unverified":
+                        expected.append(("/api/ps", None))
+                    self.assertEqual(calls, expected)
+                    if status == "ready_snapshot":
+                        self.assertEqual(report["ollama_reported_vram_bytes"], 1536 * (1024 ** 2))
+                        self.assertEqual(report["ollama_reported_context"], 2048)
+
+            with endpoint("warm") as (port, calls):
+                probe(root, port, pin_offset=1, expected_code=2)
+                probe(root, 43205, expected_code=2)
+                probe(root, 43206, expected_code=2)
+                probe(root, port, lease_path=root / "task", expected_code=2)
+                lease_fd = os.open(root / "lease", os.O_RDONLY)
+                try:
+                    fcntl.flock(lease_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    self.assertEqual(probe(root, port, expected_code=3)["status"], "gpu_lease_busy")
+                finally:
+                    os.close(lease_fd)
+                self.assertEqual(calls, [])
+
     def test_prepare_private_jobs_then_run_generated_plan_through_tls(self):
         def run(*argv, code=0):
             proc = subprocess.run([sys.executable, "-IB", SCRIPT, *argv],

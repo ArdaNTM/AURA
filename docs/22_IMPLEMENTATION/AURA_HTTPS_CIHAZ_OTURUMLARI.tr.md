@@ -68,3 +68,22 @@ yorumlama, görev yürütme veya bildirim yoktur. Taslak yalnız tarayıcıda g�
 metni düzenleyebilir ya da vazgeçebilirsin. **İncelenen görevi listeye ekle**
 düğmesi sadece onayladığın başlığı mevcut kişisel görev listesine yazar.
 Ses, diğer satırlar ve sohbet taslağı görev kaydına eklenmez.
+
+### Bir ses kaydı için kısa tanıma terimleri
+
+Cihaz sayfasında WAV'ı seçince yerel Whisper destekliyorsa **Bu kayıttaki özel
+terimler** görünür. En çok üç kısa adı virgülle ayır (örneğin AURA, İğdır,
+MetaHuman) ve **Terimlerle yazıya çevir** düğmesini seç. Terimler yalnız bu
+dönüştürmeyle yerel Whisper'ın sözcük ipucu listesine gider. Sonuç düzenlenebilir
+metin olarak kalır; chat, görev kaydı ve yeni ses isteği başlatmaz. Terim
+kullanımı isteğe bağlıdır, sonraki isteklerde taşınmaz ve doğru tanımayı garanti
+etmez. **Yazıya çevir**, doğrudan sesli sohbet ve kırpım denemeleri terimsiz kalır.
+
+### Bir planı ortak görev listesine ekle
+
+`/cihaz` sayfasında kendi görev listeni aç, **Bir görev planını listeye ekle** bölümüne
+2–12 farklı başlığı sırayla gir. **Planı incele** yalnızca tarayıcıda gözden geçirme
+listesini açar; **İncelenen planı listeye ekle** düğmesi hepsini tek işlemde yazar.
+Bir başlık zaten kayıtlıysa veya yeterli yer yoksa hiçbir satır eklenmez.
+İkinci cihaz mevcut görev listesini yenilediğinde aynı sırayı görür. Bu işlem
+sohbet başlatmaz, hatırlatıcı oluşturmaz ve görevleri çalıştırmaz.

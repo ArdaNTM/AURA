@@ -27,7 +27,7 @@ from local_gpu_handoff import (
     encode, job, number, pin, present, read_at, require, run, unique_pairs,
     worker_lease, write_once,
 )
-from local_gpu_worker import TAG, UNBOUNDED_VRAM_MIB, Client, admit, valid_budgets
+from local_gpu_worker import MIB, TAG, UNBOUNDED_VRAM_MIB, Client, admit, model_pin, running_usage, valid_budgets
 
 HOST = "127.0.0.1"
 JOB = "/v1/job"
@@ -1125,6 +1125,94 @@ def batch_exit(states):
     return 0 if all(row["status"] in {"delivered", "cancelled"} for row in states) else 3
 
 
+
+class ReadinessClient(Client):
+    """The preflight can only observe the fixed local inventory and resident profile."""
+
+    def request(self, method, path, body=None):
+        require((method, path) in {("GET", "/api/tags"), ("GET", "/api/ps")} and body is None,
+                "Hazırlık denetimi yalnız yerel model durumunu okuyabilir.")
+        return super().request(method, path)
+
+
+def preflight_batch_worker(args):
+    """Observe a short, no-disclosure readiness snapshot for an approved plan."""
+    parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    require(args.port not in {port for row in jobs
+                             for port in (row.channel_port, int(row.channel_host.split(":")[1]))},
+            "Kanal ve yerel Ollama portları ayrı olmalı.")
+    profile = jobs[0]
+    report = {
+        "schema": "aura.local-gpu-worker-preflight.v1",
+        "plan_sha256": args.plan_sha256, "model": profile.model, "model_sha256": profile.model_sha256,
+        "approved_job_count": len(jobs),
+        "resource_limits": {name: getattr(profile, name) for name in BUDGETS},
+        "job_claimed": False, "model_invoked": False,
+        "assessment_scope": "ollama_reported_readiness_snapshot_requires_normal_admission",
+    }
+
+    def observe(status, **fields):
+        return {**report, "status": status, **fields}, 0 if status == "ready_snapshot" else 3
+
+    def identity(fd):
+        st = os.fstat(fd)
+        return st.st_dev, st.st_ino
+
+    with ExitStack() as stack:
+        # Private plan and job locations must exist but no job entries,
+        # request bytes, peer trust files or job credentials are opened.
+        directories = [stack.enter_context(directory(path))
+                       for path in (parent, *(row.directory for row in jobs), args.gpu_lease_dir)]
+        require(len({identity(fd) for fd in directories}) == len(directories),
+                "Plan, iş ve GPU kira dizinleri ayrı olmalı.")
+        try:
+            fcntl.flock(directories[-1], fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return observe("gpu_lease_busy")
+
+        profile.digest = profile.model_sha256
+        previous = signal.signal(signal.SIGALRM, exchange_timeout)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, args.timeout)
+            client = ReadinessClient(args.port, time.monotonic() + args.timeout)
+            try:
+                model_pin(profile, client)
+            except ExchangeDeadline:
+                raise
+            except WorkerError:
+                return observe("local_model_unverified")
+            try:
+                sample, context = running_usage(profile, client)
+            except ExchangeDeadline:
+                raise
+            except WorkerError:
+                return observe("resident_profile_unverified")
+        except ExchangeDeadline:
+            return observe("observation_timeout")
+        except (OSError, ValueError, RecursionError, http.client.HTTPException):
+            return observe("local_ollama_unavailable")
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+        # Compare byte-precise values like normal admission, returning only
+        # bounded numeric observations (never an arbitrary API payload).
+        observed = {"ollama_reported_vram_bytes": sample,
+                    "ollama_reported_context": context if type(context) is int and 0 < context <= 2**31 - 1 else None}
+        require_steady_context = profile.max_vram_mib != UNBOUNDED_VRAM_MIB
+        if sample < profile.min_vram_mib * MIB:
+            return observe("vram_below_floor", **observed)
+        if sample > profile.max_vram_mib * MIB:
+            return observe("vram_above_ceiling", **observed)
+        if require_steady_context and observed["ollama_reported_context"] != profile.context:
+            return observe("resident_context_mismatch", **observed)
+        # Do not let a moved/replaced lease inode masquerade as the active
+        # common resource, even though no prompt or credential was touched.
+        with directory(args.gpu_lease_dir) as current:
+            if identity(current) != identity(directories[-1]):
+                return observe("gpu_lease_changed")
+        return observe("ready_snapshot", **observed)
+
+
 def process_batch(args):
     parent, jobs = decode_batch(args.plan, args.plan_sha256)
     def identity(fd):
@@ -1231,6 +1319,13 @@ def main():
     reconcile.add_argument("--plan-sha256", type=pin, required=True)
     reconcile.add_argument("--partition", type=Path, required=True)
     reconcile.add_argument("--partition-sha256", type=pin, required=True)
+    preflight = sub.add_parser("preflight-batch-worker",
+                               help="Onaylı plan için yerel GPU hazırlığını iş almadan denetle.")
+    preflight.add_argument("--plan", type=Path, required=True)
+    preflight.add_argument("--plan-sha256", type=pin, required=True)
+    preflight.add_argument("--gpu-lease-dir", type=Path, required=True)
+    preflight.add_argument("--port", type=number(1, 65535), default=11434)
+    preflight.add_argument("--timeout", type=number(1, 8), default=4)
     for name in ("pull-batch", "inspect-batch", "recover-batch-result"):
         batch = sub.add_parser(name)
         batch.add_argument("--plan", type=Path, required=True)
@@ -1317,6 +1412,10 @@ def main():
     if args.action == "reconcile-partition":
         sys.stdout.write(encode(reconcile_partition(args)).decode("utf-8"))
         return 0
+    if args.action == "preflight-batch-worker":
+        report, status = preflight_batch_worker(args)
+        sys.stdout.write(encode(report).decode("utf-8"))
+        return status
     if args.action in {"pull-batch", "inspect-batch"}:
         report, status = process_batch(args)
         sys.stdout.write(encode(report).decode("utf-8"))

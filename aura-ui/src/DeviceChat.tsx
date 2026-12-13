@@ -39,6 +39,8 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
 }) {
   const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
   const [title, setTitle] = useState("");
+  const [listText, setListText] = useState("");
+  const [reviewedList, setReviewedList] = useState<string[] | null>(null);
   const [edit, setEdit] = useState<{ id: string; previousTitle: string; title: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -50,11 +52,11 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
   }, [voiceDraftReady]);
   useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
 
-  async function update(operation: "list" | "create" | "complete" | "reopen" | "rename" | "delete", payload: Record<string, string>, fromVoice = false) {
+  async function update(operation: "list" | "create" | "create-list" | "complete" | "reopen" | "rename" | "delete", payload: Record<string, string | string[]>, fromVoice = false) {
     if (!available || active.current) return;
     const key = getKey();
     if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
-    if (fromVoice && (operation !== "create" || !validVoiceTaskTitle(payload.title ?? "", key))) return;
+    if (fromVoice && (operation !== "create" || (typeof payload.title !== "string" || !validVoiceTaskTitle(payload.title, key)))) return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
@@ -75,6 +77,7 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
         setNotice(result.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
           : result.status === 404 ? "Görev listesi bu geçitte açık değil veya görev artık yok."
           : result.status === 409 && operation === "rename" ? "Görev başlığı başka bir cihazda değişti. Listeyi yeniden aç."
+          : result.status === 409 && operation === "create-list" ? "Listeye hiçbir görev eklenmedi. Başlıklardan biri zaten var ya da listede yeterli yer yok."
           : result.status === 409 ? "Liste dolu. Yeni görev eklemek için önce bir görev sil."
           : result.status === 422 ? "Görev başlığı geçersiz. Başlığa gizli anahtar yazma."
           : "Görev işlemi yapılamadı. Listeyi yenile.");
@@ -90,13 +93,15 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
         if (fromVoice) onVoiceDraft(null);
         else setTitle("");
       }
+      if (operation === "create-list") { setListText(""); setReviewedList(null); }
       if (operation === "rename" || operation === "list") setEdit(null);
-      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", complete: "Görev tamamlandı.", reopen: "Görev yeniden açıldı.", rename: "Görev başlığı güncellendi.", delete: "Görev silindi." }[operation]);
+      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", "create-list": "İncelenen görevlerin tamamı eklendi.", complete: "Görev tamamlandı.", reopen: "Görev yeniden açıldı.", rename: "Görev başlığı güncellendi.", delete: "Görev silindi." }[operation]);
     } catch {
       if (active.current === controller) {
         setTasks(null);
         setEdit(null);
-        setNotice("Görev işlemi doğrulanamadı. Görev listesini yeniden aç.");
+        if (operation === "create-list") setReviewedList(null);
+        setNotice("Görev işlemi doğrulanamadı. Yeniden göndermeden önce görev listesini aç.");
       }
     } finally {
       clearTimeout(timer);
@@ -133,6 +138,34 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
         </label>
         <button type="submit" className="astral-pill" disabled={busy || !title.trim()}>Görev ekle</button>
       </form>
+      <details className="space-y-2">
+        <summary className="cursor-pointer">Bir görev planını listeye ekle</summary>
+        <label className="grid gap-1">Her satıra bir görev yaz (2–12 görev)
+          <textarea value={listText} rows={4} maxLength={1940} disabled={busy}
+            onChange={event => { setListText(event.target.value); setReviewedList(null); }}
+            className="rounded border border-cyan-900 bg-slate-950 p-2" />
+        </label>
+        <button type="button" className="astral-pill" disabled={busy || !available || !listText.trim()}
+          onClick={() => {
+            const lines = listText.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+            if (lines.length < 2 || lines.length > 12 || new Set(lines).size !== lines.length
+                || lines.some(line => !validVoiceTaskTitle(line, getKey()))) {
+              setReviewedList(null);
+              setNotice("2–12 farklı, geçerli başlık yaz. Başlıklara gizli anahtar ekleme.");
+              return;
+            }
+            setNotice("");
+            setReviewedList(lines);
+          }}>Planı incele</button>
+        {reviewedList !== null && <section aria-label="İncelenen görev planı">
+          <p>Yalnızca onaylarsan bu görevlerin hepsi aynı hesabın listesine eklenir. Görevler çalıştırılmaz.</p>
+          <ol className="list-decimal pl-5">{reviewedList.map(line => <li key={line}>{line}</li>)}</ol>
+          <button type="button" className="astral-pill" disabled={busy || !available}
+            onClick={() => void update("create-list", { titles: reviewedList })}>İncelenen planı listeye ekle</button>{" "}
+          <button type="button" className="astral-pill" disabled={busy}
+            onClick={() => setReviewedList(null)}>Plan onayından vazgeç</button>
+        </section>}
+      </details>
       {tasks.length === 0 && <p>Henüz görev yok.</p>}
       <ul className="space-y-2">{tasks.map(task => <li key={task.id}
         className="break-words rounded-lg border border-cyan-900/70 p-3">
@@ -775,6 +808,20 @@ export default function DeviceChat() {
             onClick={() => { if (voiceTurn.current) stop(false); else transcription.stop(); }}>Çevirmeyi durdur</button>
             : <button type="button" className="astral-pill" disabled={!transcription.file || transcription.microphone.phase !== "idle"}
               onClick={() => void transcription.convert(credential.current?.value ?? "")}>Yazıya çevir</button>}
+          {transcription.glossaryAllowed && transcription.file && !transcription.working && <>
+            <label className="grid gap-1">Bu kayıttaki özel terimler (isteğe bağlı)
+              <input value={transcription.glossary} maxLength={78} autoComplete="off" spellCheck={false}
+                placeholder="Örneğin: AURA, İğdır, MetaHuman"
+                onChange={event => transcription.setGlossary(event.target.value)} />
+            </label>
+            <p className="text-sm text-cyan-200/80">Virgülle ayırarak en çok üç kısa ad veya terim gir.
+              Terimler yalnız bu çevrimde yerel Whisper'a ipucu olur. Doğru tanımayı garanti etmez ve kaydedilmez.</p>
+            <button type="button" className="astral-pill"
+              disabled={!transcription.glossaryUsable || transcription.microphone.phase !== "idle"}
+              onClick={() => void transcription.convert(credential.current?.value ?? "", true)}>
+              Terimlerle yazıya çevir
+            </button>
+          </>}
         </> : <>
           <label className="grid gap-1">Yazıya çevrilen kayıt
             <textarea ref={transcriptInput} value={transcription.review} onChange={event => {
