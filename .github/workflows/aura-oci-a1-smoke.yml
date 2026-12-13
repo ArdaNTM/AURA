@@ -40,13 +40,14 @@ jobs:
           set -euo pipefail
           report="$RUNNER_TEMP/aura-a1-host-preflight.json"
           status=0
-          python deployment/oci/oci_a1_host.py --release-dir . --state-dir "$RUNNER_TEMP" --min-free-gib 1 > "$report" || status=$?
+          python deployment/oci/oci_a1_host.py --release-dir . --state-dir "$RUNNER_TEMP" --min-free-gib 1 --check-shell > "$report" || status=$?
           python - "$report" "$status" <<'PY_CHECK'
           import json, sys
           from pathlib import Path
           report = json.loads(Path(sys.argv[1]).read_text())
           assert report["scope"] == "current_linux_shell_not_oracle_or_systemd_acceptance", report
           assert "linux_arm64_required" not in report["blockers"], report
+          assert report["shell_toolchain_ready"] is True, report
           assert {0: "host_profile_ready", 1: "blocked"}.get(int(sys.argv[2])) == report["status"], report
           PY_CHECK
       - name: Test true Core launch against a loopback inference fixture

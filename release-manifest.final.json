@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T01:39:05.914795+00:00",
-  "git_commit": "a75d642b581fd26eb0961c5a9d12a4746e0da491",
+  "generated_at": "2026-12-13T02:10:48.509526+00:00",
+  "git_commit": "7d9ffbb9a9b42ed6567558573e22b18f04317881",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:0686b9cff8e12ac72b7b99c6f0331947bbcef65a3b6d38b7bc99c8011eeeb584",
-  "file_count": 670,
+  "release_digest": "sha256:e01bc287745003e8eb4f6069f0b8bd6315db75ec04f1c523585584e11b8be69a",
+  "file_count": 672,
   "files": [
     {
       "path": ".gitattributes",
@@ -26,7 +26,7 @@
     },
     {
       "path": ".github/workflows/aura-oci-a1-smoke.yml",
-      "sha256": "113815eebd9538fc78b1b4a744f2fad4b1e0eff8b5db2caaa548314c4eb82cdd"
+      "sha256": "a60a4be3a8123bb2927540ffddf32584f110ca6450a24b2414bda63a12779c62"
     },
     {
       "path": ".github/workflows/aura-osworld-secure-live.yml",
@@ -138,7 +138,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "1279e31d32bef8607996f66441261ffebdcdd54de007d9c5cc62953b92945af3"
+      "sha256": "184b28dbf9023fd5fc693db124a129e01164210f99eb77203df01585d2c76906"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -285,6 +285,10 @@
       "sha256": "2e6dd823459895dcfe90226ee5077e492d41dc833f3f71132a77317fb43877fd"
     },
     {
+      "path": "aura-ui/src/components/LocalCoreConnectionCheck.tsx",
+      "sha256": "4db23153a2704442914373dbc0e55b52b48776c8a5e5f91dad844d80d2378803"
+    },
+    {
       "path": "aura-ui/src/components/LocalDocumentPreview.tsx",
       "sha256": "783fddf6371b179d407b6a6f485764f25562052f86cb35d2ab45f6b61a6f88e9"
     },
@@ -386,7 +390,7 @@
     },
     {
       "path": "aura-ui/src/components/VoiceTranscriptReview.tsx",
-      "sha256": "7dd8d9e5e77585046fa026ce70665fe472caa86d580ed70018b582c6d796426b"
+      "sha256": "7d9979e7614a47e2f3fcf25b4eca6b7a3738d1d58cbe6a1156f5ad3b2b8a595e"
     },
     {
       "path": "aura-ui/src/developer/localPatchReview.ts",
@@ -650,7 +654,7 @@
     },
     {
       "path": "aura-ui/tests/browser-connection-smoke.mjs",
-      "sha256": "5a584261f694f65ed45623f73a47d35e5c9fb135fe6bd6b49028a8b879b446cb"
+      "sha256": "9a0cb6fd4f773dc40c1dba80e38fc415f339e7f90de38402e0e23c2869f6a968"
     },
     {
       "path": "aura-ui/tests/installable-web.test.mjs",
@@ -706,7 +710,7 @@
     },
     {
       "path": "aura-ui/tests/voice-review-send-browser-smoke.mjs",
-      "sha256": "fb648edb83633684d6561a2f3af04f995b7fc813ecca2c5d8c470a8d0af774e1"
+      "sha256": "195d13c6bb417a6b56d3b8e29ae2aaf33a30b14e2ac4c93a8e86e176e63a780e"
     },
     {
       "path": "aura-ui/tests/voice-review.test.mjs",
@@ -754,7 +758,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_host.py",
-      "sha256": "3305ebde4a3281b3089259106183883d33d0632faae2fa3c7ac76bf0f084fab9"
+      "sha256": "6b171fea89c9adb1e0aef987bed2cb39977627900552264cb5e12f8a88515b50"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -790,7 +794,7 @@
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "ab8637a87ee33940a2d3698542625b8b6e6fceed4ec4e47d4c77ac4ec063c733"
+      "sha256": "f3ff2061550df4457ec1a0bcb2f33f5a5d7467dc322b7ee0c4f6061207e85a54"
     },
     {
       "path": "core/frontend/package-lock.json",
@@ -838,7 +842,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "58256f9d34515490756bd38668778671e53c4b732b93b169331b631659f7ec0f"
+      "sha256": "2239a2b686942414c86984ae5bbc0e61ead393966adf76ed309349634ed24ec6"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2551,6 +2555,10 @@
     {
       "path": "core/tests/test_oci_a1_core_launch.py",
       "sha256": "69e781b5aaeb01e18bf1311daf4b39bf732105a6d859bbd10386a2c7938cdde4"
+    },
+    {
+      "path": "core/tests/test_oci_a1_host.py",
+      "sha256": "b8c78cc606dc53170fb8881800a1df1e4a1a1c85f84ffc597e4a007e5ad2038c"
     },
     {
       "path": "core/tests/test_oci_a1_source_bundle.py",
