@@ -21,7 +21,9 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from aura_core.agent.runtime import Plan, PlanStep, Task
+from aura_core.application.local_clock import configured_zone, exact_clock_reply
 from aura_core.application.bootstrap import create_application
+from aura_core.application.device_sessions import ConversationDeviceSessions
 from aura_core.application.live_events import LiveEventBroker
 from aura_core.application.readiness import ReadinessService
 from aura_core.application.service import InferenceService
@@ -90,6 +92,7 @@ from aura_core.runtime.transport import HttpJsonTransport, JsonTransport
 
 
 from aura_core.memory.chat_memory import ChatMemory
+from aura_core.memory.conversation_context import collect_conversation_memory
 from aura_core.memory.embeddings import OllamaEmbeddingProvider
 from aura_core.memory.semantic_store import SemanticMemoryStore
 from aura_core.observability.pipeline_trace import PipelineTrace
@@ -366,6 +369,12 @@ class VisionAnalyzeRequest(BaseModel):
     prompt: str = Field(min_length=1, max_length=4000)
 
 
+class ProductFrameRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    image_base64: str = Field(min_length=28, max_length=4 * 1024 * 1024)
+    confirmed: StrictBool
+
+
 class VectorMemoryWrite(BaseModel):
     model_config = ConfigDict(extra="forbid")
     principal_id: str = Field(min_length=1, max_length=128)
@@ -437,7 +446,11 @@ def create_api(
     task_service: AgentTaskService | None = None,
     live_events: LiveEventBroker | None = None,
     storage_mode: object | None = None,
+    *,
+    trusted_device_sessions: ConversationDeviceSessions | None = None,
 ) -> FastAPI:
+
+    clock_zone = configured_zone(os.getenv("AURA_LOCAL_CLOCK_TIMEZONE", "").strip())
 
     resolved_backend_config = (
         backend_config or BackendConfig.from_environment()
@@ -606,6 +619,7 @@ def create_api(
             ),
         )
     )
+    app.state.assistant_stream_cleanups = set()
     app.state.last_user_activity = time.monotonic()
     reflection_enabled = os.getenv("AURA_BACKGROUND_THINKING_ENABLED", "0").strip().lower() in {"1", "true", "yes"}
     app.state.background_thinking = (
@@ -747,6 +761,23 @@ def create_api(
                 "pipeline_trace": trace.snapshot(),
             },
         )
+
+        if (request.method == "POST"
+                and request.url.path == "/api/assistant/respond/stream"
+                and response.headers.get("content-type", "").startswith("application/x-ndjson")):
+            # BaseHTTPMiddleware otherwise queues the terminal chunk to an
+            # internal channel, which is not the same as sending it to the
+            # HTTP transport. Drain the outer iterator before retaining a turn.
+            body_iterator = response.body_iterator
+
+            async def after_stream_delivery():
+                async for chunk in body_iterator:
+                    yield chunk
+                remember = getattr(request.state, "delivered_chat_episode", None)
+                if remember is not None and not await request.is_disconnected():
+                    await remember()
+
+            response.body_iterator = after_stream_delivery()
 
         return response
     @app.exception_handler(RequestValidationError)
@@ -1219,6 +1250,9 @@ def create_api(
             "simulation": app.state.predictive_simulator.simulate(plan.steps),
         }
 
+    def _chat_vector_memory_enabled() -> bool:
+        return os.getenv("AURA_CHAT_MEMORY_VECTOR_ENABLED", "1").strip() == "1"
+
     async def _prepare_assistant_inference(
         request: AssistantRespondRequest,
         http_request: Request,
@@ -1252,49 +1286,49 @@ def create_api(
             "local-request",
         )
 
-        memory_context = ""
+        memory_context: tuple[str, ...] = ()
         memory_enabled = (
             os.getenv("AURA_CHAT_MEMORY_ENABLED", "0").strip() == "1"
         )
 
         if memory_enabled:
-            try:
-                memories = await app.state.async_work.run_async(
+            async def read_episodic() -> list[str]:
+                def recall_for_owner() -> list[dict]:
+                    store = getattr(app.state, "episodic_memory", None)
+                    if store is None:
+                        store = local_episodic_store()
+                        app.state.episodic_memory = store
+                    return store.recall_related(
+                        principal_id=principal_id,
+                        query=request.message,
+                        limit=5,
+                    )
+
+                records = await app.state.async_work.run(recall_for_owner)
+                return [
+                    content
+                    for item in records
+                    if type(content := item.get("content")) is str
+                ]
+
+            async def read_vector() -> list[str]:
+                records = await app.state.async_work.run_async(
                     lambda: app.state.chat_memory.recall(
                         scope=principal_id,
                         query=request.message,
                     )
                 )
-                memory_context = "\n".join(
-                    item.content for item in memories
-                )[:6000]
-                episodic_store = getattr(app.state, "episodic_memory", None)
-                if episodic_store is None:
-                    episodic_store = local_episodic_store()
-                    app.state.episodic_memory = episodic_store
-                episodic_records = await app.state.async_work.run(
-                    lambda: episodic_store.recall_related(
-                        principal_id=principal_id,
-                        query=request.message,
-                        limit=5,
-                    )
-                )
-                episodic_context = "\n".join(
-                    str(item.get("kind", "memory")) + ": " + str(item.get("content", ""))
-                    for item in episodic_records
-                )[:3000]
-                if episodic_context:
-                    memory_context = (memory_context + "\n" + episodic_context)[:8000]
-            except Exception:
-                logger.warning(
-                    "Chat memory recall unavailable",
-                    extra={"request_id": request_id},
-                    exc_info=True,
-                )
+                return [item.content for item in records]
+
+            memory_context = await collect_conversation_memory(
+                episodic_read=read_episodic,
+                vector_read=read_vector if _chat_vector_memory_enabled() else None,
+                request_id=request_id,
+            )
         tone = os.getenv("AURA_CHAT_TONE", "adaptive").strip().casefold()
         synthesized = app.state.context_synthesizer.synthesize(
             message=request.message,
-            memories=memory_context.splitlines() if memory_context else (),
+            memories=memory_context,
             research_context=research_context,
             tone=tone,
         )
@@ -1368,6 +1402,49 @@ def create_api(
 
         return inference_request, memory_enabled, request_id
 
+    async def _remember_chat_episode(
+        principal_id: str, message: str, reply: str, request_id: str,
+    ) -> str:
+        episode = ("User: " + message + "\nAssistant: " + reply)[:8000]
+
+        def remember_episode() -> None:
+            require_local_storage()
+            store = getattr(app.state, "episodic_memory", None)
+            if store is None:
+                store = local_episodic_store()
+                app.state.episodic_memory = store
+            store.remember(
+                principal_id=principal_id,
+                kind="episode",
+                content=episode,
+                tags=("conversation",),
+                source_task_id=request_id,
+                importance=2,
+            )
+
+        try:
+            await app.state.async_work.run(remember_episode)
+        except Exception as exc:
+            logger.warning(
+                "Episodic chat memory write unavailable (%s)",
+                type(exc).__name__,
+                extra={"request_id": request_id},
+            )
+        return episode
+
+    def _local_clock_reply(
+        request: AssistantRespondRequest, http_request: Request, principal_id: str,
+    ) -> str | None:
+        host = http_request.client.host if http_request.client else ""
+        if (clock_zone is None or principal_id != "local_owner" or host not in ("127.0.0.1", "::1")
+                or request.research_output is not None):
+            return None
+        reply = exact_clock_reply(request.message, clock_zone)
+        if reply is not None:
+            # Even a direct local answer must keep opt-in idle work paused.
+            app.state.last_user_activity = time.monotonic()
+        return reply
+
     async def _continuous_control_reply(
         request: AssistantRespondRequest, http_request: Request, principal_id: str,
     ) -> str | None:
@@ -1400,9 +1477,14 @@ def create_api(
         principal_id: str = Depends(authenticated_principal),
     ) -> AssistantRespondResponse:
         control = await _continuous_control_reply(request, http_request, principal_id)
+        model = config.model
+        if control is None:
+            control = _local_clock_reply(request, http_request, principal_id)
+            if control is not None:
+                model = "aura-local-clock"
         if control is not None:
             return AssistantRespondResponse(
-                assistant_reply=control, model=config.model, degraded=False,
+                assistant_reply=control, model=model, degraded=False,
             )
         inference_request, memory_enabled, request_id = (
             await _prepare_assistant_inference(request, http_request, principal_id)
@@ -1441,40 +1523,27 @@ def create_api(
         )
 
         if memory_enabled:
-            try:
-                await app.state.async_work.run_async(
-                    lambda: app.state.chat_memory.remember(
-                        scope=principal_id,
-                        content=(
-                            "User: "
-                            + request.message
-                            + "\nAssistant: "
-                            + assistant_reply
-                        ),
-                        source="assistant_chat",
-                        metadata={"request_id": request_id},
+            episode = await _remember_chat_episode(
+                principal_id, request.message, assistant_reply, request_id,
+            )
+
+            if _chat_vector_memory_enabled():
+                try:
+                    async with asyncio.timeout(1.0):
+                        await app.state.async_work.run_async(
+                            lambda: app.state.chat_memory.remember(
+                                scope=principal_id,
+                                content=episode,
+                                source="assistant_chat",
+                                metadata={"request_id": request_id},
+                            )
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "Vector chat memory write unavailable (%s)",
+                        type(exc).__name__,
+                        extra={"request_id": request_id},
                     )
-                )
-                episodic_store = getattr(app.state, "episodic_memory", None)
-                if episodic_store is None:
-                    episodic_store = local_episodic_store()
-                    app.state.episodic_memory = episodic_store
-                await app.state.async_work.run(
-                    lambda: episodic_store.remember(
-                        principal_id=principal_id,
-                        kind="episode",
-                        content=("User: " + request.message + "\nAssistant: " + assistant_reply)[:8000],
-                        tags=("conversation",),
-                        source_task_id=request_id,
-                        importance=2,
-                    )
-                )
-            except Exception:
-                logger.warning(
-                    "Chat memory write unavailable",
-                    extra={"request_id": request_id},
-                    exc_info=True,
-                )
 
         return AssistantRespondResponse(
             assistant_reply=assistant_reply,
@@ -1958,17 +2027,22 @@ def create_api(
     ) -> StreamingResponse:
         """Authenticated incremental NDJSON; never exposes thought traces or tools."""
         control = await _continuous_control_reply(request, http_request, principal_id)
+        model = config.model
+        if control is None:
+            control = _local_clock_reply(request, http_request, principal_id)
+            if control is not None:
+                model = "aura-local-clock"
         if control is not None:
             async def control_stream():
                 yield json.dumps({"delta": control}, ensure_ascii=False) + "\n"
                 yield json.dumps({
-                    "done": True, "finish_reason": "stop", "model": config.model,
+                    "done": True, "finish_reason": "stop", "model": model,
                 }) + "\n"
             return StreamingResponse(
                 control_stream(), media_type="application/x-ndjson",
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
-        prepared, _, request_id = await _prepare_assistant_inference(
+        prepared, memory_enabled, request_id = await _prepare_assistant_inference(
             request, http_request, principal_id
         )
         gate = getattr(app.state, "assistant_stream_gate", None)
@@ -1981,40 +2055,63 @@ def create_api(
 
         async def response_stream():
             iterator = None
+            pending = None
+            native_async = False
+            gate_acquired = False
             total = 0
             completed = False
+            fragments: list[str] | None = [] if memory_enabled else None
             try:
-                async with gate:
+                await gate.acquire()
+                gate_acquired = True
+                iterator = application.infer_stream_async(prepared)
+                native_async = iterator is not None
+                if not native_async:
                     iterator = application.infer_stream(prepared)
+                while True:
+                    # Keep the SSE/NDJSON socket alive during cold model
+                    # loading and thinking-only Ollama chunks. Never
+                    # launch a second iterator read while one is pending.
+                    pending = asyncio.create_task(
+                        anext(iterator, None) if native_async else asyncio.to_thread(next_event, iterator)
+                    )
                     while True:
-                        # Keep the SSE/NDJSON socket alive during cold model
-                        # loading and thinking-only Ollama chunks. Never
-                        # launch a second iterator read while one is pending.
-                        pending = asyncio.create_task(asyncio.to_thread(next_event, iterator))
-                        while True:
-                            try:
-                                item = await asyncio.wait_for(asyncio.shield(pending), timeout=12.0)
-                                break
-                            except asyncio.TimeoutError:
-                                yield '{"status":"waiting"}\n'
-                        if item is None:
+                        try:
+                            item = await asyncio.wait_for(asyncio.shield(pending), timeout=12.0)
                             break
-                        fragment = item.get("delta", "")
-                        if isinstance(fragment, str) and fragment:
-                            total += len(fragment)
-                            if total > 24000:
-                                raise ValueError("Inference response exceeded stream budget")
-                            yield json.dumps({"delta": fragment}, ensure_ascii=False) + "\n"
-                        if item.get("done") is True:
-                            completed = True
-                            yield json.dumps({
-                                "done": True,
-                                "finish_reason": item.get("finish_reason", "stop"),
-                                "model": prepared.model,
-                            }) + "\n"
-                            break
-                    if not completed:
-                        raise ValueError("Inference stream did not complete")
+                        except asyncio.TimeoutError:
+                            yield '{"status":"waiting"}\n'
+                    if item is None:
+                        break
+                    fragment = item.get("delta", "")
+                    if isinstance(fragment, str) and fragment:
+                        total += len(fragment)
+                        if total > 24000:
+                            raise ValueError("Inference response exceeded stream budget")
+                        if fragments is not None:
+                            fragments.append(fragment)
+                        yield json.dumps({"delta": fragment}, ensure_ascii=False) + "\n"
+                    if item.get("done") is True:
+                        completed = True
+                        finish_reason = item.get("finish_reason", "stop")
+                        yield json.dumps({
+                            "done": True,
+                            "finish_reason": finish_reason,
+                            "model": prepared.model,
+                        }) + "\n"
+                        break
+                if not completed:
+                    raise ValueError("Inference stream did not complete")
+
+                # Stage a normal, non-empty turn only. The outer HTTP
+                # iterator commits it after the terminal chunk is delivered.
+                if fragments and finish_reason == "stop" and (reply := "".join(fragments).strip()):
+                    async def remember_delivered_turn():
+                        await _remember_chat_episode(
+                            principal_id, request.message, reply, request_id,
+                        )
+
+                    http_request.state.delivered_chat_episode = remember_delivered_turn
             except (asyncio.CancelledError, GeneratorExit):
                 raise
             except BackendUnavailableError as exc:
@@ -2043,8 +2140,39 @@ def create_api(
                     "request_id": request_id,
                 }, ensure_ascii=False) + "\n"
             finally:
-                if iterator is not None:
-                    await asyncio.to_thread(iterator.close)
+                if gate_acquired:
+                    async def finish_read_then_close():
+                        try:
+                            if pending is not None:
+                                if native_async and not pending.done():
+                                    pending.cancel()
+                                await asyncio.gather(pending, return_exceptions=True)
+                            if iterator is not None:
+                                if native_async:
+                                    await iterator.aclose()
+                                else:
+                                    await asyncio.to_thread(iterator.close)
+                        finally:
+                            gate.release()
+                            # The registry tracks active cleanup work only.
+                            # Retire it before the Task becomes done; a done
+                            # callback may run after the ASGI request returns.
+                            app.state.assistant_stream_cleanups.discard(asyncio.current_task())
+
+                    # A synchronous transport cannot interrupt its native
+                    # read. Hold the capacity slot until it exits and only
+                    # then close the iterator; never close concurrently.
+                    cleanup = asyncio.create_task(finish_read_then_close())
+                    if not cleanup.done():
+                        app.state.assistant_stream_cleanups.add(cleanup)
+
+                    def reaped(task):
+                        app.state.assistant_stream_cleanups.discard(task)
+                        if not task.cancelled() and task.exception() is not None:
+                            logger.warning("Assistant stream cleanup failed")
+
+                    cleanup.add_done_callback(reaped)
+                    await asyncio.shield(cleanup)
 
         return StreamingResponse(
             response_stream(),
@@ -2726,6 +2854,44 @@ def create_api(
             raise HTTPException(status_code=503, detail="Local vision provider unavailable or request failed") from exc
         return {"model": os.getenv("AURA_VISION_MODEL", "qwen2.5vl:3b"), "analysis": description, "provider": "local_ollama", "cloud_used": False}
 
+    @app.post("/api/vision/product-frame")
+    async def describe_product_frame(
+        body: ProductFrameRequest,
+        http_request: Request,
+        principal_id: str = Depends(authenticated_principal),
+    ) -> dict[str, object]:
+        require_local_client(http_request)
+        from aura_core.application.product_frame import (
+            PRODUCT_FRAME_OBSERVATION_PROMPT, PRODUCT_FRAME_PROMPT, decode_product_frame,
+        )
+        from aura_core.providers.local_vision import LocalOllamaVisionProvider
+
+        if not body.confirmed:
+            raise HTTPException(status_code=422, detail="product_frame_confirmation_required")
+        try:
+            image = decode_product_frame(body.image_base64)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="invalid_product_frame") from exc
+        try:
+            model = os.getenv("AURA_VISION_MODEL", "qwen2.5vl:3b")
+            provider = LocalOllamaVisionProvider(
+                model=model,
+                base_url=os.getenv("AURA_VISION_BASE_URL", "http://127.0.0.1:11434"),
+                timeout=float(os.getenv("AURA_VISION_TIMEOUT_SECONDS", "60")),
+            )
+            # Old clients keep their description-only contract. New clients opt in
+            # to outcome distinctions without altering the confirmation payload.
+            prompt = (PRODUCT_FRAME_OBSERVATION_PROMPT
+                      if http_request.headers.getlist("x-aura-product-frame-format") == ["observation-v1"]
+                      else PRODUCT_FRAME_PROMPT)
+            description = await provider.analyze(image_bytes=image, prompt=prompt, verify_local_vision_model=True)
+        except (ValueError, RuntimeError) as exc:
+            raise HTTPException(status_code=503, detail="product_frame_local_model_unavailable") from exc
+        except Exception as exc:
+            logger.warning("Product frame local vision request failed", exc_info=True)
+            raise HTTPException(status_code=503, detail="product_frame_local_model_unavailable") from exc
+        return {"analysis": description, "provider": "local_ollama", "cloud_used": False}
+
     def get_local_vector_memory():
         require_local_storage()
         store = getattr(app.state, "local_vector_memory", None)
@@ -2819,6 +2985,12 @@ def create_api(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         return {"items": items, "count": len(items)}
+
+    from aura_core.application.device_conversation import install_device_conversation
+
+    install_device_conversation(
+        app, config, resolved_backend_config, trusted_sessions=trusted_device_sessions,
+    )
 
     app.include_router(continuous_router)
     app.include_router(jarvis_router)

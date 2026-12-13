@@ -1,0 +1,87 @@
+import asyncio
+import json
+
+import httpx
+import pytest
+
+from aura_core.application.local_model_preload import preload_local_chat_model
+from aura_core.config.backend import BackendConfig
+from aura_core.config.runtime import RuntimeConfig
+
+DIGEST = "a" * 64
+TAG = "qwen3:4b-instruct-2507-q4_K_M"
+
+
+def run_preload(monkeypatch, *, digest=DIGEST, endpoint="http://localhost:11434",
+                runtime="ollama", records=None, load=None, inventory_status=200):
+    requests = []
+    original = httpx.AsyncClient
+    if records is None:
+        records = [{"name": TAG, "model": TAG, "digest": DIGEST, "size": 1}]
+    if load is None:
+        load = {"model": TAG, "done": True, "done_reason": "load", "response": ""}
+
+    def handle(request):
+        requests.append(request)
+        if request.method == "GET":
+            return httpx.Response(inventory_status, json={"models": records},
+                                  headers={"location": "https://example.test/api/tags"})
+        return httpx.Response(200, json=load)
+
+    def client(**kwargs):
+        assert kwargs["trust_env"] is False
+        assert kwargs["follow_redirects"] is False
+        return original(transport=httpx.MockTransport(handle), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    call = preload_local_chat_model(
+        RuntimeConfig(model=TAG, runtime=runtime), BackendConfig(endpoint=endpoint), digest)
+    return call, requests
+
+
+def test_preload_only_sends_model_without_prompt_or_history(monkeypatch):
+    call, requests = run_preload(monkeypatch)
+    asyncio.run(call)
+    assert [(r.method, str(r.url)) for r in requests] == [
+        ("GET", "http://127.0.0.1:11434/api/tags"), ("POST", "http://127.0.0.1:11434/api/generate")]
+    assert json.loads(requests[1].content) == {"model": TAG, "stream": False, "keep_alive": "5m"}
+
+
+def test_preload_is_opt_in(monkeypatch):
+    call, requests = run_preload(monkeypatch, digest="")
+    asyncio.run(call)
+    assert requests == []
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"runtime": "mock"}, {"endpoint": "http://localhost:11434/wrong"},
+    {"endpoint": "http://192.0.2.1:11434"}, {"endpoint": "http://localhost@192.0.2.1:11434"},
+    {"digest": "not-a-digest"},
+])
+def test_preload_never_uses_untrusted_configuration(monkeypatch, kwargs):
+    call, requests = run_preload(monkeypatch, **kwargs)
+    with pytest.raises(RuntimeError, match="requires"):
+        asyncio.run(call)
+    assert requests == []
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"records": []},
+    {"inventory_status": 307},
+    {"records": [{"name": TAG, "model": "another", "digest": DIGEST, "size": 1}]},
+    {"records": [{"name": TAG, "digest": "b" * 64, "size": 1}]},
+    {"records": [{"name": TAG, "digest": DIGEST, "size": 0}]},
+    {"records": [{"name": TAG, "digest": DIGEST, "size": 1, "remote_model": "cloud"}]},
+])
+def test_preload_blocks_missing_mismatch_remote_and_redirect(monkeypatch, kwargs):
+    call, requests = run_preload(monkeypatch, **kwargs)
+    with pytest.raises(RuntimeError, match="could not be preloaded"):
+        asyncio.run(call)
+    assert len(requests) == 1
+
+
+def test_unexpected_provider_answer_does_not_confirm_readiness(monkeypatch):
+    call, requests = run_preload(monkeypatch, load={"model": TAG, "done": True, "response": "unexpected"})
+    with pytest.raises(RuntimeError, match="could not be preloaded"):
+        asyncio.run(call)
+    assert len(requests) == 2
