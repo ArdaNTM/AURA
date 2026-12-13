@@ -94,6 +94,10 @@ def pin(value):
     return value
 
 
+class LeaseBusy(WorkerError):
+    """An otherwise valid lease is currently held by another local job."""
+
+
 @contextmanager
 def worker_lease(path, job_fd, *, wait_seconds=0, confirm_wait=None):
     import fcntl
@@ -109,7 +113,7 @@ def worker_lease(path, job_fd, *, wait_seconds=0, confirm_wait=None):
                 break
             except BlockingIOError:
                 if not wait_seconds:
-                    raise WorkerError("Yerel GPU kira dizini meşgul; iş başlatılmadı.") from None
+                    raise LeaseBusy("Yerel GPU kira dizini meşgul; iş başlatılmadı.") from None
                 if confirm_wait is not None:
                     confirm_wait()
                     confirm_wait = None

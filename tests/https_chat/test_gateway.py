@@ -44,7 +44,7 @@ def conversation(gate, observe=None):
             if (self.path != "/api/device/conversation"
                     or self.headers.get("X-AURA-Conversation-Token") != CORE_KEY
                     or "Authorization" in self.headers or "Origin" in self.headers
-                    or set(body) not in ({"message"}, {"message", "saved_clip"})):
+                    or set(body) not in ({"message"}, {"message", "saved_clip"}, {"message", "saved_clips"})):
                 self.send_error(403)
                 return
             if observe is not None:
@@ -52,6 +52,8 @@ def conversation(gate, observe=None):
                 payload = [{"role": "system", "content": "fixture"}]
                 if "saved_clip" in body:
                     payload.append({"role": "user", "content": json.dumps({"alıntı": body["saved_clip"]})})
+                if "saved_clips" in body:
+                    payload.append({"role": "user", "content": json.dumps({"alıntılar": body["saved_clips"]})})
                 observe([*payload, {"role": "user", "content": body["message"]}])
             if self.headers.get("Accept") == "application/x-ndjson":
                 self.send_response(200)

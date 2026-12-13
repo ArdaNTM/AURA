@@ -169,6 +169,39 @@ def test_byte_bounds_apply_before_metadata_call(monkeypatch, local_model):
     assert inference_requests == []
 
 
+
+def test_multi_clip_context_is_bounded_and_host_stream_only(monkeypatch):
+    endpoint = "http://127.0.0.1:11434"
+    calls = []
+
+    async def capture(base, model, max_tokens, message, timeout, clip):
+        calls.append(device_conversation._model_request(model, max_tokens, message, stream=True, clip=clip))
+        yield {"delta": "Yerel Türkçe yanıt."}
+
+    monkeypatch.setattr(device_conversation, "_stream_infer", capture)
+    host = TestClient(build(monkeypatch, endpoint), client=("127.0.0.1", 50000))
+    stream = {"Accept": "application/x-ndjson", **DEVICE_AUTH}
+    first = {"message": "Birinci konu", "answer": "Birinci not"}
+    second = {"message": "İkinci konu", "answer": "İkinci not"}
+    body = {"message": "İkisini açıkla", "saved_clips": [second, first]}
+    assert host.post(PATH, json=body, headers=DEVICE_AUTH).status_code == 422
+    for extra in (None, [], [first] * 4, [first, {"message": "hatalı"}], [first, {"message": "a", "answer": "b" * 8192}]):
+        assert host.post(PATH, json={**body, "saved_clips": extra}, headers=stream).status_code == 422
+    assert host.post(PATH, json={**body, "saved_clip": first}, headers=stream).status_code == 422
+    sessions = ConversationDeviceSessions(enabled=True, capacity=2)
+    session = sessions.issue("yerel", "masaustu")
+    device = TestClient(build(monkeypatch, endpoint, trusted_sessions=sessions), client=("127.0.0.1", 50001))
+    assert device.post(PATH, json=body, headers={**session_headers(session.bearer),
+                                                "Accept": "application/x-ndjson"}).status_code == 422
+    assert calls == []
+    answer = host.post(PATH, json=body, headers=stream)
+    assert answer.status_code == 200 and json.loads(answer.text.splitlines()[-1]) == {"done": True}
+    assert len(calls) == 1
+    messages = calls[0]["messages"]
+    assert messages[-1] == {"role": "user", "content": body["message"]}
+    assert json.loads(messages[-2]["content"]) == {"alıntılar": [second, first]}
+
+
 @pytest.mark.parametrize("metadata", [
     {"capabilities": ["completion"], "model_info": {"name": "alias"}, "remote_model": "cloud"},
     {"capabilities": ["completion"], "model_info": {}},

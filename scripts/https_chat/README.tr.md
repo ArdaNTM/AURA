@@ -111,15 +111,16 @@ uygulama şifrelemesi uygulanmaz. Yedekleme ve geri yüklemede bu dizini ayrı
 koru; sohbet kayıtları veya Core veritabanı yedeğine dahil değildir.
 Bu özellik uzaktan erişim açmaz; yerel HTTPS sınırı değişmez.
 
-Kayıtları açtıktan sonra yalnız bir parçanın **Sonraki mesaja alıntı ekle**
-düğmesini seçebilirsin. Göndermeden önce iki metni de önizlemede görürsün;
-**Alıntıyı kaldır** ile vazgeçebilirsin. Mesajı gönderdiğinde sunucu, etkin
-v1 cihaz anahtarının hesabına ait seçili kaydı bulur ve yalnız o tur için
-yerel Ollama'ya alıntı olarak iletir. Kayıtlar kendiliğinden açılmaz ve
-sonraki istekte seçim yeniden kullanılmaz. Eski cihaz anahtarları, başka
-hesap, iptal edilmiş anahtar veya silinmiş kayıtla gönderim gerçekleşmez;
-alınan hata alıntısız otomatik yeniden gönderime yol açmaz. 8 KiB'ı aşan
-alıntılar kullanılamaz. Yeni tur otomatik kaydedilmez; elle kaydedersen
+Kayıtları açtıktan sonra en çok üç kısa parçada **Sonraki mesaja alıntı ekle**
+düğmesini seç. Mesajın üstündeki önizleme, parçaları seçtiğin sırada gösterir.
+Her parçayı ayrı kaldırabilir ya da **Alıntıları temizle** ile vazgeçebilirsin.
+Gönderdiğinde sunucu, etkin v1 cihaz anahtarının hesabına ait parçaların
+tamamını bir kerede bulur ve yalnız o tur için yerel Ollama'ya alıntı olarak
+iletir. Kayıtlar kendiliğinden açılmaz ve seçim sonraki istekte yeniden
+kullanılmaz. Eski ya da iptal edilen cihaz anahtarı kabul edilmez; başka
+hesaba ait veya silinmiş tek bir parça bile varsa bütün istek modelden önce
+reddedilir. Alıntısız otomatik yeniden gönderim yapılmaz. Üç parçanın birlikte
+8 KiB sınırına sığması gerekir. Yeni tur otomatik kaydedilmez; elle kaydedersen
 yeni soruyu ve görünen yanıtı kaydedersin, kaynak kaydı tekrar eklenmez.
 Yanıtın kendisi alıntıdan metin içerebilir. Araç, görev yürütme, Owner
 veya bir dış modele gönderim izni verilmez.

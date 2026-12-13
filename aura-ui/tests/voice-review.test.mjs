@@ -48,7 +48,7 @@ test("restoring after multiple corrections keeps the initial capture and removes
 
 test("each capture source stages a review and shortcuts stay on the HUD", () => {
   const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
-  for (const source of ["microphone", "continuous", "full-duplex"]) {
+  for (const source of ["microphone", "full-duplex"]) {
     assert.match(app, new RegExp(`stageTranscript\\(directive, "${source}"(?:, timing)?\\)`));
   }
   const callback = app.slice(app.indexOf("function applyVoiceHudShortcut"), app.indexOf("  function inspectPart"));

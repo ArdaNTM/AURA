@@ -67,7 +67,6 @@ import {
 } from "./voice/modelTextTiming";
 import { useSpeechReplay } from "./voice/useSpeechReplay";
 import { useAuraVoice } from "./voice/useAuraVoice";
-import { useContinuousAuraVoice } from "./voice/useContinuousAuraVoice";
 import { useFullDuplexAura } from "./voice/useFullDuplexAura";
 import FullDuplexPanel from "./FullDuplexPanel";
 import AuraJarvisBridge from "./AuraJarvisBridge";
@@ -319,7 +318,6 @@ export default function App() {
     useState<string[]>([]);
 
   const voice = useAuraVoice((directive) => stageTranscript(directive, "microphone"));
-  const continuousVoice = useContinuousAuraVoice((directive) => stageTranscript(directive, "continuous"));
 
   const fullDuplex = useFullDuplexAura(
     (directive, timing) => stageTranscript(directive, "full-duplex", timing),
@@ -367,28 +365,22 @@ export default function App() {
     return () => window.removeEventListener("aura:audio-energy", update);
   }, []);
   useEffect(() => {
-    const timer = window.setInterval(() => setMicEnergy(Math.max(continuousVoice.amplitudeRef.current, fullDuplex.amplitudeRef.current)), 70);
+    const timer = window.setInterval(() => setMicEnergy(fullDuplex.amplitudeRef.current), 70);
     return () => clearInterval(timer);
-  }, [continuousVoice.amplitudeRef, fullDuplex.amplitudeRef]);
+  }, [fullDuplex.amplitudeRef]);
   const captureSessionState = captureToSessionState(voice.state);
   const visibleSessionState =
     captureSessionState === "listening" ||
     (captureSessionState === "processing" && sessionState === "idle") ||
     (captureSessionState === "error" && sessionState === "idle")
       ? captureSessionState
-      : fullDuplex.speaking ? "speaking" : (continuousVoice.active || fullDuplex.active) && sessionState === "idle" ? "listening" : sessionState;
+      : fullDuplex.speaking ? "speaking" : fullDuplex.active && sessionState === "idle" ? "listening" : sessionState;
 
   const sessionBusy =
     visibleSessionState === "processing" ||
     visibleSessionState === "responding" ||
     visibleSessionState === "speaking" ||
     visibleSessionState === "awaiting_approval";
-
-  useEffect(() => {
-    if (systemState !== "idle" || sessionBusy) {
-      continuousVoice.stop();
-    }
-  }, [systemState, sessionBusy, continuousVoice.stop]);
 
   useEffect(() => {
     let mounted = true;
@@ -809,10 +801,10 @@ export default function App() {
   const latestReply = [...chatHistory].reverse().find(turn => turn.role === "assistant");
   const blocked = systemState !== "idle" || sessionBusy;
   const micCapturing = voice.state === "recording" || voice.state === "listening";
-  const canReplay = speechEnabled && !blocked && !micCapturing && !fullDuplex.active && !continuousVoice.active;
+  const canReplay = speechEnabled && !blocked && !micCapturing && !fullDuplex.active;
   const replay = useSpeechReplay(canReplay);
   const announcements = useEventAnnouncements(taskId, events, visibleSessionState === "awaiting_approval",
-    !speechEnabled || systemState !== "idle" || micCapturing || fullDuplex.active || continuousVoice.active
+    !speechEnabled || systemState !== "idle" || micCapturing || fullDuplex.active
       || replay.active || ["processing", "responding", "speaking", "listening"].includes(visibleSessionState),
     fullDuplex.operationalNotice);
 
@@ -899,9 +891,9 @@ export default function App() {
         {mainView === "hud" && <div className="aura-home-conversation">
           {!latestReply?.content && <h1>Nasıl yardımcı olabilirim?</h1>}
           {latestReply?.content && <p className="aura-home-reply" tabIndex={0}>{latestReply.content}</p>}
-          <span className="aura-home-session" role="status">{blocked || micCapturing || fullDuplex.active
-            ? homeSessionLabel(visibleSessionState)
-            : continuousVoice.active ? "Uyandırma sözcüğü bekleniyor." : ""}</span>
+          <span className="aura-home-session" role="status">{fullDuplex.acousticWakeActive && !fullDuplex.wakeDetected && !blocked
+            ? "Hey AURA bekleniyor." : blocked || micCapturing || fullDuplex.active
+            ? homeSessionLabel(visibleSessionState) : ""}</span>
         </div>}
         {llmOffline && <p role="status" className="astral-degraded">Dil modeli çevrimdışı. Bazı özellikler kullanılamıyor.</p>}
         {error && <div role="alert" className="astral-degraded">{error}</div>}
@@ -962,12 +954,13 @@ export default function App() {
         {mainView === "hud" && <LocalCoreConnectionCheck />}
         <div className="aura-home-controls">
           <button type="button" className="astral-pill aura-home-mic"
-            aria-pressed={micCapturing || continuousVoice.active} disabled={!continuousVoice.active && (!voice.available || blocked || fullDuplex.active || replay.active)}
-            onClick={continuousVoice.active ? continuousVoice.stop : micCapturing ? voice.stop : voice.start}>
+            aria-pressed={micCapturing || fullDuplex.active}
+            disabled={!fullDuplex.active && (!voice.available || blocked || fullDuplex.busy || replay.active)}
+            onClick={fullDuplex.active ? () => void fullDuplex.stop() : micCapturing ? voice.stop : voice.start}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-              {micCapturing || continuousVoice.active ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></>}
+              {micCapturing || fullDuplex.active ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></>}
             </svg>
-            {micCapturing || continuousVoice.active ? "Dinlemeyi durdur" : "Konuş"}
+            {micCapturing || fullDuplex.active ? "Dinlemeyi durdur" : "Konuş"}
           </button>
           <details className="aura-home-text" open={composerOpen} onToggle={event => setComposerOpen(event.currentTarget.open)}>
             <summary>Yazarak devam et</summary>
@@ -978,7 +971,7 @@ export default function App() {
           </details>
         </div>
         {voice.state !== "idle" && voice.state !== "unavailable" && <div role={voice.state === "error" ? "alert" : "status"} className="astral-status">{voice.message}</div>}
-        {continuousVoice.active && <p role="status" className="astral-status">{continuousVoice.message}</p>}
+        {fullDuplex.acousticWakeActive && <p role="status" className="astral-status">{fullDuplex.message}</p>}
       </footer>
       <SystemDrawer open={drawer} startSection={drawerSection} onClose={closeDrawer} sections={{
         system: <section className="astral-card"><h3>CANLI CORE DURUMU</h3>
@@ -1003,13 +996,12 @@ export default function App() {
         </section>,
         voice: <><section className="astral-card" aria-label="Mikrofon seçenekleri">
           <h3>Mikrofon seçenekleri</h3>
-          <p>Bu seçenek, AURA’nın uyandırma sözcüğünü dinlemesini sağlar. Varsayılan olarak kapalıdır.</p>
-          <button type="button" className="astral-pill" aria-pressed={continuousVoice.active}
-            disabled={blocked || fullDuplex.active || micCapturing || replay.active}
-            onClick={() => continuousVoice.active ? continuousVoice.stop() : void continuousVoice.start()}>
-            {continuousVoice.active ? "Dinlemeyi kapat" : "Uyandırma sözcüğünü dinle"}
+          <p>Hey AURA yerel ses modeliyle algılanır. Yalnız bu oturum için mikrofon açılır; komut önce incelemeye gelir.</p>
+          <button type="button" className="astral-pill" aria-pressed={fullDuplex.acousticWakeActive}
+            disabled={!fullDuplex.acousticWakeActive && (blocked || fullDuplex.active || fullDuplex.busy || micCapturing || replay.active)}
+            onClick={() => fullDuplex.acousticWakeActive ? void fullDuplex.stop() : void fullDuplex.start("acoustic")}>
+            {fullDuplex.acousticWakeActive ? "Dinlemeyi kapat" : "Hey AURA’yı dinle"}
           </button>
-          {continuousVoice.message && <p role="status">{continuousVoice.message}</p>}
           {replay.active && <button type="button" className="astral-pill" onClick={replay.stop}>Okumayı durdur</button>}
         </section><SemanticIntentReview draft={command} blocked={blocked} sceneOpen={Boolean(hologramTarget)}
           onNavigate={(target) => {

@@ -40,6 +40,7 @@ SNIPPET_ID = re.compile(r"[0-9a-f]{32}")
 SAVED_LIMIT = 24
 SAVED_BYTES = 440000
 MAX_CLIP_BYTES = 8192
+MAX_SELECTED_CLIPS = 3
 CORE_BODY_BYTES = 24 * 1024
 
 
@@ -687,8 +688,9 @@ class PostgresClips(DevicePostgres):
                     if not authorized():
                         return 401, None
                     if operation == "lookup":
-                        item = next((row for row in rows if row["id"] == data["id"]), None)
-                        return (200, item) if item is not None else (404, None)
+                        selected = {row["id"]: row for row in rows}
+                        ids = data["ids"]
+                        return (200, [selected[i] for i in ids]) if all(i in selected for i in ids) else (404, None)
                     if operation == "list":
                         return 200, rows
                     if operation == "save":
@@ -798,7 +800,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write((json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
         self.wfile.flush()
 
-    def stream(self, key, message, *, account=None, clip=None):
+    def stream(self, key, message, *, account=None, clips=None):
         opened = False
         held = ""
         secrets_ = (key, self.server.core_key)
@@ -826,8 +828,11 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             payload = {"message": message}
-            if clip is not None:
-                payload["saved_clip"] = clip
+            if clips:
+                if len(clips) == 1:
+                    payload["saved_clip"] = clips[0]
+                else:
+                    payload["saved_clips"] = clips
             body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
             if len(body) > CORE_BODY_BYTES:
                 self.fail(422)
@@ -1065,8 +1070,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.reply(200, {"tasks": rows} if tasks else {"snippets": rows} if operation == "list" else {"ok": True})
 
-    def read_clip(self, key, clip_id):
-        """Resolve only a single immutable recorded exchange in the live account."""
+    def read_clips(self, key, ids):
+        """Resolve the entire selection from one live account snapshot, in request order."""
         import fcntl
 
         directory = self.server.saved_directory
@@ -1076,7 +1081,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.pg_clips is not None:
             def authorized():
                 return active_account(self.server.devices, key) == account
-            status, row = asyncio.run(self.server.pg_clips.apply(account, "lookup", {"id": clip_id}, authorized))
+            status, rows = asyncio.run(self.server.pg_clips.apply(account, "lookup", {"ids": ids}, authorized))
             if status != 200:
                 return status, None, None
         else:
@@ -1093,21 +1098,23 @@ class Handler(BaseHTTPRequestHandler):
                     if active_account(self.server.devices, key) != account:
                         return 401, None, None
                     rows = saved_read(directory, sha256(account.encode("ascii")).hexdigest() + ".json")
-                    row = next((item for item in rows if item["id"] == clip_id), None)
+                    selected = {row["id"]: row for row in rows}
+                    if any(i not in selected for i in ids):
+                        return 404, None, None
+                    rows = [selected[i] for i in ids]
                 except (OSError, ValueError, RecursionError):
                     return 503, None, None
                 finally:
                     fcntl.flock(directory, fcntl.LOCK_UN)
         if active_account(self.server.devices, key) != account:
             return 401, None, None
-        if row is None:
-            return 404, None, None
-        clip = {"message": row["message"], "answer": row["answer"]}
-        if (len(json.dumps(clip, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_CLIP_BYTES
+        clips = [{"message": row["message"], "answer": row["answer"]} for row in rows]
+        encoded = clips[0] if len(clips) == 1 else clips
+        if (len(json.dumps(encoded, ensure_ascii=False, separators=(",", ":")).encode()) > MAX_CLIP_BYTES
                 or any(DEVICE_KEY.search(part) or _SERVICE_KEY.search(part) or self.server.core_key in part
-                       for part in clip.values())):
+                       for clip in clips for part in clip.values())):
             return 422, None, None
-        return 200, account, clip
+        return 200, account, clips
 
     def do_POST(self):
         length = self.headers.get_all("Content-Length", [])
@@ -1161,13 +1168,22 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
                 if (len(raw) != int(length[0]) or not isinstance(data, dict)
-                        or set(data) not in ({"message"}, {"message", "saved_clip_id"})
+                        or set(data) not in ({"message"}, {"message", "saved_clip_id"}, {"message", "saved_clip_ids"})
                         or not isinstance(data["message"], str)
                         or not 1 <= len(data["message"].strip()) <= 4000):
                     raise ValueError("Invalid message")
                 data["message"].encode("utf-8")
-                if "saved_clip_id" in data and (
-                    not isinstance(data["saved_clip_id"], str) or not SNIPPET_ID.fullmatch(data["saved_clip_id"])
+                ids = None
+                if "saved_clip_id" in data:
+                    ids = [data["saved_clip_id"]]
+                elif "saved_clip_ids" in data:
+                    ids = data["saved_clip_ids"]
+                    if not isinstance(ids, list):
+                        raise ValueError("Invalid saved clip selection")
+                if ids is not None and (
+                    not 1 <= len(ids) <= MAX_SELECTED_CLIPS
+                    or any(not isinstance(i, str) or not SNIPPET_ID.fullmatch(i) for i in ids)
+                    or len(set(ids)) != len(ids)
                     or self.headers.get_all("Accept") != ["application/x-ndjson"]
                 ):
                     raise ValueError("Invalid saved clip selection")
@@ -1181,13 +1197,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.fail(422)
                 return
             if self.headers.get_all("Accept") == ["application/x-ndjson"]:
-                account = clip = None
-                if "saved_clip_id" in data:
-                    status, account, clip = self.read_clip(key, data["saved_clip_id"])
+                account = clips = None
+                if ids is not None:
+                    status, account, clips = self.read_clips(key, ids)
                     if status != 200:
                         self.fail(status)
                         return
-                self.stream(key, data["message"], account=account, clip=clip)
+                self.stream(key, data["message"], account=account, clips=clips)
                 return
             try:
                 reply = ask(self.server.core_port, self.server.core_key, data["message"])

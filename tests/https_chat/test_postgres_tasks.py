@@ -222,6 +222,19 @@ class PostgresTaskAcceptance(unittest.TestCase):
                         self.assertEqual((response[0], response[1][-1]), (200, {"done": True}))
                         self.assertEqual(json.loads(sent[-1][-2]["content"]), {"alıntı": turn})
                         self.assertEqual(sent[-1][-1]["content"], selected["message"])
+                        extra = {"message": "İkinci görüşme", "answer": "Maddeyi bitirdik."}
+                        self.assertEqual(clips(first, "save", extra), (200, {"ok": True}))
+                        extra_id = next(item["id"] for item in clips(second, "list", dest=other_web_port)[1]["snippets"]
+                                        if item["message"] == extra["message"])
+                        batch = {"message": "İkisini özetle", "saved_clip_ids": [extra_id, clip["id"]]}
+                        response = request(second, "reply", batch, target_port=other_web_port, category="/chat/", stream=True)
+                        self.assertEqual((response[0], response[1][-1]), (200, {"done": True}))
+                        self.assertEqual(json.loads(sent[-1][-2]["content"]), {"alıntılar": [extra, turn]})
+                        self.assertEqual(clips(first, "delete", {"id": extra_id}), (200, {"ok": True}))
+                        count = len(sent)
+                        self.assertEqual(request(second, "reply", batch, target_port=other_web_port,
+                                                 category="/chat/", stream=True)[0], 404)
+                        self.assertEqual(len(sent), count)
                         request(second, "reply", {"message": "Alıntısız soru"}, target_port=other_web_port,
                                 category="/chat/", stream=True)
                         self.assertEqual(len(sent[-1]), 2)

@@ -1,6 +1,7 @@
 import { createSpectrumPublisher } from "./audioSpectrum";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { getVoiceReadiness, respondAsAssistant } from "../api/client";
+import { captureMode, type WakeIntent } from "./wakeCaptureMode";
 import { normalizeSpeechText } from "../AuraJarvisBridge";
 import { OrderedAudioPlayback } from "./orderedAudioPlayback";
 import { playIncrementalSpeech } from "./prefetchSpeech";
@@ -65,6 +66,7 @@ export function useFullDuplexAura(
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [active, setActive] = useState(false);
   const [wakeDetected, setWakeDetected] = useState(false);
+  const [acousticWakeActive, setAcousticWakeActive] = useState(false);
   const [operationalNotice, setOperationalNotice] = useState<OperationalNotice | null>(null);
   const amplitudeRef = useRef(0);
   const [speaking, setSpeaking] = useState(false);
@@ -283,6 +285,7 @@ export function useFullDuplexAura(
     pcmGainRef.current = null;
     pcmModeRef.current = false;
     setWakeDetected(false);
+    setAcousticWakeActive(false);
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     frameRef.current = null;
     if (recorderRef.current?.state === "recording") {
@@ -329,14 +332,15 @@ export function useFullDuplexAura(
     }
   }, [stopPlayer]);
 
-  const start = useCallback(async (allowWake = false) => {
+  const start = useCallback(async (wakeIntent: WakeIntent = "manual") => {
     if (sessionIdRef.current || startingRef.current || stoppingRef.current || document.hidden) return;
     let createdSessionId: string | null = null;
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
-      setMessage("FULL-DUPLEX SES İÇİN MEDİADEVICES VE MEDIARRECORDER GEREKLİ");
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setMessage("Bu tarayıcı mikrofon erişimini desteklemiyor.");
       return;
     }
     let stream: MediaStream | null = null;
+    let context: AudioContext | null = null;
     const pcmAbort = new AbortController();
     let pcmQueue = Promise.resolve();
     let pcmPending = 0;
@@ -344,15 +348,15 @@ export function useFullDuplexAura(
     const isCurrentPcm = () => createdSessionId !== null && sessionIdRef.current === createdSessionId
       && pcmModeRef.current && !pcmAbort.signal.aborted;
     startingRef.current = true;
+    setBusy(true);
     try {
       const health = await getVoiceReadiness();
-      if (health.sherpa_onnx.enabled && !health.sherpa_onnx.available) {
-        throw new Error("Yerel uyandırma sağlayıcısı hazır değil.");
+      const mode = captureMode(health.sherpa_onnx, wakeIntent);
+      if (document.hidden) throw new Error("Mikrofon için AURA açık sekmede olmalı.");
+      if (mode === "manual" && typeof MediaRecorder === "undefined") {
+        throw new Error("Bu tarayıcı tek oturumluk ses kaydını desteklemiyor.");
       }
-      if (health.sherpa_onnx.available && !allowWake) {
-        throw new Error("Bu kurulum uyandırma modu için ayrı mikrofon onayı istiyor.");
-      }
-      pcmModeRef.current = health.sherpa_onnx.available;
+      pcmModeRef.current = mode === "acoustic";
       setWakeDetected(false);
       const id = crypto.randomUUID();
       createdSessionId = id;
@@ -366,7 +370,7 @@ export function useFullDuplexAura(
       });
       if (document.hidden) throw new Error("Mikrofon için AURA açık sekmede olmalı.");
       // Explicitly require 16 kHz in PCM mode; never mislabel device PCM as 16k.
-      const context = pcmModeRef.current ? new AudioContext({ sampleRate: 16000 }) : new AudioContext();
+      context = pcmModeRef.current ? new AudioContext({ sampleRate: 16000 }) : new AudioContext();
       if (pcmModeRef.current && context.sampleRate !== 16000) {
         throw new Error("16 kHz capture is not supported by the active audio device");
       }
@@ -379,6 +383,7 @@ export function useFullDuplexAura(
           throw new Error("AudioWorklet is required for streaming 100ms PCM");
         }
         await context.audioWorklet.addModule("/aura-pcm-worklet.js");
+        if (document.hidden) throw new Error("Mikrofon için AURA açık sekmede olmalı.");
         const node = new AudioWorkletNode(context, "aura-pcm-processor");
         const silent = context.createGain();
         silent.gain.value = 0;
@@ -428,7 +433,10 @@ export function useFullDuplexAura(
       audioContextRef.current = context;
       analyserRef.current = analyser;
       setActive(true);
-      setMessage("MİKROFON ETKİN — KONUŞMA ALGILANDIĞINDA TTS ANINDA KESİLİR");
+      setAcousticWakeActive(mode === "acoustic");
+      setMessage(mode === "acoustic"
+        ? "Hey AURA bekleniyor. Uyandırmadan komut çözümlenmez."
+        : "Mikrofon etkin. Konuşma algılandığında sesli yanıt durur.");
       onSpeechStateRef.current?.("listening");
 
       const samples = new Float32Array(analyser.fftSize);
@@ -577,7 +585,12 @@ export function useFullDuplexAura(
       };
       frameRef.current = requestAnimationFrame(tick);
     } catch (error) {
+      pcmAbort.abort();
+      pcmModeRef.current = false;
+      setWakeDetected(false);
+      setAcousticWakeActive(false);
       stream?.getTracks().forEach((track) => track.stop());
+      void context?.close().catch(() => undefined);
       if (createdSessionId) {
         void fetch(`${API_BASE}/api/speech/sessions/${encodeURIComponent(createdSessionId)}`, {
           method: "DELETE", credentials: "same-origin",
@@ -587,6 +600,7 @@ export function useFullDuplexAura(
       onSpeechStateRef.current?.("error");
     } finally {
       startingRef.current = false;
+      setBusy(false);
     }
   }, [interrupt, stop]);
 
@@ -686,7 +700,7 @@ export function useFullDuplexAura(
   }, [stopPlayer]);
 
   return {
-    active, busy, eventConnected, message, notices, sessionId, speaking, amplitudeRef, wakeDetected, operationalNotice,
+    active, busy, eventConnected, message, notices, sessionId, speaking, amplitudeRef, wakeDetected, acousticWakeActive, operationalNotice,
     transcript, vision, start, stop, speak, speakInOrder, speakNotice, describeScreen, interrupt,
     autonomyState, autonomyResult, runGovernedGoal,
   };

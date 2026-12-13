@@ -334,6 +334,16 @@ toplu sonuçlar ve özetler vardır. Kabul eşiği veya kritik vaka düşerse in
 gerekir. Sonuç başarılı olsa bile model, sunucu yapılandırması veya aktif
 etiket otomatik değiştirilmez; sonuç bu örnek kümesinin dışına genellenmez.
 
+İki model aynı anda belleğe sığmıyorsa isteğe bağlı
+`--evaluation-order model-major` kullan. Önce temel model bütün vakaları,
+ardından aday aynı vakaları çalıştırır. Böylece her vaka çiftinde model
+değiştirmek gerekmez. İki modelin kimliği her vaka öncesinde ve sonrasında
+doğrulanır; test kümesi, seçenekler ve kalite ölçütleri değişmez. Varsayılan
+`paired` sıralaması model sırasını dengeler. Bloklu çalışmanın sürelerini
+varsayılan sıralamanın süreleriyle modelin kendi hızını kıyaslamak için
+kullanma; belleğe yükleme süreleri farklı dağıtılır. Rapor kullanılan
+sıralamayı belirtir. Bu seçenek model kurmaz, kaldırmaz veya seçmez.
+
 Otomatik eşleşmenin yanlış negatiflerini incelemek için isteğe bağlı
 `--private-review-output "$OZEL_DIZIN/yeni-inceleme.ndjson"` ekle. Linux’ta
 sana ait 0700 izinli dizinde, var olmayan 0600 kipli bir dosya oluşturur.

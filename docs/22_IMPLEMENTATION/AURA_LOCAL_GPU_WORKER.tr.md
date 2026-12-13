@@ -320,3 +320,24 @@ Sonuç da yoksa yeniden çalıştırma otomatik yapılmaz. Yokluğu doğrula,
 sonra gerçekten yeniden çalıştırmak istiyorsan yeni özel bir iş dizini
 ve yeni kanal anahtarıyla ayrı onay ver. Aynı dizindeki kayıtları silip
 eski işi sıfırlamaya çalışma.
+
+### İki hazır yerel GPU profili arasından seçim
+
+İş için aynı sabit model ve sınırlarla çalışabilen iki hazır yerel Ollama
+varsa, çekiş komutuna `--alternate-worker 11435 /ozel/ikinci-gpu-kirasi`
+eklenebilir. İlk profil yine `--port` ve `--gpu-lease-dir` ile belirlenir.
+Portlar farklı ve 127.0.0.1'de, kira dizinleri ayrı ve 0700 izinli
+olmalıdır. Ayrı dizin, fiziksel GPU ayrılığının kanıtı değildir: her
+Ollama sürecini doğru fiziksel GPU ile sınırlamak ve o GPU'yu kullanan
+eğitim/çıkarım işlerinde aynı kira dizinini kullanmak operatöre aittir.
+Bu seçenekle model önceden hazır olmalı; ısıtma, kira beklemesi ve kayıtlı
+sonucu yeniden teslim kipleri birleştirilmez.
+
+Worker önce sabitlenmiş TLS kanalını ve tek iş onayını doğrular. Birinci
+profil meşgulse veya aynı model özeti, GPU belleği ve bağlam için kabul
+kontrollerinden geçmezse ikinciyi sınar. İki profil de uygun değilse
+isteği açmadan durur. Kabul edilen profil raporda `local_worker_profile`
+alanında `primary` veya `alternate` olur. Bir kez istek açıldıktan sonra
+iş hataya düşse bile diğer GPU'ya geçirilmez veya tekrarlanmaz. Bu özellik
+yeni eğitim görevi açmaz, uzaktaki komut çalıştırmaz veya fiziksel GPU
+kullanımını Ollama bildirimi dışında doğrulamaz.

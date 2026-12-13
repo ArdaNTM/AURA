@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import ExitStack, closing, contextmanager
 import fcntl
 import hmac
 import http.client
@@ -22,11 +22,11 @@ from types import SimpleNamespace
 # Allow the packaged entrypoint to run in isolated Python mode.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from local_gpu_handoff import (
-    INPUT_LIMIT, LIMIT, REQUEST, RESULT, WorkerError, digest, directory,
+    INPUT_LIMIT, LIMIT, REQUEST, RESULT, LeaseBusy, WorkerError, digest, directory,
     encode, job, number, pin, present, read_at, require, run, unique_pairs,
     worker_lease, write_once,
 )
-from local_gpu_worker import TAG, UNBOUNDED_VRAM_MIB, Client, admit, timeout_handler, valid_budgets
+from local_gpu_worker import TAG, UNBOUNDED_VRAM_MIB, Client, admit, valid_budgets
 
 HOST = "127.0.0.1"
 JOB = "/v1/job"
@@ -313,11 +313,67 @@ def deliver(args, fd, context, auth, expected):
 
 
 
-def preadmit(args):
+def preadmit(args, *, maximum=12):
     check = SimpleNamespace(model=args.model, digest=args.model_sha256,
                             min_vram_mib=args.min_vram_mib, max_vram_mib=args.max_vram_mib, warmup=args.warmup,
                             context=args.context, max_tokens=args.max_tokens)
-    admit(check, Client(args.port, time.monotonic() + min(12, args.timeout)))
+    admit(check, Client(args.port, time.monotonic() + min(maximum, args.timeout)))
+
+
+class ExchangeDeadline(WorkerError):
+    """The operation-wide alarm must never turn into worker failover."""
+
+
+def exchange_timeout(_signum, _frame):
+    raise ExchangeDeadline("GPU iş kanalı zaman sınırını aştı.")
+
+
+@contextmanager
+def admitted_worker(args, fd, check_offer):
+    if args.alternate_worker is None:
+        with worker_lease(args.gpu_lease_dir, fd, wait_seconds=args.gpu_wait_seconds,
+                          confirm_wait=check_offer) as lease:
+            require(not present(fd, REQUEST) and not present(fd, RESULT),
+                    "İş dizini artık boş değil; uzak istek alınmadı.")
+            check_offer()
+            preadmit(args)
+            yield args, lease
+        return
+
+    # Both profiles are chosen locally, never by any input in the approved job.
+    alternate_port, alternate_dir = args.alternate_worker
+    check_offer()
+    def identity(descriptor):
+        info = os.fstat(descriptor)
+        return info.st_dev, info.st_ino
+
+    with directory(args.gpu_lease_dir) as primary, directory(alternate_dir) as alternate:
+        primary_id, alternate_id = identity(primary), identity(alternate)
+        require(len({primary_id, alternate_id, identity(fd)}) == 3,
+                "İş ve iki GPU kira dizini birbirinden ayrı olmalı.")
+    profiles = ((args.port, args.gpu_lease_dir, primary_id), (alternate_port, alternate_dir, alternate_id))
+    for port, lease_dir, expected_id in profiles:
+        local_args = SimpleNamespace(**{**vars(args), "port": port, "gpu_lease_dir": lease_dir})
+        with ExitStack() as stack:
+            try:
+                lease = stack.enter_context(worker_lease(lease_dir, fd))
+            except LeaseBusy:
+                continue
+            require(identity(lease) == expected_id, "GPU kira dizini seçim sırasında değişti.")
+            require(not present(fd, REQUEST) and not present(fd, RESULT),
+                    "İş dizini artık boş değil; uzak istek alınmadı.")
+            try:
+                preadmit(local_args, maximum=6)
+            except ExchangeDeadline:
+                raise
+            except (WorkerError, OSError, ValueError, RecursionError, http.client.HTTPException):
+                # Before GET only, a busy or unavailable local profile does
+                # not consume the approval. No prompt has reached this port.
+                continue
+            check_offer()
+            yield local_args, lease
+            return
+    raise WorkerError("Onaylı yerel GPU profillerinin hiçbiri hazır değil; iş alınmadı.")
 
 
 def pull(args, fd, auth):
@@ -334,13 +390,7 @@ def pull(args, fd, auth):
             context = verified_tls_context(args)
         exchange(args, context, auth, "HEAD", JOB)
 
-    with worker_lease(args.gpu_lease_dir, fd, wait_seconds=args.gpu_wait_seconds,
-                      confirm_wait=check_offer) as lease:
-        require(not present(fd, REQUEST) and not present(fd, RESULT),
-                "İş dizini artık boş değil; uzak istek alınmadı.")
-        # A successful HEAD before waiting is not a reservation. Recheck under the lease.
-        check_offer()
-        preadmit(args)
+    with admitted_worker(args, fd, check_offer) as (local_args, lease):
         raw = exchange(args, context, auth, "GET", JOB)
         require(hmac.compare_digest(digest(raw), args.request_sha256), "Uzak iş onaylanan özetle eşleşmedi.")
         request = {"message": job(io.BytesIO(raw))}
@@ -348,11 +398,13 @@ def pull(args, fd, auth):
         require(write_once(fd, REQUEST, request) == args.request_sha256, "İş kayıt özeti uyuşmadı.")
         # Never trust admission as proof at inference time; the pinned worker
         # repeats checks both before it sends the prompt and after it gets text.
-        receipt = run(args, fd, lease_fd=lease)
+        receipt = run(local_args, fd, lease_fd=lease)
     # The worker has exited and saved the exact result. Waiting on the peer
     # must not keep an independent local training or inference job from the GPU.
     delivered = deliver(args, fd, context, auth, receipt["result_sha256"])
     delivered["resource_limits"] = {name: getattr(args, name) for name in BUDGETS}
+    if args.alternate_worker is not None:
+        delivered["local_worker_profile"] = "primary" if local_args.port == args.port else "alternate"
     return delivered
 
 
@@ -427,6 +479,8 @@ def main():
             p.add_argument("--warmup", action="store_true")
             p.add_argument("--gpu-lease-dir", type=Path,
                            help="Aynı fiziksel GPU için bütün çekişlerin ortak özel dizini.")
+            p.add_argument("--alternate-worker", nargs=2, metavar=("PORT", "GPU_LEASE_DIR"),
+                           help="Önceden hazır ikinci yerel Ollama ve ayrı fiziksel GPU kira dizini.")
             p.add_argument("--gpu-wait-seconds", type=number(0, 30), default=0,
                            help="İsteği çekmeden önce meşgul yerel GPU için en çok 0–30 saniye bekle.")
             p.add_argument("--return-result-sha256", type=pin,
@@ -445,6 +499,15 @@ def main():
             "Yeni iş için ortak --gpu-lease-dir gerekli.")
     require(args.action != "pull" or args.return_result_sha256 is None or not args.gpu_wait_seconds,
             "Kayıtlı sonuç gönderiminde GPU beklemesi yapılamaz.")
+    if args.action == "pull" and args.alternate_worker is not None:
+        try:
+            alt_port = number(1, 65535)(args.alternate_worker[0])
+        except argparse.ArgumentTypeError:
+            parser.error("İkinci yerel Ollama portu geçersiz.")
+        require(alt_port != args.port and args.return_result_sha256 is None
+                and not args.warmup and not args.gpu_wait_seconds,
+                "İkinci GPU profili farklı port ister; ısıtma, bekleme veya kayıtlı sonuçla kullanılamaz.")
+        args.alternate_worker = alt_port, Path(args.alternate_worker[1])
     if args.action == "inspect":
         with directory(args.directory) as fd:
             result = inspect(args, fd)
@@ -452,7 +515,7 @@ def main():
         return 0
     args.channel_host = f"{HOST}:{args.offer_host_port or args.channel_port}"
     auth = private_token(args.channel_key_file)
-    previous = signal.signal(signal.SIGALRM, timeout_handler)
+    previous = signal.signal(signal.SIGALRM, exchange_timeout)
     try:
         seconds = (args.offer_seconds + 1 if args.action == "offer"
                    else 10 if args.return_result_sha256 is not None else args.timeout + args.gpu_wait_seconds + 42)

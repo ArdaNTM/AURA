@@ -55,7 +55,7 @@ export default function FullDuplexPanel({ voice, goal, replayActive = false }: {
             </>
           ) : (
             <button type="button" disabled={!voice.eventConnected || voice.busy || replayActive || (readiness?.sherpa_onnx.enabled && !wakeConsent)}
-              onClick={() => { const approved = wakeConsent; setWakeConsent(false); void voice.start(approved); }} className="border border-cyan-700 px-3 py-2 text-[9px] font-bold tracking-wider text-cyan-200 hover:border-cyan-300 disabled:opacity-30">
+              onClick={() => { const approved = wakeConsent; setWakeConsent(false); void voice.start(approved ? "acoustic" : "manual"); }} className="border border-cyan-700 px-3 py-2 text-[9px] font-bold tracking-wider text-cyan-200 hover:border-cyan-300 disabled:opacity-30">
               MİKROFON + SESİ BAŞLAT
             </button>
           )}

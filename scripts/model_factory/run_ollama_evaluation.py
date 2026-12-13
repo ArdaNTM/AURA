@@ -242,26 +242,39 @@ def run(args, disagreements=None) -> dict:
     confirm_candidate()
     verdicts = [{}, {}]
     times = [[], []]
-    for i, (case_id, (critical, prompt, accepted)) in enumerate(cases.items()):
-        replies = ["", ""]
+    evaluation_order = args.evaluation_order
+    if evaluation_order == "model-major":
+        # Keep each model resident for its whole block on an Ollama host
+        # that can only load one model at a time. Never load/pull or unload
+        # a model explicitly, and re-check both immutable pins per case.
+        batches = (((case_id, j),) for j in (0, 1) for case_id in cases)
+    else:
+        # Alternate who runs first when behavioral/latency balance matters.
+        batches = (((case_id, i % 2), (case_id, 1 - i % 2))
+                   for i, case_id in enumerate(cases))
+    private_replies = {} if disagreements is not None else None
+    for requests in batches:
         api.pin(pins)
-        # Alternate the first model across cases to reduce order effect.
-        for j in (i % 2, 1 - i % 2):
+        for case_id, j in requests:
+            _, prompt, accepted = cases[case_id]
             start = time.monotonic()
             reply = api.reply(tags[j], prompt, options)
             times[j].append(1000 * (time.monotonic() - start))
             verdicts[j][case_id] = normal(reply) in accepted
-            if disagreements is not None:
-                replies[j] = reply
+            if private_replies is not None:
+                private_replies[case_id, j] = {
+                    "passed": verdicts[j][case_id], "reply": reply[:2048],
+                    "review_text_truncated": len(reply) > 2048,
+                }
         api.pin(pins)
-        if disagreements is not None and not all(v[case_id] for v in verdicts):
-            disagreements.append({
-                "id": case_id, "critical": critical,
-                **{name: {"passed": verdicts[j][case_id], "reply": replies[j][:2048],
-                           "review_text_truncated": len(replies[j]) > 2048}
-                   for j, name in enumerate(("baseline", "candidate"))},
-            })
     confirm_candidate()
+    if private_replies is not None:
+        disagreements.extend({
+            "id": case_id, "critical": critical,
+            "baseline": private_replies[case_id, 0],
+            "candidate": private_replies[case_id, 1],
+        } for case_id, (critical, _, _) in cases.items()
+          if not all(v[case_id] for v in verdicts))
     result = review.compare({key: value[0] for key, value in cases.items()}, *verdicts)
     if result["candidate_passed"] * 100 < len(cases) * args.min_candidate_pass_percent:
         result["status"] = "review_required"
@@ -269,7 +282,7 @@ def run(args, disagreements=None) -> dict:
         "minimum_candidate_pass_percent": args.min_candidate_pass_percent,
         "scope": "installed_loopback_models_known_answer_cases_only",
         "cases_sha256": args.cases_sha256, "baseline_digest": digests[0], "candidate_digest": digests[1],
-        "options": options,
+        "options": options, "evaluation_order": evaluation_order,
         "baseline_full_request": measure(times[0]), "candidate_full_request": measure(times[1]),
     })
     if transfer is not None:
@@ -293,6 +306,8 @@ def main() -> int:
     parser.add_argument("--context", type=int, choices=(512, 1024, 2048, 4096), default=2048)
     parser.add_argument("--max-output-tokens", type=int, default=128)
     parser.add_argument("--min-candidate-pass-percent", type=int, default=90)
+    parser.add_argument("--evaluation-order", choices=("paired", "model-major"), default="paired",
+                        help="Tek model sığan yerel Ollama için önce temeli, sonra adayı bütün vakalarda çalıştır.")
     parser.add_argument("--private-review-output", type=Path,
                         help="Otomatik kontrolde kalan kayıtların yanıtlarını yeni bir özel NDJSON dosyasına yaz.")
     args = parser.parse_args()

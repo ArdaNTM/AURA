@@ -182,6 +182,91 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertNotIn("/api/chat", [name for name, _ in calls])
                 self.close_server(daemon)
 
+    def test_local_alternate_only_after_primary_rejects_before_disclosure(self):
+        for busy in (False, True):
+            with (self.subTest(busy=busy), tempfile.TemporaryDirectory() as name,
+                  endpoint("warm" if busy else "cpu") as (primary, primary_calls),
+                  endpoint("warm") as (alternate, alternate_calls)):
+                p = Path(name)
+                key, wrong_key, cert, cert_sha, _, args, daemon = self.profile(p)
+                alternate_lease = p / "alternate"
+                alternate_lease.mkdir(mode=0o700)
+                options = [*args, "--alternate-worker", str(alternate), str(alternate_lease)]
+                denied = self.invoke(p / "reject", wrong_key, cert, cert_sha, primary, options)
+                self.assertEqual(denied.returncode, 2, denied.stderr)
+                self.assertEqual(primary_calls + alternate_calls, [])
+                self.assertEqual(list((p / "reject").iterdir()), [])
+                same_lease = self.invoke(p / "reject", key, cert, cert_sha, primary,
+                                         [*args, "--alternate-worker", str(alternate), str(p / "lease")])
+                self.assertEqual(same_lease.returncode, 2, same_lease.stderr)
+                self.assertFalse((p / "controller" / "claim.json").exists())
+                held = os.open(p / "lease", os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    if busy:
+                        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    result = self.invoke(p / "worker", key, cert, cert_sha, primary, options)
+                finally:
+                    os.close(held)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual(report["local_worker_profile"], "alternate")
+                self.assertEqual([path for path, _ in primary_calls], [] if busy else ["/api/tags", "/api/ps"])
+                self.assertEqual([path for path, _ in alternate_calls], COMPLETED_CALLS)
+                server_out, err = daemon.communicate(timeout=5)
+                self.assertEqual(daemon.returncode, 0, err)
+                self.assertEqual(json.loads(server_out)["result_sha256"], report["result_sha256"])
+                self.assertEqual((p / "controller" / "result.json").read_bytes(),
+                                 (p / "worker" / "result.json").read_bytes())
+                self.assertNotIn(TOKEN, result.stdout + result.stderr)
+                self.assertNotIn(ANSWER, result.stdout + result.stderr)
+
+    def test_no_eligible_profile_leaves_offer_available(self):
+        with (tempfile.TemporaryDirectory() as name, endpoint("cpu") as (primary, primary_calls),
+              endpoint("cpu") as (alternate, alternate_calls)):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p)
+            alternate_lease = p / "alternate"
+            alternate_lease.mkdir(mode=0o700)
+            result = self.invoke(p / "reject", key, cert, cert_sha, primary,
+                                 [*args, "--alternate-worker", str(alternate), str(alternate_lease)])
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertEqual(list((p / "reject").iterdir()), [])
+            self.assertFalse((p / "controller" / "claim.json").exists())
+            self.assertEqual([path for path, _ in primary_calls], ["/api/tags", "/api/ps"])
+            self.assertEqual([path for path, _ in alternate_calls], ["/api/tags", "/api/ps"])
+            with endpoint("warm") as (recovered, recovered_calls):
+                accepted = self.invoke(p / "worker", key, cert, cert_sha, recovered,
+                                       [*args, "--alternate-worker", str(alternate), str(alternate_lease)])
+                self.assertEqual(accepted.returncode, 0, accepted.stderr)
+                self.assertEqual(json.loads(accepted.stdout)["local_worker_profile"], "primary")
+                self.assertEqual([path for path, _ in recovered_calls], COMPLETED_CALLS)
+            self.assertEqual([path for path, _ in alternate_calls], ["/api/tags", "/api/ps"])
+            _, err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, err)
+
+    def test_no_alternate_after_durable_disclosure(self):
+        with (tempfile.TemporaryDirectory() as name, endpoint("tools") as (primary, primary_calls),
+              endpoint("warm") as (alternate, alternate_calls)):
+            p = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(p)
+            alternate_lease = p / "alternate"
+            alternate_lease.mkdir(mode=0o700)
+            options = [*args, "--alternate-worker", str(alternate), str(alternate_lease)]
+            result = self.invoke(p / "worker", key, cert, cert_sha, primary, options)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertEqual(result.stdout, "")
+            self.assertTrue((p / "controller" / "claim.json").exists())
+            self.assertTrue((p / "worker" / "request.json").exists())
+            self.assertFalse((p / "worker" / "result.json").exists())
+            self.assertEqual(sum(route == "/api/chat" for route, _ in primary_calls), 1)
+            self.assertEqual(alternate_calls, [])
+            retry = self.invoke(p / "reject", key, cert, cert_sha, primary, options)
+            self.assertEqual(retry.returncode, 2, retry.stderr)
+            self.assertEqual(sum(route == "/api/chat" for route, _ in primary_calls), 1)
+            self.assertEqual(alternate_calls, [])
+            self.close_server(daemon)
+
     def test_slow_tls_delivery_does_not_keep_local_gpu_lease(self):
         with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
             p = Path(name)

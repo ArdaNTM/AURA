@@ -175,6 +175,22 @@ class OllamaEvaluationCli(unittest.TestCase):
             self.assertNotIn(prompt, actual.stdout)
         self.assertGreaterEqual(result["candidate_full_request"]["p95_ms"], 0)
 
+    def test_model_major_keeps_cases_together_and_fails_closed_on_changed_pin(self):
+        result = self.cli(binding=("--evaluation-order", "model-major"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt["evaluation_order"], "model-major")
+        self.assertEqual(receipt["candidate_passed"], 2)
+        self.assertEqual([(x["model"], x["messages"][0]["content"]) for x in self.api.chat],
+                         [(tag, prompt) for tag in (BASE, CANDIDATE) for prompt in PROMPTS])
+        self.assertNotIn("confidential-id", result.stdout)
+        self.api.chat.clear()
+        self.api.mode = "swap"
+        result = self.cli(binding=("--evaluation-order", "model-major"))
+        self.assertEqual(result.returncode, 2, result)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual([x["model"] for x in self.api.chat], [BASE, BASE])
+
     def test_critical_regression_and_minimum_absolute_quality_hold_for_review(self):
         for mode, failed in (("regression", 1), ("both-fail", 0)):
             self.api.mode = mode

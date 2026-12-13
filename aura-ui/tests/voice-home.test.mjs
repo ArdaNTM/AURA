@@ -42,6 +42,6 @@ test("home keeps document, HUD, permission and microphone handling on their exis
   assert.doesNotMatch(actions, /getUserMedia|showOpenFilePicker|fetch\(/);
   assert.match(app, /documents: <LocalDocumentPreview \/>/);
   assert.match(app, /visibleSessionState === "awaiting_approval"/);
-  assert.match(app, /continuousVoice\.active \? continuousVoice\.stop : micCapturing \? voice\.stop : voice\.start/);
+  assert.match(app, /fullDuplex\.active \? \(\) => void fullDuplex\.stop\(\) : micCapturing \? voice\.stop : voice\.start/);
   assert.match(app, /<DynamicHologram3D /);
 });
