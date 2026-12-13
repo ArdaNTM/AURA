@@ -39,6 +39,8 @@ def main() -> int:
         parser.add_argument("--" + name, required=True, type=Path)
     parser.add_argument("--port", type=port, default=8443)
     parser.add_argument("--core-port", type=port, default=8000)
+    parser.add_argument("--stock-web-bundle", type=Path)
+    parser.add_argument("--stock-web-sha256")
     args = parser.parse_args()
     stage = args.stage_dir.absolute()
     try:
@@ -53,6 +55,12 @@ def main() -> int:
                            ("--core-key-file", "core_key_file"), ("--devices", "devices")):
             launch.extend((flag, str(regular_input(getattr(args, name), stage, private=name != "cert"))))
         launch.extend(("--port", str(args.port), "--core-port", str(args.core_port)))
+        if args.stock_web_bundle is not None or args.stock_web_sha256 is not None:
+            if args.stock_web_bundle is None or args.stock_web_sha256 is None:
+                raise StageBlocked("Web ZIP ve bağımsız SHA-256 birlikte gerekli.")
+            bundle = regular_input(args.stock_web_bundle, stage, private=False)
+            launch.extend(("--stock-web-bundle", str(bundle), "--stock-web-sha256",
+                           args.stock_web_sha256, "--stock-web-commit", args.commit))
         # -I also discards ambient Python imports. The gateway needs only the
         # standard library and adds its own verified sibling client path.
         os.chdir(stage)

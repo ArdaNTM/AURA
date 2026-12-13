@@ -139,3 +139,17 @@ kullanıcısına ait 0600 kipli normal dosyalar olmalı. Tarayıcıda
 veya Owner anahtarını verme; yalnız ayrı cihaz anahtarı kullanılır. Komut,
 kurulum ya da Core/Ollama başlatma yapmaz, ağdan erişim açmaz. Başka
 cihaza, tünele veya ters vekile sunma. İşin bitince Ctrl+C.
+
+### Derlenmiş AURA arayüzüyle cihaz sohbeti
+
+Yukarıdaki aynı-makine HTTPS başlatıcıya, aynı commit'teki eşleştirilmiş
+`AURA-A1-WEB.zip` dosyasını `--stock-web-bundle`, bağımsız doğruladığın
+Web ZIP SHA-256 değerini `--stock-web-sha256` ile ekle.
+Başlatıcı çalıştıktan sonra `https://127.0.0.1:8443/cihaz` yolunu aç
+(portu değiştirdiysen yeni portu kullan). Bu aynı AURA Web derlemesinin
+yalnız cihaz sohbeti görünümüdür. Ayrı cihaz anahtarı gerekir. Owner
+uygulaması, görevler, araçlar, kamera ve mikrofon çalıştırılmaz; yalnızca
+sabit `/chat/reply` akışına bağlanır. Anahtar ve sohbet bu sekme dışına
+kaydedilmez. Önceki basit HTTPS metin istemcisi `/` adresinde değişmez.
+Statik ZIP tek başına yine Core'a bağlanmaz. Bu yerel çalışma, başka
+cihazla eşleme, internete açma veya Oracle kurulumu değildir.

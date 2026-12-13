@@ -4,6 +4,9 @@ from __future__ import annotations
 import argparse
 from contextlib import closing
 import http.client
+import io
+import mimetypes
+import os
 from hashlib import sha256
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,9 +29,43 @@ ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javasc
 MAX_BODY = 17000
 
 
+def load_stock(bundle: Path, expected_digest: str, expected_commit: str):
+    """Reuse the paired Web artifact verifier and serve an immutable snapshot."""
+    sys.path.insert(0, str(ROOT.parents[1] / "core" / "deployment" / "oci"))
+    from oci_a1_web_bundle import HEX40, MANIFEST, MAX_BUNDLE, read_bundle
+    from zipfile import ZipFile, BadZipFile
+    if not DIGEST.fullmatch(expected_digest) or not HEX40.fullmatch(expected_commit):
+        raise ValueError("Sabit Web paketi kimliği gerekli.")
+    with os.fdopen(os.open(bundle, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as source:
+        metadata = os.fstat(source.fileno())
+        limit = MAX_BUNDLE + 2 * 1024 * 1024
+        if not stat.S_ISREG(metadata.st_mode) or not 1 <= metadata.st_size <= limit:
+            raise ValueError("Sınırlı normal Web ZIP dosyası gerekli.")
+        payload = source.read(limit + 1)
+    if len(payload) > limit or not hmac.compare_digest(sha256(payload).hexdigest(), expected_digest):
+        raise ValueError("Web paketi özeti uyuşmuyor.")
+    try:
+        files = read_bundle(io.BytesIO(payload))
+        with ZipFile(io.BytesIO(payload)) as archive:
+            if json.loads(archive.read(MANIFEST)).get("commit") != expected_commit:
+                raise ValueError("Web paketi commit kimliği uyuşmuyor.")
+    except (BadZipFile, UnicodeError, RecursionError, RuntimeError) as error:
+        raise ValueError("Web arşivi doğrulanamadı.") from error
+    if not any(re.fullmatch(r"assets/DeviceChat-[A-Za-z0-9_-]+\.js", name) for name in files):
+        raise ValueError("Derlenmiş AURA cihaz görünümü bulunamadı.")
+    result = {"/cihaz": (files["index.html"], "text/html"),
+              "/aura.webmanifest": (files["aura.webmanifest"], "application/manifest+json")}
+    for name, body in files.items():
+        if not name.startswith(("assets/", "app-icons/")):
+            continue
+        mime = "text/javascript" if name.endswith((".js", ".mjs")) else mimetypes.guess_type(name)[0]
+        if mime:
+            result["/" + name] = (body, mime)
+    return result
+
+
 def private_bytes(path: Path) -> bytes:
     # Only the gateway service user may read or replace its configuration.
-    import os
     flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
     with os.fdopen(os.open(path, flags), "rb") as stream:
         info = os.fstat(stream.fileno())
@@ -59,6 +96,7 @@ def allowed(path: Path, key: str) -> bool:
 class Gateway(ThreadingHTTPServer):
     daemon_threads = True
     def __init__(self, address, context):
+        self.stock_assets = {}
         super().__init__(address, Handler)
         self.context = context
         self.slots = threading.BoundedSemaphore(16)
@@ -101,6 +139,7 @@ class Handler(BaseHTTPRequestHandler):
             "Referrer-Policy": "no-referrer",
             "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; "
+                                       "style-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; "
                                        "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
             "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
         }.items():
@@ -213,6 +252,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.correct_host():
             self.fail(403)
+        elif self.path in self.server.stock_assets:
+            self.send_data(200, *self.server.stock_assets[self.path])
         elif self.path not in ASSETS:
             self.fail(404)
         else:
@@ -300,6 +341,9 @@ def main():
         serve.add_argument("--" + flag, required=True, type=Path)
     serve.add_argument("--port", type=_port, default=8443)
     serve.add_argument("--core-port", type=_port, default=8000)
+    serve.add_argument("--stock-web-bundle", type=Path)
+    serve.add_argument("--stock-web-sha256")
+    serve.add_argument("--stock-web-commit")
     args = parser.parse_args()
     if args.command == "new-device":
         if not sys.stdout.isatty():
@@ -317,14 +361,19 @@ def main():
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
         context.load_cert_chain(args.cert, args.tls_key)
+        identities = (args.stock_web_bundle, args.stock_web_sha256, args.stock_web_commit)
+        if any(value is not None for value in identities) and not all(identities):
+            raise ValueError("Web paketi, SHA-256 ve commit birlikte gerekli.")
+        stock = load_stock(*identities) if all(identities) else {}
         with Gateway(("127.0.0.1", args.port), context) as gateway:
+            gateway.stock_assets = stock
             gateway.host = "127.0.0.1" if args.port == 443 else f"127.0.0.1:{args.port}"
             gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices
             print(f"AURA HTTPS sohbeti: https://{gateway.host}/", flush=True)
             gateway.serve_forever()
     except KeyboardInterrupt:
         return 0
-    except (ValueError, OSError):
+    except (ImportError, ValueError, OSError):
         parser.exit(2, "HTTPS ağ geçidi başlatılamadı; özel dosyaları ve sertifikayı kontrol et.\n")
 
 
