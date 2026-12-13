@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T01:39:05.914795+00:00",
-  "git_commit": "a75d642b581fd26eb0961c5a9d12a4746e0da491",
+  "generated_at": "2026-12-13T02:10:11.064797+00:00",
+  "git_commit": "7d9ffbb9a9b42ed6567558573e22b18f04317881",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:0686b9cff8e12ac72b7b99c6f0331947bbcef65a3b6d38b7bc99c8011eeeb584",
-  "file_count": 670,
+  "release_digest": "sha256:5ec43dde9b03ee0b91dbd3061a9282ccb5483c41e51ac5f39517811dc3ff1ecf",
+  "file_count": 671,
   "files": [
     {
       "path": ".gitattributes",
@@ -26,7 +26,7 @@
     },
     {
       "path": ".github/workflows/aura-oci-a1-smoke.yml",
-      "sha256": "113815eebd9538fc78b1b4a744f2fad4b1e0eff8b5db2caaa548314c4eb82cdd"
+      "sha256": "a60a4be3a8123bb2927540ffddf32584f110ca6450a24b2414bda63a12779c62"
     },
     {
       "path": ".github/workflows/aura-osworld-secure-live.yml",
@@ -754,7 +754,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_host.py",
-      "sha256": "3305ebde4a3281b3089259106183883d33d0632faae2fa3c7ac76bf0f084fab9"
+      "sha256": "6b171fea89c9adb1e0aef987bed2cb39977627900552264cb5e12f8a88515b50"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -790,7 +790,7 @@
     },
     {
       "path": "core/deployment/oci/README.tr.md",
-      "sha256": "ab8637a87ee33940a2d3698542625b8b6e6fceed4ec4e47d4c77ac4ec063c733"
+      "sha256": "f3ff2061550df4457ec1a0bcb2f33f5a5d7467dc322b7ee0c4f6061207e85a54"
     },
     {
       "path": "core/frontend/package-lock.json",
@@ -838,7 +838,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "58256f9d34515490756bd38668778671e53c4b732b93b169331b631659f7ec0f"
+      "sha256": "2239a2b686942414c86984ae5bbc0e61ead393966adf76ed309349634ed24ec6"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2551,6 +2551,10 @@
     {
       "path": "core/tests/test_oci_a1_core_launch.py",
       "sha256": "69e781b5aaeb01e18bf1311daf4b39bf732105a6d859bbd10386a2c7938cdde4"
+    },
+    {
+      "path": "core/tests/test_oci_a1_host.py",
+      "sha256": "b8c78cc606dc53170fb8881800a1df1e4a1a1c85f84ffc597e4a007e5ad2038c"
     },
     {
       "path": "core/tests/test_oci_a1_source_bundle.py",

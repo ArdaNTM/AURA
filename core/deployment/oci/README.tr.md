@@ -89,6 +89,20 @@ kullanmaz. Çıkış kodu 0 (`host_profile_ready`) yalnızca bu kabuk için öl�
 ölçümün yetersiz kaldığını veya doğrulanamadığını bildirir. Araç dosya
 oluşturmaz, ağ isteği yapmaz ve yönetici izni istemez.
 
+Kodu yorumlamak yerine Türkçe çözüm adımlarını almak ve bu komutun
+çalıştığı kabuğun Python/UTF-8 ayarlarını da denetlemek için:
+
+```sh
+python3.13 -B /opt/aura/JAS/core/deployment/oci/oci_a1_host.py \
+  --release-dir /opt/aura/JAS --state-dir /var/lib \
+  --check-shell --format text
+```
+
+Makinece okunabilir JSON varsayılan kalır. İsteğe bağlı kabuk denetimi
+64 bit CPython 3.13 ile dosya sistemi, standart giriş ve çıkışta UTF-8
+bekler; örneğin yanlışlıkla seçilen ASCII yerelini bildirir. Bu, servis
+kullanıcısı, kurulu sanal ortam veya Türkçe ses kalitesi testi değildir.
+
 Ön kontrol en az 2 CPU kapasitesi (işlemci yakınlığı ve görünür cgroup v2
 kotalarının daha dar olanı), işletim sistemi payı sonrası en az 10 GiB
 kullanılabilir toplam RAM ve her belirtilen dosya sisteminde varsayılan 15 GiB

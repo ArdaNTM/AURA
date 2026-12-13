@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import codecs
 import json
 import os
 from pathlib import Path, PurePosixPath
 import platform
+import struct
+import sys
 from typing import NamedTuple
 
 GIB = 1024**3
@@ -212,6 +215,58 @@ def inspect(
     }
 
 
+
+# Fixed remediation text never interpolates paths, environment values or secrets.
+ACTIONS = {
+    "linux_arm64_required": "Linux ARM64 (aarch64) imajı ve Ampere A1 makine seç; x86 üzerinde kurma.",
+    "host_memory_unverified": "Hedef Linux kabuğunda /proc/meminfo erişimini kontrol et.",
+    "cgroup_v2_unverified": "Hedef makinenin kabuğunda cgroup v2 üyeliğinin ve üst kotaların göründüğünü doğrula.",
+    "cpu_affinity_unverified": "Hedef Linux kabuğunda işlemci yakınlığının okunabildiğini doğrula.",
+    "effective_cpu_below_profile": "Makine ve cgroup kotalarında en az 2 CPU kapasitesi ayır.",
+    "effective_memory_below_profile": "Makine ve cgroup sınırlarında en az 10 GiB toplam kullanılabilir bellek bırak.",
+    "current_memory_headroom_low": "İlk başlatmadan önce diğer iş yüklerini değerlendir; anlık bellek payı 2 GiB altında.",
+    "release_filesystem_unverified": "Sürüm dizinini oluşturduktan ve beklenen diski bağladıktan sonra yolu yeniden kontrol et.",
+    "state_filesystem_unverified": "Veri yolunun erişilebilir ve doğru diske bağlı olduğunu doğrula.",
+    "release_filesystem_low_free": "Sürüm diskinin ölçülen boş alanını belirtilen bütçeye çıkar.",
+    "state_filesystem_low_free": "Veri diskinin ölçülen boş alanını belirtilen bütçeye çıkar.",
+    "release_filesystem_read_only": "Sürüm dosya sisteminin salt okunur olma nedenini incele; yanlış diskte kurma.",
+    "state_filesystem_read_only": "Veri dosya sisteminin salt okunur olma nedenini incele; yanlış diskte kurma.",
+    "state_filesystem_not_separate": "Ayrı veri diskini bağla ve veri yolunun o diskte olduğunu doğrula.",
+    "release_and_state_share_filesystem": "Disk aynı; boş alan değerlerini toplama.",
+    "shared_filesystem_low_free": "Ortak diskte sürüm ve veri bütçelerinin toplamına yer ayır.",
+    "shell_python_313_64_required": "Bu kontrolü 64 bit CPython 3.13 ile yeniden çalıştır.",
+    "shell_utf8_required": "Kabukta mevcut bir UTF-8 yereli (ör. C.UTF-8) seç ve kontrolü yeniden çalıştır.",
+}
+
+
+def _utf8(name: str | None) -> bool:
+    try:
+        return bool(name) and codecs.lookup(name).name == "utf-8"
+    except LookupError:
+        return False
+
+
+def inspect_shell(*, implementation: str, version: tuple[int, int], bits: int,
+                  filesystem_encoding: str | None, input_encoding: str | None,
+                  output_encoding: str | None) -> list[str]:
+    blockers: list[str] = []
+    if (implementation, version, bits) != ("cpython", (3, 13), 64):
+        blockers.append("shell_python_313_64_required")
+    if not all(map(_utf8, (filesystem_encoding, input_encoding, output_encoding))):
+        blockers.append("shell_utf8_required")
+    return blockers
+
+
+def _text_report(report: dict[str, object]) -> str:
+    lines = ["A1 ön kontrolü: " + ("Uygun" if report["status"] == "host_profile_ready" else "Engel var")]
+    for field, title in (("blockers", "Engel"), ("notices", "Not")):
+        values = report[field]
+        assert isinstance(values, list)
+        lines.extend(f"{title} [{code}]: {ACTIONS[code]}" for code in values)
+    lines.append("Kapsam: yalnızca mevcut kabuk; Oracle kurulumu veya systemd servisi doğrulanmadı.")
+    return "\n".join(lines)
+
+
 def _affinity_count() -> int | None:
     try:
         return len(os.sched_getaffinity(0))
@@ -228,6 +283,10 @@ def main() -> int:
     parser.add_argument("--state-budget-gib", type=int, help="Veri dizini için ayrı boş alan bütçesi")
     parser.add_argument("--require-separate-state-filesystem", action="store_true",
                         help="Veri dizini, sürümden farklı bir dosya sisteminde olmalı")
+    parser.add_argument("--format", choices=("json", "text"), default="json",
+                        help="Otomasyon için JSON veya çözüm adımlarıyla Türkçe metin")
+    parser.add_argument("--check-shell", action="store_true",
+                        help="Bu komutta kullanılan Python 3.13 (64 bit) ve UTF-8 giriş ortamını da kontrol et")
     args = parser.parse_args()
     for flag, value in (
         ("--min-free-gib", args.min_free_gib),
@@ -249,7 +308,24 @@ def main() -> int:
         logical_affinity=_affinity_count(), disk_budgets=disk_budgets,
         require_separate_state=args.require_separate_state_filesystem,
     )
-    print(json.dumps(report, sort_keys=True))
+    if args.check_shell:
+        shell_blockers = inspect_shell(
+            implementation=sys.implementation.name, version=sys.version_info[:2],
+            bits=struct.calcsize("P") * 8, filesystem_encoding=sys.getfilesystemencoding(),
+            input_encoding=sys.stdin.encoding, output_encoding=sys.stdout.encoding,
+        )
+        assert isinstance(report["blockers"], list)
+        report["blockers"].extend(shell_blockers)
+        report["shell_toolchain_ready"] = not shell_blockers
+        if shell_blockers:
+            report["status"] = "blocked"
+    if args.format == "text":
+        # A non-UTF-8 shell is itself a diagnosable condition; diagnostics
+        # must still print without a UnicodeEncodeError.
+        print(_text_report(report).encode(sys.stdout.encoding or "ascii", "replace")
+              .decode(sys.stdout.encoding or "ascii"))
+    else:
+        print(json.dumps(report, sort_keys=True))
     return 0 if report["status"] == "host_profile_ready" else 1
 
 
