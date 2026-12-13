@@ -38,6 +38,19 @@ def _ollama_http_error(exc: httpx.HTTPStatusError) -> BackendUnavailableError:
     return BackendUnavailableError(f"Ollama istegi reddedildi (HTTP {code}).")
 
 
+def _bounded_stream_event(line: str, total_bytes: int) -> tuple[dict[str, Any] | None, int]:
+    if not line.strip():
+        return None, total_bytes
+    size = len(line.encode("utf-8"))
+    total_bytes += size
+    if size > 65536 or total_bytes > 1048576:
+        raise ValueError("Inference stream exceeded response budget")
+    event = json.loads(line)
+    if not isinstance(event, dict):
+        raise ValueError("Inference stream emitted a non-object event")
+    return event, total_bytes
+
+
 class HttpJsonTransport:
     def get_json(
         self,
@@ -111,15 +124,42 @@ class HttpJsonTransport:
                 with client.stream("POST", endpoint, json=payload) as response:
                     response.raise_for_status()
                     for line in response.iter_lines():
-                        if not line.strip():
+                        event, total_bytes = _bounded_stream_event(line, total_bytes)
+                        if event is None:
                             continue
-                        size = len(line.encode("utf-8"))
-                        total_bytes += size
-                        if size > 65536 or total_bytes > 1048576:
-                            raise ValueError("Inference stream exceeded response budget")
-                        event = json.loads(line)
-                        if not isinstance(event, dict):
-                            raise ValueError("Inference stream emitted a non-object event")
+                        yield event
+                        if event.get("done") is True:
+                            return
+                    raise ValueError("Inference stream closed without terminal completion")
+        except httpx.HTTPStatusError as exc:
+            raise _ollama_http_error(exc) from exc
+        except httpx.ReadTimeout as exc:
+            raise BackendUnavailableError(
+                "Ollama model yaniti zaman asimina ugradi; AURA_BACKEND_TIMEOUT ve model kaynaklarini kontrol edin."
+            ) from exc
+        except httpx.ConnectError as exc:
+            raise BackendUnavailableError(
+                "Ollama baglantisi kurulamadi; yerel Ollama servisini kontrol edin."
+            ) from exc
+        except httpx.RequestError as exc:
+            raise BackendUnavailableError("Ollama akisi sirasinda baglanti kesildi.") from exc
+
+
+    async def post_stream_json_async(
+        self, endpoint: str, payload: dict[str, Any], timeout: float,
+    ):
+        """Native cancellable HTTP stream: closing the client drops the model request."""
+        total_bytes = 0
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(timeout, connect=min(timeout, 10.0)),
+            ) as client:
+                async with client.stream("POST", endpoint, json=payload) as response:
+                    response.raise_for_status()
+                    async for line in response.aiter_lines():
+                        event, total_bytes = _bounded_stream_event(line, total_bytes)
+                        if event is None:
+                            continue
                         yield event
                         if event.get("done") is True:
                             return

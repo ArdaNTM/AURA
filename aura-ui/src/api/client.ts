@@ -1,4 +1,5 @@
 ﻿import type { UIContractResponse, UIErrorEnvelope } from "./contracts";
+import { allowProductFrame, parseProductFrameObservation, type ProductFrameObservation } from "../spatial/productFrame";
 
 export interface TaskStep {
   step_id: string;
@@ -255,7 +256,7 @@ export async function streamAssistantResponse(
     signal,
   });
   if (!response.ok || !response.body) {
-    throw new Error(`Local assistant streaming unavailable (HTTP ${response.status})`);
+    throw new AuraApiError(`Yerel model akışı kullanılamıyor (HTTP ${response.status}).`, response.status);
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -268,11 +269,15 @@ export async function streamAssistantResponse(
       delta?: string; done?: boolean; finish_reason?: string; model?: string; error?: string; message?: string; request_id?: string; status?: string;
     };
     if (event.error) {
-      const hint = typeof event.message === "string" && event.message.length <= 500
-        ? event.message : "Yerel model akışı başarısız oldu.";
-      const requestId = event.request_id ? " (istek: " + event.request_id + ")" : "";
-      throw new Error(hint + requestId);
+      // The response provider may include operational details. The speech
+      // surface reports a bounded, localized error, not provider payloads.
+      const unavailable = event.error === "ollama_unavailable";
+      throw new AuraApiError(
+        unavailable ? "Yerel model şu anda kullanılamıyor." : "Yerel model akışı başarısız oldu.",
+        unavailable ? 503 : 502,
+      );
     }
+    if (completed) throw new Error("Model akışı tamamlandıktan sonra beklenmeyen olay geldi.");
     // Heartbeat/waiting events are not visible text.
     if (typeof event.delta === "string") {
       total += event.delta.length;
@@ -308,6 +313,7 @@ export async function streamAssistantResponse(
     }
     return finalEvent;
   } finally {
+    void reader.cancel().catch(() => undefined);
     reader.releaseLock();
   }
 }
@@ -372,6 +378,23 @@ export function analyzeLocalVision(body: {
   prompt: string;
 }): Promise<{ model: string; analysis: string; provider: string; cloud_used: boolean }> {
   return request("/api/vision/analyze", { method: "POST", body: JSON.stringify(body) });
+}
+
+export function canDescribeLocalProductFrame(): boolean {
+  return allowProductFrame(window.location, window.top === window, window.isSecureContext, API_BASE);
+}
+
+export async function describeLocalProductFrame(imageBase64: string, signal: AbortSignal): Promise<ProductFrameObservation> {
+  if (!canDescribeLocalProductFrame()) throw new Error("Nesne tanıma yalnızca yerel AURA oturumunda kullanılabilir.");
+  const result = await request<{ analysis: unknown; provider: string; cloud_used: boolean }>("/api/vision/product-frame", {
+    method: "POST", cache: "no-store", redirect: "error", signal,
+    headers: { "X-AURA-Product-Frame-Format": "observation-v1" },
+    body: JSON.stringify({ image_base64: imageBase64, confirmed: true }),
+  });
+  if (result.cloud_used !== false || result.provider !== "local_ollama") {
+    throw new Error("Yerel görüntü sağlayıcısı doğrulanamadı.");
+  }
+  return parseProductFrameObservation(result.analysis);
 }
 
 export async function readSelectedLocalPng(body: {
@@ -663,7 +686,7 @@ export function requestLocalBenchmarkStt(audio: { audio_base64: string; mime_typ
 
 export type VoiceReadiness = {
   full_duplex_available: boolean;
-  sherpa_onnx: { enabled: boolean; available: boolean; reason: string };
+  sherpa_onnx: { enabled: boolean; available: boolean; reason: string; asr_profile?: string };
   tts_readiness: { provider: "piper" | "kokoro" | null; registered: boolean; turkish_config_validated: boolean };
 };
 export function getVoiceReadiness(signal?: AbortSignal): Promise<VoiceReadiness> {

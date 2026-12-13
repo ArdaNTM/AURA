@@ -1,0 +1,347 @@
+# Oracle A1 adayının iki paketini birlikte hazırla
+
+Bir aday, aynı Git commit’inden üretilen **AURA Core kaynak arşivi** ve
+**Core’a bağlı olmayan statik web ZIP’i** içerir. Bu araç Oracle’a yükleme,
+ağ servisi açma veya hesap işlemi yapmaz. Web ZIP’i oturum, konuşma veya
+cihaz eşleştirme sağlamaz.
+
+Güvendiğin aday commit’ini yerel depoda seç. Python 3.13, Git, Node.js 24
+ve npm olan bir Linux hazırlama makinesinde, repo kökünden:
+
+```sh
+COMMIT="$(git rev-parse HEAD)"
+python3.13 core/deployment/oci/oci_a1_candidate.py build \
+  --repo . --commit "$COMMIT" --output-dir ./aura-a1-aday
+```
+
+Hedef dizin daha önce bulunmamalı. Komut kilitli npm bağımlılıklarına
+erişir; tamamen çevrimdışı bir derleme değildir. Tekrarlanabilirliği
+karşılaştırırken Node.js ve npm’in **tam sürümlerini** sabit tut; bunlar
+web paketinde kayıtlıdır. Çıkışın son satırı makinece okunabilir JSON’dur.
+`index_sha256` ve tam commit’i aday dizininden bağımsız, güvenilir bir
+yerde sakla. Hazır dizinde tam üç dosya olmalı:
+
+- `AURA-A1-CANDIDATE.json` (tamamlanma işareti ve iki arşivin özetleri)
+- `AURA-A1-CORE.tar.gz` (Core kaynak arşivi)
+- `AURA-A1-WEB.zip` (statik web arayüzü)
+
+Kopyalama ya da teslimden sonra **güvenilen araç klasöründen** (bu betik
+ve beraberindeki Core ve web paketleme betikleri) ve bağımsız
+kaydettiğin commit ve özetle doğrula:
+
+```sh
+python3.13 /YOL/GUVENILIR/oci_a1_candidate.py verify \
+  --directory ./aura-a1-aday --commit "$COMMIT" \
+  --index-sha256 "$EXPECTED_INDEX_SHA256"
+```
+
+Doğrulama internete çıkmaz, arşiv açmaz, dosya çalıştırmaz. Beklenen
+bildirim ve iki arşivin özeti, tam dosya seti veya commit eşleşmezse durur.
+Bu kriptografik imza veya Oracle çalışırlık kanıtı değildir; bağımsız özet
+olmadan kaynağı doğrulanmış sayma. Core’u hazırlamadan önce
+[Oracle A1 kurulum reçetesindeki](README.tr.md) mevcut arşiv ve açılan
+kaynak ağacı doğrulamasını da uygula. Kurulum yetkisi ayrıca gerekir.
+
+### İki paketi tek komutla yerel Linux'ta prova et
+
+Hazırlıkta kullandığın güvenilir kaynak ağacının **test bağımlılıkları kurulu**
+Python ortamından çalıştır. Bu komut paket kurmaz; sağlanan Python ortamında
+Core ve pytest yoksa durur. Özet, paketin içinden değil ayrı güvenilir
+kayıttan gelmelidir.
+
+```sh
+python -B core/deployment/oci/oci_a1_candidate_rehearse.py \
+  --directory "$ADAY_DIZINI" --commit "$COMMIT" --index-sha256 "$ADAY_SHA256"
+```
+
+Komut paketleri doğrular, geçici özel dizine kopyalar, statik ana sayfayı
+yerel HTTP'de açıp Türkçe ve API'den ayrı olduğunu denetler. Ardından açılan
+Core'u gerçek giriş noktasıyla başlatır ve yalnızca yerel sentetik
+sağlayıcıyla Türkçe yanıtı sınar. Bittiğinde süreçler ve geçici dizin
+kapanır. Tarayıcı ile Core birbirine bağlanmaz; OCI, cihaz eşleme,
+mikrofon, kamera veya gerçek model performansı sınanmaz.
+
+### İki sürüm arasında yerel geri dönüş provası
+
+Önceki ve yeni sürüm için iki ayrı doğrulanmış paket çifti kullan. Commit ve
+dizin özeti değerlerini güvenilir yayın kaydından ayrı ayrı al; paketin
+içindeki dizin dosyasını tek başına güven kaynağı sayma. Core test
+bağımlılıkları bulunan Linux ortamında:
+
+```bash
+python -B core/deployment/oci/oci_a1_candidate_rollout_rehearse.py \
+  --baseline-directory "$ESKI_PAKET" \
+  --baseline-commit "$ESKI_COMMIT" \
+  --baseline-index-sha256 "$ESKI_DIZIN_SHA256" \
+  --candidate-directory "$YENI_PAKET" \
+  --candidate-commit "$YENI_COMMIT" \
+  --candidate-index-sha256 "$YENI_DIZIN_SHA256"
+```
+
+Her iki çift özel bir geçici dizine doğrulanarak kopyalanır. Prova; önceki
+sürümü, yeni sürümü, sonra yeniden önceki sürümü seçip aynı statik Web ve
+test yanıtlı Core kontrollerini üç kez çalıştırır. Yeni sürümün kontrolü
+başarısız ama geri dönüş doğrulanmışsa çıkış kodu 3; paketin kimliği,
+başlangıç kontrolü veya geri dönüş doğrulanamazsa kod 2. Sağlıklı yürüyüşte
+kod 0. `--simulate-candidate-health-failure` aynı kontrolleri uygulayıp karar
+aşamasında yapay bir hata canlandırır; başarılı geri dönüşü
+`candidate_check: simulated_failure` ile gösterir.
+
+Bu geçici sürüm seçimi provasıdır; çalışan servisi, veritabanını veya
+Oracle hesabını değiştirmez. Gerçek trafik yönlendirme, kesintisiz geçiş,
+veri şeması uyumluluğu veya canlı Oracle geri dönüşü doğrulanmış sayılmaz.
+
+### Doğrulanmış Core kaynaklarından yerel sohbet önizlemesi
+
+Sabit yanıtlı geliştirme demosu pakette yoktur. Doğrulanmış A1 Core kaynak
+arşivindeki ayrı metin önizlemesi yalnızca tek kullanıcılı, güvenilen ve
+Core ile tarayıcının **aynı makinede** olduğu bir ortam içindir. Bu arayüzü
+telefon, başka bir cihaz, LAN, ters vekil veya tünel üzerinden sunma. Uzak/headless A1 sunucusunda yerel tarayıcı yoksa bunun
+yerine uygun olduğunda terminal sohbet istemcisini kullan.
+
+Core’u bu komut kurmaz, başlatmaz veya yapılandırmaz. Core’un ayrı, yerel
+sohbet kanalı önceden yetkili olarak çalışıyor olmalı. Açılmış ve bağımsız
+özetle doğrulanmış kaynak ağacının kökünde:
+
+```sh
+python3.13 -B scripts/local_chat_demo/preview.py --preview --core-port 8000
+```
+
+Ayrı `aura-chat-` sohbet anahtarını yalnızca gizli terminal istemine gir.
+Owner anahtarını kullanma; anahtarı komuta veya tarayıcıya yazma. Terminalde
+görünen rastgele `http://127.0.0.1:PORT/` adresini aynı makinede aç.
+Bu önizleme paket kurulurken otomatik başlamaz. İşin bitince Ctrl+C.
+
+### Doğrulanmış Core paketinden aynı makinede HTTPS sohbeti
+
+Yeni kaynak arşivinde yalnız dört HTTPS sohbet dosyası bulunur; özel anahtar,
+sertifika, kullanıcı verisi ve cihaz listesi arşive girmez. Eski arşivler bu
+komutla başlatılmaz; kendi eski kaynak doğrulama akışları değişmez.
+
+Önce güvenilen arşiv özetini kontrol et ve arşivi yalnız servis kullanıcısının
+yazabildiği, 0700 izinli yeni bir dizine çıkar. Core’un ayrı loopback sohbet
+kanalı ve tarayıcının güvendiği **127.0.0.1 IP SAN** içeren TLS sertifikası
+önceden hazırlanmış olmalı. Çıkarılmış paketten değil, **güvenilen araç
+klasöründeki** komuttan başlat:
+
+```sh
+python3.13 -B /YOL/GUVENILIR/oci_a1_launch_local_https.py \
+  --stage-dir "$HAZIRLIK" --commit "$COMMIT" \
+  --bundle-manifest-sha256 "$GUVENILEN_KAYNAK_MANIFEST_SHA256" \
+  --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+  --core-key-file /guvenli/core-key --devices /guvenli/devices.json
+```
+
+Kaynak manifest özeti bağımsız, güvenilen kayıttan alınır; aday dizini
+özetinden farklıdır. Anahtar ve cihaz listesi paketin dışında, servis
+kullanıcısına ait 0600 kipli normal dosyalar olmalı. Tarayıcıda
+`https://127.0.0.1:8443/` adresini yalnız aynı makinede aç. Tarayıcıya Core
+veya Owner anahtarını verme; yalnız ayrı cihaz anahtarı kullanılır. Komut,
+kurulum ya da Core/Ollama başlatma yapmaz, ağdan erişim açmaz. Başka
+cihaza, tünele veya ters vekile sunma. İşin bitince Ctrl+C.
+
+### Derlenmiş AURA arayüzüyle cihaz sohbeti
+
+Yukarıdaki aynı-makine HTTPS başlatıcıya, aynı commit'teki eşleştirilmiş
+`AURA-A1-WEB.zip` dosyasını `--stock-web-bundle`, bağımsız doğruladığın
+Web ZIP SHA-256 değerini `--stock-web-sha256` ile ekle.
+Başlatıcı çalıştıktan sonra `https://127.0.0.1:8443/cihaz` yolunu aç
+(portu değiştirdiysen yeni portu kullan). Bu aynı AURA Web derlemesinin
+yalnız cihaz sohbeti görünümüdür. Ayrı cihaz anahtarı gerekir. Owner
+uygulaması, görevler, araçlar, kamera ve mikrofon çalıştırılmaz; yalnızca
+sabit `/chat/reply` akışına bağlanır. Anahtar ve sohbet bu sekme dışına
+kaydedilmez. Önceki basit HTTPS metin istemcisi `/` adresinde değişmez.
+Statik ZIP tek başına yine Core'a bağlanmaz. Bu yerel çalışma, başka
+cihazla eşleme, internete açma veya Oracle kurulumu değildir.
+
+### Tek komutla aynı makinede birleşik Core + Web'i aç
+
+Bu seçenek önceki sentetik provadan farklıdır: doğrulanmış çiftin
+Core girişini ve Web arşivini tek komutla aynı makinede açar; mevcut
+**yerel** Ollama hizmetindeki kurulu modeli kullanır. Python ortamına
+Core'un kilitli bağımlılıklarını önceden kur. Paket/model indirmez,
+servis kurmaz veya var olan bir Core’u devralmaz. Bu yalnız metin profilinde
+Core harici MCP sağlayıcıları başlatmaz. Core ve Ollama loopback
+sınırında kalır. Cihaz kayıt dosyası, tarayıcının güvendiği 127.0.0.1 IP SAN
+içeren TLS sertifikası ve özel anahtarı önceden hazırlanmış olmalı.
+Anahtar ve cihaz kayıt dosyası servis hesabına ait, 0600 kipli normal
+dosyalar olmalı.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_launch_pair.py \
+  --directory "$ADAY_DIZINI" --commit "$COMMIT" --index-sha256 "$ADAY_SHA256" \
+  --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+  --devices /guvenli/devices.json --model qwen3:4b-instruct-2507-q4_K_M
+```
+
+TLS sertifikasını ayrı bir CA imzaladıysa bu CA sertifikasını
+`--trust-ca` ile ekle; TLS denetimini kapatma. Portlar varsayılan olarak
+Core 8000, HTTPS 8443, Ollama 11434'tür; değiştirmek için `--core-port`,
+`--port`, `--ollama-port` kullan. Komut tamamlanmış hazır bildirimi verince
+aynı makinede `https://127.0.0.1:8443/cihaz` yolunu aç ve yalnız cihaz
+anahtarını gir. Core ve geçit için geçici gizli anahtarlar oluşturulur;
+Owner ve servis anahtarı tarayıcıya verilmez. Ctrl+C'de veya bileşenlerden
+biri kapanırsa çift birlikte kapanır. Core'un geçici durumu temizlenir.
+Yalnız açıkça verdiğin `--tasks-dir` ve `--saved-chat-dir` özel dizinlerde
+istemcinin bilerek kaydettiği veriler kapanıştan sonra da durur.
+
+Otomatik çalıştırma için `--check` seçeneğini kullan; hazır kontrolünden
+sonra iki süreci kapatır. Gerçek model üzerinden tek sabit Türkçe
+deneme sorusu göndermek için ayrıca `--accept-device-key-file` ile bu
+hesaba ait 0600 kipli **cihaz** anahtarı dosyasını belirt. Sonuçta yalnız
+ilk metin ve toplam süre yazılır; anahtar veya yanıt metni yazılmaz.
+Kontrol yalnızca tamamlanan metin akışını doğrular; model kalitesi,
+ses, uzaktan erişim, gerçek OCI kurulumu veya cihaz kabulü değildir.
+
+### Cihaz sohbet kayıtlarını ve kişisel görevleri geri al
+
+Bu işlem `/cihaz` görüşme parçalarının ve görev listesinin isteğe bağlı
+JSON depolarına özeldir. Core SQLite, PostgreSQL, model, TLS anahtarı,
+Owner anahtarı, cihaz oturum kaydı veya cihaz anahtarını taşımaz.
+Bu veriler silinmedikçe yeni oturumlar, aynı sunucu hesap kimliğine
+yetkilendirildiklerinde ancak listeyi açıkça açarlarsa geri yüklenen
+kayıtları görebilirler. Başka hesaplara otomatik açma veya eşitleme yoktur.
+
+Aynı Linux servis kullanıcısıyla, kaynaklardan ayrı 0700 izinli bir üst
+dizin hazırla. Yedekleme her depoda geçitle aynı kilidi kullanır; meşgul
+bir depoyu kısmen kopyalamaz. İki bayrağı birden veya sadece kullandığın
+tek depoyu sağlayabilirsin. Geçitte bu dizinler yalnız kendi kayıtlarına
+ayrılmış olmalı:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py backup \
+  --tasks-dir "$TASKS_DIR" --saved-chat-dir "$SAVED_CHAT_DIR" \
+  --target "$OZEL_UST_DIZIN/cihaz-yedegi"
+```
+
+Çıktıdaki `fingerprint` değerini bağımsız, güvenilir bir kayda al.
+Yedek içerikleri şifreli değildir; onları ve özet kaydını özel tut.
+Geri yükleme ne var olan geçidi değiştirir ne de dosyaların üzerine yazar:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py restore \
+  --source "$OZEL_UST_DIZIN/cihaz-yedegi" \
+  --expected-fingerprint "$GUVENILEN_CIHAZ_YEDEK_OZETI" \
+  --target "$OZEL_UST_DIZIN/cihaz-geri-alinan"
+```
+
+Sonucu kullanmak için, onaylı yerel başlatmada varsa
+`cihaz-geri-alinan/tasks` ve `cihaz-geri-alinan/saved-chat` dizinlerini
+seç; eski dizinleri sakla ve geri dönmek istersen sonraki başlatmada
+onları seç. Komut canlı bir geçidi yönlendirmez. Bu, uygulama sürümünün
+ve Core veritabanının birlikte geri alınması değildir.
+
+### Doğrulanmış ürünü özel Linux dizinine kur ve geri dön
+
+Kurulum, **henüz bulunmayan** bir dizine doğrulanmış Web ZIP'i ve Core
+ağacını yerleştirir. Üst dizin kurulum hesabına ait, bağlantısız ve 0700
+izinli olmalıdır. Bu komut sistem paketi, servis, Docker, model veya
+sertifika kurmaz; hiçbir port açmaz. Başlatmadan önce Core bağımlılıkları
+güvenilen Python ortamında, model de yerel Ollama'da hazır olmalıdır.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py install \
+  --prefix "$OZEL_UST_DIZIN/aura" --directory "$ADAY_DIZINI" \
+  --commit "$COMMIT" --index-sha256 "$ADAY_SHA256"
+
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py start \
+  --prefix "$OZEL_UST_DIZIN/aura" --index-sha256 "$ADAY_SHA256" \
+  --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+  --devices /guvenli/devices.json --model qwen3:4b-instruct-2507-q4_K_M
+```
+
+Her başlatma paketi ve Core ağacını yeniden denetler. TLS, cihaz ve
+veri dosyaları kurulum dizininin dışında kalır. Gerekirse mevcut
+başlatıcıdaki `--trust-ca`, `--tasks-dir`, `--saved-chat-dir`, portlar ve
+`--check` / `--accept-device-key-file` seçeneklerini aynı şekilde kullan.
+`status --prefix ...` seçili paketin kimliğini doğrular; çalışan süreç
+durumu göstermez. Varsayılan olarak sunucular yalnız 127.0.0.1 üzerinde çalışır.
+
+Yeni sürümü önceden `add` komutuyla (aynı `install` seçenekleri, bu
+kez yönetilen mevcut dizin) hazırla. Bu, çalışan ya da seçili ürünü
+değiştirmez. Durdurduktan sonra şu komutla **sonraki başlatmayı** seç:
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py activate \
+  --prefix "$OZEL_UST_DIZIN/aura" --commit "$YENI_COMMIT" \
+  --index-sha256 "$YENI_SHA256" --expect-active "$ESKI_SHA256"
+```
+
+Geri dönmek için aynı komutta eski commit ve özeti hedef olarak,
+yeni özeti `--expect-active` olarak ver. Ardından eski bağımsız özetle
+`start` çalıştır. Eski dosyalar silinmez; beklenen etkin özet uyuşmazsa
+atomik geçiş yapılmaz. Bu yalnız uygulama paketinin geri alınmasıdır:
+Core geçici çalışma alanı kapanınca temizlenir. Ayrı cihaz verisini,
+Ollama modelini, PostgreSQL'i ve canlı Oracle servisini değiştirmez.
+
+### Hizmeti sisteme dokunmadan hazırlama
+
+`stage-unit`, seçili özel kurulumun bağımsız paket özetini yeniden doğrular
+ve bir **kullanıcı servisi** dosyası hazırlar. Dosyayı aynı Linux servis
+hesabına ait 0700 izinli ayrı bir dizinde, önceden yokken üret. Kullanılan
+güvenilir Python ortamı, Core bağımlılıkları, yerel Ollama ve iptal edilebilir
+v1 cihaz kayıt dosyası hazır olmalı. Servis yollarını boşluksuz düz ASCII adlarla oluştur.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_install_pair.py stage-unit \
+  --prefix "$OZEL_UST_DIZIN/aura" --index-sha256 "$ADAY_SHA256" \
+  --target "$OZEL_SERVIS_DIZINI/aura-paired.service" \
+  --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+  --devices /guvenli/devices.json --model qwen3:4b-instruct-2507-q4_K_M
+
+systemd-analyze --user verify "$OZEL_SERVIS_DIZINI/aura-paired.service"
+```
+
+Araç dosyayı sisteme kopyalamaz, systemd'yi çağırmaz, servisi etkinleştirmez
+ve başlatmaz. Onaylı elle kurulumdan sonra kullanıcı servisi elle
+başlatılabilir; oturum açılışında başlatma ayrıca etkinleştirilirse
+`default.target` kullanılır. Doğrulama gerçek servis başlatması değildir. Dosya özel
+TLS ve oturum dosyalarının yalnız yollarını içerir; anahtar değeri veya
+kabul isteği eklemez. Açık özel ağ seçenekleri verilmedikçe Core, cihaz
+geçidi ve Ollama 127.0.0.1 sınırında kalır. Onaylı elle kurulumdan önce
+`start --check` ile gerçek yerel modeli ayrı ayrı sına.
+
+Hazır olduktan sonra alt süreç beklenmeden kapanırsa servis hata
+kodu 1 ile çıkar ve sınırlı sayıda yeniden başlatılabilir. Yönetilen
+kurulumun seçili kimliği değişirse eski servis kaydı yeni sürüme dönmez;
+başlangıç reddedilir ve otomatik tekrar yapılmaz. Sürüm seçimini onaylı
+olarak değiştirince doğru özetle başka özel bir dizinde yeni dosya üret.
+Geri dönüş için önce eski kurulu sürümü tekrar seç, sonra o sürüme
+sabitlenmiş servis dosyasını kullan. Canlı servis geçişi ve AURA verisinin
+geri yüklenmesi bu komutun dışında kalır.
+
+### İsteğe bağlı: onaylı özel IPv4 ağından cihaz sohbeti
+
+Varsayılan erişim yalnız aynı makinedir. Uygun güncel Core ve Web paketi
+çiftiyle, sunucuda zaten atanmış **tek** RFC1918 IPv4 adresi üzerinden
+cihaz arayüzüne bağlantı açmak için `start` veya `stage-unit` komutuna
+bu iki seçeneği birlikte ekle:
+
+```sh
+--private-ip 10.42.7.12 --private-network 10.42.7.0/24
+```
+
+Bu değerler örnektir. Sunucu adresini içeren /24 veya daha dar bir ağ
+kullan; uzak istemcinin gerçek bağlantı adresi de aynı ağda olmalıdır.
+Geçit yalnız seçili IP üzerinde HTTPS dinler. Core, Ollama ve Owner
+uçları 127.0.0.1'de kalır. Genel adres, geniş ağ, joker dinleme,
+DNS adı, ters vekil ve iletilmiş vekil başlıkları desteklenmez.
+`/cihaz` girişini, seçili IP ve portun **tam HTTPS adresinden** aç;
+eski kök arayüzü bu kipte sunulmaz.
+
+Aynı özel IP için IP SAN içeren bir TLS sertifikası, o sertifikaya
+güvenen tarayıcı ve cihazlar, güncel v1 cihaz kayıt dosyası ve her
+cihaz için ayrı süreli anahtar gerekir. Özel CA kullanıyorsan sunucunun
+kabul kontrolüne `--trust-ca` ver ve cihazlarda güveni ayrıca kur.
+Eski izin listesi ve süresi dolan/iptal edilmiş anahtarlar özel ağda
+kabul edilmez. Özel dinleyici açılmadan önce çevrimdışı TLS denetimi
+seçili IP'yi sertifikanın IP SAN alanında doğrular. Bu, telefonun veya
+tarayıcının sertifikaya güvendiği anlamına gelmez. Ürün kamera, mikrofon
+veya Owner yetkisi otomatik vermez.
+
+İnternetten yönlendirme, genel port açma, güvenlik kuralı, VPN,
+sertifika veya cihaz kurulumu otomatik yapılmaz. Özellikle Oracle
+VCN adresine telefondan doğrudan erişim varsayılmaz: istemcinin o
+onaylı özel ağa güvenli bir yolu olmalıdır. Bu ayar yalnız güvenilen
+özel ağ içindir; internete yayımlamak veya paketleri ters vekile
+çevirmek için kullanma. Cihazdan gerçek TLS ve sohbet kabulü ayrıca gerekir.
