@@ -13,6 +13,7 @@ try {
   const lateReply = new Promise(resolve => { finishLate = resolve; });
   await page.route(url => url.origin === origin && url.pathname.startsWith("/api/"), async route => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/assistant/respond/stream") return route.fulfill({ status: 404 });
     if (path === "/api/tasks/plan") {
       planning++;
       await new Promise(resolve => setTimeout(resolve, 110));

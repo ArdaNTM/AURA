@@ -155,6 +155,8 @@ def files_to_hash() -> list[Path]:
         ROOT / "aura-ui" / "tests" / "voice-model-text-browser-smoke.mjs",
         ROOT / "aura-ui" / "tests" / "voice-prefetch-speech.test.mjs",
         ROOT / "aura-ui" / "tests" / "voice-prefetch-browser-smoke.mjs",
+        ROOT / "aura-ui" / "tests" / "incremental-voice-browser.mjs",
+        ROOT / "aura-ui" / "tests" / "incremental-speech.test.mjs",
         ROOT / "aura-ui" / "tests" / "voice-review.test.mjs",
         ROOT / "aura-ui" / "tests" / "voice-review-send-browser-smoke.mjs",
         ROOT / "docs" / "22_IMPLEMENTATION" / "AURA_SES_METNI_INCELEME.md",
