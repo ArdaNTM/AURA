@@ -114,6 +114,17 @@ Bu salt okunur adım ham NDJSON gerektirmez. Tam dosya özeti, Parquet/ZSTD
 kontrol edilir. Başarı çıktısı yalnızca dosya özeti ve split sayılarını taşır.
 Bu bir dijital imza, kişisel veri taraması veya eğitim başlatma yetkisi değildir.
 
+Eğitim planından önce aynı komuta `--check-prompt-overlap` ekle. Tam konuşma
+özetleri farklı olsa bile aynı kullanıcı adımının iki kümeye sızmasını arar.
+Türkçe harf büyüklüğü, Unicode NFC ve boşluk farkları eşit sayılır; noktalama
+korunur. Dört sözcük ve 24 harf/rakamdan kısa genel ifadeler sayılmaz. Rapor
+yalnızca küme ve küme çifti başına toplam verir; istemleri, kayıt kimliklerini
+ve istem özetlerini yazmaz. Tekrar varsa veya bir kümede incelenebilecek hiç
+istem yoksa araç 3 döndürür; giriş doğrulanamazsa 2. İstemi ve bağlı
+konuşmaları aynı kümeye alarak yeni onaylı çıktı hazırla. Bu, yeniden
+yazılmış istemleri ya da anlamca eş örnekleri saptamaz.
+
+
 ### Onaylı Parquet ile yerel deneme planı
 
 Aşağıdaki adım eğitmen, model veya tokenizer başlatmaz ya da indirmez. Onaylı

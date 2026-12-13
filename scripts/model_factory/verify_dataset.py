@@ -2,11 +2,13 @@
 import argparse
 import hashlib
 import hmac
+from itertools import combinations
 import json
 import os
 from pathlib import Path
 import stat
 import sys
+import unicodedata
 
 import dataset_manifest as gate
 from prepare_dataset import (
@@ -25,6 +27,53 @@ MAX_ARTIFACT_BYTES = 192 * 1024 * 1024
 MAX_DECODED_BYTES = 192 * 1024 * 1024
 MAX_GROUPS = (gate.MAX_ROWS + BATCH_ROWS - 1) // BATCH_ROWS
 MAX_GROUP_BYTES = 16 * 1024 * 1024
+
+
+PROMPT_SPLITS = ("train", "validation", "test", "calibration")
+PROMPT_SPLIT_BITS = {name: 1 << index for index, name in enumerate(PROMPT_SPLITS)}
+MAX_DISTINCT_PROMPTS = 250_000
+TURKISH_LOWER = str.maketrans({"I": "ı", "İ": "i"})
+
+
+class PromptOverlap:
+    """Count repeated substantive user turns across splits, without retaining text."""
+
+    def __init__(self):
+        self.seen = {}
+        self.total_turns = 0
+        self.checked_turns = dict.fromkeys(PROMPT_SPLITS, 0)
+
+    def observe(self, split, messages):
+        for message in messages:
+            if message["role"] != "user":
+                continue
+            self.total_turns += 1
+            text = unicodedata.normalize("NFC", message["content"])
+            words = text.translate(TURKISH_LOWER).lower().split()
+            # Greetings, confirmations and other brief fragments can legitimately recur.
+            if len(words) < 4 or sum(ch.isalnum() for word in words for ch in word) < 24:
+                continue
+            self.checked_turns[split] += 1
+            digest = hashlib.sha256(" ".join(words).encode("utf-8")).digest()
+            if digest not in self.seen and len(self.seen) >= MAX_DISTINCT_PROMPTS:
+                raise gate.ValidationError("İstem taramasının bellek sınırı aşıldı; sonuç doğrulanmadı.")
+            self.seen[digest] = self.seen.get(digest, 0) | PROMPT_SPLIT_BITS[split]
+
+    def report(self):
+        pairs = tuple(combinations(PROMPT_SPLITS, 2))
+        masks = [(left + ":" + right, PROMPT_SPLIT_BITS[left] | PROMPT_SPLIT_BITS[right])
+                 for left, right in pairs]
+        overlaps = {key: 0 for key, _ in masks}
+        shared = 0
+        for split_mask in self.seen.values():
+            if split_mask & (split_mask - 1):
+                shared += 1
+                for key, mask in masks:
+                    if split_mask & mask == mask:
+                        overlaps[key] += 1
+        return {"checked_user_turns_by_split": self.checked_turns,
+                "skipped_short_user_turns": self.total_turns - sum(self.checked_turns.values()),
+                "distinct_overlapping_prompts": shared, "overlaps_by_split_pair": overlaps}
 
 
 def verify_footer(metadata):
@@ -105,6 +154,8 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("--expected-sha256", required=True, help="Hazırlama aşamasında kaydedilen tam dosya özeti")
     parser.add_argument("--allow-license", required=True, action="append")
+    parser.add_argument("--check-prompt-overlap", action="store_true",
+                        help="Kümeler arasında normalleştirilmiş, yeterince uzun kullanıcı istemi tekrarını engelle")
     args = parser.parse_args()
     try:
         import pyarrow as pa
@@ -112,17 +163,25 @@ def main():
     except ImportError:
         print("Model Factory ortamında PyArrow gerekli.", file=sys.stderr)
         return 2
+    overlap = PromptOverlap() if args.check_prompt_overlap else None
     try:
-        counts = verify(args.input, args.expected_sha256, set(args.allow_license), pa, pq)
+        counts = verify(args.input, args.expected_sha256, set(args.allow_license), pa, pq,
+                        observe=overlap.observe if overlap is not None else None)
     except gate.ValidationError as exc:
         print(exc, file=sys.stderr)
         return 2
     except (OSError, ValueError, pa.ArrowException):
         print("Parquet güvenli biçimde okunamadı.", file=sys.stderr)
         return 2
-    print(json.dumps({"status": "dataset_verified", "sha256": args.expected_sha256,
-                      "split_counts": counts}, sort_keys=True))
-    return 0
+    report = {"status": "dataset_verified", "sha256": args.expected_sha256, "split_counts": counts}
+    if overlap is not None:
+        report["prompt_overlap"] = overlap.report()
+        if report["prompt_overlap"]["distinct_overlapping_prompts"]:
+            report["status"] = "prompt_overlap_blocked"
+        elif any(not overlap.checked_turns[split] for split in counts):
+            report["status"] = "prompt_overlap_no_coverage"
+    print(json.dumps(report, sort_keys=True))
+    return 0 if report["status"] == "dataset_verified" else 3
 
 
 if __name__ == "__main__":

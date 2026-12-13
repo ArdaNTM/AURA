@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T02:10:48.509526+00:00",
-  "git_commit": "7d9ffbb9a9b42ed6567558573e22b18f04317881",
+  "generated_at": "2026-12-13T02:40:07.654069+00:00",
+  "git_commit": "5c07a80db8374f210d16c360c0e2ba62859c3ca1",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:e01bc287745003e8eb4f6069f0b8bd6315db75ec04f1c523585584e11b8be69a",
-  "file_count": 672,
+  "release_digest": "sha256:95e562b00c06216e86325cedeb4c4ac2bc1d29dafd0321179123771f9169c4d0",
+  "file_count": 677,
   "files": [
     {
       "path": ".gitattributes",
@@ -346,7 +346,7 @@
     },
     {
       "path": "aura-ui/src/components/MemoryReflectionPanel.tsx",
-      "sha256": "e671bb9849a191558693712b6c33ec3dc58c02b0d4c7b2fcfab45ebebcf95606"
+      "sha256": "24537c8d080fb45f81f9d670d9232acb3f680bfa612d2286e38364d855c3129f"
     },
     {
       "path": "aura-ui/src/components/OfflineImageExamplePanel.tsx",
@@ -666,7 +666,7 @@
     },
     {
       "path": "aura-ui/tests/memory-reflection-browser.mjs",
-      "sha256": "790532cdfba2ce38c677588e9681c791f7c5fce92ba8a749d29bad2be3ed0928"
+      "sha256": "f83b80516484ef00ebfa80c8de3395a88979fe8dd181eb9381b90dd8108c51af"
     },
     {
       "path": "aura-ui/tests/product-frame.test.mjs",
@@ -734,7 +734,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "0a159a476524ee8e55df414133b573ace4778107c933d5c53dfb1a98a60488da"
+      "sha256": "7d189fcee5cf1e18dbb9d537fc0b1727e1c4f6e4358cc46d8a29feb1438916a6"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -762,7 +762,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
-      "sha256": "0f880a12d79f58c7bf63b99b1b0e341deb1b949eaa0cb02a0d854b06a1b9a28d"
+      "sha256": "9da16225dcb616bd5419a3f5d52c899598270db830ec734b148174b7b5824f17"
     },
     {
       "path": "core/deployment/oci/oci_a1_state.py",
@@ -778,7 +778,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_verify_stage.py",
-      "sha256": "a0a28f3dc782919aae65f7bcbd0729bd81a208a9558c3f98966dabd62ca1e407"
+      "sha256": "bee61c12af86c431ae7e1eda1e500183d2b2edec840e81a95015e36b7a6ec54a"
     },
     {
       "path": "core/deployment/oci/oci_a1_web_bundle.py",
@@ -842,7 +842,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "2239a2b686942414c86984ae5bbc0e61ead393966adf76ed309349634ed24ec6"
+      "sha256": "65677b08591a44070b9f442b6c84312dd1c9dca03ae4901655114abf8f7f5da3"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2562,7 +2562,7 @@
     },
     {
       "path": "core/tests/test_oci_a1_source_bundle.py",
-      "sha256": "94b17ea6d000377da28125bc0b89e991e2364daa8cc436ac5bc064bc5feb5acd"
+      "sha256": "e71cf76f3254c8a8acb9f2151afe779ee1c5d57e6b0840ad507666516d3bfb84"
     },
     {
       "path": "core/tests/test_oci_a1_state.py",
@@ -2663,6 +2663,26 @@
     {
       "path": "scripts/launch-aura-desktop.ps1",
       "sha256": "5f0fa6526427aa9fdc75b4a98d62004a3c796409e9a4d2a3acaaaaa8265e4607"
+    },
+    {
+      "path": "scripts/local_chat_demo/demo.css",
+      "sha256": "7e3b68312ff2788c07014766af0a12c801a8c43502ed6ba64b51548b217737e2"
+    },
+    {
+      "path": "scripts/local_chat_demo/demo.js",
+      "sha256": "946218cf5cf6c19f04560aa93e9d4233079262e12060c4f919699ed1ba081fa9"
+    },
+    {
+      "path": "scripts/local_chat_demo/local_http.py",
+      "sha256": "af3c95d9b6edbe7836cb8b76cad247d12f7450b6f2ac6f0ea5879f5224422b82"
+    },
+    {
+      "path": "scripts/local_chat_demo/preview.html",
+      "sha256": "67ac1b26c74b3f549d5382646aa4dc6acd6ffd74683b7309d53ffe0483dec857"
+    },
+    {
+      "path": "scripts/local_chat_demo/preview.py",
+      "sha256": "b8b4c2605629b74a34e556d711c65e820bf02611d9fa6c8b33025fec520dc00e"
     },
     {
       "path": "scripts/offline-hand-asset-pins.json",

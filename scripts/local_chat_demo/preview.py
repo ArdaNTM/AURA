@@ -10,7 +10,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from aura_device_chat import ConversationError, _credential, _port, ask
 
-from serve import DemoHandler, ROOT
+from local_http import DemoHandler, ROOT
 
 
 class PreviewHandler(DemoHandler):
@@ -41,7 +41,7 @@ class PreviewParser(argparse.ArgumentParser):
 def main() -> int:
     parser = PreviewParser(description="AURA: tek kullanıcılı yerel tarayıcı sohbet önizlemesi")
     parser.add_argument("--preview", action="store_true", required=True,
-                        help="Yerel test arayüzünü açıkça başlat")
+                        help="Yerel metin önizlemesini açıkça başlat")
     parser.add_argument("--core-port", type=_port, default=8000, help="Aynı makinede çalışan Core portu")
     # Default to an ephemeral port to avoid taking over the existing demo.
     args = parser.parse_args()

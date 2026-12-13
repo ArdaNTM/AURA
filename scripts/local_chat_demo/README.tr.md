@@ -44,4 +44,5 @@ Core’da başlayıp devam eden bir çıkarımı iptal etmez.
 İşin bitince terminalde Ctrl+C. Telefon/tablet erişimi, cihaz veya kullanıcı
 kimliği, çok kullanıcılı bir sunucu, ters vekil, tünel ve LAN erişimi için
 değildir. Aynı bilgisayardaki güvenmediğin kullanıcılar veya işlemler varsa
-yalnız terminal istemcisini kullan. Sürüm arşivlerine dahil değildir.
+yalnız terminal istemcisini kullan. Sabit yanıtlı demo arşive girmez;
+yalnızca bu isteğe bağlı önizleme ve gerekli dosyaları A1 kaynak paketinde bulunur.
