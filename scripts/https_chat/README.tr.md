@@ -1,0 +1,35 @@
+# AURA HTTPS sohbeti — yerel başlangıç sürümü
+
+Bu komut var olan AURA Core’un ayrı metin kanalını gerçek HTTPS üzerinden
+kullanır; model Core’da seçilir. Core ve Ollama 127.0.0.1’de kalır. Yalnız
+güvenilen makineye bağlanır. Bu prototipi dış ağa, tünele veya ters vekile
+açma: genel amaçlı bir üretim sunucusu olarak henüz kabul edilmedi. Mevcut
+Core’u veya modelini kurmaz, başlatmaz, yeniden yapılandırmaz.
+
+1. Core’un ayrı sohbet kanalını aç ve Owner anahtarından bağımsız
+   `aura-chat-...` anahtarını yalnız servis hesabının okuyabileceği mevcut
+   bir yerel dosyaya koy (`0600`); anahtarı komuta veya tarayıcıya girme.
+2. Servis hesabı terminalinde `python3 -B scripts/https_chat/gateway.py new-device`
+   çalıştır. Çıkan **cihaz anahtarını** yalnız yetkili kullanıcıya güvenli
+   bir yoldan ver. Yalnız **SHA-256 özetini** 0600 izinli cihaz dosyasına
+   ekle: `{"device_sha256":["<64 küçük hex karakter>"]}`. Her cihaz için ayrı
+   anahtar üret. Bu işlem otomatik yetki vermez.
+3. Yerelde tarayıcının güvendiği ve 127.0.0.1 IP SAN’ı olan bir sertifikayla:
+
+   ```sh
+   python3 -B scripts/https_chat/gateway.py serve \
+     --cert /guvenli/tls.crt --tls-key /guvenli/tls.key \
+     --core-key-file /guvenli/core-key --devices /guvenli/devices.json
+   ```
+
+4. Aynı makinede `https://127.0.0.1:8443/` aç, yalnız cihaz anahtarını yaz ve
+   Türkçe mesaj gönder. Sertifika doğrulamasını atlama. Sekme kullanıcı
+   anahtarını veya sohbeti dosyaya yazmaz; **Anahtarı ve sohbeti temizle**
+   bu sekmedeki değerleri siler.
+5. Cihazı iptal etmek için özetini özel cihaz dosyasından kaldır. Değişikliği
+   0600 izinli geçici dosya üzerinden atomik olarak uygula. Yeniden başlatma
+   gerekmez. İptal, Core’a ulaşmış çıkarımı durdurmaz; ağ geçidi yanıtı
+   göndermeden önce izni yeniden kontrol eder.
+
+Uç yalnızca metin sohbeti sunar. Streaming, ortak hafıza, kalıcı görevler,
+cihazlar arası erişim, ana AURA arayüzü ve Oracle kurulumu bu sürümde yoktur.

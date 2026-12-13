@@ -1,0 +1,234 @@
+"""TLS-only, conversation-only gateway; no Owner, tools, or generic proxy."""
+from __future__ import annotations
+
+import argparse
+from hashlib import sha256
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import re
+import secrets
+import ssl
+import stat
+import sys
+import threading
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))
+from aura_device_chat import ConversationError, _SERVICE_KEY, _port, _unique_pairs, ask
+
+DEVICE_KEY = re.compile(r"aura-web-[A-Za-z0-9_-]{43}")
+DIGEST = re.compile(r"[0-9a-f]{64}")
+ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javascript")}
+MAX_BODY = 17000
+
+
+def private_bytes(path: Path) -> bytes:
+    # Only the gateway service user may read or replace its configuration.
+    import os
+    flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Özel yapılandırma dosyası gerekli.")
+        data = stream.read(8193)
+    if len(data) > 8192:
+        raise ValueError("Yapılandırma çok büyük.")
+    return data
+
+
+def allowed(path: Path, key: str) -> bool:
+    if DEVICE_KEY.fullmatch(key) is None:
+        return False
+    try:
+        values = json.loads(private_bytes(path), object_pairs_hook=_unique_pairs)
+        if (not isinstance(values, dict) or set(values) != {"device_sha256"}
+                or not isinstance(values["device_sha256"], list) or len(values["device_sha256"]) > 32
+                or any(not isinstance(item, str) or DIGEST.fullmatch(item) is None
+                       for item in values["device_sha256"])):
+            return False
+        digest = sha256(key.encode("ascii")).hexdigest()
+        return any(hmac.compare_digest(digest, item) for item in values["device_sha256"])
+    except (OSError, ValueError, RecursionError):
+        return False
+
+
+class Gateway(ThreadingHTTPServer):
+    daemon_threads = True
+    def __init__(self, address, context):
+        super().__init__(address, Handler)
+        self.context = context
+        self.slots = threading.BoundedSemaphore(16)
+        self.inference = threading.BoundedSemaphore(1)
+
+    def verify_request(self, request, client_address):
+        return self.slots.acquire(blocking=False)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            request.settimeout(4)
+            with self.context.wrap_socket(request, server_side=True) as conn:
+                # The fixed upstream client has its own inference timeout.
+                self.finish_request(conn, client_address)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self.shutdown_request(request)
+            self.slots.release()
+
+    def handle_error(self, request, client_address):
+        pass
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+    def send_data(self, code, payload, kind="application/json"):
+        self.send_response(code)
+        for k, v in {
+            "Content-Type": kind + "; charset=utf-8",
+            "Content-Length": str(len(payload)),
+            "Cache-Control": "no-store",
+            "Strict-Transport-Security": "max-age=31536000",
+            "Referrer-Policy": "no-referrer",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; script-src 'self'; connect-src 'self'; "
+                                       "base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+            "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+        }.items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(payload)
+
+    def reply(self, code, payload):
+        self.send_data(code, json.dumps(payload, ensure_ascii=False).encode("utf-8"))
+
+    def fail(self, code):
+        self.reply(code, {"error": "AURA sohbet isteği tamamlanamadı."})
+
+    # Keep errors fixed even if the HTTP server rejects malformed syntax.
+    def send_error(self, code, message=None, explain=None):
+        self.fail(code)
+
+    def correct_host(self):
+        return (self.headers.get_all("Host") == [self.server.host]
+                and self.headers.get("Sec-Fetch-Site") not in {"cross-site", "same-site"}
+                and not any(k.lower() == "forwarded" or k.lower().startswith("x-forwarded-")
+                            for k in self.headers))
+
+    def do_GET(self):
+        if not self.correct_host():
+            self.fail(403)
+        elif self.path not in ASSETS:
+            self.fail(404)
+        else:
+            name, mime = ASSETS[self.path]
+            self.send_data(200, (ROOT / name).read_bytes(), mime)
+
+    def do_POST(self):
+        length = self.headers.get_all("Content-Length", [])
+        if (len(length) != 1 or re.fullmatch(r"[0-9]{1,5}", length[0]) is None
+                or not 1 <= int(length[0]) <= MAX_BODY):
+            self.fail(413)
+            return
+        if "Transfer-Encoding" in self.headers:
+            self.fail(415)
+            return
+        try:
+            raw = self.rfile.read(int(length[0]))
+            if len(raw) != int(length[0]):
+                raise ValueError("Incomplete body")
+        except (ValueError, TimeoutError):
+            self.fail(422)
+            return
+        if not self.correct_host() or self.headers.get_all("Origin") != ["https://" + self.server.host]:
+            self.fail(403)
+            return
+        if self.path != "/chat/reply":
+            self.fail(404)
+            return
+        auth = self.headers.get_all("Authorization", [])
+        key = auth[0][7:] if len(auth) == 1 and auth[0].startswith("Bearer ") else ""
+        if not allowed(self.server.devices, key):
+            self.fail(401)
+            return
+        if (self.headers.get_all("Content-Type") != ["application/json"]
+                or "Content-Encoding" in self.headers or "Transfer-Encoding" in self.headers):
+            self.fail(415)
+            return
+        if not self.server.inference.acquire(blocking=False):
+            self.fail(429)
+            return
+        try:
+            try:
+                data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+                if (len(raw) != int(length[0]) or not isinstance(data, dict)
+                        or set(data) != {"message"} or not isinstance(data["message"], str)
+                        or not 1 <= len(data["message"].strip()) <= 4000):
+                    raise ValueError("Invalid message")
+                data["message"].encode("utf-8")
+            except (ValueError, RecursionError, TimeoutError):
+                self.fail(422)
+                return
+            if not allowed(self.server.devices, key):
+                self.fail(401)
+                return
+            try:
+                reply = ask(self.server.core_port, self.server.core_key, data["message"])
+            except ConversationError:
+                self.fail(503)
+                return
+            if not allowed(self.server.devices, key):
+                self.fail(401)
+                return
+            self.reply(200, {"reply": reply.replace(key, "[gizli anahtar]")})
+        finally:
+            self.server.inference.release()
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, _message):
+        self.exit(2, "Geçersiz seçenek. Yardım için --help kullan.\n")
+
+
+def main():
+    parser = Parser(description="İsteğe bağlı AURA HTTPS sohbet ağ geçidi")
+    sub = parser.add_subparsers(dest="command", required=True, parser_class=Parser)
+    sub.add_parser("new-device", help="Yetkilendirilmemiş rastgele bir cihaz anahtarı üret")
+    serve = sub.add_parser("serve")
+    for flag in ("cert", "tls-key", "core-key-file", "devices"):
+        serve.add_argument("--" + flag, required=True, type=Path)
+    serve.add_argument("--port", type=_port, default=8443)
+    serve.add_argument("--core-port", type=_port, default=8000)
+    args = parser.parse_args()
+    if args.command == "new-device":
+        if not sys.stdout.isatty():
+            parser.exit(2, "Cihaz anahtarı yalnızca terminalde gösterilir.\n")
+        key = "aura-web-" + secrets.token_urlsafe(32)
+        print("Cihaz anahtarı:", key)
+        print("Cihaz izin listesine eklenecek SHA-256:", sha256(key.encode("ascii")).hexdigest())
+        return 0
+    try:
+        key = private_bytes(args.core_key_file).decode("ascii").strip()
+        if not _SERVICE_KEY.fullmatch(key):
+            raise ValueError("Ayrı sohbet anahtarı gerekli.")
+        private_bytes(args.devices)
+        private_bytes(args.tls_key)
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(args.cert, args.tls_key)
+        with Gateway(("127.0.0.1", args.port), context) as gateway:
+            gateway.host = "127.0.0.1" if args.port == 443 else f"127.0.0.1:{args.port}"
+            gateway.core_port, gateway.core_key, gateway.devices = args.core_port, key, args.devices
+            print(f"AURA HTTPS sohbeti: https://{gateway.host}/", flush=True)
+            gateway.serve_forever()
+    except KeyboardInterrupt:
+        return 0
+    except (ValueError, OSError):
+        parser.exit(2, "HTTPS ağ geçidi başlatılamadı; özel dosyaları ve sertifikayı kontrol et.\n")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
