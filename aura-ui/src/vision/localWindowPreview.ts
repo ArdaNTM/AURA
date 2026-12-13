@@ -1,16 +1,21 @@
-const MAX_SIDE = 1280;
+const MAX_SIDE = 8192;
+const MAX_PIXELS = 3840 * 2160;
 const FRAME_TIMEOUT_MS = 4000;
 
-export function fitWindowFrame(width: number, height: number) {
+export function fitWindowFrame(width: number, height: number, nativePixels = false) {
   if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height)
-    || width < 1 || height < 1 || width > 16384 || height > 16384) {
+    || width < 1 || height < 1 || width > 16384 || height > 16384
+    || (nativePixels && (width > MAX_SIDE || height > MAX_SIDE || width * height > MAX_PIXELS))) {
     throw new Error("Pencere görüntüsünün boyutu doğrulanamadı.");
   }
-  const scale = Math.min(1, MAX_SIDE / Math.max(width, height));
+  // Keep the captured raster native: resampling a whole window before crop
+  // would blend excluded pixels across a future disclosure boundary.
+  if (nativePixels) return { width, height };
+  const scale = Math.min(1, 1280 / Math.max(width, height));
   return { width: Math.max(1, Math.round(width * scale)), height: Math.max(1, Math.round(height * scale)) };
 }
 
-async function sampleFrame(stream: MediaStream, signal: AbortSignal): Promise<ImageData> {
+async function sampleFrame(stream: MediaStream, signal: AbortSignal, nativePixels: boolean): Promise<ImageData> {
   const video = document.createElement("video");
   video.muted = true;
   video.playsInline = true;
@@ -39,14 +44,16 @@ async function sampleFrame(stream: MediaStream, signal: AbortSignal): Promise<Im
       void video.play().catch(playbackError);
     });
     signal.throwIfAborted();
-    const size = fitWindowFrame(video.videoWidth, video.videoHeight);
+    const size = fitWindowFrame(video.videoWidth, video.videoHeight, nativePixels);
     const canvas = document.createElement("canvas");
     canvas.width = size.width;
     canvas.height = size.height;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Yerel önizleme tuvali açılamadı.");
-    context.drawImage(video, 0, 0, size.width, size.height);
-    return context.getImageData(0, 0, size.width, size.height);
+    try {
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Yerel önizleme tuvali açılamadı.");
+      context.drawImage(video, 0, 0, size.width, size.height);
+      return context.getImageData(0, 0, size.width, size.height);
+    } finally { canvas.width = canvas.height = 0; }
   } finally {
     video.pause();
     video.srcObject = null;
@@ -58,6 +65,7 @@ export async function captureWindowPreview(
   chooser: (options: DisplayMediaStreamOptions) => Promise<MediaStream>,
   signal: AbortSignal,
   sample = sampleFrame,
+  nativePixels = false,
 ): Promise<ImageData> {
   signal.throwIfAborted();
   const stream = await chooser({ video: { displaySurface: "window" }, audio: false });
@@ -68,7 +76,7 @@ export async function captureWindowPreview(
     if (video.length !== 1 || video[0].getSettings().displaySurface !== "window" || stream.getAudioTracks().length) {
       throw new Error("Yalnızca türü doğrulanmış tek bir uygulama penceresi seçilebilir.");
     }
-    const frame = await sample(stream, signal);
+    const frame = await sample(stream, signal, nativePixels);
     signal.throwIfAborted();
     return frame;
   } finally {
