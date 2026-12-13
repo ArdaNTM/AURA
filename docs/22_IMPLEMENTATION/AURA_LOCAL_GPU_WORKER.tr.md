@@ -189,6 +189,26 @@ Yalnız kayıtlı sonucu geri gönderme `--return-result-sha256` işlemi,
 GPU'ya bağlanmadığı için bu kirayı gerektirmez. Bu yöntem fiziksel toplam
 VRAM, tüm uygulamalar veya gerçek performans hakkında ölçüm değildir.
 
+### Kesinti sonrası kayıtlı iş durumuna bakma
+
+Ağ ve Ollama olmadan yerel iş dizinini incelemek için:
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py inspect --directory "$GPU_JOB_DIR" \
+  --request-sha256 "$REQUEST_SHA256" --model "$MODEL_TAG" --model-sha256 "$MODEL_SHA256"
+```
+
+Varsayılandan farklı kaynak bütçesi seçtiysen aynı dört sınırı ver.
+Çalışan dizininde ayrı claim kaydı yoktur; orada komut bağlam ve token
+sınırlarının çalışma anında uygulandığını yeniden kanıtlamaz.
+Komut yalnız özetleri ve doğrulanmış kayıt varlığını gösterir; istemi, yanıtı
+veya kanal anahtarını yazmaz. `claim_record_present=true` yalnızca teklifin
+ayrıldığını gösterir, GPU çalışmış demek değildir. Çalışan tarafında
+`result_file_present=true` ise yerelde tam sonuç var demektir, sunucunun
+aldığı anlamına gelmez. Çalışan çıktısındaki `result_sha256` değerini mevcut
+sonuç kurtarma komutlarının iki tarafına ver. Durum gözlemi yeni bir GPU işi
+başlatmaz ve kesinti sırasında henüz yazılmamış sonuç için tahmin yürütmez.
+
 ### Tek onaylı iş için sınırlı GPU beklemesi
 
 Yerel kirayı alan işin bitmesi yakındaysa yeni `pull` komutuna

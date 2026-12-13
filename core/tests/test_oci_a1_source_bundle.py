@@ -208,7 +208,7 @@ class A1SourceBundleTest(unittest.TestCase):
         help_run = subprocess.run([sys.executable, "-IB", str(stage / "scripts/local_gpu_exchange.py"), "--help"],
                                   capture_output=True, timeout=5)
         self.assertEqual(help_run.returncode, 0, help_run.stderr)
-        self.assertIn(b"{offer,pull}", help_run.stdout)
+        self.assertIn(b"{offer,pull,inspect}", help_run.stdout)
 
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux/openssl")
     def test_trusted_launcher_verifies_and_starts_extracted_loopback_https_gateway(self):

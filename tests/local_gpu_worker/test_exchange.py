@@ -206,6 +206,49 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(json.loads(out)["result_sha256"], json.loads(remote_out)["result_sha256"])
             self.assertEqual([path for path, _ in calls], COMPLETED_CALLS)
 
+    def test_inspect_pins_exact_recovery_sha_after_lost_tls_ack(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            p = Path(name)
+            key, recovery_key, cert, cert_sha, request_sha, args, offer = self.profile(p, drop="before")
+            flags = args[:args.index("--channel-port")]
+            def inspect(directory, *extra):
+                return subprocess.run([sys.executable, "-IB", SCRIPT, "inspect", "--directory", directory,
+                                       *flags, *extra], capture_output=True, text=True, timeout=5)
+
+            staged = inspect(p / "controller")
+            self.assertEqual(staged.returncode, 0, staged.stderr)
+            self.assertEqual(json.loads(staged.stdout), {"request_sha256": request_sha,
+                             "claim_record_present": False, "result_file_present": False})
+            worker = self.invoke(p / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(worker.returncode, 2, worker.stderr)
+            self.close_server(offer)
+
+            controller_state = inspect(p / "controller")
+            self.assertEqual(controller_state.returncode, 0, controller_state.stderr)
+            self.assertEqual(json.loads(controller_state.stdout), {"request_sha256": request_sha,
+                             "claim_record_present": True, "result_file_present": False})
+            wrong = inspect(p / "controller", "--context", "768")
+            self.assertEqual(wrong.returncode, 2)
+            self.assertEqual(wrong.stdout, "")
+            worker_state = inspect(p / "worker")
+            self.assertEqual(worker_state.returncode, 0, worker_state.stderr)
+            result_file = p / "worker" / "result.json"
+            expected = hashlib.sha256(result_file.read_bytes()).hexdigest()
+            self.assertEqual(json.loads(worker_state.stdout), {"request_sha256": request_sha,
+                             "claim_record_present": False, "result_file_present": True,
+                             "result_sha256": expected})
+            recovered = self.offer(p, recovery_key, cert, args, recover=expected)
+            returned = self.invoke(p / "worker", recovery_key, cert, cert_sha, port,
+                                   [*args, "--return-result-sha256", expected])
+            self.assertEqual(returned.returncode, 0, returned.stderr)
+            recovered.communicate(timeout=5)
+            controller_state = inspect(p / "controller")
+            self.assertEqual(controller_state.returncode, 0, controller_state.stderr)
+            self.assertEqual(json.loads(controller_state.stdout), {"request_sha256": request_sha,
+                             "claim_record_present": True, "result_file_present": True,
+                             "result_sha256": expected})
+            self.assertEqual([url for url, _ in calls], COMPLETED_CALLS)
+
     def test_return_existing_result_over_tls_without_repeating_inference(self):
         for drop in ("before", "after"):
             with self.subTest(drop=drop), tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):

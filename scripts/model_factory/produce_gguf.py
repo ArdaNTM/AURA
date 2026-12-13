@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
+import ctypes
+import errno
 import hashlib
 import hmac
 import json
@@ -91,35 +93,58 @@ def write_json(path: Path, obj: dict) -> None:
         f.write("\n")
 
 
+def rename_no_replace(src_parent: int, src: str, dst_parent: int, dst: str) -> None:
+    # Plain Linux rename may replace an empty destination directory, so no
+    # fallback is safe here. WSL2 Ubuntu ext4 supports RENAME_NOREPLACE.
+    rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+    if rename is None:
+        raise Invalid("Atomik çıktı yayını bu Linux ortamında desteklenmiyor.")
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(src_parent, os.fsencode(src), dst_parent, os.fsencode(dst), 1) != 0:
+        code = ctypes.get_errno()
+        if code in {errno.ENOSYS, errno.EINVAL, errno.EOPNOTSUPP, errno.EXDEV}:
+            raise Invalid("Bu yerel dosya sistemi üzerine yazmadan atomik çıktı yayını desteklemiyor.")
+        raise OSError(code, os.strerror(code), dst)
+
+
 @contextmanager
 def publish_dir(target: Path):
-    # Exclusive publication slot. Prepare files in private sibling scratch;
-    # copy nothing to the slot until the operation has successfully finished.
+    # On a crash there can be private scratch, but the final name is either
+    # absent (retry is safe) or contains the complete finished package.
     parent = trusted_dir(target.parent)
     if target.name in {"", ".", ".."}:
         raise Invalid("Yeni bir çıktı dizini adı gerekli.")
     target = parent / target.name
-    target.mkdir(mode=0o700)
+    if target.exists() or target.is_symlink():
+        raise FileExistsError(errno.EEXIST, "Çıktı zaten var; üzerine yazılmadı.", target.name)
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    parent_fd = os.open(parent, dir_flags)
     try:
         with tempfile.TemporaryDirectory(prefix=".aura-gguf-", dir=parent) as tmp:
-            stage = Path(tmp)
+            stage = Path(tmp) / "publish"
+            stage.mkdir(mode=0o700)
             yield stage
-            # The directory was exclusively created. Publish manifest last.
-            for path in sorted(stage.iterdir(), key=lambda p: p.name in {MANIFEST, PREPARATION, ".aura-merge.json"}):
+            for path in stage.iterdir():
                 if path.name.startswith(".private-"):
+                    path.unlink()
                     continue
-                out = target / path.name
-                if out.exists() or out.is_symlink():
-                    raise Invalid("Çıktı değişti; hiçbir dosyanın üzerine yazılmadı.")
-                # Files are regular and created by our fixed local tools.
-                os.link(path, out, follow_symlinks=False)
-    except BaseException:
-        # Never delete files that may have appeared in the reserved slot.
-        try:
-            target.rmdir()
-        except OSError:
-            pass
-        raise
+                with open_regular(path, MAX_FILE) as stream:
+                    os.fsync(stream.fileno())
+            stage_fd = os.open(stage, dir_flags)
+            try:
+                os.fsync(stage_fd)
+            finally:
+                os.close(stage_fd)
+            stage_parent_fd = os.open(tmp, dir_flags)
+            try:
+                rename_no_replace(stage_parent_fd, stage.name, parent_fd, target.name)
+                os.fsync(parent_fd)
+                os.fsync(stage_parent_fd)
+            finally:
+                os.close(stage_parent_fd)
+    finally:
+        os.close(parent_fd)
 
 
 def git_output(path: Path, *args: str) -> str:

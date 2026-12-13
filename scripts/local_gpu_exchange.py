@@ -387,16 +387,38 @@ def pull(args, fd, auth):
     return delivered
 
 
+def inspect(args, fd):
+    # This local check reports only durable evidence in the selected directory.
+    # A worker's result is not proof of receipt by the controller.
+    approved_input(fd, args.request_sha256)
+    claimed = present(fd, CLAIM)
+    if claimed:
+        raw = read_at(fd, CLAIM, CLAIM_LIMIT)
+        require(hmac.compare_digest(raw, encode(claim_record(args))),
+                "Kalıcı iş kaydının kimliği veya kaynak sınırı eşleşmedi.")
+    report = {"request_sha256": args.request_sha256, "claim_record_present": claimed,
+              "result_file_present": False}
+    if present(fd, RESULT):
+        raw = read_at(fd, RESULT, LIMIT)
+        result_sha = digest(raw)
+        # Accept the exact legacy format only where explicit recovery does.
+        args.recover_result_sha256 = result_sha
+        check_result(raw, args)
+        report.update(result_file_present=True, result_sha256=result_sha)
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description="Tek onaylı GPU işini kapalı HTTPS kanalında taşı.")
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("offer", "pull"):
+    for name in ("offer", "pull", "inspect"):
         p = sub.add_parser(name)
         p.add_argument("--directory", type=Path, required=True)
-        p.add_argument("--channel-key-file", type=Path, required=True)
-        p.add_argument("--channel-port", type=number(1, 65535), required=True)
-        p.add_argument("--offer-host-port", type=number(1, 65535),
-                       help="Tünel yerel portu farklıysa teklif tarafının gerçek portu.")
+        if name != "inspect":
+            p.add_argument("--channel-key-file", type=Path, required=True)
+            p.add_argument("--channel-port", type=number(1, 65535), required=True)
+            p.add_argument("--offer-host-port", type=number(1, 65535),
+                           help="Tünel yerel portu farklıysa teklif tarafının gerçek portu.")
         p.add_argument("--request-sha256", type=pin, required=True)
         p.add_argument("--model", required=True)
         p.add_argument("--model-sha256", type=pin, required=True)
@@ -410,7 +432,7 @@ def main():
             p.add_argument("--offer-seconds", type=number(10, 300), default=180)
             p.add_argument("--recover-result-sha256", type=pin,
                            help="İsteği açmadan yalnız sabitlenmiş eski sonucu kabul et.")
-        else:
+        elif name == "pull":
             p.add_argument("--trust-ca", type=Path, required=True)
             p.add_argument("--server-cert-sha256", type=pin, required=True)
             p.add_argument("--port", type=number(1, 65535), default=11434, help="Yerel Ollama portu.")
@@ -436,6 +458,11 @@ def main():
             "Yeni iş için ortak --gpu-lease-dir gerekli.")
     require(args.action != "pull" or args.return_result_sha256 is None or not args.gpu_wait_seconds,
             "Kayıtlı sonuç gönderiminde GPU beklemesi yapılamaz.")
+    if args.action == "inspect":
+        with directory(args.directory) as fd:
+            result = inspect(args, fd)
+        sys.stdout.write(encode(result).decode("utf-8"))
+        return 0
     args.channel_host = f"{HOST}:{args.offer_host_port or args.channel_port}"
     auth = private_token(args.channel_key_file)
     previous = signal.signal(signal.SIGALRM, timeout_handler)

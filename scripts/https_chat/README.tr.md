@@ -131,3 +131,23 @@ Eski izin listesi, süresi dolan veya iptal edilen anahtar bu listeyi açamaz.
 Bu bölüm salt okunurdur; cihaz anahtarları, özetleri ve Owner bilgileri
 gösterilmez. Yeni anahtar verme, değiştirme veya iptal yalnız mevcut
 `issue-session` ve `revoke-session` operatör komutlarıyla yapılır.
+
+Yeni cihaza veya `--accept-device-key-file` kullanan yerel kurulum
+kontrolüne anahtar vermek için operatör doğrudan **henüz bulunmayan**
+bir özel dosya oluşturabilir:
+
+```sh
+python -IB scripts/https_chat/gateway.py issue-session \
+  --registry /guvenli/v1-cihazlar.json --device kurulum-kontrolu --seconds 600 \
+  --key-file /guvenli/ozel-anahtarlar/kurulum-kontrolu.key
+```
+
+Hedefin üst dizini aynı operatör hesabına ait, bağlantısız ve 0700,
+dosya ise 0600 kipindedir. Çıktıda anahtar gösterilmez; dosyayı
+paylaşma veya günlük sistemine ekleme. Eski dosya üzerine yazılmaz.
+Aynı cihaz adıyla yeni bir dosyaya başarılı üretim eski anahtarı
+hemen devre dışı bırakır; farklı cihazlar etkilenmez. Bir işlem
+zorla yarıda kesilirse, yeni dosya bulunması tek başına etkin
+olduğunu kanıtlamaz. Geçidi değiştirmez veya bir cihazla bağlantı
+kurmaz. `--key-file` olmadan, anahtar yalnız etkileşimli terminalde
+gösterilir.

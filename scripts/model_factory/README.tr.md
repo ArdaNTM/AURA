@@ -177,6 +177,16 @@ sonra özel hazırlığa dokunmadan yeni bir aktarım dizinine tekrar deneyebili
 `--runtime-context` değerini değiştirebilirsin. Aktarım için yalnız ikinci
 komutun yayımladığı dizini kullan. Tek seferlik `gguf quantize` akışı da çalışır.
 
+Birleştirme ve GGUF çıktısı, (özel geçici dosyaları ayırdıktan sonra)
+aynı yerel dosya sisteminde tek atomik adımda yayımlanır. İşlem yayın
+öncesi zorla kesilirse aynı `--output` yoluyla yeniden deneyebilirsin;
+tamamlanmış ya da başkası tarafından oluşturulmuş bir hedefin üzerine
+yazılmaz. Zorla sonlandırma hedefin üst dizininde özel, gizli
+`.aura-gguf-*` çalışma kalıntısı bırakabilir. Bu dizini aktarım çıktısı
+olarak kullanma ve aktif üretim sürerken dokunma. `quantize-prepared`
+ile yeniden denerken önceki doğrulanmış BF16/imatrix hazırlığını aynen
+kullanabilirsin.
+
 ### 4B modelden önce gerçek CUDA çalıştırma denemesi
 
 Owner, mevcut D: üzerindeki ayrı `AURA-Model-Factory` WSL2 ortamında ve

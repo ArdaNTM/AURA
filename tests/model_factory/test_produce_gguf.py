@@ -68,7 +68,7 @@ class ProduceGgufTest(unittest.TestCase):
     def test_publication_does_not_replace_existing_or_expose_scratch(self):
         target = self.root / "target"
         with produce.publish_dir(target) as stage:
-            self.assertEqual(list(target.iterdir()), [])
+            self.assertFalse(target.exists())
             (stage / "normal").write_bytes(b"ready")
             (stage / ".private-calibration.txt").write_bytes(b"private")
         self.assertEqual([x.name for x in target.iterdir()], ["normal"])
@@ -84,6 +84,47 @@ class ProduceGgufTest(unittest.TestCase):
                 (stage / "partial.tmp").write_bytes(b"incomplete")
                 raise produce.Invalid("failed")
         self.assertFalse(target.exists())
+
+    def test_concurrent_destination_is_not_replaced_even_if_empty(self):
+        target = self.root / "target"
+        with self.assertRaises(FileExistsError):
+            with produce.publish_dir(target) as stage:
+                (stage / "normal").write_bytes(b"ready")
+                target.mkdir(mode=0o700)
+                original = target.stat().st_ino
+        self.assertEqual(target.stat().st_ino, original)
+        self.assertEqual(list(target.iterdir()), [])
+
+    @unittest.skipUnless(sys.platform == "linux", "Atomic GGUF publication requires Linux")
+    def test_sigkill_leaves_final_name_free_for_same_output_retry(self):
+        import select
+        import signal
+
+        target = self.root / "target"
+        script = """
+import sys
+import time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import produce_gguf as produce
+with produce.publish_dir(Path(sys.argv[2])) as stage:
+    (stage / ".private-calibration.txt").write_bytes(b"interrupted")
+    (stage / "partial.gguf").write_bytes(b"partial")
+    print("weight-write-started", flush=True)
+    time.sleep(120)
+"""
+        with subprocess.Popen([sys.executable, "-B", "-c", script, str(SCRIPTS), str(target)],
+                              stdout=subprocess.PIPE) as proc:
+            try:
+                self.assertTrue(select.select([proc.stdout], [], [], 5)[0])
+                self.assertEqual(proc.stdout.readline(), b"weight-write-started\n")
+            finally:
+                proc.kill()
+                self.assertEqual(proc.wait(timeout=5), -signal.SIGKILL)
+        self.assertFalse(target.exists())
+        with produce.publish_dir(target) as stage:
+            (stage / "final.gguf").write_bytes(b"ready")
+        self.assertEqual({p.name for p in target.iterdir()}, {"final.gguf"})
 
     def test_wrong_base_or_pickle_refused_before_loading_runtime(self):
         base, adapter = (self.root / name for name in ("model", "adapter"))

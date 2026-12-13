@@ -298,6 +298,38 @@ def saved_write(directory, name, rows, *, tasks=False):
             pass
 
 
+def publish_session_key(output, key):
+    """Create one private file without following links or replacing any target."""
+    path = output.absolute()
+    parent = path.parent
+    if not path.name or parent.resolve(strict=True) != parent:
+        raise ValueError("Anahtar yolu 0700 izinli özel bir dizinde olmalı.")
+    directory = open_saved_dir(parent)
+    temporary = ".aura-device-key-" + secrets.token_hex(16)
+    published = False
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=directory)
+        try:
+            with os.fdopen(fd, "wb") as file:
+                file.write(key.encode("ascii") + b"\n")
+                file.flush()
+                os.fsync(file.fileno())
+            os.link(temporary, path.name, src_dir_fd=directory, dst_dir_fd=directory, follow_symlinks=False)
+            published = True
+        finally:
+            os.unlink(temporary, dir_fd=directory)
+        os.fsync(directory)
+    except BaseException:
+        try:
+            if published:
+                os.unlink(path.name, dir_fd=directory)
+                os.fsync(directory)
+        finally:
+            os.close(directory)
+        raise
+    return directory, path.name
+
+
 def session_command(args):
     """Update an owner-private registry without exposing an HTTP admin route."""
     import fcntl
@@ -314,7 +346,8 @@ def session_command(args):
     info = parent.stat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
         raise ValueError("Cihaz kayıt dizini bu hesaba ait ve 0700 kipli olmalı.")
-    if args.command == "issue-session" and not sys.stdout.isatty():
+    output = args.key_file if args.command == "issue-session" else None
+    if args.command == "issue-session" and output is None and not sys.stdout.isatty():
         raise ValueError("Yeni anahtar yalnızca etkileşimli terminalde gösterilir.")
     lock = parent / (path.name + ".lock")
     fd = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
@@ -345,6 +378,8 @@ def session_command(args):
                                              "expires": now + args.seconds})
         with NamedTemporaryFile(mode="wb", prefix=".aura-sessions-", dir=parent, delete=False) as out:
             staged = Path(out.name)
+            delivery = None
+            preserve_key = False
             try:
                 payload = (json.dumps(registry, separators=(",", ":"), sort_keys=True) + "\n").encode("ascii")
                 if len(payload) > 8192:
@@ -352,9 +387,14 @@ def session_command(args):
                 out.write(payload)
                 out.flush()
                 os.fsync(out.fileno())
+                if output is not None:
+                    delivery = publish_session_key(output, key)
                 if args.command == "init-sessions":
                     os.link(staged, path, follow_symlinks=False)
                 else:
+                    # An interrupted rename may already have activated this
+                    # key. Never delete its only copy after attempting the swap.
+                    preserve_key = True
                     os.replace(staged, path)
                 directory = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
                 try:
@@ -362,8 +402,20 @@ def session_command(args):
                 finally:
                     os.close(directory)
             finally:
-                staged.unlink(missing_ok=True)
-        if key is not None:
+                try:
+                    if delivery is not None:
+                        directory, name = delivery
+                        try:
+                            if not preserve_key:
+                                os.unlink(name, dir_fd=directory)
+                                os.fsync(directory)
+                        finally:
+                            os.close(directory)
+                finally:
+                    staged.unlink(missing_ok=True)
+        if output is not None:
+            print("Cihaz anahtarı özel dosyada oluşturuldu.")
+        elif key is not None:
             print("Cihaz sohbet anahtarı:", key)
         else:
             print("Cihaz kaydı güncellendi.")
@@ -1085,6 +1137,8 @@ def main():
                              dest="identity", required=True)
         if name == "issue-session":
             command.add_argument("--seconds", type=int, default=3600)
+            command.add_argument("--key-file", type=Path,
+                                 help="Anahtarı terminal yerine yeni bir 0600 kipli özel dosyaya yaz")
     sub.add_parser("new-device", help="Yetkilendirilmemiş rastgele bir cihaz anahtarı üret")
     serve = sub.add_parser("serve")
     for flag in ("cert", "tls-key", "core-key-file", "devices"):
