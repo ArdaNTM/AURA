@@ -223,7 +223,14 @@ PG_DEVICE_KEY_DOMAIN = b"aura-postgres-device-paired-aes-256-gcm-key-v1"
 PG_DEVICE_LIMIT = PG_LIMIT + PG_CLIP_LIMIT + 4096
 FILE_MIGRATION = "export-file-device-for-postgres"
 PG_ACTIONS = ("backup-postgres", "restore-postgres", "backup-postgres-clips", "restore-postgres-clips",
-              "backup-postgres-device", "restore-postgres-device", "verify-postgres-device")
+              "backup-postgres-device", "restore-postgres-device", "verify-postgres-device",
+              "check-postgres-device")
+PG_TARGET_CHECK = "check-postgres-device"
+
+
+class PostgresTargetMismatch(ValueError):
+    """The selected account does not match the authenticated recovery snapshot."""
+
 
 
 def pg_sealed_limit(clips, combined=False):
@@ -478,6 +485,20 @@ def pg_open_backup(args, artifact, encryption_key, *, sealed, clips, combined, d
     return raw, document(plaintext, args.account)
 
 
+def pg_check_target(store, account, expected):
+    """Read both declared tables atomically, without locking or changing account state."""
+    items = asyncio.run(pg_capture(store, account, combined=True))
+    actual = pg_device_document(pg_encode({"schema": PG_DEVICE_SCHEMA, "account": account, **items}), account)
+    # DB output is canonical by created_at/id. A backup may have been produced
+    # by legacy migration; compare rows (including timestamps), not JSON order.
+    def ordered(group):
+        return sorted(group, key=lambda row: (row[-1], row[1]))
+
+    if any(ordered(actual[name]) != ordered(expected[name]) for name in ("tasks", "clips")):
+        raise PostgresTargetMismatch("Hedef cihaz kayıtları doğrulanmış yedekle eşleşmiyor.")
+
+
+
 def pg_command(args):
     if not SESSION_ID.fullmatch(args.account):
         raise ValueError("Açık ve geçerli v1 sunucu hesap kimliği gerekli.")
@@ -519,12 +540,15 @@ def pg_command(args):
             rows = document(plaintext, args.account)
             raw = pg_seal(plaintext, encryption_key, clips=clips, combined=combined) if sealed else plaintext
             pg_write(target, raw, sealed=sealed)
+        elif args.action == PG_TARGET_CHECK:
+            pg_check_target(store, args.account, rows)
         else:
             asyncio.run(pg_insert(store, args.account, rows, clips=clips, combined=combined))
     except (store.driver.PostgresError, store.driver.InterfaceError, TimeoutError):
         raise ValueError("Yerel PostgreSQL isteği tamamlanamadı.") from None
-    return {"status": "backed_up" if exporting else "restored",
-            "scope": ("one_postgres_device_task_and_clip_account" if combined
+    status = ("backed_up" if exporting else "target_matches_backup" if args.action == PG_TARGET_CHECK
+              else "restored")
+    return {"status": status, "scope": ("one_postgres_device_task_and_clip_account" if combined
                       else "one_postgres_device_clip_account" if clips else "one_postgres_device_task_account"),
             "records": sum(map(len, rows.values())) if combined else len(rows),
             **({"groups": {name: len(group) for name, group in rows.items()}} if combined else {}),
@@ -577,7 +601,7 @@ def export_file_device(args):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Cihaz görevlerini ve sohbet kayıtlarını çevrimdışı yedekle.")
+    parser = argparse.ArgumentParser(description="Cihaz görevlerini ve kayıtlı sohbetleri yedekle, geri yükle veya doğrula.")
     commands = parser.add_subparsers(dest="action", required=True)
     save = commands.add_parser("backup")
     save.add_argument("--tasks-dir", type=Path)
@@ -617,9 +641,13 @@ def main():
             snapshot = backup(sources, args.target)
         else:
             snapshot = restore(args.source, args.target, args.expected_fingerprint)
-    except (ImportError, OSError, ValueError, OverflowError, RecursionError):
+    except (ImportError, OSError, ValueError, OverflowError, RecursionError) as exc:
         if args.action == FILE_MIGRATION:
             parser.exit(2, "Cihaz kayıtları dışa aktarılamadı. Hesabı, özel kaynak dizinlerini, ayrı anahtarı ve yeni .auraenc hedefini kontrol et.\n")
+        if args.action == PG_TARGET_CHECK:
+            if isinstance(exc, PostgresTargetMismatch):
+                parser.exit(3, "Hedef cihaz kayıtları doğrulanmış yedekle eşleşmiyor; cihazları henüz bağlama.\n")
+            parser.exit(2, "Hedef cihaz kayıtları sınanamadı; hesabı, özel yedeği, güvenilen özeti, anahtarı ve PostgreSQL okuma izinlerini kontrol et.\n")
         if args.action == "verify-postgres-device":
             parser.exit(2, "Cihaz yedeği doğrulanamadı; özel dosyaları, hesabı, anahtarı ve güvenilen özeti kontrol et.\n")
         if args.action in PG_ACTIONS:

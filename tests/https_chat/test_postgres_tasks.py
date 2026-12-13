@@ -395,6 +395,11 @@ class PostgresTaskAcceptance(unittest.TestCase):
                                                 "database": db, "user": "aura_device_recovery"}))
                     path.chmod(0o600)
 
+                combined_read = folder / "combined-read-pg.json"
+                combined_read.write_text(json.dumps({**json.loads(combined_target.read_bytes()),
+                                                     "user": "aura_device_recovery_read"}))
+                combined_read.chmod(0o600)
+
                 async def recovery_fixture():
                     async def connect(database):
                         return await asyncpg.connect(host="127.0.0.1", port=db_port, user="pgadmin",
@@ -402,6 +407,7 @@ class PostgresTaskAcceptance(unittest.TestCase):
                     admin = await connect("postgres")
                     try:
                         await admin.execute(f"CREATE ROLE aura_device_recovery LOGIN PASSWORD '{DB_PASSWORD}'")
+                        await admin.execute(f"CREATE ROLE aura_device_recovery_read LOGIN PASSWORD '{DB_PASSWORD}'")
                         await admin.execute("CREATE DATABASE aura_restore_combined")
                         await admin.execute("GRANT USAGE ON SCHEMA aura_device TO aura_device_recovery")
                         await admin.execute("GRANT SELECT ON aura_device.tasks_v1, aura_device.saved_clips_v1 TO aura_device_recovery")
@@ -413,6 +419,10 @@ class PostgresTaskAcceptance(unittest.TestCase):
                     await target.execute("GRANT USAGE ON SCHEMA aura_device TO aura_device_recovery")
                     await target.execute("GRANT SELECT, INSERT ON aura_device.tasks_v1 TO aura_device_recovery")
                     await target.execute("GRANT SELECT ON aura_device.saved_clips_v1 TO aura_device_recovery")
+                    await target.execute("GRANT USAGE ON SCHEMA aura_device TO aura_device_recovery_read")
+                    await target.execute(
+                        "GRANT SELECT ON aura_device.tasks_v1, aura_device.saved_clips_v1 TO aura_device_recovery_read"
+                    )
                     return target
 
                 async def combined_roundtrip():
@@ -452,6 +462,13 @@ class PostgresTaskAcceptance(unittest.TestCase):
                         changed.chmod(0o600)
                         tampered = [str(changed) if value == str(both) else value for value in offline_check]
                         self.assertEqual(verify_with("my-account", master, tampered).returncode, 2)
+                        target_check = [*cli, "check-postgres-device", "--config", str(combined_read),
+                                        "--source", str(both), "--expected-fingerprint",
+                                        receipt_both["fingerprint"]]
+                        empty_target = verify_with("my-account", master, target_check)
+                        self.assertEqual(empty_target.returncode, 3, empty_target.stderr)
+                        self.assertEqual(empty_target.stdout, b"")
+                        self.assertEqual(verify_with("other-account", master, target_check).returncode, 2)
                         self.assertEqual(await admin.fetchval("SELECT count(*) FROM aura_device.tasks_v1"), 0)
                         self.assertEqual(await admin.fetchval("SELECT count(*) FROM aura_device.saved_clips_v1"), 0)
                         load_both = [*cli, "restore-postgres-device", "--config", str(combined_target),
@@ -472,6 +489,33 @@ class PostgresTaskAcceptance(unittest.TestCase):
                         self.assertEqual(await admin.fetchval("SELECT title FROM aura_device.tasks_v1"), title)
                         self.assertEqual(await admin.fetchval("SELECT message FROM aura_device.saved_clips_v1"), turn["message"])
                         self.assertEqual(restore_with(master).returncode, 2)
+                        for table in ("tasks_v1", "saved_clips_v1"):
+                            self.assertFalse(await admin.fetchval(
+                                "SELECT has_table_privilege('aura_device_recovery_read', $1::text, 'INSERT')",
+                                f"aura_device.{table}",
+                            ))
+                        # An unrelated account never participates in the match.
+                        await admin.execute(
+                            "INSERT INTO aura_device.tasks_v1 (account, id, title, completed, created_at) "
+                            "VALUES ('other-account', $1, 'Başka cihazın görevi', false, NOW())", "a" * 32,
+                        )
+                        matched = verify_with("my-account", master, target_check)
+                        self.assertEqual(matched.returncode, 0, matched.stderr)
+                        self.assertEqual(json.loads(matched.stdout), {**receipt_both, "status": "target_matches_backup"})
+                        for private in (title.encode(), turn["message"].encode(), DB_PASSWORD.encode(),
+                                        b"my-account", b"other-account"):
+                            self.assertNotIn(private, matched.stdout + matched.stderr)
+                        await admin.execute(
+                            "UPDATE aura_device.saved_clips_v1 SET answer='Aynı sayıda ama değişmiş yanıt' "
+                            "WHERE account='my-account'"
+                        )
+                        drift = verify_with("my-account", master, target_check)
+                        self.assertEqual(drift.returncode, 3, drift.stderr)
+                        self.assertEqual(drift.stdout, b"")
+                        self.assertNotIn("Aynı sayıda".encode(), drift.stderr)
+                        self.assertEqual(await admin.fetchval(
+                            "SELECT answer FROM aura_device.saved_clips_v1 WHERE account='my-account'"
+                        ), "Aynı sayıda ama değişmiş yanıt")
                     finally:
                         await admin.close()
 

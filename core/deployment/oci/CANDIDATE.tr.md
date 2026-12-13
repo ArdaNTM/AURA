@@ -314,6 +314,36 @@ Sohbet metni ve anahtar yazdırılmaz; başarı çıktısında yalnızca
 sohbet kalitesinin genel değerlendirmesi değildir. Ölçüm için
 `start --check` kullan; bu sürüm seçimini değiştirmez.
 
+### Hazırlanmış Model Factory sürümünü tek komutla dene
+
+Güvenilir **tam kaynak sürümünden**, kurulu bir paketi ve daha önce
+`stage-ollama` ile hazırlanmış, `select-staged` ile seçilmiş modeli birlikte
+sına. Bu komut üretim hizmetine geçmez. Üç ayrı boş loopback portu, ayrı bir
+test cihaz anahtarı ve 0700 kipli özel model dizinleri kullan. Geçici model
+kopyası için yeterli disk bırak; kopya mevcut Ollama hizmetine yazılmaz.
+Uygulama paketinin etkin özeti ve model seçimi bağımsız güvenilir kayıttan,
+yürütücü özeti de ayrı doğrulanmış dağıtımdan alınmalıdır.
+
+```bash
+python3 -IB scripts/model_factory/check_installed_aura.py \
+  --registry "$MODEL_KAYDI" --store-root "$ADAY_DEPOLARI" \
+  --expect-model "${AKTARIM_SHA}:Q4_K_M" \
+  --ollama-binary "$GUVENILIR_OLLAMA" --ollama-sha256 "$OLLAMA_BIN_SHA" \
+  --prefix "$KURULUM" --commit "$ADAY_COMMIT" \
+  --index-sha256 "$ADAY_PAKET_SHA" --expect-app "$ETKIN_PAKET_SHA" \
+  --cert "$TEST_TLS" --tls-key "$TEST_TLS_ANAHTARI" --devices "$TEST_CIHAZLAR" \
+  --accept-device-key-file "$TEST_CIHAZ_ANAHTARI" \
+  --port 18443 --core-port 18000 --ollama-port 11435
+```
+
+Kabulde gerçek Core, HTTPS cihaz anahtarıyla sabit Türkçe soruya modelden
+`Ankara` yanıtını alır ve ilk yazı ile toplam yanıt süresini verir.
+Bu tek soru genel model kalitesini kanıtlamaz. Yanlış özet, dolu port,
+başarısız sohbet veya süreç kesintisinde etkin seçim korunur. İki süreç
+durdurulduğunda geri dönüş ayrı `release rollback-staged` ve gerekiyorsa
+paketin mevcut `rollback` komutuyla operatöre kalır.
+
+
 Başarılı kontrollü geçiş, seçilen aday ve önceki paket kimliğini tek
 atomik kayıtta saklar. `status --prefix ...` bu kayıttaki
 `checked_at_unix` ve `previous` alanlarını gösterir. Zaman damgası
@@ -650,6 +680,13 @@ python -IB /YOL/GUVENILIR/oci_a1_device_state.py restore-postgres-device \
   --encryption-key-file "$OZEL_ANAHTAR_DIZINI/cihaz-kurtarma.key" \
   --source "$OZEL_UST_DIZIN/cihaz-pg.auraenc" \
   --expected-fingerprint "$GUVENILEN_CIHAZ_PG_OZETI"
+
+# Cihazları hedefe bağlamadan önce, ayrı SELECT yetkili rolle:
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py check-postgres-device \
+  --config /guvenli/hedef-cihaz-okuma-pg.json --account "$AURA_CIHAZ_HESABI" \
+  --encryption-key-file "$OZEL_ANAHTAR_DIZINI/cihaz-kurtarma.key" \
+  --source "$OZEL_UST_DIZIN/cihaz-pg.auraenc" \
+  --expected-fingerprint "$GUVENILEN_CIHAZ_PG_OZETI"
 ```
 
 Çevrimdışı doğrulama güvenilir özeti, anahtarı, zarfı ve beklenen
@@ -658,6 +695,15 @@ eder. İçerik yerine yalnız kayıt sayıları ve doğrulama durumunu gösterir
 PostgreSQL bağlantı dosyası gerekmez; hedefin boş veya yazılabilir
 olduğunu kanıtlamaz. Güvenilir özeti kaynaktaki yedekleme makbuzundan
 ayrı bir kanaldan al; alınan dosyadan yeniden üretip güvenme.
+
+`check-postgres-device` aynı hesabın geri dönmüş görevlerini ve sohbetlerini
+salt okunur, ortak bir PostgreSQL anlık görünümünde zarfla karşılaştırır.
+Kimlik, zaman, görev durumu ve içerik eşleşirse `target_matches_backup`
+döner; yalnız sayıları ve özeti gösterir. Çıkış kodu 3 uyuşmazlık, 2
+doğrulama veya bağlantı hatasıdır. Boş yedeğin boş hedefle eşleşmesi
+yazma yapıldığını kanıtlamaz. Bu adım cihazları yeniden bağlamaz, veri
+yazmaz; fark varsa cihaz erişimini açmadan nedeni incele. Uyum, kontrol
+anındaki görünüm içindir; daha sonraki değişiklikleri engellemez.
 
 Her iki tablo aynı tutarlı anlık görünümden okunur. Aynı hesap için
 hedefte iki tablo da boş olmalı. Var olan kayda dokunulmaz; iki grubun
@@ -712,7 +758,9 @@ seslendirmez. Son tamamlanan yanıtın yalnızca özeti, oturuma özel
 bellekte beş dakika tutulur ve yeni istekle geçersiz hale gelir.
 
 Güvenilir Core çalıştırıcısında uyumlu Piper bağımlılıkları ayrı
-kurulmuş olmalı (yerel deneme: `piper-tts==1.9.1`). Modeli ve
+kurulmuş olmalı (`piper-tts==1.9.1` ile doğrulandı). Paired cihaz kipi,
+yerel ses modelini iki işlem parçacığıyla hazırlar ve yalnız sabit bir
+Türkçe deneme sözünü ses çıkarmadan ısıtır. Modeli ve
 yapılandırmasını lisansını inceleyerek kendin edin; paket bunları
 indirmez veya içermez. Aynı çalıştırma hesabına ait 0600 kipli,
 normal ve mutlak yol üzerinden erişilen örnek yapılandırma:

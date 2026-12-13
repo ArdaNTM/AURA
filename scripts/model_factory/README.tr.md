@@ -143,13 +143,36 @@ hazırlık, seçme ya da geri alma önceki işaretçiyi değiştirmez. Tamamlanm
 kesilen işlemden kalan, kayda alınmamış bir depoyu araç benimsemez veya
 silmez; inceleyip ayırdıktan sonra yeni özel kökle tekrar dene.
 
-Kabul çıktısındaki `runtime.model_store` değeri ayrı aday Ollama sürecinin
-`OLLAMA_MODELS` yolu, `runtime.ollama_tag` model etiketi ve
-`runtime.ollama_manifest_sha256` paket başlatıcısının bağımsız model özetidir.
-Mevcut dağıtımı değiştirmeden aday sürecinde kalite kıyası yap ve kurulu AURA
-paketinde `check-release --model "$TAG" --local-chat-preload-sha256 "$PIN"`
-ile bunu sınayabilirsin. Oracle dağıtımı, etkin hizmeti değiştirmek ve fiziksel
-kabul ayrı yetki ve adımdır.
+Seçilen modeli mevcut Ollama hizmetine dokunmadan çalıştır:
+
+```bash
+./model-factory.sh release serve-selected "${ortak[@]}" \
+  --expect-active "${YENI_SHA}:Q5_K_M" --port 11439 --ready-timeout 60 \
+  --ollama-binary "$GUVENILIR_OLLAMA" --ollama-sha256 "$OLLAMA_BIN_SHA"
+```
+
+Bu ön plan komutu, özel depodaki hazırlanmış seçimi ve sabit yürütücüyü
+doğrular. Ollama, aynı özel dosya sistemindeki bağımsız geçici çalışma
+kopyasında yalnız `127.0.0.1:11439` adresine bağlanır. Reflink yoksa
+modelin bir ek kopyası kadar boş alan gerekir. Varsayılan/etkin Ollama
+deposu değişmez; ortamdan proxy, bulut anahtarı veya port ayarı alınmaz.
+Komut ilk JSON satırını çalışan sürecin etiketi ve manifest özeti
+eşleşmeden yazmaz. Bu hazır bildirimi gerçek sohbet kalitesi ölçümü değildir.
+Aynı makinede ve aynı güven sınırındaki süreçlerle kullan; çıplak Ollama
+portunu ağa açma. Komut sabit CPU profili kullanır, GPU kabulü ayrı kalır.
+
+Çıktıdaki `ollama_tag` ve `ollama_manifest_sha256` değerlerini kullanarak,
+başka bir terminalde mevcut kurulu **adayın** `check-release` komutuna
+`--ollama-port 11439 --model "$TAG" --local-chat-preload-sha256 "$PIN"` ver.
+Geçerli AURA cihaz anahtarı ile bilinen kısa Türkçe yanıtı doğrula. Canlı
+dağıtım veya geçiş kendiliğinden yapılmaz.
+
+Çalışırken seçim kaydı kilitlidir; değişiklik gerekiyorsa önce AURA adayını,
+ardından bu komutu Ctrl+C veya SIGTERM ile durdur. Alt süreç ve geçici kopya
+normal kapanışta temizlenir. İstenen etkin kimliği yeniden doğrulayıp
+`rollback-staged --expect-active ...` ile geri al, sonra eski kimlikle
+`serve-selected` çalıştır. Ani güç kaybı veya SIGKILL sonrası kalan
+geçici kopyayı araç tekrar benimsemez; önce sürecin kapandığını doğrula.
 
 ### Eğitim ilerlemesi ve kaynak kullanımı
 

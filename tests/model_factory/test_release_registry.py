@@ -149,10 +149,46 @@ class ReleaseRegistry(unittest.TestCase):
                   previous[1] + ":Q4_K_M", expected=2)
         self.assertEqual((self.registry / "selection.json").read_bytes(), snapshot)
 
+    @staticmethod
+    def create_store(root, choice, _binary, _digest):
+        import shutil
+
+        prepared = staged.store_path(root, choice)
+        prepared.mkdir(mode=0o700)
+        models = prepared / "models"
+        models.mkdir(mode=0o700)
+        blobs = models / "blobs"
+        blobs.mkdir()
+        manifests = models / "manifests/registry.ollama.ai/library/aura-local"
+        manifests.mkdir(parents=True)
+        blob = Path(choice["modelfile"]).parent / f'aura-qwen3-4b-{choice["quantization"]}.gguf'
+        shutil.copyfile(blob, blobs / ("sha256-" + choice["gguf_sha256"]))
+        config = b"{}"
+        config_sha = hashlib.sha256(config).hexdigest()
+        (blobs / ("sha256-" + config_sha)).write_bytes(config)
+        manifest = manifests / prepared.name
+        produce.write_json(manifest, {"schemaVersion": 2, "config": {
+            "digest": "sha256:" + config_sha, "size": len(config)}, "layers": [{
+            "mediaType": "application/vnd.ollama.image.model", "size": blob.stat().st_size,
+            "digest": "sha256:" + choice["gguf_sha256"],
+        }]})
+        if choice["quantization"] == "Q5_K_M":
+            pin = produce.file_summary(manifest)["sha256"]
+            native = models / "manifests-v2/ollama.com/library/aura-local" / prepared.name
+            native.parent.mkdir(parents=True)
+            manifest.rename(blobs / ("sha256-" + pin))
+            shutil.rmtree(models / "manifests")
+            native.symlink_to("../../../../blobs/sha256-" + pin)
+            manifest = blobs / ("sha256-" + pin)
+        receipt = {"schema": 1, **{k: choice[k] for k in (
+            "manifest_sha256", "gguf_sha256", "quantization", "ollama_tag")},
+                   "ollama_manifest_sha256": produce.file_summary(manifest)["sha256"]}
+        produce.write_json(prepared / staged.RECEIPT, receipt)
+        return staged.inspect(root, choice)
+
     def test_prepared_manifest_and_blob_pins_enforced_on_select_and_rollback(self):
         from unittest.mock import patch
         from types import SimpleNamespace
-        import shutil
 
         a, b = self.transfer("first"), self.transfer("second")
         self.register(a)
@@ -160,41 +196,7 @@ class ReleaseRegistry(unittest.TestCase):
         stores = self.root / "private-stores"
         stores.mkdir(mode=0o700)
 
-        def create_store(root, choice, _binary, _digest):
-            prepared = staged.store_path(root, choice)
-            prepared.mkdir(mode=0o700)
-            models = prepared / "models"
-            models.mkdir(mode=0o700)
-            blobs = models / "blobs"
-            blobs.mkdir()
-            manifests = models / "manifests/registry.ollama.ai/library/aura-local"
-            manifests.mkdir(parents=True)
-            blob = Path(choice["modelfile"]).parent / f'aura-qwen3-4b-{choice["quantization"]}.gguf'
-            shutil.copyfile(blob, blobs / ("sha256-" + choice["gguf_sha256"]))
-            config = b"{}"
-            config_sha = hashlib.sha256(config).hexdigest()
-            (blobs / ("sha256-" + config_sha)).write_bytes(config)
-            manifest = manifests / prepared.name
-            produce.write_json(manifest, {"schemaVersion": 2, "config": {
-                "digest": "sha256:" + config_sha, "size": len(config)}, "layers": [{
-                "mediaType": "application/vnd.ollama.image.model", "size": blob.stat().st_size,
-                "digest": "sha256:" + choice["gguf_sha256"],
-            }]})
-            if choice["quantization"] == "Q5_K_M":
-                pin = produce.file_summary(manifest)["sha256"]
-                native = models / "manifests-v2/ollama.com/library/aura-local" / prepared.name
-                native.parent.mkdir(parents=True)
-                manifest.rename(blobs / ("sha256-" + pin))
-                shutil.rmtree(models / "manifests")
-                native.symlink_to("../../../../blobs/sha256-" + pin)
-                manifest = blobs / ("sha256-" + pin)
-            receipt = {"schema": 1, **{k: choice[k] for k in (
-                "manifest_sha256", "gguf_sha256", "quantization", "ollama_tag")},
-                       "ollama_manifest_sha256": produce.file_summary(manifest)["sha256"]}
-            produce.write_json(prepared / staged.RECEIPT, receipt)
-            return staged.inspect(root, choice)
-
-        with patch.object(staged, "stage", side_effect=create_store) as child:
+        with patch.object(staged, "stage", side_effect=self.create_store) as child:
             for source, quant in ((a, "Q4_K_M"), (b, "Q5_K_M")):
                 args = SimpleNamespace(operation="stage-ollama", registry=self.registry,
                                        manifest_sha256=source[1], quantization=quant, store_root=stores,
@@ -217,3 +219,126 @@ class ReleaseRegistry(unittest.TestCase):
         bad.symlink_to(self.root / "other-tenant")
         self.call("rollback-staged", "--store-root", stores, "--expect-active", a[1] + ":Q4_K_M", expected=2)
         self.assertEqual(state.read_bytes(), snapshot)
+
+    def test_serve_selected_no_mutation_stale_or_unstaged_and_busy_port(self):
+        import os
+        import selectors
+        import signal
+        import socket
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        a, b = self.transfer("first"), self.transfer("second")
+        self.register(a)
+        self.register(b)
+        stores = self.root / "private-stores"
+        stores.mkdir(mode=0o700)
+        prepare = lambda item, quant: SimpleNamespace(
+            operation="stage-ollama", registry=self.registry, manifest_sha256=item[1], quantization=quant,
+            store_root=stores, ollama_binary=Path(sys.executable), ollama_sha256="1"*64,
+        )
+        with patch.object(staged, "stage", side_effect=self.create_store):
+            original = registry.run(prepare(a, "Q4_K_M"))["runtime"]
+            newer = registry.run(prepare(b, "Q5_K_M"))["runtime"]
+        first, second = a[1] + ":Q4_K_M", b[1] + ":Q5_K_M"
+        self.call("select-staged", "--store-root", stores, "--manifest-sha256", a[1],
+                  "--quantization", "Q4_K_M", "--expect-active", "none")
+        blob = "sha256-" + original["gguf_sha256"]
+        first_gguf = Path(original["model_store"]) / "blobs" / blob
+        old_bytes = first_gguf.read_bytes()
+        binary = self.root / "fixture-ollama"
+        # This child also deletes content from its own disposable store after
+        # readiness, exercising isolation rather than simply asserting paths.
+        program = """#!/usr/bin/python3
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+import hashlib, json, os, sys
+assert sys.argv[1:] == ["serve"]
+assert set(os.environ) - {"LC_CTYPE"} == {"HOME", "PATH", "TMPDIR", "OLLAMA_HOST", "OLLAMA_MODELS", "OLLAMA_NO_CLOUD",
+    "OLLAMA_NOPRUNE", "OLLAMA_NUM_PARALLEL", "OLLAMA_MAX_LOADED_MODELS", "CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES"}
+assert os.environ["OLLAMA_NO_CLOUD"] == "1"
+root = Path(os.environ["OLLAMA_MODELS"])
+assert root.name == "models" and root.parent.name.startswith(".aura-serving-")
+model = next(root.glob("manifests/*/library/aura-local/*"), None)
+model = model or next(root.glob("manifests-v2/*/library/aura-local/*"))
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/api/tags":
+            payload = json.dumps({"models": [{"name": "aura-local:" + model.name,
+                "digest": hashlib.sha256(model.read_bytes()).hexdigest()}]}).encode()
+        elif self.path == "/test-disposable-mutation":
+            model.unlink()
+            payload = b'{"ok": true}'
+        else:
+            payload = b'{"unexpected": true}'
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+host, port = os.environ["OLLAMA_HOST"].split(":")
+with HTTPServer((host, int(port)), Handler) as server:
+    print("Listening on " + host + ":" + port + " (version 0.40.21)", flush=True)
+    server.serve_forever()
+"""
+        binary.write_text(program)
+        binary.chmod(0o700)
+        restore = self.registry / "selection.json"
+        expected_config = restore.read_bytes()
+        identity = hashlib.sha256(binary.read_bytes()).hexdigest()
+
+        def args(port, active=first, pin=identity):
+            return ("--store-root", stores, "--expect-active", active, "--ollama-binary", binary,
+                    "--ollama-sha256", pin, "--port", str(port), "--ready-timeout", "4")
+
+        with socket.socket() as held:
+            held.bind(("127.0.0.1", 0))
+            held.listen()
+            port = held.getsockname()[1]
+            self.call("serve-selected", *args(port, active=second), expected=2)
+            self.call("serve-selected", *args(port, pin="0" * 64), expected=2)
+            self.call("serve-selected", *args(port), expected=2)
+        # A listener can bind successfully and still claim the wrong model.
+        binary.write_text(program.replace('hashlib.sha256(model.read_bytes()).hexdigest()', '"a" * 64'))
+        self.call("serve-selected", *args(port, pin=hashlib.sha256(binary.read_bytes()).hexdigest()), expected=2)
+        binary.write_text(program)
+        self.assertEqual(len(list(stores.iterdir())), 2)
+        self.assertEqual(restore.read_bytes(), expected_config)
+
+        def live(active, expected):
+            proc = subprocess.Popen(
+                [sys.executable, "-B", str(SCRIPTS / "release_registry.py"), "serve-selected",
+                 "--registry", str(self.registry), *map(str, args(port, active))],
+                env={**os.environ, "HTTP_PROXY": "http://example.test", "OLLAMA_API_KEY": "not-a-real-key",
+                     "OLLAMA_HOST": "0.0.0.0:11434", "LD_PRELOAD": ""},
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            try:
+                with selectors.DefaultSelector() as selector:
+                    selector.register(proc.stdout, selectors.EVENT_READ)
+                    self.assertTrue(selector.select(timeout=6), "ready JSON never written")
+                readiness = json.loads(proc.stdout.readline())
+                self.assertEqual(readiness, {"status": "selected_model_serving",
+                    "endpoint": f"http://127.0.0.1:{port}", "ollama_tag": expected["ollama_tag"],
+                    "ollama_manifest_sha256": expected["ollama_manifest_sha256"]})
+                self.call("rollback-staged", "--store-root", stores, "--expect-active", active, expected=2)
+                self.assertEqual(staged.request(port, "GET", "/test-disposable-mutation"), {"ok": True})
+            finally:
+                proc.terminate()
+                out, err = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 128 + signal.SIGTERM, (out, err))
+            self.assertEqual(len(list(stores.iterdir())), 2)
+            with socket.socket() as sock:
+                sock.settimeout(1)
+                self.assertNotEqual(sock.connect_ex(("127.0.0.1", port)), 0)
+
+        live(first, original)
+        self.assertEqual(restore.read_bytes(), expected_config)
+        self.assertEqual(first_gguf.read_bytes(), old_bytes)
+        self.assertEqual(staged.inspect(stores, self.call("show")["active"]), original)
+        self.call("select-staged", "--store-root", stores, "--manifest-sha256", b[1],
+                  "--quantization", "Q5_K_M", "--expect-active", first)
+        live(second, newer)
+        rolled = self.call("rollback-staged", "--store-root", stores, "--expect-active", second)
+        self.assertEqual(rolled["runtime"], original)
+        self.assertNotEqual(newer["ollama_tag"], original["ollama_tag"])
+        live(first, original)

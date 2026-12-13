@@ -40,6 +40,7 @@ PROMPT = "Türkçe ve tek kısa cümleyle yanıtla: AURA bağlantı kontrolü ba
 TURKISH_PROBE = "Türkiye’nin başkenti neresidir? Yalnızca şehrin adını yaz."
 TURKISH_ANSWER = "ankara"
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,117}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+STAGED_MODEL = re.compile(r"aura-local:[0-9a-f]{64}-q[45]_k_m", flags=re.ASCII)
 PRELOAD_DIGEST = re.compile(r"[a-f0-9]{64}", flags=re.ASCII)
 LAUNCH_CORE = (
     "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); "
@@ -206,7 +207,9 @@ def accept(port, context, key, *, host="127.0.0.1", require_turkish_answer=False
 
 
 def check_profile(args):
-    if (sys.platform != "linux" or not MODEL.fullmatch(args.model)
+    pinned_staged = bool(STAGED_MODEL.fullmatch(args.model)
+                         and PRELOAD_DIGEST.fullmatch(args.local_chat_preload_sha256 or ""))
+    if (sys.platform != "linux" or not (MODEL.fullmatch(args.model) or pinned_staged)
             or args.model.lower().endswith(("-cloud", ":cloud"))
             or len({args.core_port, args.port, args.ollama_port}) != 3):
         raise LaunchBlocked("Linux, yerel etiketli Ollama modeli ve birbirinden ayrı portlar gerekli.")

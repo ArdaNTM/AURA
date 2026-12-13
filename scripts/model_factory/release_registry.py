@@ -216,6 +216,17 @@ def run(args) -> dict:
                     "previous": current["previous"]}
         expected = "none" if active is None else selection_id(active)
         require(args.expect_active == expected, "Beklenen aktif sürüm eşleşmedi; önce durumu yeniden oku.")
+        if operation == "serve-selected":
+            import serve_ollama
+
+            require(active is not None, "Çalıştırmak için etkin, hazırlanmış model gerekli.")
+            require(1024 <= args.port <= 65535 and 1 <= args.ready_timeout <= 300,
+                    "Loopback portu 1024–65535 ve bekleme süresi 1–300 saniye olmalı.")
+            args.ollama_sha256 = digest(args.ollama_sha256)
+            chosen = details(fd, active)
+            verified = staged_details(fd, args, chosen)
+            serve_ollama.serve(args, chosen, verified)
+            raise AssertionError("Foreground runtime must stop via signal or error")
         if operation in {"rollback", "rollback-staged"}:
             candidate = current["previous"]
             require(candidate is not None, "Önceki model sürümü yok.")
@@ -240,7 +251,7 @@ def main():
     parser = argparse.ArgumentParser(description="Yerel Model Factory: doğrulanmış GGUF seçimi ve geri alma")
     commands = parser.add_subparsers(dest="operation", required=True)
     for operation in ("init", "register", "select", "show", "candidate", "rollback",
-                      "stage-ollama", "select-staged", "rollback-staged"):
+                      "stage-ollama", "select-staged", "rollback-staged", "serve-selected"):
         sub = commands.add_parser(operation)
         sub.add_argument("--registry", required=True, type=Path)
         if operation in ("register", "select", "candidate", "stage-ollama", "select-staged"):
@@ -249,16 +260,30 @@ def main():
             sub.add_argument("--directory", required=True, type=Path)
         if operation in ("select", "candidate", "stage-ollama", "select-staged"):
             sub.add_argument("--quantization", required=True, choices=produce.QUANTS)
-        if operation in ("select", "rollback", "select-staged", "rollback-staged"):
+        if operation in ("select", "rollback", "select-staged", "rollback-staged", "serve-selected"):
             sub.add_argument("--expect-active", required=True, help="none veya SHA-256:Q4_K_M/Q5_K_M")
-        if operation in ("stage-ollama", "select-staged", "rollback-staged"):
+        if operation in ("stage-ollama", "select-staged", "rollback-staged", "serve-selected"):
             sub.add_argument("--store-root", required=True, type=Path)
-        if operation == "stage-ollama":
+        if operation in ("stage-ollama", "serve-selected"):
             sub.add_argument("--ollama-binary", required=True, type=Path)
             sub.add_argument("--ollama-sha256", required=True)
+        if operation == "serve-selected":
+            sub.add_argument("--port", required=True, type=int)
+            sub.add_argument("--ready-timeout", type=int, default=60)
     args = parser.parse_args()
     try:
         require(sys.platform == "linux", "Bu işlem Linux özel dosya ve kilit sınırlarını gerektirir.")
+        if args.operation == "serve-selected":
+            import serve_ollama
+
+            try:
+                with serve_ollama.foreground_signals():
+                    run(args)
+            except serve_ollama.StopServing as exc:
+                return 128 + exc.signum
+            except RuntimeError:
+                print("Denetlenen yerel Ollama beklenmedik biçimde kapandı.", file=sys.stderr)
+                return 1
         report = run(args)
     except (produce.Invalid, inspect_gguf.Invalid) as exc:
         print(str(exc), file=sys.stderr)

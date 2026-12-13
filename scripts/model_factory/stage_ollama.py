@@ -172,12 +172,7 @@ def copy_input(path, output, digest):
     require(hashed.hexdigest() == digest, "GGUF kopyası doğrulanamadı.")
 
 
-def stage(root, choice, binary, binary_digest):
-    root = folder(root)
-    destination = store_path(root, choice)
-    model_file = Path(choice["modelfile"]).parent / f'aura-qwen3-4b-{choice["quantization"]}.gguf'
-    require(not (root.is_relative_to(model_file.parent) or model_file.parent.is_relative_to(root)),
-            "Aktarım ve yeni Ollama deposu ayrı olmalı.")
+def trusted_binary(binary, binary_digest):
     binary = binary.absolute()
     info = binary.lstat()
     require(binary.resolve(strict=True) == binary and info.st_uid in {0, os.getuid()}
@@ -185,6 +180,16 @@ def stage(root, choice, binary, binary_digest):
             and SHA.fullmatch(binary_digest) is not None
             and produce.file_summary(binary, 128 * 1024**2)["sha256"] == binary_digest,
             "Güvenilir Ollama yürütücüsünün sabit özeti doğrulanamadı.")
+    return binary
+
+
+def stage(root, choice, binary, binary_digest):
+    root = folder(root)
+    destination = store_path(root, choice)
+    model_file = Path(choice["modelfile"]).parent / f'aura-qwen3-4b-{choice["quantization"]}.gguf'
+    require(not (root.is_relative_to(model_file.parent) or model_file.parent.is_relative_to(root)),
+            "Aktarım ve yeni Ollama deposu ayrı olmalı.")
+    binary = trusted_binary(binary, binary_digest)
     directory_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         require(not destination.exists() and not destination.is_symlink(),

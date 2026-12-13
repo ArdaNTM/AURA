@@ -111,7 +111,7 @@ async def _adapter(filename):
         await connection.connect_stdio(StdioServerParameters(
             command=sys.executable,
             args=["-IB", "-c", "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));import onnxruntime;onnxruntime.disable_telemetry_events();runpy.run_path(sys.argv.pop(1),run_name='__main__')",
-                  str(src), str(script)],
+                  str(src), str(script), "--paired-low-latency"],
             env={"PATH": os.defpath, "LANG": "C.UTF-8", "HOME": os.environ["HOME"],
                  "AURA_PIPER_MODEL_PATH": model_path, "AURA_PIPER_CONFIG_PATH": config_path},
         ))

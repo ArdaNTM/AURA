@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T18:11:41.212634+00:00",
-  "git_commit": "a4aa4334a758f7a885297c35e111d8bb73daac54",
+  "generated_at": "2026-12-13T18:40:30.035506+00:00",
+  "git_commit": "6be2e07dbc16aee5761a81086b466efebf5a130d",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:fa01134911f728667804a069878a1c6d97bb6a7746f1c74158e42ec935f44494",
+  "release_digest": "sha256:57722e9200d9ea493d1379322cec81fde6ec4a32b9f49dbfd3e64fa542502887",
   "file_count": 706,
   "files": [
     {
@@ -770,7 +770,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "f4419767d5e345f65a7ff92215b89a3ec0202cbd792c07fac507adf3fae22d46"
+      "sha256": "eb220fc7547fc9f7c08974577507341c17fa267c34fe1906fc74443a25ff0e08"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -794,7 +794,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_device_state.py",
-      "sha256": "dc2211d11c4fda497b695583051596e24b3916a28bcb3b7f9ae5db0eda5bacbe"
+      "sha256": "d93c4509473c47dac02c256f2bae117a5ea9ee112bbd499d7138f5e4a942a75a"
     },
     {
       "path": "core/deployment/oci/oci_a1_host.py",
@@ -810,7 +810,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_pair.py",
-      "sha256": "7a85e36253922b75e5deb304b5da0c8ecad1125650935fd63668043a8aaaca29"
+      "sha256": "953435918f9dfa2bc9eb61f9f4d0f8a1919a81f9ebd18036acc83be36f7c94df"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -938,7 +938,7 @@
     },
     {
       "path": "core/scripts/piper_tts_mcp.py",
-      "sha256": "d485436123a01d35e451fe5636cb3c84c983c300df7a8f280d4d5ff0980798fc"
+      "sha256": "ef92db092902fcb0ba6229484b4d560cf599ca118f3b1f81e81eaa4ae388b20a"
     },
     {
       "path": "core/scripts/preflight_osworld_f26.py",
@@ -1306,7 +1306,7 @@
     },
     {
       "path": "core/src/aura_core/application/paired_device_voice.py",
-      "sha256": "29d4198fef967881bb4980d83847937af787fb1e2e28a3c704e98c302ca3ee96"
+      "sha256": "53134e47082364fabf6a1e6335c22b65ae8ee47ee10a9832f9a3898c84652f8e"
     },
     {
       "path": "core/src/aura_core/application/parametric_mesh.py",
