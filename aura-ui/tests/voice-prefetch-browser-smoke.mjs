@@ -28,6 +28,7 @@ try {
     const synthesis = [];
     await page.route(url => url.origin === origin && url.pathname.startsWith("/api/"), async route => {
       const path = new URL(route.request().url()).pathname;
+    if (path === "/api/assistant/respond/stream") return route.fulfill({ status: 404 });
       if (path === "/api/tasks/plan") return route.fulfill({ json: { resource_scope: "local-assistant", steps: [] } });
       if (path === "/api/assistant/respond") {
         return route.fulfill({ json: { assistant_reply: segments.join(" "), model: "fixture", degraded: false } });

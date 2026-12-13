@@ -39,6 +39,6 @@ test("the normal submitted chat is the only measured route and review does not s
   const review = app.slice(app.indexOf("function insertVoiceReview"), app.indexOf("function inspectPart"));
   assert.doesNotMatch(review, /beginModelTextTiming\(|handleSubmit\(|executeDirective\(/);
   const bridge = readFileSync(new URL("../src/AuraJarvisBridge.tsx", import.meta.url), "utf8");
-  assert.match(bridge, /if \(result.degraded\) \{[\s\S]*?return;[\s\S]*?onDelta\?\.\(result.assistant_reply, replyId\)/);
+  assert.match(bridge, /if \(result.degraded\) \{[\s\S]*?return;[\s\S]*?accept\(result.assistant_reply \?\? ""\)/);
   assert.match(bridge, /settle\(cancelled \? "cancelled" : completed \? "complete" : "failed"\)/);
 });

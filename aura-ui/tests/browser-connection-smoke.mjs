@@ -18,6 +18,7 @@ try {
   });
   await page.route(url => url.origin === origin && url.pathname.startsWith("/api/"), route => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/api/assistant/respond/stream") return route.fulfill({ status: 404 });
     if (path === "/api/tasks/plan") {
       plans.push(route.request().postDataJSON().directive);
       return route.fulfill({ json: { resource_scope: "local-assistant", steps: [] } });

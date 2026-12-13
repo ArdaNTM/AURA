@@ -1,8 +1,9 @@
 import { useEffect, useRef } from "react";
 
-import { AuraApiError, respondAsAssistant, synthesizeLocalSpeech } from "./api/client";
+import { AuraApiError, respondAsAssistant, streamAssistantResponse, synthesizeLocalSpeech } from "./api/client";
 import { OrderedAudioPlayback } from "./voice/orderedAudioPlayback";
-import { playWithOneSpeechAhead } from "./voice/prefetchSpeech";
+import { playIncrementalSpeech } from "./voice/prefetchSpeech";
+import { IncrementalSpeechQueue } from "./voice/incrementalSpeech";
 import type { ModelTurnOutcome } from "./voice/modelTextTiming";
 
 /** Speech text is presentation-only; untrusted research/tool evidence is untouched. */
@@ -81,7 +82,9 @@ export default function AuraJarvisBridge({
 
     const abort = new AbortController();
     const speechAbort = new AbortController();
+    const queue = new IncrementalSpeechQueue(text => speechChunks(text, 420));
     const stopSpeech = () => {
+      queue.cancel();
       speechAbort.abort();
       playback.cancel();
     };
@@ -108,30 +111,18 @@ export default function AuraJarvisBridge({
       let inferred = false;
       let completed = false;
       try {
-        const result = await respondAsAssistant(directive.trim(), researchOutput, history, abort.signal);
-        if (cancelled) return;
-        if (result.degraded) {
-          onStatus?.("error", "LLM OFFLINE / DEGRADED", true);
-          return;
-        }
-        if (!result.assistant_reply?.trim()) throw new Error("Yerel model boş yanıt üretti.");
-        inferred = true;
-        onDelta?.(result.assistant_reply, replyId);
         const isSpeechEnabled = () => !cancelled && latest.current.enableSpeech;
-        if (enableSpeech && isSpeechEnabled() && !speechAbort.signal.aborted) {
-          const segments = speechChunks(result.assistant_reply, 420);
+        let speechError: unknown = null;
+        const speak = async () => {
           if (sessionActive && speakThroughSession) {
-            // The session owns synthesis and playback; keep its single ordered path.
-            for (const segment of segments) {
+            for await (const segment of queue) {
               if (speechAbort.signal.aborted || !isSpeechEnabled()) break;
-              if (!await speakThroughSession(segment)) {
-                if (speechAbort.signal.aborted) break;
+              if (!await speakThroughSession(segment) && !speechAbort.signal.aborted) {
                 throw new Error("Ses oturumu kapandı.");
               }
             }
           } else {
-            // Outside the session, hide one synthesis round trip behind current playback.
-            await playWithOneSpeechAhead(segments, synthesizeLocalSpeech, (audio, onStarted) => {
+            await playIncrementalSpeech(queue, synthesizeLocalSpeech, (audio, onStarted) => {
               const bytes = Uint8Array.from(atob(audio.audio_base64), ch => ch.charCodeAt(0));
               return playback.enqueue(new Blob([bytes], { type: audio.mime_type }), () => {
                 if (speechAbort.signal.aborted || !isSpeechEnabled()) return;
@@ -140,24 +131,60 @@ export default function AuraJarvisBridge({
               });
             }, speechAbort.signal, isSpeechEnabled);
           }
+        };
+        const speaking = enableSpeech && isSpeechEnabled() && !speechAbort.signal.aborted
+          ? speak().catch(error => {
+              speechError = error;
+              stopSpeech();
+            })
+          : undefined;
+        const accept = (delta: string) => {
+          if (cancelled || !delta) return;
+          if (delta.trim()) inferred = true;
+          onDelta?.(delta, replyId);
+          if (speaking) queue.push(delta);
+        };
+        let legacy = !enableSpeech;
+        if (!legacy) {
+          try {
+            await streamAssistantResponse(directive.trim(), researchOutput, accept, abort.signal, history);
+          } catch (error) {
+            // Old Core can lack the streaming route. Never retry a rejected
+            // model request or replay a turn after receiving any content.
+            if (!cancelled && !inferred && error instanceof AuraApiError && [404, 405].includes(error.status)) {
+              legacy = true;
+            } else {
+              throw error;
+            }
+          }
         }
+        if (legacy && !cancelled) {
+          const result = await respondAsAssistant(directive.trim(), researchOutput, history, abort.signal);
+          if (cancelled) return;
+          if (result.degraded) {
+            onStatus?.("error", "LLM OFFLINE / DEGRADED", true);
+            return;
+          }
+          accept(result.assistant_reply ?? "");
+        }
+        if (cancelled) return;
+        if (!inferred) throw new Error("Yerel model boş yanıt üretti.");
+        queue.finish();
+        await speaking;
+        if (speechError && !cancelled) throw speechError;
         if (!cancelled) {
           completed = true;
           onStatus?.("ready");
         }
       } catch (error) {
-        if (!cancelled && inferred && speechAbort.signal.aborted) {
-          // A mute is not an inference failure; keep the already rendered reply.
-          completed = true;
-          onStatus?.("ready");
-        } else if (!cancelled) {
+        if (!cancelled) {
           const degraded = !inferred && error instanceof AuraApiError && error.status === 503;
           const message = degraded ? "LLM OFFLINE / DEGRADED" :
             error instanceof Error ? error.message : "Sesli yanıt başarısız oldu.";
           onStatus?.("error", message, degraded);
         }
       } finally {
-        speechAbort.abort();
+        stopSpeech();
         settle(cancelled ? "cancelled" : completed ? "complete" : "failed");
         await playback.close().catch(() => undefined);
       }
