@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { correctedVoiceReview, MAX_VOICE_REVIEW_EDIT_LENGTH, stageVoiceReview, voiceHudShortcut } from "../src/voice/reviewTranscript.ts";
+import { correctedVoiceReview, MAX_VOICE_REVIEW_EDIT_LENGTH, originalVoiceReview, stageVoiceReview, voiceHudShortcut } from "../src/voice/reviewTranscript.ts";
 
 test("local voice shortcuts match whole Turkish phrases only", () => {
   assert.equal(voiceHudShortcut(" AURA, SİSTEM DURUMUNU GÖSTER! "), "status");
@@ -32,6 +32,18 @@ test("local correction validates text while preserving the original capture sour
   assert.equal(updated.timing, timing);
   assert.equal(pending.text, "Tane");
   assert.equal(stageVoiceReview(updated, "Geç gelen kayıt", "continuous"), updated);
+});
+
+test("restoring after multiple corrections keeps the initial capture and removes the edited marker", () => {
+  const first = stageVoiceReview(null, "Özgün kayıt.", "microphone");
+  assert.equal(originalVoiceReview(first), first);
+  const once = correctedVoiceReview(first, "İlk düzeltme.");
+  const twice = correctedVoiceReview(once, "İkinci düzeltme.");
+  assert.equal(twice.originalText, first.text);
+  assert.deepEqual(originalVoiceReview(twice), first);
+  assert.deepEqual(correctedVoiceReview(twice, " Özgün kayıt. "), first);
+  const fresh = stageVoiceReview(null, "Yeni kayıt.", "full-duplex");
+  assert.equal(fresh.originalText, undefined);
 });
 
 test("each capture source stages a review and shortcuts stay on the HUD", () => {
