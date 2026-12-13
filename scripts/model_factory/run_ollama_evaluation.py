@@ -1,0 +1,227 @@
+"""Run paired known-answer Turkish evaluation against the installed loopback Ollama."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import http.client
+import json
+import math
+import os
+from pathlib import Path
+import re
+import stat
+import statistics
+import sys
+import time
+import unicodedata
+
+import compare_evaluation as review
+import dataset_manifest as gate
+
+CASE_KEYS = review.FIELDS["cases"] | {"prompt", "accepted_answers"}
+TAG = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}:[a-z0-9][a-z0-9._-]{0,62}", re.ASCII)
+MAX_CASES = 256
+CASE_BYTES = 2 * 1024 * 1024
+RESPONSE_BYTES = 2 * 1024 * 1024
+NORMALIZE_TR = str.maketrans({"I": "ı", "İ": "i"})
+
+
+def normal(answer: str) -> str:
+    return " ".join(unicodedata.normalize("NFC", answer).translate(NORMALIZE_TR).lower().split())
+
+
+def bounded_text(value: object, max_bytes: int) -> bool:
+    return (
+        isinstance(value, str) and bool(value.strip()) and len(value.encode("utf-8")) <= max_bytes
+        and not any(ord(ch) < 32 and ch not in "\t\r\n" for ch in value)
+    )
+
+
+def load_cases(path: Path, expected: str) -> dict:
+    if not gate.exact(expected, gate.SHA):
+        raise gate.ValidationError("Vaka dosyası için bağımsız SHA-256 gerekli.")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    if not stat.S_ISREG(path.lstat().st_mode):
+        raise gate.ValidationError("Vaka dosyası normal dosya olmalı.")
+    with os.fdopen(os.open(path, flags), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= CASE_BYTES:
+            raise gate.ValidationError("Vaka dosyasının boyutu sınır dışında.")
+        data = stream.read(CASE_BYTES + 1)
+    if len(data) != info.st_size or not hmac.compare_digest(hashlib.sha256(data).hexdigest(), expected):
+        raise gate.ValidationError("Vaka dosyası beklenen SHA-256 ile eşleşmedi.")
+    rows = {}
+    seen_prompts = set()
+    for raw in data.splitlines():
+        if len(rows) == MAX_CASES or not 1 <= len(raw) <= 8192:
+            raise gate.ValidationError("Vaka satırı sınırı aşıldı veya boş satır bulundu.")
+        row = json.loads(raw.decode("utf-8"), object_pairs_hook=gate.unique_object)
+        if (
+            not isinstance(row, dict) or set(row) != CASE_KEYS or not gate.exact(row["id"], gate.ID)
+            or row["id"] in rows or row["lang"] != "tr" or row["split"] != "test"
+            or row["approved"] is not True or row["privacy_reviewed"] is not True
+            or type(row["critical"]) is not bool or not bounded_text(row["prompt"], 4096)
+            or not isinstance(row["accepted_answers"], list) or not 1 <= len(row["accepted_answers"]) <= 8
+            or not all(bounded_text(answer, 512) for answer in row["accepted_answers"])
+        ):
+            raise gate.ValidationError("Yalnızca onaylı Türkçe test vakası ve açık beklenen yanıt kabul edilir.")
+        prompt = normal(row["prompt"])
+        if prompt in seen_prompts:
+            raise gate.ValidationError("Aynı değerlendirme istemi birden çok kez kullanılamaz.")
+        seen_prompts.add(prompt)
+        rows[row["id"]] = (row["critical"], row["prompt"], {normal(x) for x in row["accepted_answers"]})
+    if not rows or not any(row[0] for row in rows.values()):
+        raise gate.ValidationError("En az bir kritik test vakası gerekli.")
+    return rows
+
+
+class Ollama:
+    def __init__(self, port: int, timeout: int):
+        self.port = port
+        self.timeout = timeout
+
+    def request(self, method: str, path: str, data: dict | None = None) -> dict:
+        if (method, path) not in {("GET", "/api/tags"), ("POST", "/api/chat")}:
+            raise gate.ValidationError("Bu Ollama işlemi desteklenmiyor.")
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8") if data is not None else None
+        # HTTPConnection has no system proxy routing or redirect following.
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)
+        deadline = time.monotonic() + self.timeout
+        try:
+            headers = {"Accept": "application/json"}
+            if body is not None:
+                headers["Content-Type"] = "application/json"
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            if response.status != 200 or response.headers.get_content_type() != "application/json":
+                raise gate.ValidationError("Yerel Ollama beklenen JSON yanıtını vermedi.")
+            if response.length is not None and response.length > RESPONSE_BYTES:
+                raise gate.ValidationError("Yerel Ollama yanıtı boyut sınırını aştı.")
+            chunks = bytearray()
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or len(chunks) > RESPONSE_BYTES:
+                    raise gate.ValidationError("Yerel Ollama yanıtı süre veya boyut sınırını aştı.")
+                if connection.sock is not None:
+                    connection.sock.settimeout(left)
+                raw = response.read1(min(65536, RESPONSE_BYTES + 1 - len(chunks)))
+                if not raw:
+                    break
+                chunks.extend(raw)
+            result = json.loads(chunks.decode("utf-8"), object_pairs_hook=gate.unique_object)
+            if not isinstance(result, dict):
+                raise gate.ValidationError("Yerel Ollama geçerli bir JSON nesnesi vermedi.")
+            return result
+        finally:
+            connection.close()
+
+    def pin(self, expected: dict[str, str]) -> None:
+        models = self.request("GET", "/api/tags").get("models")
+        if not isinstance(models, list):
+            raise gate.ValidationError("Yerel Ollama model listesi okunamadı.")
+        for tag, digest in expected.items():
+            matching = [m for m in models if isinstance(m, dict) and m.get("name") == tag]
+            if len(matching) != 1 or matching[0].get("digest") not in {digest, "sha256:" + digest}:
+                raise gate.ValidationError("Kurulu model etiketi ve bağımsız özeti eşleşmedi.")
+            model = matching[0]
+            details = model.get("details")
+            if (
+                model.get("remote_model") not in (None, "") or model.get("remote_host") not in (None, "")
+                or not isinstance(details, dict) or details.get("format") != "gguf"
+            ):
+                raise gate.ValidationError("Yalnızca kurulu yerel GGUF kabul edilir; bulut modeli çalıştırılmadı.")
+
+    def reply(self, tag: str, prompt: str, options: dict) -> str:
+        result = self.request("POST", "/api/chat", {
+            "model": tag, "messages": [{"role": "user", "content": prompt}],
+            "stream": False, "options": options,
+        })
+        message = result.get("message")
+        if (
+            result.get("model") != tag or result.get("done") is not True
+            or result.get("done_reason") not in {None, "stop", "length"}
+            or not isinstance(message, dict) or message.get("role") != "assistant"
+            or not isinstance(message.get("content"), str)
+        ):
+            raise gate.ValidationError("Yerel Ollama geçerli ve tamamlanmış model yanıtı vermedi.")
+        # An output curtailed by the generation limit is a failed case.
+        return message["content"] if result.get("done_reason") != "length" else ""
+
+
+def measure(values: list[float]) -> dict[str, float]:
+    return {
+        "median_ms": round(statistics.median(values), 1),
+        "p95_ms": round(sorted(values)[math.ceil(len(values) * .95) - 1], 1),
+    }
+
+
+def run(args) -> dict:
+    tags = (args.baseline_tag, args.candidate_tag)
+    digests = (args.baseline_digest, args.candidate_digest)
+    if len(set(tags)) != 2 or len(set(digests)) != 2:
+        raise gate.ValidationError("Temel ve aday için farklı etiket ve özet kullan.")
+    if not all(gate.exact(tag, TAG) for tag in tags) or not all(gate.exact(d, gate.SHA) for d in digests):
+        raise gate.ValidationError("Yerel ad:etiket ve tam SHA-256 değerleri gerekli.")
+    cases = load_cases(args.cases, args.cases_sha256)
+    if args.max_output_tokens >= args.context:
+        raise gate.ValidationError("Yanıt token sınırı bağlamdan küçük olmalı.")
+    options = {"seed": args.seed, "num_ctx": args.context, "num_predict": args.max_output_tokens, "temperature": 0}
+    api = Ollama(args.port, args.timeout)
+    pins = dict(zip(tags, digests))
+    api.pin(pins)
+    verdicts = [{}, {}]
+    times = [[], []]
+    for i, (case_id, (_, prompt, accepted)) in enumerate(cases.items()):
+        api.pin(pins)
+        # Alternate the first model across cases to reduce order effect.
+        for j in (i % 2, 1 - i % 2):
+            start = time.monotonic()
+            reply = api.reply(tags[j], prompt, options)
+            times[j].append(1000 * (time.monotonic() - start))
+            verdicts[j][case_id] = normal(reply) in accepted
+        api.pin(pins)
+    result = review.compare({key: value[0] for key, value in cases.items()}, *verdicts)
+    if result["candidate_passed"] * 100 < len(cases) * args.min_candidate_pass_percent:
+        result["status"] = "review_required"
+    result.update({
+        "minimum_candidate_pass_percent": args.min_candidate_pass_percent,
+        "scope": "installed_loopback_models_known_answer_cases_only",
+        "cases_sha256": args.cases_sha256, "baseline_digest": digests[0], "candidate_digest": digests[1],
+        "options": options,
+        "baseline_full_request": measure(times[0]), "candidate_full_request": measure(times[1]),
+    })
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Kurulu iki yerel Ollama modelini aynı onaylı Türkçe vakalarda çalıştır.")
+    parser.add_argument("--cases", required=True, type=Path)
+    parser.add_argument("--cases-sha256", required=True)
+    for name in ("baseline", "candidate"):
+        parser.add_argument(f"--{name}-tag", required=True)
+        parser.add_argument(f"--{name}-digest", required=True)
+    parser.add_argument("--port", type=int, default=11434)
+    parser.add_argument("--timeout", type=int, default=45)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--context", type=int, choices=(512, 1024, 2048, 4096), default=2048)
+    parser.add_argument("--max-output-tokens", type=int, default=128)
+    parser.add_argument("--min-candidate-pass-percent", type=int, default=90)
+    args = parser.parse_args()
+    if not (1 <= args.port <= 65535 and 1 <= args.timeout <= 120 and 0 <= args.seed < 2**31
+            and 1 <= args.max_output_tokens <= 512 and 1 <= args.min_candidate_pass_percent <= 100):
+        parser.error("Port, bekleme süresi, seed veya yanıt token sınırı geçersiz.")
+    try:
+        report = run(args)
+    except gate.ValidationError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    except (OSError, ValueError, RecursionError, http.client.HTTPException, TypeError):
+        print("Yerel Ollama veya değerlendirme girdisi doğrulanamadı.", file=sys.stderr)
+        return 2
+    print(json.dumps(report, sort_keys=True))
+    return 3 if report["status"] == "review_required" else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
