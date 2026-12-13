@@ -1439,7 +1439,11 @@ def create_api(
         if (clock_zone is None or principal_id != "local_owner" or host not in ("127.0.0.1", "::1")
                 or request.research_output is not None):
             return None
-        return exact_clock_reply(request.message, clock_zone)
+        reply = exact_clock_reply(request.message, clock_zone)
+        if reply is not None:
+            # Even a direct local answer must keep opt-in idle work paused.
+            app.state.last_user_activity = time.monotonic()
+        return reply
 
     async def _continuous_control_reply(
         request: AssistantRespondRequest, http_request: Request, principal_id: str,
