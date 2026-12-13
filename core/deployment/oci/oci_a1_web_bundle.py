@@ -109,7 +109,13 @@ def clean_build_env(home: Path, cache: Path | None, epoch: str) -> dict[str, str
 
 
 def git(repo: Path, *args: str) -> bytes:
-    return subprocess.check_output(["git", "-C", str(repo), *args])
+    # Paired candidates read the selected Git objects under the same rules as
+    # Core, not another checkout or substituted tree inherited from the shell.
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["GIT_NO_LAZY_FETCH"] = "1"
+    return subprocess.check_output(
+        ["git", "--no-replace-objects", "-C", str(repo), *args], env=env, timeout=30,
+    )
 
 
 def build(repo: Path, commit: str, output: Path, cache: Path | None) -> str:
