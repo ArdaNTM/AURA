@@ -111,6 +111,23 @@ try {
     assert.equal(await transcript.textContent(), localEdit);
   }
   assert.equal(await review.getByText("Düzeltilen ses metni onay bekliyor", { exact: false }).isVisible(), true);
+  const compare = review.getByText("İlk metinle karşılaştır", { exact: true });
+  const original = review.getByRole("region", { name: "İlk algılanan ses metni", exact: true });
+  assert.equal(await original.isVisible(), false);
+  await compare.focus();
+  await page.keyboard.press("Enter");
+  await original.waitFor();
+  assert.equal(await original.textContent(), longTranscript);
+  assert.equal(await transcript.textContent(), "İkinci düzeltme.");
+  assert.equal(await composer.inputValue(), "Mevcut yazılı taslak");
+  await original.focus();
+  await page.keyboard.press("ArrowDown");
+  await page.waitForFunction(() => document.activeElement?.scrollTop > 0);
+  assert.deepEqual(plans, []);
+  assert.deepEqual(replies, []);
+  await compare.click();
+  assert.equal(await original.isVisible(), false);
+  assert.equal(await transcript.textContent(), "İkinci düzeltme.");
   await restore.click();
   await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Algılanan ses metni");
   assert.equal(await transcript.textContent(), longTranscript);
@@ -170,7 +187,7 @@ try {
   assert.equal(recognition, 2);
   assert.equal(duplex, 1);
   console.log(JSON.stringify({ kind: "synthetic_voice_review_send", recorded: recognition + duplex,
-    approvedPlanRequests: plans.length, activeSessionSpeech: sessionSpeech.length, draftPreserved: true, explicitCorrection: true, restoredInitialTranscript: true }));
+    approvedPlanRequests: plans.length, activeSessionSpeech: sessionSpeech.length, draftPreserved: true, explicitCorrection: true, restoredInitialTranscript: true, comparedWithoutReplacing: true }));
 } finally {
   await browser.close();
 }
