@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-13T03:40:21.807179+00:00",
-  "git_commit": "7a50bb2303eb65eef5a10f177a9df77147077da1",
+  "generated_at": "2026-12-13T04:08:41.187785+00:00",
+  "git_commit": "1473bf92149e3150e16b1236e3c559c1b14e973c",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6303e5c455dd3ff4e66f8d890b2bcd026de9af1d4b568cebd81231a4b18f04f1",
+  "release_digest": "sha256:4a21c850ad06a46a3c4463d2fa4cf70d2752386c113c21814a44d19854584f69",
   "file_count": 686,
   "files": [
     {
@@ -874,7 +874,7 @@
     },
     {
       "path": "core/scripts/install_nirvana_voice_models.py",
-      "sha256": "8a01731501583846a3bc782bd8e69370f6a8778af2b4d428625dea413d2bf216"
+      "sha256": "dd345f52bad080a6748cfad8f340ffaf7be825629a6df186b01c48b7a3dcc199"
     },
     {
       "path": "core/scripts/kokoro_tts_mcp.py",
@@ -2458,7 +2458,7 @@
     },
     {
       "path": "core/src/aura_core/voice/sherpa_onnx.py",
-      "sha256": "f31a33e4f9923ff6e4e5c4d1565cf550efec3e5142401fe30135f305a1c7742c"
+      "sha256": "3937497510e1978d8ce4c5a2251908e140a3bca8860937b5c1836f89bca8bc25"
     },
     {
       "path": "core/tests/test_astral_hud_contract.py",
