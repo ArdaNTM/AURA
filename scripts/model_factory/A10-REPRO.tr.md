@@ -80,3 +80,22 @@ PyArrow 21.0.0 ile SHA-256:
 Bu tanı 12 eğitim, 2 doğrulama, 2 test satırıdır; ürün eğitimi veya kalite
 değerlendirmesinde kullanılmaz. Paketli ve kovalanmış yolları aynı token
 bütçesinde karşılaştırmaya yarar; tek başına hız veya fiyat sonucu vermez.
+
+### Eşleştirilmiş 512-token performans makbuzlarını karşılaştırma
+
+Bu komut yalnızca iki mevcut makbuzu okur; GPU işi, OCI API çağrısı veya
+faturalama başlatmaz. Yeni runner sürümünden aynı fiziksel GPU ve sabit
+ortamla üretilmiş iki makbuz gerekir. Digest'leri güvenilir iş çıktısı veya
+operatör kayıtlarından alın:
+
+```sh
+python -B scripts/model_factory/a10_compare.py \
+  --reference /private/reference/a10-repro-receipt.json --reference-sha256 "$REF_SHA" \
+  --packed /private/packed/a10-repro-receipt.json --packed-sha256 "$PACKED_SHA"
+```
+
+Kararlı pencere ve tam çalışma süresi oranları ayrıdır. Kararlı pencerede
+her koşunun gerçek dolgu dışı token sayısı ayrı kullanılır; referanstaki
+karışık uzunluklar ısınmadaki token sayısını değiştirebilir. Donanım/ortam
+kimliği makbuzlardan okunur, sağlayıcı tarafından doğrulanmış kabul edilmez.
+Bu sonuç model kalitesini, üretim kabulünü veya gerçekleşen faturayı göstermez.

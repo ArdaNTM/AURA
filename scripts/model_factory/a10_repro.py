@@ -379,6 +379,7 @@ def main():
         if result["status"].endswith("_passed"):
             result["suite_wall_non_padding_tokens_per_second"]=result["non_padding_tokens"]/elapsed
         result.update(current,profile=x.profile,elapsed_seconds_including_setup_and_evidence=elapsed,
+                      comparison_receipt_version=1,gpu_uuid=x.gpu_uuid,
                       approval_reference=x.approval_reference,dataset_sha256=x.dataset_sha256,
                       provider_claim="operator supplied; no cloud API attestation")
         with (x.run_root/"a10-repro-receipt.json").open("x",encoding="utf-8") as f:
