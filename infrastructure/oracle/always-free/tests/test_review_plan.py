@@ -87,10 +87,11 @@ def row(value, name):
     return next(x["change"] for x in value["resource_changes"] if x["address"] == name)
 
 
-def recovery():
+def recovery(attachment_only=False):
     value = plan()
     raw = {"version": 4, "serial": 7, "lineage": "owner-stack-lineage", "resources": []}
-    ids = {addr: f"ocid1.{kind}.oc1.eu-frankfurt-1.aaaaexample" for addr, kind in review.OCI_IDS.items()}
+    ids = {addr: f"ocid1.{kind}.oc1.eu-frankfurt-1.aaaaexample" for addr, kind in review.OCI_IDS.items()
+           if attachment_only or addr != "oci_core_instance.aura"}
     for addr, ocid in ids.items():
         resource, name = addr.split(".")
         raw["resources"].append({"type": resource, "name": name, "mode": "managed",
@@ -98,6 +99,11 @@ def recovery():
         change = row(value, addr)
         change["after"]["id"] = ocid
         change["actions"] = ["no-op"]
+    if attachment_only:
+        inst = row(value, "oci_core_instance.aura")
+        inst["after"]["launch_options"][0].update(boot_volume_type="PARAVIRTUALIZED",
+                                                  remote_data_volume_type="PARAVIRTUALIZED")
+        value["variables"] = {"acknowledge_pv_attachment_compatibility": {"value": True}}
     for entry in value["configuration"]["root_module"]["resources"]:
         change = row(value, entry["address"])
         for attr, exp in entry["expressions"].items():
@@ -168,6 +174,37 @@ class PlanReview(unittest.TestCase):
                 launch["is_pv_encryption_in_transit_enabled"] = enabled
                 with self.assertRaises(ValueError):
                     review.check(value, **KW)
+
+    def test_attachment_only_keeps_seven(self):
+        value, raw = recovery(attachment_only=True)
+        review.check(value, **KW, recovery_state=raw, attachment_only=True)
+        with self.assertRaises(ValueError):
+            review.check(value, **KW, recovery_state=raw)
+        with self.assertRaises(ValueError):
+            review.check(value, **KW, attachment_only=True)
+
+    def test_attachment_only_refuses_unproven_or_mutated(self):
+        for kind in ("mutate_vm", "wrong_id", "unproven", "iscsi", "no_caller_evidence", "extra_volume", "unencrypted"):
+            with self.subTest(kind=kind):
+                value, raw = recovery(attachment_only=True)
+                vm = row(value, "oci_core_instance.aura")
+                attachment = row(value, "oci_core_volume_attachment.data")
+                if kind == "mutate_vm":
+                    vm["actions"] = ["update"]
+                elif kind == "wrong_id":
+                    attachment["after"]["instance_id"] += "wrong"
+                elif kind in ("iscsi", "unproven"):
+                    vm["after"]["launch_options"][0]["boot_volume_type"] = "ISCSI" if kind == "iscsi" else None
+                    vm["before"] = copy.deepcopy(vm["after"])
+                elif kind == "no_caller_evidence":
+                    value["variables"]["acknowledge_pv_attachment_compatibility"]["value"] = False
+                elif kind == "extra_volume":
+                    value["resource_changes"].append({"address": "oci_core_volume.unexpected",
+                                                      "mode": "managed", "change": {"actions": ["create"]}})
+                else:
+                    attachment["after"]["is_pv_encryption_in_transit_enabled"] = False
+                with self.assertRaises(ValueError):
+                    review.check(value, **KW, recovery_state=raw, attachment_only=True)
 
     def test_exact_default(self):
         review.check(plan(), **KW)

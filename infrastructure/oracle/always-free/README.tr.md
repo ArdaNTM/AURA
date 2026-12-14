@@ -1,5 +1,7 @@
 # AURA Central · Frankfurt Always Free · Resource Manager
 
+**A1 oluştu ama şifreli disk bağlantısı reddedildiyse:** [v4 disk bağlantısı kılavuzu](ATTACHMENT-RECOVERY.tr.md). Önce salt okunur kontrol; Apply yok.
+
 **Yarım kalan Apply için:** Yeni stack oluşturma. [Kurtarma kılavuzunu](RECOVERY.tr.md) izleyip **aynı stack’te yalnızca Plan** çalıştır.
 
 **Bu ZIP ile ilk adım yalnızca Plan.** Stack bir A1 VM ve toplam 100 GB iki disk

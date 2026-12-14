@@ -166,6 +166,7 @@ def harden(plan, expected_compartment, expected_ad, expected_fingerprint, ssh_so
 RECOVERY_CREATES = {"oci_core_instance.aura", "oci_core_volume_attachment.data"}
 PRESERVED = EXPECTED - RECOVERY_CREATES
 OCI_IDS = {
+    "oci_core_instance.aura": "instance",
     "oci_core_vcn.aura": "vcn",
     "oci_core_internet_gateway.aura": "internetgateway",
     "oci_core_route_table.aura": "routetable",
@@ -175,17 +176,18 @@ OCI_IDS = {
 }
 
 
-def recovery_ids(state):
+def recovery_ids(state, attachment_only=False):
     """Pin each retained resource to its reconciled state identity, not to the plan itself."""
     if state.get("version") != 4 or not isinstance(state.get("serial"), int) or not state.get("lineage"):
         raise ValueError("Kurtarma state biçimi geçersiz.")
+    retained = PRESERVED | ({"oci_core_instance.aura"} if attachment_only else set())
     found = {}
     for item in state["resources"]:
         address = item["type"] + "." + item["name"]
         instances = item["instances"]
-        if (item.get("module") or item.get("mode") != "managed" or address not in PRESERVED
+        if (item.get("module") or item.get("mode") != "managed" or address not in retained
                 or address in found or len(instances) != 1):
-            raise ValueError("Kurtarma state beklenen altı tekil kaynağı içermiyor.")
+            raise ValueError("Kurtarma state beklenen tekil kaynakları içermiyor.")
         inst = instances[0]
         if inst.get("status") or "index_key" in inst or "deposed" in inst:
             raise ValueError("Kurtarma state tainted, indeksli veya deposed kaynak içeriyor.")
@@ -194,19 +196,21 @@ def recovery_ids(state):
         if not isinstance(identifier, str) or not re.fullmatch(pattern, identifier):
             raise ValueError("Kurtarma state kaynak kimliği geçersiz.")
         found[address] = identifier
-    if set(found) != PRESERVED:
-        raise ValueError("Kurtarma state beklenen altı tekil kaynağı içermiyor.")
+    if set(found) != retained:
+        raise ValueError("Kurtarma state beklenen tekil kaynakları içermiyor.")
     return found
 
 
-def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False, recovery_state=None):
+def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False, recovery_state=None, attachment_only=False):
     if not isinstance(plan.get("format_version"), str) or not plan["format_version"].startswith("1."):
         raise ValueError("Tanınmayan Terraform plan JSON biçimi.")
     if plan.get("errored") or plan.get("complete") is False or plan.get("applyable") is False or plan.get("deferred_changes") or plan.get("resource_drift"):
         raise ValueError("Başarısız, eksik, ertelenmiş veya drift içeren plan.")
     if plan.get("target_addrs") or plan.get("deferred_changes") or plan.get("action_invocations"):
         raise ValueError("Beklenmeyen hedef veya ek plan işlemi.")
-    keep = recovery_ids(recovery_state) if recovery_state is not None else {}
+    if attachment_only and recovery_state is None:
+        raise ValueError("Kurtarma için aynı stack’in güncel state dosyası gerekli.")
+    keep = recovery_ids(recovery_state, attachment_only) if recovery_state is not None else {}
     cfg = plan["configuration"]["root_module"]
     addresses = [item["address"] for item in cfg["resources"]]
     if cfg.get("module_calls") or len(addresses) != len(EXPECTED) or set(addresses) != EXPECTED:
@@ -257,6 +261,15 @@ def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False, 
         "Paravirtualized veri diski": rows["oci_core_volume_attachment.data"]["attachment_type"].lower() == "paravirtualized",
         "Tek VNIC, beklenen public IP": len(inst["create_vnic_details"]) == 1 and (inst["create_vnic_details"][0]["assign_public_ip"] is True or inst["create_vnic_details"][0]["assign_public_ip"] == "true"),
     }
+    if attachment_only:
+        launch = inst["launch_options"][0]
+        if (launch.get("boot_volume_type") != "PARAVIRTUALIZED"
+                or launch.get("remote_data_volume_type") != "PARAVIRTUALIZED"
+                or plan.get("variables", {}).get("acknowledge_pv_attachment_compatibility", {}).get("value") is not True):
+            raise ValueError("Kurtarma için VM PV şifreleme ve uyumluluk kanıtı gerekli.")
+        change = next(entry["change"] for entry in plan["resource_changes"] if entry["address"] == "oci_core_instance.aura")
+        if change["after_unknown"]:
+            raise ValueError("Kurtarma planındaki mevcut VM durumu tam bilinmiyor.")
     for label, ok in checked.items():
         if not ok:
             raise ValueError(f"Sınır karşılanmadı: {label}")
@@ -272,12 +285,14 @@ def main():
     parser.add_argument("--compartment-ocid", required=True)
     parser.add_argument("--availability-domain", required=True)
     parser.add_argument("--ssh-key-fingerprint", required=True)
+    parser.add_argument("--attachment-only", action="store_true", help="Yedi mevcut kaynak; yalnız şifreli disk bağlantısı eklenebilir.")
     args = parser.parse_args()
     try:
         # Plan metni hassas olabilir; hiçbir alanı veya girdiyi çıktı olarak basma.
         check(json.loads(args.plan_json.read_text()), compartment=args.compartment_ocid, ad=args.availability_domain,
               ssh_key_fingerprint=args.ssh_key_fingerprint, ssh=args.ssh_source, https=args.https,
-              recovery_state=json.loads(args.recovery_state.read_text()) if args.recovery_state is not None else None)
+              recovery_state=json.loads(args.recovery_state.read_text()) if args.recovery_state is not None else None,
+              attachment_only=args.attachment_only)
     except (OSError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
         # Only known validation messages; never print raw plan input or bad values.
         if isinstance(exc, ValueError) and str(exc).startswith(("security check failed: ", "Tanınmayan", "Başarısız", "Veri kaynağında", "Tekrarlanan", "Beklenmeyen", "Plan tam", "Sınır", "SSH kaynağı", "Geniş", "Ingress", "Kurtarma")):
@@ -287,6 +302,8 @@ def main():
         print(f"RED: {msg}", file=sys.stderr)
         return 2
     scope = "Kurtarma: 2 ekleme, 0 değişiklik, 0 silme; 6 kaynak aynı." if args.recovery_state else "İlk plan sınırları karşılandı."
+    if args.attachment_only:
+        scope = "Kurtarma: 1 ekleme, 0 değişiklik, 0 silme; 7 kaynak aynı."
     print(f"GEÇTİ: {scope} Bu çıktı fiyat veya Apply onayı değildir.")
     return 0
 
