@@ -1,3 +1,4 @@
+import { saveReviewedPng } from "../vision/saveReviewedPng";
 import { useEffect, useRef, useState } from "react";
 import { readSelectedLocalPng } from "../api/client";
 import { allowSceneCameraOcr } from "../spatial/sceneCameraOcr";
@@ -269,25 +270,13 @@ export default function LocalWindowPreview() {
     }
   }
 
-  function downloadReviewedCrop() {
+  function saveReviewedCrop() {
     const selection = encoded.current;
     if (!canReadLocal || !frame || !selection || drawn.current !== frame
         || selection.crop.frame !== frame || selection.crop !== approved.current || selection.crop.region !== region
         || maskDraft || active.current || reading.current || document.visibilityState !== "visible") return;
     try {
-      // Export precisely the reviewed, already rasterized pixels. Do not recapture or invoke OCR.
-      const bytes = Uint8Array.from(atob(selection.png), ch => ch.charCodeAt(0));
-      const url = URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "aura-incelenmis-alan.png";
-      try {
-        document.body.append(anchor);
-        anchor.click();
-      } finally {
-        anchor.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      saveReviewedPng(selection.png);
     } catch {
       setProblem("Önizleme PNG olarak indirilemedi.");
     }
@@ -608,7 +597,7 @@ export default function LocalWindowPreview() {
           Satırları önizleme üzerinde incele
         </label>
         <button type="button" className="astral-pill" disabled={!crop || !!maskDraft || readingText || !!working}
-          onClick={event => { if (event.nativeEvent.isTrusted) downloadReviewedCrop(); }}>
+          onClick={event => { if (event.nativeEvent.isTrusted) saveReviewedCrop(); }}>
           İncelenen alanı PNG olarak indir
         </button>
         <button type="button" className="astral-pill" disabled={!crop || !!maskDraft || readingText} onClick={() => void readPreview()}>
