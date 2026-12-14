@@ -1,4 +1,7 @@
-import { createSpectrumPublisher } from "./audioSpectrum";
+import { createSpectrumPublisher } from "./audioSpectrum.ts";
+
+// Web Audio analyser detection, not a physical speaker measurement.
+const OUTPUT_SIGNAL_RMS = 0.003;
 /** Cancellable, ordered Web Audio playback for generated local speech chunks. */
 export class OrderedAudioPlayback {
   private context: AudioContext | null = null;
@@ -14,7 +17,7 @@ export class OrderedAudioPlayback {
 
   async prepare(): Promise<void> { await this.audioContext(); }
 
-  enqueue(blob: Blob, onStart?: () => void, rate = 1): Promise<void> {
+  enqueue(blob: Blob, onStart?: () => void, rate = 1, onOutputSignal?: () => void): Promise<void> {
     const generation = this.generation;
     const job = async () => {
       if (generation !== this.generation) return;
@@ -34,11 +37,16 @@ export class OrderedAudioPlayback {
         const samples = new Float32Array(analyser.fftSize);
         const publishSpectrum = createSpectrumPublisher(analyser, "playback");
         let frame = 0;
+        let outputSignalSeen = false;
         const level = () => {
-          if (this.current !== source) return;
+          if (generation !== this.generation || this.current !== source) return;
           analyser.getFloatTimeDomainData(samples);
           publishSpectrum();
           const rms = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length);
+          if (!outputSignalSeen && rms >= OUTPUT_SIGNAL_RMS) {
+            outputSignalSeen = true;
+            onOutputSignal?.();
+          }
           window.dispatchEvent(new CustomEvent("aura:audio-energy", { detail: Math.min(1, rms * 5) }));
           frame = requestAnimationFrame(level);
         };
@@ -49,7 +57,7 @@ export class OrderedAudioPlayback {
           window.dispatchEvent(new CustomEvent("aura:audio-energy", { detail: 0 }));
           resolve();
         };
-        try { onStart?.(); source.start(); level(); } catch (error) { source.onended = null; source.disconnect(); analyser.disconnect(); this.current = null; reject(error); }
+        try { source.start(); onStart?.(); level(); } catch (error) { source.onended = null; source.disconnect(); analyser.disconnect(); this.current = null; reject(error); }
       });
     };
     this.tail = this.tail.then(job, job);

@@ -1,0 +1,67 @@
+name: AURA Oracle ARM64 Core Smoke
+on:
+  pull_request:
+    paths:
+      - "core/deployment/oci/**"
+      - "core/tests/test_oci_a1_*.py"
+      - "core/tests/test_device_conversation.py"
+      - "scripts/aura_device_chat.py"
+      - "core/src/**"
+      - "core/uv.lock"
+      - "core/pyproject.toml"
+      - ".github/workflows/aura-oci-a1-smoke.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-aarch64:
+    # Native ARM runner, not QEMU, not OCI deployment and no cloud credentials.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: false
+      - name: Require Linux ARM64 and install repository lock
+        run: |
+          test "$(uname -s):$(uname -m)" = Linux:aarch64
+          uv sync --frozen --group dev
+      - name: Verify the synced venv dependency metadata on native ARM64
+        run: .venv/bin/python -I -S -B deployment/oci/oci_a1_verify_runtime.py --release-dir ..
+      - name: Check host preflight on the native ARM64 runner
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/aura-a1-host-preflight.json"
+          status=0
+          python deployment/oci/oci_a1_host.py --release-dir . --state-dir "$RUNNER_TEMP" --min-free-gib 1 --check-shell > "$report" || status=$?
+          python - "$report" "$status" <<'PY_CHECK'
+          import json, sys
+          from pathlib import Path
+          report = json.loads(Path(sys.argv[1]).read_text())
+          assert report["scope"] == "current_linux_shell_not_oracle_or_systemd_acceptance", report
+          assert "linux_arm64_required" not in report["blockers"], report
+          assert report["shell_toolchain_ready"] is True, report
+          assert {0: "host_profile_ready", 1: "blocked"}.get(int(sys.argv[2])) == report["status"], report
+          PY_CHECK
+      - name: Test true Core launch against a loopback inference fixture
+        run: uv run --frozen pytest -q --tb=short tests/test_oci_a1_core_launch.py tests/test_oci_a1_state.py tests/test_oci_a1_host.py tests/test_oci_a1_verify_install.py tests/test_oci_a1_verify_runtime.py tests/test_oci_a1_source_bundle.py tests/test_device_conversation.py
+      - name: Start Core from the extracted source package
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d "$RUNNER_TEMP/aura-a1-release.XXXXXX")"
+          mkdir "$temp_dir/staged"
+          commit="$(git rev-parse HEAD)"
+          python -B deployment/oci/oci_a1_source_bundle.py --repo .. --commit "$commit" --output "$temp_dir/a1.tar.gz" > "$temp_dir/pack.json"
+          python -c 'import json, sys; print(json.load(open(sys.argv[1]))["archive_sha256"])' "$temp_dir/pack.json" > "$temp_dir/archive.sha"
+          printf '%s  %s\n' "$(cat "$temp_dir/archive.sha")" "$temp_dir/a1.tar.gz" | sha256sum --check --strict -
+          tar -xzf "$temp_dir/a1.tar.gz" -C "$temp_dir/staged" --no-same-owner --same-permissions
+          manifest_sha="$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["bundle_manifest_sha256"])' "$temp_dir/pack.json")"
+          python -B deployment/oci/oci_a1_verify_stage.py --stage-dir "$temp_dir/staged" --commit "$commit" --bundle-manifest-sha256 "$manifest_sha"
+          PYTHONPATH="$temp_dir/staged/core/src" uv run --frozen pytest -q --tb=short tests/test_oci_a1_core_launch.py::test_real_core_entrypoint_and_turkish_response_transport
