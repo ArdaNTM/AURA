@@ -175,12 +175,25 @@ def test_stage_operator_applies_only_to_separate_clean_branch(review, tmp_path):
         assert subprocess.check_output(["git", "-C", str(made), "rev-parse", "HEAD"], text=True).strip() == sha
         assert not subprocess.check_output(["git", "-C", str(made), "remote"], text=True)
         rollback = dict(expected_base=sha, expected_id=item["draft_id"], expected_tree=proof["staged_tree"])
+        handoff = module.export_workspace(isolated, made, draft, **rollback)
+        assert handoff["status"] == "review_handoff_only"
+        assert set(handoff) == {"version", "status", "target", "base_commit", "draft_id",
+                                "staged_tree", "patch_sha256", "patch"}
+        assert handoff["patch"] == export_review_patch(isolated, draft, expected_id=item["draft_id"])
+        assert handoff["patch_sha256"] == __import__("hashlib").sha256(handoff["patch"].encode()).hexdigest()
+        assert handoff["base_commit"] == sha and handoff["staged_tree"] == proof["staged_tree"]
+        assert str(made) not in str(handoff)
+        assert (made / REL).read_text() == SOURCE.replace(RESPONSE["old"], RESPONSE["new"])
+        with pytest.raises(PatchRejected, match="receipt"):
+            module.export_workspace(isolated, made, draft, **{**rollback, "expected_tree": "0" * 40})
         with pytest.raises(PatchRejected, match="receipt"):
             module.rollback_workspace(isolated, made, draft, **{**rollback, "expected_tree": "0" * 40})
         unrelated = made / "untracked.txt"
         unrelated.write_text("Irreplaceable operator work")
         with pytest.raises(PatchRejected, match="outside"):
             module.rollback_workspace(isolated, made, draft, **rollback)
+        with pytest.raises(PatchRejected, match="outside"):
+            module.export_workspace(isolated, made, draft, **rollback)
         assert unrelated.read_text() == "Irreplaceable operator work"
         unrelated.unlink()
         ordinary_config = (made / ".git" / "config").read_bytes()

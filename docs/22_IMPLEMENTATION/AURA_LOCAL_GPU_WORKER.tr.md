@@ -787,3 +787,14 @@ Dosyayı incele, özetini bağımsız olarak doğrula ve istersen mevcut
 kopyaları iptal etmez. Gözlemin tazeliği taslak anına aittir; ayrı onay,
 önceki kopyaları devreden çıkarma, normal kaynak kabulü ve tek seferlik
 açıklama kuralları değişmez.
+
+
+### Bakımda boş teklif kanallarını kapat
+
+Koordinatör planında `batch-maintenance --mode pause` yeni açıklamayı
+hemen engeller; `offer-batch` boş teklif portlarını da sonraki bakım
+kontrolünde kapatır. Daha önce ayrılmış iş, mevcut TLS kanalında ve
+ilk teklif süresi içinde sonucunu döndürebilir. `resume` eski işlemi
+yeniden açmaz; yeni bir açık `offer-batch` çağrısı gerekir. Kapanış
+raporunda `local_https_batch_drained` ve her işin son durumu görünür;
+sonucu gelmeyen ayrılmış işler yeniden çalıştırılmaz.

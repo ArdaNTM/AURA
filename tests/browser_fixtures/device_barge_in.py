@@ -3,6 +3,8 @@
 Run npm run build --prefix aura-ui first. PW must name the Playwright Node
 package, CHROME the Chromium executable, and WAV a synthetic audio fixture.
 Inference, ASR and TTS are deterministic local test providers.
+Set DEVICE_LIVE_TRANSCRIPT=1 to test the separate live-preview mode.
+Optionally set DEVICE_WHISPER_PIN for a real pinned local Whisper in that test.
 """
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -72,7 +74,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send({"available": True}, "application/json", [("X-AURA-Device-Microphone", "1")])
         if self.path == "/chat/voice/transcribe":
             self.server.stt += 1
-            return self.send({"text": f"Sesli soru {self.server.stt}"}, "application/json")
+            if self.server.live and self.server.stt == 3:
+                time.sleep(1)
+            text = self.server.whisper.transcribe(raw) if self.server.whisper else f"Sesli soru {self.server.stt}"
+            return self.send({"text": text}, "application/json")
         if self.path == "/chat/voice/synthesize":
             return self.send(AUDIO, "audio/wav")
         if self.path != "/chat/reply":
@@ -107,10 +112,17 @@ def main():
         tls.load_cert_chain(cert, key)
         server.socket = tls.wrap_socket(server.socket, server_side=True)
         server.n = server.stt = 0
+        server.live = os.getenv("DEVICE_LIVE_TRANSCRIPT") == "1"
+        server.whisper = None
+        if server.live and (pin := os.getenv("DEVICE_WHISPER_PIN")):
+            from aura_core.application.paired_device_transcription import LocalWhisper
+
+            server.whisper = LocalWhisper(pin)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            subprocess.run(["node", str(ROOT / "aura-ui/tests/device-barge-in-browser.cjs")],
+            script = "device-live-transcript-browser.cjs" if server.live else "device-barge-in-browser.cjs"
+            subprocess.run(["node", str(ROOT / "aura-ui/tests" / script)],
                            env={**os.environ, "URL": f"https://127.0.0.1:{server.server_port}"},
                            check=True, timeout=35)
         finally:

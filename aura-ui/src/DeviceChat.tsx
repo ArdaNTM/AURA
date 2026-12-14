@@ -1014,11 +1014,18 @@ export default function DeviceChat() {
                     voice.stop();
                     transcription.listenForReview(credential.current?.value ?? "", () => credential.current?.value ?? "");
                   }}>Dinle ve incelemeye hazırla</button>
+                <button type="button" className="astral-pill" disabled={busy || saving || voiceTurnBusy}
+                  onClick={event => {
+                    if (!event.nativeEvent.isTrusted) return;
+                    voice.stop();
+                    transcription.startPreview(credential.current?.value ?? "", () => credential.current?.value ?? "");
+                  }}>Canlı metin önizlemesiyle kaydet</button>
+                <span className="text-sm text-cyan-100">Bu seçenek ilk 2,5 saniyeyi kayıt sürerken eşleştiğin AURA sunucusundaki Whisper’a gönderir. Tam kayıt ve sohbet otomatik gönderilmez.</span>
               </>}
               {!heldVoice && transcription.microphone.phase === "recording" && <>
-                {!transcription.microphone.oneShot && <button type="button" className="astral-pill"
+                {!transcription.previewMode && !transcription.microphone.oneShot && <button type="button" className="astral-pill"
                   onClick={() => transcription.stopAndConvert(credential.current?.value ?? "")}>Durdur ve yazıya çevir</button>}
-                {directOptIn && !transcription.microphone.oneShot && <button type="button" className="astral-pill"
+                {directOptIn && !transcription.previewMode && !transcription.microphone.oneShot && <button type="button" className="astral-pill"
                   disabled={busy || saving || voiceTurnBusy || !!message.trim() || selectedClips.length > 0}
                   onClick={() => sendRecording()}>Kaydı sohbete gönder</button>}
                 <button type="button" className="astral-pill"
@@ -1039,9 +1046,16 @@ export default function DeviceChat() {
                   ? transcription.microphone.automaticReview
                     ? "Mikrofon açık. Duraklamadan sonra yalnız bu kayıt yazıya çevrilecek."
                     : "Mikrofon açık. Duraklayınca kapanacak; ses bu cihazda kalacak."
-                  : "Mikrofon açık, ses bu cihazda kaydediliyor."
+                  : transcription.previewMode
+                    ? "Mikrofon açık. Yalnızca ilk 2,5 saniye önizleme için çevrilir."
+                    : "Mikrofon açık, ses bu cihazda kaydediliyor."
                 : transcription.microphone.notice}
             </p>
+            {transcription.previewMode && transcription.microphone.phase === "recording" &&
+              transcription.livePreview !== null && <p role="status" className="text-sm text-cyan-100">
+                {transcription.livePreview ? "Geçici önizleme: " + transcription.livePreview
+                  : "Önizleme alınamadı. Tam kayıt cihazda kalır."}
+              </p>}
           </>}
           <label className="grid gap-1">WAV dosyası
             <input key={transcription.revision} type="file" accept=".wav,audio/wav,audio/x-wav"

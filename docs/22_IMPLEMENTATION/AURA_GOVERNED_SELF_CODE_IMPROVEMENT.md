@@ -303,3 +303,25 @@ Araç güvenilir kaynaktan taslağı yeniden doğrular ve geçerli kopyanın yal
 taşıdığını denetler. Başka düzenleme veya uyuşmayan kimlik varsa hiçbir değişikliği geri almaz.
 Başarıda özel kopya temiz temel commit içeriğine döner; kopya silinmez. Canlı kaynak, Git ref'leri
 ve uzak depo değiştirilmez; aday kod çalıştırılmaz.
+
+### Hazırlanan değişikliği bağımsız inceleyiciye verme
+
+Operatör, özel çalışma kopyasındaki değişikliği uygulamadan veya yayımlamadan
+tek bir taşınabilir JSON kaydı olarak alabilir. Önce hazırlama makbuzundaki tam
+`base_commit`, `draft_id` ve `staged_tree` değerlerini seç. Komutu yalnızca
+güvenilen kaynak kopyadan çalıştır:
+
+```bash
+PYTHONPATH=core/src python -B core/scripts/stage_self_patch.py \
+  --export-checkout <hazirlanan-ozel-checkout> --draft /guvenli/taslak.patch-review.json \
+  --expected-base <base_commit> --approve-draft-id <draft_id> \
+  --expected-staged-tree <staged_tree>
+```
+
+Standart çıktıda `review_handoff_only` kaydı, tek hedefin bağımsız doğrulanmış
+diff'i ve diff'in UTF-8 SHA-256 özeti bulunur; yerel çalışma yolu, kullanıcı
+kimliği veya anahtar eklenmez. Ek dosya, değişmiş indeks ya da yanlış makbuz
+varsa çıktı üretilmez. Kayıt yalnızca inceleme verisidir: özeti bütünlük
+kontrolüdür, imza veya sahip onayı değildir. Diff kaynak kodu içerdiği için
+yalnız yetkili alıcıyla paylaşılmalıdır. Komut dosya değişikliğini uygulamaz,
+aday kodu/test çalıştırmaz veya ağa bağlantı kurmaz.

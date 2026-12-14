@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T04:10:46.832365+00:00",
-  "git_commit": "250411196657b139ab3b4685987c3cb4b8fee862",
+  "generated_at": "2026-12-14T04:39:43.332435+00:00",
+  "git_commit": "fd2797e2eff884aea9f4cdec498c27104977ea38",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:fc16d64f5615e9fa87744285f96a61a3b9541d2fd13e594e793a0ddb12cb1ce9",
+  "release_digest": "sha256:eff76d97672eca97d4b5c7ada776c1dd97f2c09048793401827b7bfffd4e9e62",
   "file_count": 741,
   "files": [
     {
@@ -422,7 +422,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "a1f3a4e952a7ac92f265a6c3c53572b00dc9b7a7d3477d31a96bffa8bebde0f4"
+      "sha256": "70ea165d122221e97e6a24cdb4478fa930fb8e37b72d4ac8639c92ec936927d9"
     },
     {
       "path": "aura-ui/src/DeviceDataExport.tsx",
@@ -450,7 +450,7 @@
     },
     {
       "path": "aura-ui/src/DeviceVision.tsx",
-      "sha256": "17b2ea2b4e721e34fd8550a42642b8c9826f9616c837cfe85008bddb60a65223"
+      "sha256": "e15622daf1772bf723e6d94683f3f4d145581e3eb2abf1fa843c7e13da79f946"
     },
     {
       "path": "aura-ui/src/documents/localCitationReport.ts",
@@ -750,11 +750,11 @@
     },
     {
       "path": "aura-ui/src/voice/useDeviceFileTranscription.ts",
-      "sha256": "d3a98e6e510ea67629721c77de7b9ab6f22168e486ed42b0fd03f1a6eab7961f"
+      "sha256": "21c0b8103db7d269be87624f55f35895a5dc5e3d7abb1c15fcbe9959fd0bc48d"
     },
     {
       "path": "aura-ui/src/voice/useDeviceMicrophone.ts",
-      "sha256": "e7f52c87f2590f988aa74f43aee4e529a6f8ffffdba56ae577853e93ef3b3655"
+      "sha256": "753fa5ba37f38f84875b49713bf24895dfc683dd34b7d985268d738ca49b66b2"
     },
     {
       "path": "aura-ui/src/voice/useDeviceReplyAudio.ts",
@@ -1074,7 +1074,7 @@
     },
     {
       "path": "core/scripts/stage_self_patch.py",
-      "sha256": "da7af48d3f145b8ae675817950f94dfa8f845a2b01d26dda57dfed29bebb8ed2"
+      "sha256": "2c1765b3e262f2855b6e5db1473a73e47688108cd103b81a1d552b4e5a232142"
     },
     {
       "path": "core/scripts/start_owner_control_plane.py",
@@ -2826,7 +2826,7 @@
     },
     {
       "path": "core/tests/test_self_patch_review.py",
-      "sha256": "ccf588a982bbfbb42c6aca5d6b1a2763639480bc043c70fa062d307c5672db35"
+      "sha256": "0688a270570acc332d4aa71448ea21ba21d552c9e84e4a6445eb2df9fdeabd97"
     },
     {
       "path": "core/tests/test_startup_responsiveness.py",
@@ -2842,7 +2842,7 @@
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_GOVERNED_SELF_CODE_IMPROVEMENT.md",
-      "sha256": "06fa3b89d6305a5006d5e3b5a76e12aa91b22758d6034df3cae5868176cf7445"
+      "sha256": "0114480df613c45abfb5a59bc64d8ffbd559c49bcd4fd7982da7b9a5d7f6234d"
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_JARVIS_LOCAL_SUBSYSTEMS.md",
@@ -2930,7 +2930,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "fee84f2c68a6da5b927504342d606f1313039b860206671f6ba7a89509e46f53"
+      "sha256": "8cf61795add78015fe8d5fc3a3249662ca0c83e333fcc6df22f3a0ba407b7b26"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

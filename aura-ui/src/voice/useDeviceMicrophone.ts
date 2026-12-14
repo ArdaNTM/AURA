@@ -4,6 +4,7 @@ import { oneShotEndpoint } from "./oneShotEndpoint";
 const RATE = 16000;
 const PER_PACKET = 1600;
 const PACKETS = 150;
+const PREVIEW_PACKETS = 25;
 const MAX_MS = 15000;
 const WORKLET = "/aura-pcm-worklet.js";
 
@@ -20,6 +21,7 @@ type Session = {
   automaticReview: boolean;
   manualHold: boolean;
   complete: (file: File) => void;
+  preview?: (file: File, signal: AbortSignal) => void;
 };
 
 function release(state: Session) {
@@ -129,7 +131,8 @@ export function useDeviceMicrophone() {
   }, [cancel, detach]);
 
   async function start(ready: (signal: AbortSignal) => Promise<boolean>, complete: Session["complete"],
-                       pauseStop = false, autoReview = false, manualHold = false) {
+                       pauseStop = false, autoReview = false, manualHold = false,
+                       preview?: Session["preview"]) {
     if (current.current || !deviceMicrophoneSupported() || document.hidden || (autoReview && !pauseStop)) return;
     let context: AudioContext;
     try {
@@ -140,7 +143,7 @@ export function useDeviceMicrophone() {
       setNotice("Tarayıcı ses işlemcisini açamadı.");
       return;
     }
-    const state: Session = { gate: new AbortController(), context, frames: [], complete, automaticReview: autoReview, manualHold,
+    const state: Session = { gate: new AbortController(), context, frames: [], complete, automaticReview: autoReview, manualHold, preview,
       ...(pauseStop ? { endpoint: oneShotEndpoint() } : {}) };
     const active = () => current.current === state && !state.gate.signal.aborted && !document.hidden;
     current.current = state;
@@ -189,6 +192,9 @@ export function useDeviceMicrophone() {
             event.data.byteLength !== PER_PACKET * 4 || state.frames.length >= PACKETS) return;
         const packet = new Float32Array(event.data);
         state.frames.push(packet);
+        if (state.preview && state.frames.length === PREVIEW_PACKETS) {
+          state.preview(wav(state.frames), state.gate.signal);
+        }
         const decision = state.endpoint?.observe(packet);
         if (decision === "silence") finish(undefined, true);
         else if (decision === "no-input") {

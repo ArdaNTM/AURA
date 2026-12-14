@@ -118,6 +118,8 @@ try {
     Array.from({ length: 3 }, () => ({ video: { displaySurface: "window" }, audio: false })));
   assert.equal(await page.evaluate(() => window.cameraCalls), 0);
   assert.equal(imagePosts, 0);
+  const save = page.getByRole("button", { name: "Önizlemeyi PNG olarak indir" });
+  assert.equal(await save.isDisabled(), true);
   const send = page.getByRole("button", { name: "Fotoğrafı incele", exact: true });
   assert.equal(await send.isDisabled(), true);
   if (crop) {
@@ -129,12 +131,18 @@ try {
   await page.getByRole("button", { name: "Bölgeyi önizle", exact: true }).click();
   await preview.waitFor();
   assert.equal(imagePosts, 0);
+  const [exported] = await Promise.all([page.waitForEvent("download"), save.click()]);
+  assert.equal(exported.suggestedFilename(), "aura-gorsel-kopyasi.png");
+  const saved = readFileSync(await exported.path());
+  assert.equal(imagePosts, 0, "offline PNG export must not send image pixels");
+  assert.equal(chatPosts, 0);
   await send.click();
   await page.getByRole("region", { name: "Yerel görsel açıklama" }).getByText(expected).waitFor();
   assert.equal(imagePosts, 1);
   assert.equal(chatPosts, 0);
   const bytes = Buffer.from((await page.evaluate(() => window.transfers))[0]);
   assert.ok(bytes.subarray(0, 8).equals(Buffer.from([137,80,78,71,13,10,26,10])));
+  assert.ok(bytes.equals(saved), "download differs from the previewed PNG sent by the separately approved action");
   assert.ok(bytes.length <= 2 * 1024 * 1024);
   if (crop || !photo) {
     const { width, height } = crop || { width: 1600, height: 800 };

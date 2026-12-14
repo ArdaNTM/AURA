@@ -938,6 +938,45 @@ class LocalHttpsWorker(unittest.TestCase):
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     sock.bind(("127.0.0.1", channel))
 
+    def test_coordinator_drain_closes_unused_port_while_real_tls_result_still_returns(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", first_chat_release=release) as (port, calls):
+            prepared, ports, controller, _, offer, pull, maintenance = self.batch_coordinator_fixture(Path(name), port)
+            daemon = self.start_coordinator_batch(offer, ports, prepared["plan_sha256"])
+            worker = subprocess.Popen(pull, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            self.addCleanup(self.close_server, worker)
+            try:
+                until = time.monotonic() + 4
+                while "/api/chat" not in [route for route, _ in calls] and time.monotonic() < until:
+                    time.sleep(.02)
+                self.assertIn("/api/chat", [route for route, _ in calls])
+                for mode in ("pause", "resume"):
+                    subprocess.run([*maintenance, mode], check=True, capture_output=True, timeout=5)
+
+                until = time.monotonic() + 2
+                while True:
+                    with socket.socket() as sock:
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                        try:
+                            sock.bind(("127.0.0.1", ports[1]))
+                            break
+                        except OSError:
+                            if time.monotonic() >= until:
+                                self.fail("Unused channel did not drain before the claimed job completed")
+                    time.sleep(.025)
+                self.assertIsNone(daemon.poll())
+                self.assertFalse((controller / "job-0" / "result.json").exists())
+            finally:
+                release.set()
+            worker.communicate(timeout=10)
+            out, err = daemon.communicate(timeout=3)
+            self.assertEqual(daemon.returncode, 3, err)
+            report = json.loads(out)
+            self.assertEqual(report["status"], "local_https_batch_drained")
+            self.assertEqual([x["status"] for x in report["jobs"]], ["result", "not_claimed"])
+            self.assertEqual([route for route, _ in calls].count("/api/chat"), 1)
+
     def test_batch_coordinator_precheck_and_maintenance_fail_closed(self):
         with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
             prepared, ports, controller, worker, offer, pull, maintenance = self.batch_coordinator_fixture(Path(name), port)

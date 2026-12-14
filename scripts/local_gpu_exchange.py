@@ -1079,21 +1079,40 @@ def offer_batch(args):
         deadline = time.monotonic() + args.offer_seconds
         previous = signal.signal(signal.SIGALRM, exchange_timeout)
         signal.setitimer(signal.ITIMER_REAL, args.offer_seconds)
+        draining = False
+        def close_listener(server):
+            selector.unregister(server)
+            server.server_close()
+
         try:
             while selector.get_map() and time.monotonic() < deadline:
-                for key, _ in selector.select(max(0, deadline - time.monotonic())):
+                if not draining:
+                    try:
+                        with maintenance_lock(root, fcntl.LOCK_SH):
+                            require_maintenance_epoch(root, args, epoch)
+                    except (OSError, ValueError):
+                        # A stale epoch, invalid marker or ambiguous storage
+                        # observation ends admission for this invocation.
+                        draining = True
+                        for key in list(selector.get_map().values()):
+                            server = key.fileobj
+                            if not server.claimed:
+                                close_listener(server)
+                if not selector.get_map():
+                    break
+                remaining = max(0, deadline - time.monotonic())
+                for key, _ in selector.select(remaining if draining else min(.25, remaining)):
                     server = key.fileobj
                     server.handle_request()
                     if server.receipt is not None:
-                        selector.unregister(server)
-                        server.server_close()
+                        close_listener(server)
         except ExchangeDeadline:
             # Durable claims/results survive the bounded service window.
             pass
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous)
-        result = report("local_https_batch_offer_closed")
+        result = report("local_https_batch_drained" if draining else "local_https_batch_offer_closed")
         return result, 0 if all(row["status"] == "result" for row in result["jobs"]) else 3
 
 

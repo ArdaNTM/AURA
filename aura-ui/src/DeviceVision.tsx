@@ -446,6 +446,25 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
     }
   }
 
+  function downloadPreview() {
+    const picked = image.current;
+    const key = getKey();
+    if (!mounted.current || !ready || !picked || visibleDraft !== picked || sourceKey.current !== key
+        || !KEY.test(key) || document.hidden || markingRef.current || windowChoice.current || current.current) return;
+    // Use the sanitized PNG that painted this preview, never the source raster.
+    const url = URL.createObjectURL(picked.png);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "aura-gorsel-kopyasi.png";
+    try {
+      document.body.append(link);
+      link.click();
+    } finally {
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+  }
+
   async function analyze() {
     const key = getKey();
     const picked = image.current;
@@ -606,9 +625,12 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
         <canvas ref={preview} width={draft.width} height={draft.height} role="img"
           aria-label="Gönderilecek piksellerin yerel önizlemesi"
           className="block h-auto max-h-64 w-full max-w-[560px] rounded border border-cyan-900/70 object-contain" />
-        <figcaption className="text-sm text-cyan-200/80">{draft.width} × {draft.height} piksel · Gönderilecek bölgenin gerçek piksel boyutu</figcaption>
+        <figcaption className="text-sm text-cyan-200/80">{draft.width} × {draft.height} piksel · Gönderilecek veya indirilecek bölgenin gerçek piksel boyutu</figcaption>
       </figure>}
       <div className="flex flex-wrap gap-2">
+        <button type="button" className="astral-pill"
+          disabled={!draft || visibleDraft !== draft || preparing || choosingWindow || marking || working}
+          onClick={event => { if (event.nativeEvent.isTrusted) downloadPreview(); }}>Önizlemeyi PNG olarak indir</button>
         {working
           ? <button type="button" className="astral-pill" onClick={clear}>İncelemeyi durdur</button>
           : <button type="button" className="astral-pill" disabled={!draft || visibleDraft !== draft || preparing || choosingWindow || marking}

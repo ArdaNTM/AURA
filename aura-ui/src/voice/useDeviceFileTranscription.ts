@@ -32,6 +32,8 @@ export function useDeviceFileTranscription() {
   const [glossaryAllowed, setGlossaryAllowed] = useState(false);
   const [glossary, setGlossary] = useState("");
   const [microphoneAllowed, setMicrophoneAllowed] = useState(false);
+  const [livePreview, setLivePreview] = useState<string | null>(null);
+  const [previewMode, setPreviewMode] = useState(false);
   const microphone = useDeviceMicrophone();
   const cancelMicrophone = microphone.cancel;
   const [file, setFile] = useState<File | null>(null);
@@ -137,6 +139,12 @@ export function useDeviceFileTranscription() {
     }
   }
 
+  useEffect(() => {
+    if (microphone.phase !== "idle") return;
+    setPreviewMode(false);
+    setLivePreview(null);
+  }, [microphone.phase]);
+
   function choose(candidate: File | null) {
     if (conversion.current || review !== null) return;
     setGlossary("");
@@ -157,6 +165,47 @@ export function useDeviceFileTranscription() {
       if (!current?.microphone && !signal.aborted) setMicrophoneAllowed(false);
       return current?.microphone === true;
     }, choose, pauseStop, false, manualHold);
+  }
+
+  // The keyboard/click action authorizes one preview, not repeated uploads or chat.
+  function startPreview(key: string, getCurrentKey: () => string) {
+    if (!available || !microphoneAllowed || file || review !== null || conversion.current ||
+        microphone.phase !== "idle" || document.hidden || !DEVICE_KEY.test(key) || getCurrentKey() !== key) return;
+    setPreviewMode(true);
+    setLivePreview(null);
+    void microphone.start(async signal => {
+      const current = await transcriptionStatus(key, signal);
+      return current?.microphone === true && !signal.aborted && getCurrentKey() === key;
+    }, choose, false, false, false, (recording, signal) => {
+      if (signal.aborted || document.hidden || getCurrentKey() !== key) return;
+      void (async () => {
+        const bounded = new AbortController();
+        const abort = () => bounded.abort();
+        signal.addEventListener("abort", abort, { once: true });
+        const timer = setTimeout(abort, 5000);
+        const active = () => !bounded.signal.aborted && !document.hidden && getCurrentKey() === key;
+        try {
+          const response = await fetch("/chat/voice/transcribe", {
+            method: "POST", cache: "no-store", credentials: "omit", redirect: "error", signal: bounded.signal,
+            headers: sameOriginHeaders(key, "audio/wav"), body: recording,
+          });
+          if (!active()) return;
+          if (response.status === 401) { reset(); return; }
+          if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0] !== "application/json")
+            throw new Error("response");
+          const result: unknown = await response.json();
+          if (!active()) return;
+          if (!record(result) || Object.keys(result).length !== 1 || typeof result.text !== "string"
+              || !result.text.trim() || result.text.length > MAX_DRAFT || result.text.includes(key)
+              || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(result.text)) throw new Error("response");
+          setLivePreview(result.text);
+        } catch { if (active()) setLivePreview(""); }
+        finally {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", abort);
+        }
+      })();
+    });
   }
 
   function listenForReview(key: string, getCurrentKey: () => string) {
@@ -281,7 +330,7 @@ export function useDeviceFileTranscription() {
 
   return { available, file, revision, review, working, notice, choose, convert, check, setReview, stop, reset,
     clearReview, microphoneAllowed, microphone, startMicrophone, stopAndConvert, listenForReview,
-    glossaryAllowed, glossary, setGlossary, glossaryUsable: whisperTermsWire(glossary) !== null,
+    startPreview, previewMode, livePreview, glossaryAllowed, glossary, setGlossary, glossaryUsable: whisperTermsWire(glossary) !== null,
     reviewAudio, closePanel, retryCount, retrySelection, alternative, acceptAlternative,
     clearAudio: () => { clearAudio(); setNotice("Yerel ses kaldırıldı. İnceleme metni korundu."); },
     dismissAlternative: () => { setAlternative(null); setNotice("Mevcut metin korundu."); } };
