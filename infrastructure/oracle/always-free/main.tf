@@ -83,9 +83,11 @@ resource "oci_core_security_list" "aura" {
   dynamic "egress_security_rules" {
     for_each = [80, 443]
     content {
-      destination = "0.0.0.0/0"
-      protocol    = "6"
-      stateless   = false
+      destination      = "0.0.0.0/0"
+      destination_type = "CIDR_BLOCK"
+      description      = "AURA Ubuntu and TLS dependencies"
+      protocol         = "6"
+      stateless        = false
       tcp_options {
         min = egress_security_rules.value
         max = egress_security_rules.value
@@ -96,9 +98,11 @@ resource "oci_core_security_list" "aura" {
   dynamic "egress_security_rules" {
     for_each = [53, 123]
     content {
-      destination = "169.254.169.254/32"
-      protocol    = "17"
-      stateless   = false
+      destination      = "169.254.169.254/32"
+      destination_type = "CIDR_BLOCK"
+      description      = "OCI local DNS and time"
+      protocol         = "17"
+      stateless        = false
       udp_options {
         min = egress_security_rules.value
         max = egress_security_rules.value
@@ -107,9 +111,11 @@ resource "oci_core_security_list" "aura" {
   }
 
   egress_security_rules {
-    destination = "169.254.169.254/32"
-    protocol    = "6"
-    stateless   = false
+    destination      = "169.254.169.254/32"
+    destination_type = "CIDR_BLOCK"
+    description      = "OCI local DNS TCP"
+    protocol         = "6"
+    stateless        = false
     tcp_options {
       min = 53
       max = 53
@@ -119,9 +125,11 @@ resource "oci_core_security_list" "aura" {
   dynamic "ingress_security_rules" {
     for_each = var.ssh_source_cidr == null ? [] : [var.ssh_source_cidr]
     content {
-      source    = ingress_security_rules.value
-      protocol  = "6"
-      stateless = false
+      source      = ingress_security_rules.value
+      source_type = "CIDR_BLOCK"
+      description = "Owner approved SSH source"
+      protocol    = "6"
+      stateless   = false
       tcp_options {
         min = 22
         max = 22
@@ -132,9 +140,11 @@ resource "oci_core_security_list" "aura" {
   dynamic "ingress_security_rules" {
     for_each = var.enable_public_https ? [443] : []
     content {
-      source    = "0.0.0.0/0"
-      protocol  = "6"
-      stateless = false
+      source      = "0.0.0.0/0"
+      source_type = "CIDR_BLOCK"
+      description = "Separately approved HTTPS"
+      protocol    = "6"
+      stateless   = false
       tcp_options {
         min = ingress_security_rules.value
         max = ingress_security_rules.value

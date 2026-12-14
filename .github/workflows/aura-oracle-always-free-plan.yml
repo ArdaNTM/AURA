@@ -23,6 +23,8 @@ jobs:
       - run: |
           set -euo pipefail
           python3 -B -m unittest discover -s tests -v
+          python3 -B -m unittest discover -s ssh -v
+          bash -n aura-a1-host-controller.sh
           bash -n aura-a1-pg-vault.sh
           mkdir -p "$RUNNER_TEMP/tf157" "$RUNNER_TEMP/tf198"
           fetch() {
@@ -36,8 +38,10 @@ jobs:
           fetch 1.9.8 186e0145f5e5f2eb97cbd785bc78f21bae4ef15119349f6ad4fa535b83b10df8 "$RUNNER_TEMP/tf198"
           old="$RUNNER_TEMP/tf157/terraform"
           "$old" fmt -check main.tf
-          "$old" init -backend=false -input=false
+          "$old" init -backend=false -input=false -lockfile=readonly
           "$old" validate -no-color
+          sudo unshare --net --setuid "$(id -u)" --setgid "$(id -g)" -- \
+            "$(command -v bash)" "$PWD/tests/no_network_plan.sh" "$old" "$PWD" "$PWD/.terraform"
           # Resource Manager uses 1.5.x. Mock provider support comes from newer
           # Terraform; change only the version constraint in a disposable copy.
           cp -a main.tf tests .terraform.lock.hcl "$RUNNER_TEMP/tf198/"
