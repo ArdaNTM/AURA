@@ -284,6 +284,29 @@ def _handoff_digest(handoff: dict[str, str | int]) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _handoff_wire_limit(handoff: dict[str, str | int]) -> int:
+    return len(json.dumps(handoff, ensure_ascii=True, sort_keys=True).encode("ascii")) + 1
+
+
+def compare_handoff(handoff: dict[str, str | int], raw: bytes) -> dict[str, str | int]:
+    """Compare a portable artifact without executing or returning supplied content."""
+    def unique(pairs):
+        obj = dict(pairs)
+        if len(obj) != len(pairs):
+            raise ValueError("duplicate keys")
+        return obj
+
+    try:
+        if len(raw) > _handoff_wire_limit(handoff):
+            raise ValueError("oversized")
+        received = json.loads(raw.decode("ascii"), object_pairs_hook=unique)
+        if not isinstance(received, dict) or type(received.get("version")) is not int or received != handoff:
+            raise ValueError("artifact mismatch")
+    except (ValueError, RecursionError):
+        raise PatchRejected("Handoff is invalid or does not match this review snapshot") from None
+    return {"version": 1, "status": "snapshot_matched_handoff_only", "handoff_sha256": _handoff_digest(handoff)}
+
+
 def review_disposition(handoff: dict[str, str | int], decision: str) -> dict[str, str | int]:
     if decision not in REVIEW_DECISIONS:
         raise PatchRejected("Unknown review disposition")
@@ -348,14 +371,16 @@ def main() -> int:
                          help="Return a snapshot-bound opinion only, not approval")
     opinion.add_argument("--compare-review-disposition", action="store_true",
                          help="Compare one limited disposition from stdin, not an authorization check")
+    opinion.add_argument("--compare-review-handoff", action="store_true",
+                         help="Compare one portable handoff from stdin with the exact staged snapshot")
     parser.add_argument("--expected-staged-tree", help="Exact preparation tree for inspect, export or rollback")
     parser.add_argument("--draft", type=Path, required=True)
     parser.add_argument("--expected-base", required=True)
     parser.add_argument("--approve-draft-id", required=True,
                         help="Full digest explicitly selected after human review; not a signed receipt")
     args = parser.parse_args()
-    if (args.record_review_disposition or args.compare_review_disposition) and args.export_checkout is None:
-        parser.error("Disposition requires --export-checkout")
+    if (args.record_review_disposition or args.compare_review_disposition or args.compare_review_handoff) and args.export_checkout is None:
+        parser.error("Review comparison or disposition requires --export-checkout")
     if args.inspect_checkout is not None:
         if not args.expected_staged_tree:
             parser.error("--inspect-checkout requires --expected-staged-tree")
@@ -374,6 +399,8 @@ def main() -> int:
             handoff = review_disposition(handoff, args.record_review_disposition)
         elif args.compare_review_disposition:
             handoff = compare_disposition(handoff, sys.stdin.buffer.read(1025))
+        elif args.compare_review_handoff:
+            handoff = compare_handoff(handoff, sys.stdin.buffer.read(_handoff_wire_limit(handoff) + 1))
         print(json.dumps(handoff, ensure_ascii=True, sort_keys=True))
         return 0
     if args.rollback_checkout is not None:

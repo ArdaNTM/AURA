@@ -183,6 +183,15 @@ def test_stage_operator_applies_only_to_separate_clean_branch(review, tmp_path):
         assert handoff["patch_sha256"] == __import__("hashlib").sha256(handoff["patch"].encode()).hexdigest()
         assert handoff["base_commit"] == sha and handoff["staged_tree"] == proof["staged_tree"]
         assert str(made) not in str(handoff)
+        portable = json.dumps(handoff, ensure_ascii=True).encode("ascii")
+        matched = module.compare_handoff(handoff, portable + b"\n")
+        assert matched["status"] == "snapshot_matched_handoff_only"
+        assert set(matched) == {"version", "status", "handoff_sha256"}
+        for rejected in (portable + b"  ", portable[:-1] + b', "version":1}',
+                         json.dumps({**handoff, "version": True}).encode("ascii"),
+                         json.dumps({**handoff, "patch": handoff["patch"].replace("+", "-", 1)}).encode("ascii")):
+            with pytest.raises(PatchRejected, match="Handoff"):
+                module.compare_handoff(handoff, rejected)
         summary = module.inspect_workspace(isolated, made, draft, **rollback)
         assert summary["status"] == "static_effects_review_only"
         assert summary["definitions_changed"] == ["_escape_markdown"]

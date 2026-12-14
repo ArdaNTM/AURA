@@ -444,10 +444,11 @@ class LocalHttpsWorker(unittest.TestCase):
             shards, placed = reconsidered, result
             index = shards / "partition.json"
 
-            def reconcile(*, pin=None, code=0):
+            def reconcile(*, pin=None, code=0, queue=False):
                 result = run("reconcile-partition", "--controller-plan", controller / plan.name,
                              "--plan-sha256", data["plan_sha256"], "--partition", index,
-                             "--partition-sha256", pin or placed["partition_sha256"], code=code)
+                             "--partition-sha256", pin or placed["partition_sha256"],
+                             *(["--review-queue"] if queue else []), code=code)
                 for private in (ANSWER, "Kısa Türkçe", "aura-gpu-", str(root), "peer.crt"):
                     self.assertNotIn(private, result.stdout + result.stderr)
                 return json.loads(result.stdout) if code == 0 else None
@@ -593,6 +594,13 @@ class LocalHttpsWorker(unittest.TestCase):
             cresult = controller / "task-0" / "result.json"
             cresult.unlink()
             self.assertEqual(reconcile()["counts"], {"worker_result_only": 1, "matching_result": 1})
+            pending = reconcile(queue=True)
+            self.assertEqual(pending["authorization"], "none")
+            self.assertEqual([group["operator_review"] for group in pending["review"]],
+                             ["review_result_only_recovery", "review_result_digest"])
+            recovered = pending["review"][0]["jobs"][0]
+            self.assertEqual(recovered["status"], "worker_result_only")
+            self.assertEqual(len(recovered["worker_result_sha256"]), 64)
             cresult.write_bytes(original)
             cresult.chmod(0o600)
             receipt.write_bytes(saved_receipt)

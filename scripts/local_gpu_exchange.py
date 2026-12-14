@@ -873,6 +873,23 @@ def reconcile_partition(args):
             "partition_sha256": args.partition_sha256, "counts": counts, "jobs": results}
 
 
+def partition_review_queue(args):
+    """Prioritize recorded evidence, not actions or execution permissions."""
+    report = reconcile_partition(args)
+    order = ("review_evidence_do_not_dispatch", "review_result_only_recovery",
+             "recheck_local_evidence", "review_result_digest", "review_initial_dispatch")
+    groups = {action: [] for action in order}
+    for row in report["jobs"]:
+        action = row["operator_review"]
+        if action != "none":
+            groups[action].append({k: v for k, v in row.items() if k != "operator_review"})
+    return {"schema": "aura.local-gpu-partition-review-queue.v1",
+            "plan_sha256": report["plan_sha256"], "partition_sha256": report["partition_sha256"],
+            "counts": report["counts"], "authorization": "none",
+            "review": [{"operator_review": action, "jobs": groups[action]}
+                       for action in order if groups[action]]}
+
+
 def relocate_untouched_shard(args):
     """Atomically move one untouched paused shard; never copy credentials or start jobs."""
     # The existing reconciler reconstructs each shard from the independently
@@ -1859,6 +1876,8 @@ def main():
     reconcile.add_argument("--plan-sha256", type=pin, required=True)
     reconcile.add_argument("--partition", type=Path, required=True)
     reconcile.add_argument("--partition-sha256", type=pin, required=True)
+    reconcile.add_argument("--review-queue", action="store_true",
+                           help="Operatör inceleme sırasını özetle; çalıştırma yetkisi vermez.")
     for action, description in (
         ("inventory-partition", "SHA onaylı işçi gözlemlerini çevrimdışı eşleştir."),
         ("plan-inventoried-placement", "Seçilen hazır işçiler için özel atama taslağı oluştur."),
@@ -1999,7 +2018,8 @@ def main():
         sys.stdout.write(encode(inventory_partition(args)).decode("utf-8"))
         return 0
     if args.action == "reconcile-partition":
-        sys.stdout.write(encode(reconcile_partition(args)).decode("utf-8"))
+        report = partition_review_queue(args) if args.review_queue else reconcile_partition(args)
+        sys.stdout.write(encode(report).decode("utf-8"))
         return 0
     if args.action == "relocate-untouched-shard":
         sys.stdout.write(encode(relocate_untouched_shard(args)).decode("utf-8"))

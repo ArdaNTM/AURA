@@ -808,3 +808,11 @@ Kanallar kapalı olsa da daha önce ayrılmış sonuç eksikse
 sonucun sabit özetiyle normal kurtarma akışını kullan. Bu komut ağ
 bağlantısı açmaz, dosya yazmaz, istem veya yanıt metni göstermez.
 Yalnız bu yerel, sabitlenmiş planın anlık durumunu doğrular.
+
+Birden fazla işçinin durumunu incelemek için mevcut SHA sabitli
+`reconcile-partition` komutuna `--review-queue` eklenebilir. Rapor önce
+çelişkileri, sonra yalnız sonuç kurtarma adaylarını, ardından yeniden
+kontrol edilecek kanıtları ve diğer incelemeleri gruplar; bitmiş iptaller
+gruplara girmez ancak sayılır. Rapor yalnız yerel anlık kanıttır, bir işlem
+onayı değildir; hiçbir işi başlatmaz, yeniden oynatmaz veya kurtarmaz.
+Uygulamadan önce mevcut denetim ve bağımsız onay adımları geçerlidir.

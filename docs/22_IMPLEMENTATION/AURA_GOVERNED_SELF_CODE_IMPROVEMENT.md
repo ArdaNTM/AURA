@@ -347,3 +347,10 @@ source nor an absolute workspace path. This is a static syntax comparison:
 comments and formatting may not appear in these fields, and a clean summary is
 not proof of behavioral equivalence, safety or approval. No code is imported
 from the candidate; continue to inspect the full diff and use existing review gates.
+
+Use the normal `--export-checkout` invocation with `--compare-review-handoff`
+and redirect the received handoff JSON into stdin before relying on its contents.
+The command independently regenerates the exact staged snapshot and checks the
+entire artifact (including patch bytes); it prints only a match status and digest.
+It accepts the compact/default export wire format, not a larger pretty-printed
+document. A match proves neither sender identity nor authorization to apply.
