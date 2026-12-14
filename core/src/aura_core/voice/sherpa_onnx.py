@@ -8,6 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+from importlib.metadata import PackageNotFoundError, version
+import hashlib
+import re
 import io
 import os
 import time
@@ -16,6 +19,9 @@ import numpy as np
 from dataclasses import dataclass
 from pathlib import Path
 
+
+_ONLINE_TR = "nemotron-tr-experimental"
+_ONLINE_ASSETS = ("tokens", "encoder", "decoder", "joiner")
 
 _WAKE_LABEL = "HEY_AURA"
 _MAX_COMMAND_SAMPLES = 16000 * 10
@@ -42,6 +48,9 @@ class SherpaOnnxConfig:
     asr_profile: str = "sherpa-en"
     whisper_model_path: Path | None = None
 
+    online_tr_opt_in: bool = False
+    online_tr_sha256: tuple[str, ...] = ()
+
     @classmethod
     def from_env(cls) -> "SherpaOnnxConfig":
         return cls(
@@ -58,10 +67,14 @@ class SherpaOnnxConfig:
             asr_joiner_path=_path("AURA_SHERPA_ASR_JOINER_PATH"),
             asr_profile=os.getenv("AURA_NIRVANA_ASR", "sherpa-en").strip(),
             whisper_model_path=_path("AURA_NIRVANA_WHISPER_MODEL_PATH"),
+            online_tr_opt_in=os.getenv("AURA_NIRVANA_EXPERIMENTAL_TR_STREAMING", "0") == "1",
+            online_tr_sha256=tuple(os.getenv(f"AURA_SHERPA_ASR_{name.upper()}_SHA256", "")
+                                   for name in _ONLINE_ASSETS),
         )
 
     def health(self) -> dict[str, object]:
         turkish = self.asr_profile == "whisper-tr"
+        online_tr = self.asr_profile == _ONLINE_TR
         keys = ("kws_tokens", "kws_encoder", "kws_decoder", "kws_joiner", "kws_keywords")
         if not turkish:
             keys += ("asr_tokens", "asr_encoder", "asr_decoder", "asr_joiner")
@@ -84,8 +97,15 @@ class SherpaOnnxConfig:
             reason = "disabled_by_feature_flag"
         elif not self.license_accepted:
             reason = "model_license_not_acknowledged"
-        elif self.asr_profile not in {"sherpa-en", "whisper-tr"}:
+        elif self.asr_profile not in {"sherpa-en", "whisper-tr", _ONLINE_TR}:
             reason = "unknown_asr_profile"
+        elif online_tr and not self.online_tr_opt_in:
+            reason = "experimental_profile_requires_opt_in"
+        elif online_tr and not _exact_native_dependencies():
+            reason = "experimental_profile_requires_exact_dependencies"
+        elif online_tr and (len(self.online_tr_sha256) != len(_ONLINE_ASSETS)
+                            or any(not re.fullmatch(r"[a-f0-9]{64}", digest) for digest in self.online_tr_sha256)):
+            reason = "experimental_profile_requires_model_pins"
         elif not package or not whisper_package:
             reason = "python_package_unavailable"
         elif missing:
@@ -96,10 +116,28 @@ class SherpaOnnxConfig:
             reason = "ready"
         return {"provider": "sherpa-onnx", "enabled": self.enabled, "available": reason == "ready",
                 "reason": reason, "missing": missing, "license_acknowledged": self.license_accepted,
-                "kws_language": "en", "asr_language": "tr" if turkish else "en",
-                "asr_profile": self.asr_profile if self.asr_profile in {"sherpa-en", "whisper-tr"} else "invalid",
+                "kws_language": "en", "asr_language": "tr" if turkish or online_tr else "en",
+                "asr_profile": self.asr_profile if self.asr_profile in {"sherpa-en", "whisper-tr", _ONLINE_TR} else "invalid",
                 "asr_mode": "utterance_final" if turkish else "streaming", "sample_rate": 16000,
                 "pcm_chunk_ms": 100, "wake_phrase": "Hey AURA"}
+
+
+def _exact_native_dependencies() -> bool:
+    try:
+        return all(version(package) == "2.0.4" for package in ("sherpa-onnx", "sherpa-onnx-core"))
+    except PackageNotFoundError:
+        return False
+
+
+def _verify_online_tr_assets(config: SherpaOnnxConfig) -> None:
+    for name, digest in zip(_ONLINE_ASSETS, config.online_tr_sha256, strict=True):
+        local = getattr(config, f"asr_{name}_path")
+        if (local is None or not local.is_absolute() or local.is_symlink() or not local.is_file()
+                or not 0 < local.stat().st_size <= 1024**3):
+            raise ValueError("Invalid local streaming model asset")
+        with local.open("rb") as file:
+            if hashlib.file_digest(file, "sha256").hexdigest() != digest:
+                raise ValueError("Streaming model digest mismatch")
 
 
 def _new_keyword_spotter(config: SherpaOnnxConfig):
@@ -137,6 +175,10 @@ class SherpaOnnxRecognizer:
     def _load(self) -> None:
         import sherpa_onnx
         c = self._config
+        if c.asr_profile == _ONLINE_TR:
+            if not c.health()["available"]:
+                raise ValueError("Experimental streaming profile is not ready")
+            _verify_online_tr_assets(c)
         kws = _new_keyword_spotter(c)
         if c.asr_profile == "whisper-tr":
             from aura_core.application.full_duplex_session import FasterWhisperRecognizer
@@ -154,6 +196,7 @@ class SherpaOnnxRecognizer:
             decoder=str(c.asr_decoder_path), joiner=str(c.asr_joiner_path),
             num_threads=1, sample_rate=16000, feature_dim=80,
             decoding_method="greedy_search", provider="cpu",
+            **({"enable_endpoint_detection": False} if c.asr_profile == _ONLINE_TR else {}),
         )
 
         self._kws = kws
@@ -161,12 +204,13 @@ class SherpaOnnxRecognizer:
     def _prepare_turkish(self) -> bool:
         if self._kws is None:
             self._load()
-        self._whisper.prepare_offline()
+        if self._whisper is not None:
+            self._whisper.prepare_offline()
         return True
 
     async def prepare_session(self) -> bool:
         """Only the opted-in Turkish wake profile loads eagerly."""
-        if self._config.asr_profile != "whisper-tr":
+        if self._config.asr_profile not in {"whisper-tr", _ONLINE_TR}:
             return False
         from aura_core.application.full_duplex_session import SpeechPreparationError
 
@@ -199,6 +243,12 @@ class SherpaOnnxRecognizer:
         )
         return text.strip()[:8000]
 
+    def _new_command_stream(self):
+        stream = self._asr.create_stream()
+        if getattr(getattr(self, "_config", None), "asr_profile", None) == _ONLINE_TR:
+            stream.set_option("language", "tr-TR")
+        return stream
+
     def _feed(self, session_id: str, samples: np.ndarray, end: bool) -> dict[str, object]:
         if self._kws is None:
             self._load()
@@ -221,7 +271,7 @@ class SherpaOnnxRecognizer:
                 if turkish:
                     state.update(command_frames=[], command_samples=0)
                 else:
-                    state["asr_stream"] = self._asr.create_stream()
+                    state["asr_stream"] = self._new_command_stream()
                 wake_detected = True
                 # Never replay wake-word samples as a command: avoids ASR echo.
         elif turkish:
@@ -243,9 +293,17 @@ class SherpaOnnxRecognizer:
         else:
             asr_stream = state["asr_stream"]
             if samples.size:
+                if getattr(getattr(self, "_config", None), "asr_profile", None) == _ONLINE_TR:
+                    state["online_samples"] = state.get("online_samples", 0) + samples.size
+                    if state["online_samples"] > _MAX_COMMAND_SAMPLES:
+                        self._sessions.pop(session_id, None)
+                        raise ValueError("Turkish command exceeded the sample limit")
                 asr_stream.accept_waveform(16000, samples)
                 state["asr_received_pcm"] = True
             if end:
+                if (state.get("asr_received_pcm")
+                        and getattr(getattr(self, "_config", None), "asr_profile", None) == _ONLINE_TR):
+                    asr_stream.accept_waveform(16000, np.zeros(4800, dtype=np.float32))
                 asr_stream.input_finished()
             while self._asr.is_ready(asr_stream):
                 self._asr.decode_stream(asr_stream)
@@ -258,8 +316,9 @@ class SherpaOnnxRecognizer:
                 # Wake-only utterance: retain authorization-free listening for a
                 # bounded time, but use a fresh ASR stream for the next phrase.
                 if not turkish:
-                    state["asr_stream"] = self._asr.create_stream()
+                    state["asr_stream"] = self._new_command_stream()
                     state["asr_received_pcm"] = False
+                    state["online_samples"] = 0
             else:
                 self._sessions.pop(session_id, None)
                 state["wake"] = False

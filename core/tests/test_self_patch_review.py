@@ -192,6 +192,12 @@ def test_stage_operator_applies_only_to_separate_clean_branch(review, tmp_path):
                          json.dumps({**handoff, "patch": handoff["patch"].replace("+", "-", 1)}).encode("ascii")):
             with pytest.raises(PatchRejected, match="Handoff"):
                 module.compare_handoff(handoff, rejected)
+        checks = module.check_workspace(isolated, made, draft, **rollback)
+        assert checks["status"] == "static_checks_only"
+        assert checks["compiles_without_execution"] is True
+        assert checks["added_trailing_whitespace_lines"] == 0
+        assert checks["patch_sha256"] == handoff["patch_sha256"]
+        assert checks["staged_tree"] == proof["staged_tree"]
         summary = module.inspect_workspace(isolated, made, draft, **rollback)
         assert summary["status"] == "static_effects_review_only"
         assert summary["definitions_changed"] == ["_escape_markdown"]

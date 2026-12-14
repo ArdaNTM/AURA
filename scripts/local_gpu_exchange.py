@@ -873,6 +873,28 @@ def reconcile_partition(args):
             "partition_sha256": args.partition_sha256, "counts": counts, "jobs": results}
 
 
+def partition_completed_results(args):
+    """Emit digest-only evidence while holding shared locks on every matched job."""
+    _, partitions = read_partition(args)
+    rows = []
+    with ExitStack() as stack:
+        for name, shard_sha, shard_status, jobs in partitions:
+            require(shard_status == "verified", "Tüm işçi bölümleri doğrulanmış olmalı.")
+            for controller, worker in jobs:
+                ctl = read_reconciliation_job(stack, controller.directory,
+                                              lambda fd: controller_evidence(fd, controller))
+                work = read_reconciliation_job(stack, worker.directory, lambda fd: batch_state(shard_sha, worker, fd))
+                state, _ = reconciliation_status(ctl, work)
+                require(state == "matching_result", "Tüm sonuçlar iki tarafta eşleşmeden özet verilmez.")
+                rows.append({"worker": name, "request_sha256": worker.request_sha256,
+                             "result_sha256": ctl["result_sha256"]})
+        require(bool(rows), "Sonuç özeti için en az bir iş gerekli.")
+        report = {"schema": "aura.local-gpu-partition-completed-results.v1",
+                  "plan_sha256": args.plan_sha256, "partition_sha256": args.partition_sha256,
+                  "authorization": "none", "results": rows}
+        return {**report, "receipt_sha256": digest(encode(report))}
+
+
 def partition_review_queue(args):
     """Prioritize recorded evidence, not actions or execution permissions."""
     report = reconcile_partition(args)
@@ -1876,7 +1898,10 @@ def main():
     reconcile.add_argument("--plan-sha256", type=pin, required=True)
     reconcile.add_argument("--partition", type=Path, required=True)
     reconcile.add_argument("--partition-sha256", type=pin, required=True)
-    reconcile.add_argument("--review-queue", action="store_true",
+    reconciliation_output = reconcile.add_mutually_exclusive_group()
+    reconciliation_output.add_argument("--completed-results", action="store_true",
+                                       help="Eşleşen tüm sonuçların yalnız SHA özetini göster.")
+    reconciliation_output.add_argument("--review-queue", action="store_true",
                            help="Operatör inceleme sırasını özetle; çalıştırma yetkisi vermez.")
     for action, description in (
         ("inventory-partition", "SHA onaylı işçi gözlemlerini çevrimdışı eşleştir."),
@@ -2018,7 +2043,10 @@ def main():
         sys.stdout.write(encode(inventory_partition(args)).decode("utf-8"))
         return 0
     if args.action == "reconcile-partition":
-        report = partition_review_queue(args) if args.review_queue else reconcile_partition(args)
+        if args.completed_results:
+            report = partition_completed_results(args)
+        else:
+            report = partition_review_queue(args) if args.review_queue else reconcile_partition(args)
         sys.stdout.write(encode(report).decode("utf-8"))
         return 0
     if args.action == "relocate-untouched-shard":

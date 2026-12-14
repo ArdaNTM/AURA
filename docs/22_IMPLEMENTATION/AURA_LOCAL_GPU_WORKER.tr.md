@@ -816,3 +816,10 @@ kontrol edilecek kanıtları ve diğer incelemeleri gruplar; bitmiş iptaller
 gruplara girmez ancak sayılır. Rapor yalnız yerel anlık kanıttır, bir işlem
 onayı değildir; hiçbir işi başlatmaz, yeniden oynatmaz veya kurtarmaz.
 Uygulamadan önce mevcut denetim ve bağımsız onay adımları geçerlidir.
+
+Birden çok işçide tamamlanan sonuçları tek seferde kontrol etmek için
+`reconcile-partition --completed-results` kullan. Yalnız her işin iki tarafta
+da doğrulanan sonuç özeti eşleşirse tek bir özet döner. Meşgul, eksik veya
+eşleşmeyen bir iş varsa kısmi özet dönmez. Çıktıda yalnız işçi adı ve SHA-256
+özetleri bulunur; yanıt metni, anahtar ve yerel dosya yolu yoktur. Bu özet
+imza, çalıştırma veya sonuç kurtarma yetkisi vermez.

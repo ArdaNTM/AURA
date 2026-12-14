@@ -276,6 +276,29 @@ def inspect_workspace(source: Path, workspace: Path, draft: Path, *,
     }
 
 
+def check_workspace(source: Path, workspace: Path, draft: Path, *,
+                    expected_base: str, expected_id: str, expected_tree: str) -> dict:
+    """Check exact staged data without executing or importing it."""
+    _, target, patch, _, after = _verified_staged_patch(
+        source, workspace, draft, expected_base=expected_base, expected_id=expected_id,
+        expected_tree=expected_tree,
+    )
+    syntax_ok = True
+    try:
+        # Compilation checks context rules such as return outside a function.
+        # The code object is discarded, never executed or written to disk.
+        compile(after, "<reviewed-python>", "exec", dont_inherit=True, optimize=0)
+    except (SyntaxError, ValueError, RecursionError):
+        syntax_ok = False
+    trailing = sum(line[1:].rstrip("\r\n").endswith((" ", "\t"))
+                   for line in patch.splitlines(keepends=True)[2:]
+                   if line.startswith("+"))
+    return {"version": 1, "status": "static_checks_only", "target": target,
+            "base_commit": expected_base, "staged_tree": expected_tree, "draft_id": expected_id,
+            "patch_sha256": hashlib.sha256(patch.encode("utf-8")).hexdigest(),
+            "compiles_without_execution": syntax_ok, "added_trailing_whitespace_lines": trailing}
+
+
 REVIEW_DECISIONS = ("no_findings", "changes_requested", "deferred")
 
 
@@ -366,6 +389,7 @@ def main() -> int:
     mode.add_argument("--export-checkout", type=Path,
                       help="Print portable review-only JSON from the exact staged clone")
     mode.add_argument("--inspect-checkout", type=Path, help="Compare verified Python syntax without importing code")
+    mode.add_argument("--check-checkout", type=Path, help="Run fixed static checks without executing candidate code")
     opinion = parser.add_mutually_exclusive_group()
     opinion.add_argument("--record-review-disposition", choices=REVIEW_DECISIONS,
                          help="Return a snapshot-bound opinion only, not approval")
@@ -381,6 +405,14 @@ def main() -> int:
     args = parser.parse_args()
     if (args.record_review_disposition or args.compare_review_disposition or args.compare_review_handoff) and args.export_checkout is None:
         parser.error("Review comparison or disposition requires --export-checkout")
+    if args.check_checkout is not None:
+        if not args.expected_staged_tree:
+            parser.error("--check-checkout requires --expected-staged-tree")
+        checks = check_workspace(Path(__file__).resolve().parents[2], args.check_checkout, args.draft,
+                                 expected_base=args.expected_base, expected_id=args.approve_draft_id,
+                                 expected_tree=args.expected_staged_tree)
+        print(json.dumps(checks, ensure_ascii=True, sort_keys=True))
+        return 0 if checks["compiles_without_execution"] and not checks["added_trailing_whitespace_lines"] else 1
     if args.inspect_checkout is not None:
         if not args.expected_staged_tree:
             parser.error("--inspect-checkout requires --expected-staged-tree")

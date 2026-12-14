@@ -1,3 +1,4 @@
+import LocalOcrHandoffCheck from "./LocalOcrHandoffCheck";
 import { saveReviewedPng } from "../vision/saveReviewedPng";
 import { useEffect, useRef, useState } from "react";
 import { readSelectedLocalPng } from "../api/client";
@@ -399,6 +400,7 @@ export default function LocalWindowPreview() {
   }
 
   return <section aria-label="Yerel pencere önizlemesi" className="space-y-3 rounded border border-cyan-900 p-4">
+    {canReadLocal && <LocalOcrHandoffCheck />}
     <h3 className="font-semibold text-cyan-100">Yerel belge veya pencere OCR’si</h3>
     <p className="text-sm text-slate-400">Seçtiğin uygulama penceresinden bir kare alır, paylaşımı hemen durdurur. Kamera, ses veya kalıcı kayıt kullanılmaz. Metin okuma ayrı bir tıklama gerektirir.</p>
     {!supported && <p role="status">Bu ortam pencere seçimini desteklemiyor.</p>}

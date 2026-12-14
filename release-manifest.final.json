@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T06:11:34.602485+00:00",
-  "git_commit": "a0ff03c5fe0cb8f7cc748303760ba9a3f74dd8ab",
+  "generated_at": "2026-12-14T06:37:41.992449+00:00",
+  "git_commit": "a28664fcdb2fbca2b6ae7206cc5dca5fb774586c",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:86c5309fafe4f917e64dc34437c8d7e83c0cd5e066b99034301bd58bf041e9e5",
-  "file_count": 742,
+  "release_digest": "sha256:32f066b1eacd05bd9128f159ea2cb240a9fe9defdb9c747f7912d66fcff19943",
+  "file_count": 744,
   "files": [
     {
       "path": ".gitattributes",
@@ -313,6 +313,10 @@
       "sha256": "3246aaad70d2c747755595b3ee547226b5c44a0efe6119b54342090677579c26"
     },
     {
+      "path": "aura-ui/src/components/LocalOcrHandoffCheck.tsx",
+      "sha256": "8ce77b154b87480bae5b7babeab95d77314bf222b90f0fb5210f811f04d08a48"
+    },
+    {
       "path": "aura-ui/src/components/localPanelIntent.ts",
       "sha256": "4584d19ce529d0477bd23f2ac15b638ccd61976e7a9272c20c9684e618092c46"
     },
@@ -354,7 +358,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalWindowPreview.tsx",
-      "sha256": "ab9f6366b88db446d2850fa578293dcb75733a4a96a4500b2ab84134de1b7e8d"
+      "sha256": "2ed147414e3825c0bb5920ecca8c7d5f6945061b88c1d1411dfe3e00269d833c"
     },
     {
       "path": "aura-ui/src/components/MemoryReflectionPanel.tsx",
@@ -621,6 +625,10 @@
       "sha256": "13a8b8eef57ff371764ed8b52b732f7b0efe9484f9151218af3065e00cd6feab"
     },
     {
+      "path": "aura-ui/src/vision/checkOcrHandoff.ts",
+      "sha256": "a68c93990bfe60075769249dd3f6a75811c3034848cfa7139fb54d1b0660c2b4"
+    },
+    {
       "path": "aura-ui/src/vision/encodeWindowOcr.ts",
       "sha256": "8d094f576c139e019b52ec1f02200d201d14b62f4d3739db38ac9071239f8fca"
     },
@@ -770,7 +778,7 @@
     },
     {
       "path": "aura-ui/src/voice/useFullDuplexAura.ts",
-      "sha256": "fb60759c59e19146cc1ce5eafb69b272fcf6d9f8d304bd06427cf7634d03f15c"
+      "sha256": "9d640e9159ba578d521ae39306737dcfb9578f2f31049fc5a895690b34b43464"
     },
     {
       "path": "aura-ui/src/voice/useSpeechReplay.ts",
@@ -1078,7 +1086,7 @@
     },
     {
       "path": "core/scripts/stage_self_patch.py",
-      "sha256": "ce407c01ac0f67e3003eb7d78ce5f71f86230fa37f7807e2b9a30191469e66d0"
+      "sha256": "0750b46bcc4a81ca65a41f58a0ced4c37393a17fff2abfcb00f310cf68453644"
     },
     {
       "path": "core/scripts/start_owner_control_plane.py",
@@ -1546,7 +1554,7 @@
     },
     {
       "path": "core/src/aura_core/application/speech_api.py",
-      "sha256": "b60a5befdb88e5a2d0d40a8fd5ce7c62d0fcfbd9b293bd5700965c786e9bcf45"
+      "sha256": "2c91ebf4f6b87eb21944bef8c619a7c74671531f7445bba70020588b3e127184"
     },
     {
       "path": "core/src/aura_core/application/stage_c_api.py",
@@ -2666,7 +2674,7 @@
     },
     {
       "path": "core/src/aura_core/voice/sherpa_onnx.py",
-      "sha256": "8a9922a1b7955b09891d67f09d09be085a96bc88346c297829a1dd3a2e5708d4"
+      "sha256": "699b61dff9c2ac8af34451633c4e0517926a4f22f447ff6c6e4294347dd302a6"
     },
     {
       "path": "core/src/aura_core/voice/wake_review.py",
@@ -2830,7 +2838,7 @@
     },
     {
       "path": "core/tests/test_self_patch_review.py",
-      "sha256": "cee655b5ec0e79e9274e7765fe6e25e1338b6db692e10142fcc8c6b553c5d9fb"
+      "sha256": "fb50856b4cd76f0176eb5cd40f408fa735bb18d31b7a4a9861bb9973e83c50ff"
     },
     {
       "path": "core/tests/test_startup_responsiveness.py",
@@ -2846,7 +2854,7 @@
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_GOVERNED_SELF_CODE_IMPROVEMENT.md",
-      "sha256": "486c4543b507d68e253e5b400e3e8df30d34965ddbd41f07c4d36697e56ab0fe"
+      "sha256": "a1b82cdadad4b73e859d832f584ab47dbc024a77b07f7a9f446d360f83c85750"
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_JARVIS_LOCAL_SUBSYSTEMS.md",
@@ -2934,7 +2942,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "0f03bd0dfe5a8fc27b784a109d9bf29e97abe6dc6e5d8d98373a0b09fc0033c8"
+      "sha256": "a8358246ec9725ad8c013d08b8390d092642287fa4cfaebbe85bab6f151abc2b"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

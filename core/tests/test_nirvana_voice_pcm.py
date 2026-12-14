@@ -135,9 +135,9 @@ def test_turkish_config_uses_local_multilingual_model_not_english_transducer(
 
 
 def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkeypatch):
+    from types import SimpleNamespace
     import base64
     import sys
-    from types import SimpleNamespace
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from aura_core.application.full_duplex_session import FullDuplexSessionManager
@@ -243,3 +243,53 @@ def test_owner_pcm_partial_replaces_hypothesis_without_committing_transcript():
         assert recognizer._sessions == {}
 
     asyncio.run(run())
+
+
+def test_experimental_online_turkish_opt_in_digest_and_state(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import hashlib
+    from aura_core.voice import sherpa_onnx as voice
+
+    kw, model = tmp_path / "kw", tmp_path / "model"
+    kw.write_bytes(b"kw")
+    model.write_bytes(b"model")
+    digest = hashlib.sha256(b"model").hexdigest()
+    config = SherpaOnnxConfig(
+        True, True, kw, kw, kw, kw, kw, model, model, model, model,
+        asr_profile="nemotron-tr-experimental", online_tr_sha256=(digest,) * 4,
+    )
+    monkeypatch.setattr(voice, "_exact_native_dependencies", lambda: True)
+    monkeypatch.setattr(voice.importlib.util, "find_spec", lambda _: object())
+    assert config.health()["reason"] == "experimental_profile_requires_opt_in"
+    config = replace(config, online_tr_opt_in=True)
+    assert config.health()["asr_language"] == "tr"
+    assert config.health()["asr_mode"] == "streaming"
+    voice._verify_online_tr_assets(config)
+    model.write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="digest mismatch"):
+        voice._verify_online_tr_assets(config)
+
+    class TurkishASR(ASR):
+        def create_stream(self):
+            stream = super().create_stream()
+            stream.set_option = lambda key, value: setattr(stream, key, value)
+            self.created = stream
+            return stream
+
+    async def exercise():
+        recognizer = object.__new__(SherpaOnnxRecognizer)
+        recognizer._config = config
+        recognizer._lock = asyncio.Lock()
+        recognizer._kws, recognizer._asr = KWS(), TurkishASR()
+        recognizer._sessions = {}
+        packet = np.zeros(1600, dtype="<f4").tobytes()
+        wake = await recognizer.consume_pcm(packet, session_id="online")
+        assert wake["wake_detected"] and not wake["transcript"]
+        stream = recognizer._asr.created
+        assert stream.language == "tr-TR" and not stream.parts
+        partial = await recognizer.consume_pcm(packet, session_id="online")
+        assert partial["transcript"] and recognizer._asr.created is stream
+        end = await recognizer.consume_pcm(b"", session_id="online", end=True)
+        assert end["command_decoded"] and "online" not in recognizer._sessions
+
+    asyncio.run(exercise())

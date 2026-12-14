@@ -444,16 +444,18 @@ class LocalHttpsWorker(unittest.TestCase):
             shards, placed = reconsidered, result
             index = shards / "partition.json"
 
-            def reconcile(*, pin=None, code=0, queue=False):
+            def reconcile(*, pin=None, code=0, queue=False, completed=False):
                 result = run("reconcile-partition", "--controller-plan", controller / plan.name,
                              "--plan-sha256", data["plan_sha256"], "--partition", index,
                              "--partition-sha256", pin or placed["partition_sha256"],
-                             *(["--review-queue"] if queue else []), code=code)
+                             *(["--review-queue"] if queue else []),
+                             *(["--completed-results"] if completed else []), code=code)
                 for private in (ANSWER, "Kısa Türkçe", "aura-gpu-", str(root), "peer.crt"):
                     self.assertNotIn(private, result.stdout + result.stderr)
                 return json.loads(result.stdout) if code == 0 else None
 
             reconcile(pin="e" * 64, code=2)
+            reconcile(completed=True, code=2)
             self.assertEqual(reconcile()["counts"], {"not_started": 2})
             first = shards / "worker-0"
             first.rename(root / "removed-worker")
@@ -584,6 +586,11 @@ class LocalHttpsWorker(unittest.TestCase):
             for row in settled["jobs"]:
                 self.assertEqual(row["worker_result_sha256"], row["controller_result_sha256"])
                 self.assertEqual(row["operator_review"], "review_result_digest")
+            completed = reconcile(completed=True)
+            self.assertEqual(completed["authorization"], "none")
+            self.assertEqual([x["result_sha256"] for x in completed["results"]],
+                             [x["worker_result_sha256"] for x in settled["jobs"]])
+            self.assertEqual(completed, reconcile(completed=True))
             first_job = first / "task-0"
             first_result = first_job / "result.json"
             original = first_result.read_bytes()
@@ -594,6 +601,7 @@ class LocalHttpsWorker(unittest.TestCase):
             cresult = controller / "task-0" / "result.json"
             cresult.unlink()
             self.assertEqual(reconcile()["counts"], {"worker_result_only": 1, "matching_result": 1})
+            reconcile(completed=True, code=2)
             pending = reconcile(queue=True)
             self.assertEqual(pending["authorization"], "none")
             self.assertEqual([group["operator_review"] for group in pending["review"]],

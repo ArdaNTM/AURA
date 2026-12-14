@@ -66,7 +66,8 @@ async def start_session(
     if not body.confirmed:
         raise HTTPException(status_code=409, detail="Explicit confirmation is required to activate microphone processing")
     config = getattr(request.app.state, "sherpa_onnx_config", None)
-    if (config is not None and config.enabled and config.asr_profile != "sherpa-en"
+    if (config is not None and config.asr_profile != "sherpa-en"
+            and (config.enabled or config.asr_profile == "nemotron-tr-experimental")
             and not config.health()["available"]):
         # Explicit non-default wake profiles must fail closed instead of
         # opening a wake-free legacy recorder/inference session.

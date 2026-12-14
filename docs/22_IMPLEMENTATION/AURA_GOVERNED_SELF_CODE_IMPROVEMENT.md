@@ -354,3 +354,9 @@ The command independently regenerates the exact staged snapshot and checks the
 entire artifact (including patch bytes); it prints only a match status and digest.
 It accepts the compact/default export wire format, not a larger pretty-printed
 document. A match proves neither sender identity nor authorization to apply.
+
+Use `--check-checkout` instead of `--inspect-checkout` with the same exact
+staged-tree receipt for fixed static checks. It compiles the corresponding
+Python as data without importing or executing it and counts newly added
+trailing-whitespace lines. Status 1 reports a check finding, not a rejected
+identity. A passing result is not behavior verification or approval.

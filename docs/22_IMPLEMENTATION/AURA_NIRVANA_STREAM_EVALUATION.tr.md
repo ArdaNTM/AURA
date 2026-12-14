@@ -22,3 +22,16 @@ konumunda çıktığını, kaç kez değiştiğini ve son çözüm gecikmesini v
 Yığılma hesabı düzenli paket gelişini varsayar, gerçek mikrofon, ağ veya
 ilk duyulur yanıt gecikmesi değildir. Varsayılan çıktı konuşma metnini
 içermez; metni yalnız `--include-text` izinli değerlendirmesinde yazdır.
+
+## Oturum içi deney (varsayılan değil)
+
+Yalnız kontrollü, yerel Owner deneyinde `AURA_NIRVANA_ASR=nemotron-tr-experimental` ve
+`AURA_NIRVANA_EXPERIMENTAL_TR_STREAMING=1` birlikte seçilebilir. Mevcut Nirvana ses ve
+model lisansı onayları, ayrı uyandırma dosyaları ve açık mikrofon onayı korunur.
+`AURA_SHERPA_ASR_{TOKENS,ENCODER,DECODER,JOINER}_{PATH,SHA256}` için dört mutlak
+yerel dosya ve bağımsız doğrulanmış SHA-256 değerleri gerekir. İki Sherpa
+paketinin sürümü de tam olarak 2.0.4 olmalıdır. Özeti hatalı modelle mikrofon açılmaz.
+
+Ara Türkçe metin geçicidir; yalnız son paket bitmiş dökümü üretir. Ses
+yerelde işlenir, model otomatik indirilmez. Bu profil uyandırma güvenilirliğini,
+fiziksel mikrofonu ya da bir saniyelik uçtan uca yanıtı doğrulamaz.

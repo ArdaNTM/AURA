@@ -353,6 +353,10 @@ export function useFullDuplexAura(
     setBusy(true);
     try {
       const health = await getVoiceReadiness();
+      const experimentalTurkish = health.sherpa_onnx.asr_profile === "nemotron-tr-experimental";
+      if (experimentalTurkish && !health.sherpa_onnx.available) {
+        throw new Error("Deneysel Türkçe ses profili hazır değil. Mikrofon açılmadı.");
+      }
       const mode = captureMode(health.sherpa_onnx, wakeIntent);
       if (document.hidden) throw new Error("Mikrofon için AURA açık sekmede olmalı.");
       if (mode === "manual" && typeof MediaRecorder === "undefined") {
@@ -363,7 +367,7 @@ export function useFullDuplexAura(
       setPartialTranscript("");
       const id = crypto.randomUUID();
       createdSessionId = id;
-      if (health.sherpa_onnx.asr_profile === "whisper-tr") {
+      if (health.sherpa_onnx.asr_profile === "whisper-tr" || experimentalTurkish) {
         setMessage("Yerel Türkçe ses hazırlanıyor. Mikrofon henüz açık değil.");
       }
       await postJson("/api/speech/sessions", { session_id: id, confirmed: true });
