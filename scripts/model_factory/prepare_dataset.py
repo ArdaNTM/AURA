@@ -97,7 +97,7 @@ def schema_for(pa):
     ])
 
 
-def prepare(input_path, output_path, allowed, pa, pq):
+def prepare(input_path, output_path, allowed, pa, pq, *, languages=None):
     if output_path.suffix.lower() != ".parquet":
         raise gate.ValidationError("Çıktı uzantısı .parquet olmalı.")
     if output_path.exists() or output_path.is_symlink():
@@ -123,7 +123,7 @@ def prepare(input_path, output_path, allowed, pa, pq):
                         writer.write_table(pa.Table.from_pylist(pending, schema=schema))
                         pending.clear()
 
-            counts = gate.validate(metadata(), allowed)
+            counts = gate.validate(metadata(), allowed, languages=languages)
             if not MINIMUM_SPLITS.issubset(counts):
                 raise gate.ValidationError("Train, validation ve test kümelerinin her biri gerekli.")
             if pending:
@@ -155,6 +155,7 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--allow-license", required=True, action="append")
+    gate.add_language_option(parser)
     args = parser.parse_args()
     try:
         import pyarrow as pa
@@ -163,7 +164,8 @@ def main():
         print("Model Factory ortamında PyArrow gerekli.", file=sys.stderr)
         return 2
     try:
-        counts, artifact_sha = prepare(args.input, args.output, set(args.allow_license), pa, pq)
+        counts, artifact_sha = prepare(args.input, args.output, set(args.allow_license), pa, pq,
+                                       languages=args.allow_language)
     except gate.ValidationError as exc:
         print(exc, file=sys.stderr)
         return 2

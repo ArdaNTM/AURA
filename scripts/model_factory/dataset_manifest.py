@@ -11,6 +11,8 @@ MAX_ROWS = 100_000
 ID = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}", re.ASCII)
 LICENSE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9.+-]{0,63}", re.ASCII)
 SHA = re.compile(r"[a-f0-9]{64}", re.ASCII)
+LANGUAGES = frozenset({"tr", "en", "de", "es", "fr", "it", "pt"})
+DEFAULT_LANGUAGES = frozenset({"tr"})
 SPLITS = {"train", "validation", "test", "calibration"}
 REQUIRED = {
     "id", "source_id", "group_id", "license", "approved",
@@ -48,7 +50,36 @@ def rows_from(path):
                 raise ValidationError(f"Satır {index}: geçersiz JSON.") from None
 
 
-def validate(rows, allowed):
+def allowed_languages(values=None):
+    if values is None:
+        return DEFAULT_LANGUAGES
+    if (not isinstance(values, (list, tuple, set, frozenset)) or not values
+            or not all(type(v) is str and v in LANGUAGES for v in values)):
+        raise ValidationError("Dil izni yalnız tr, en, de, es, fr, it, pt kodlarını kabul eder.")
+    return frozenset(values)
+
+
+def add_language_option(parser):
+    parser.add_argument("--allow-language", action="append", choices=sorted(LANGUAGES),
+                        help="İzinli dil kodu (tekrarlanabilir; verilmezse yalnız tr).")
+
+
+def language_receipt(values=None):
+    languages = allowed_languages(values)
+    return {} if languages == DEFAULT_LANGUAGES else {"languages": sorted(languages)}
+
+
+def receipt_languages(identity):
+    if "languages" not in identity:
+        return None
+    options = identity["languages"]
+    if type(options) is not list or language_receipt(options).get("languages") != options:
+        raise ValidationError("Çalışma dil izinleri kanonik değil.")
+    return options
+
+
+def validate(rows, allowed, *, languages=None):
+    languages = allowed_languages(languages)
     if not allowed or any(
         not exact(x, LICENSE) or x.upper() in {"NONE", "NOASSERTION", "UNKNOWN", "UNLICENSED"}
         for x in allowed
@@ -64,7 +95,7 @@ def validate(rows, allowed):
         if not all(exact(row[key], ID) for key in ("id", "source_id", "group_id")):
             raise ValidationError(f"Satır {index}: kimlik biçimi geçersiz.")
         split, sha = row["split"], row["content_sha256"]
-        if not isinstance(split, str) or split not in SPLITS or row["lang"] != "tr" or not exact(sha, SHA):
+        if not isinstance(split, str) or split not in SPLITS or not isinstance(row["lang"], str) or row["lang"] not in languages or not exact(sha, SHA):
             raise ValidationError(f"Satır {index}: küme, dil veya SHA-256 geçersiz.")
         if not exact(row["license"], LICENSE) or row["license"] not in allowed:
             raise ValidationError(f"Satır {index}: lisans izin listesinde değil.")
@@ -88,9 +119,10 @@ def main():
     parser = argparse.ArgumentParser(description="Yerel eğitim meta verisini denetle")
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--allow-license", required=True, action="append")
+    add_language_option(parser)
     args = parser.parse_args()
     try:
-        counts = validate(rows_from(args.manifest), set(args.allow_license))
+        counts = validate(rows_from(args.manifest), set(args.allow_license), languages=args.allow_language)
     except OSError:
         print("Manifest açılamadı.", file=sys.stderr)
         return 2

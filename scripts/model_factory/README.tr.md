@@ -578,3 +578,13 @@ seçimi](GPU-GUARD.tr.md) yönergesine bak. Yeni eğitim düzenleri aynı Parque
 ağırlık SHA-256, lisans ve checkpoint onay sınırını kullanır. Paketli FA2 512
 ile sınırlı; mevcut 2048 sınırı genişletilmedi. İlk ekran/test, gerçek Oracle
 kaynağı veya model kalitesi onayı yerine geçmez.
+
+Varsayılan dil izni yalnız `tr` ve mevcut Türkçe çalışma/önbellek kimliği
+değişmez. Çok dilli Parquet için hazırlama, doğrulama, planlama, ön token ve
+eğitim aşamalarında aynı izin setini açıkça belirtin; örneğin
+`--allow-language tr --allow-language en`. İzinler yalnız `tr en de es fr it pt`
+kodlarından oluşur; seçenek kullanıldığında Türkçe otomatik eklenmez.
+Devam planı izinleri onaylanmış çalışma kaydından tekrar üretir. Doğrudan
+GGUF kalibrasyonunda izinleri açıkça verin; `from-run` bunları çalışma
+kimliğinden alır. Bu seçenekler dil beyanını denetler; lisans, gizlilik,
+veri kapsamı veya eğitim yetkisi vermez.

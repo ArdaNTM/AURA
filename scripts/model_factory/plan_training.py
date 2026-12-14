@@ -62,7 +62,8 @@ def build_plan(args, pa, pq):
         stats["conversation_size_buckets"][bucket] += 1
 
     allowed = set(args.allow_license)
-    counts = verify(args.input, args.expected_sha256, allowed, pa, pq, observe=observe)
+    counts = verify(args.input, args.expected_sha256, allowed, pa, pq, observe=observe,
+                    languages=getattr(args, "allow_language", None))
     minimums = {"train": args.min_train, "validation": args.min_validation, "test": args.min_test}
     below = [split for split, minimum in minimums.items() if counts.get(split, 0) < minimum]
     if below:
@@ -89,6 +90,7 @@ def build_plan(args, pa, pq):
         "status": "training_plan_only",
         "dataset": {"sha256": args.expected_sha256,
                     "license_allowlist": sorted(allowed),
+                    **gate.language_receipt(getattr(args, "allow_language", None)),
                     "minimum_split_rows": minimums, "split_counts": counts},
         "profile": profile,
         "workload": {"training_rows_per_epoch": counts["train"],
@@ -112,6 +114,7 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("--expected-sha256", required=True, help="Hazırlamada onaylanan Parquet SHA-256")
     parser.add_argument("--allow-license", required=True, action="append")
+    gate.add_language_option(parser)
     parser.add_argument("--model-revision", required=True, type=pinned_revision)
     parser.add_argument("--min-train", type=bounded_int(1, gate.MAX_ROWS), default=8)
     parser.add_argument("--min-validation", type=bounded_int(1, gate.MAX_ROWS), default=2)

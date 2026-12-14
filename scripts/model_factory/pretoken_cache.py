@@ -24,6 +24,7 @@ def identity(args, tokenizer, encoder, helper):
     return {
         "format": "aura-pretoken-v1", "revision": args.revision,
         "dataset_sha256": args.dataset_sha256, "licenses": sorted(set(args.allow_license)),
+        **gate.language_receipt(getattr(args, "allow_language", None)),
         "context": args.max_length, "encoder": digest(encoder), "label_helper": digest(helper),
         "tokenizer_backend": digest(tokenizer.backend_tokenizer.to_str().encode()),
         "template": digest(encode(tokenizer.chat_template)),
