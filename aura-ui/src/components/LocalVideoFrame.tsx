@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { fitWindowFrame } from "../vision/localWindowPreview";
 
 import LocalVideoFrameProduct from "./LocalVideoFrameProduct";
-import { acceptLocalVideoFile, localFrameDownloadName, parseLocalFrameTime } from "../vision/localVideoFile";
+import { acceptLocalVideoFile, localFrameDownloadName, parseLocalFrameTime, stepLocalFrameTime } from "../vision/localVideoFile";
 const MAX_SECONDS = 20 * 60;
 const WAIT_MS = 5000;
 type Source = { element: HTMLVideoElement; url: string; abort: AbortController };
@@ -184,6 +184,12 @@ export default function LocalVideoFrame() {
   const valid = requested !== undefined && seconds !== undefined && requested < seconds;
   const timeInvalid = position.trim() !== "" && !valid;
 
+  const step = (direction: -1 | 1) => frame && seconds !== undefined
+    ? stepLocalFrameTime(frame.second, seconds, direction) : undefined;
+  const previous = step(-1);
+  const next = step(1);
+
+
   async function preview(second = requested) {
     const source = active.current;
     const target = canvas.current;
@@ -255,6 +261,20 @@ export default function LocalVideoFrame() {
         </p>
         <button className="astral-pill" type="button" disabled={!valid || busy}
           onClick={event => { if (event.nativeEvent.isTrusted) void preview(); }}>Kareyi önizle</button>
+      </div>}
+      {seconds !== undefined && <div role="group" aria-label="Video zamanında küçük adımlar">
+        <button className="astral-pill" type="button" disabled={busy || previous === undefined}
+          onClick={event => {
+            if (!event.nativeEvent.isTrusted || previous === undefined || document.visibilityState !== "visible") return;
+            setPosition(timeLabel.format(previous).replace(/\./g, ""));
+            void preview(previous);
+          }}>0,25 sn geri önizle</button>
+        <button className="astral-pill" type="button" disabled={busy || next === undefined}
+          onClick={event => {
+            if (!event.nativeEvent.isTrusted || next === undefined || document.visibilityState !== "visible") return;
+            setPosition(timeLabel.format(next).replace(/\./g, ""));
+            void preview(next);
+          }}>0,25 sn ileri önizle</button>
       </div>}
       {busy && <p role="status">Yerel video hazırlanıyor…</p>}
       {error && <p role="alert">{error}</p>}
