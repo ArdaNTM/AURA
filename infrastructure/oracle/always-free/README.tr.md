@@ -1,0 +1,102 @@
+# AURA Central · Frankfurt Always Free · Resource Manager
+
+**Bu ZIP ile ilk adım yalnızca Plan.** Stack bir A1 VM ve toplam 100 GB iki disk
+tanımlar. AURA uygulamasını kurmaz, GPU kiralamaz, Oracle'a giriş yapmaz, bütçe
+ya da promosyon kredisi kullanımı başlatmaz. Ubuntu ilk önyükleme yapana kadar
+ARM64 donanım ve hizmet kabulü yoktur.
+
+## 1. Ücret ve kota ön kontrolü
+
+1. Oracle Console'da **tenancy home region** gerçekten **Germany Central
+   (Frankfurt), eu-frankfurt-1** olmalı. Yalnız bölge seçicisinde Frankfurt
+   görünmesi yeterli değil. Farklıysa **Apply yapma**.
+2. Frankfurt'taki tüm compartment'larda mevcut A1 kullanımını, boot ve block
+   disklerini (ayrılmış ve durmuş VM'lere ait diskler dahil) ve ücretli SKU'ları
+   kontrol et. [Oracle Always Free](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+   güncel olarak 1.500 A1 OCPU-saat ve 9.000 GB-saat/ay, ana bölgede 200 GB
+   toplam disk ve toplam beş disk yedeği listeliyor. 31 günlük ayda bu VM
+   1.488 OCPU-saat ve 8.928 GB-saat kullanır. Dolayısıyla başka A1 yükü aynı
+   kotaya sığmayabilir. Kurulum 50 GB boot + 50 GB veri diski kullanır.
+   Kalan 100 GB bir Terraform kaynağı değil, GPU işçisi için korunacak paydır.
+3. Boot diski **Balanced, 10 VPU/GB**; veri diski **Lower Cost, 0 VPU/GB**. Otomatik performans artışı istenmez;
+   bu performansın ve seçilen Ubuntu imajının tenancynin ücretsiz tahmininde
+   kaldığını Console'da kontrol et. İmaj Oracle'ın
+   [resmî Frankfurt Canonical Ubuntu 24.04 ARM64 kaydıdır](https://docs.oracle.com/en-us/iaas/images/ubuntu-2404/canonical-ubuntu-24-04-aarch64-2026-09-18-0.htm).
+   İşletim sistemi / marketplace aboneliği veya özel imaj depolama ücreti ekleme.
+4. Paket NAT/LB, GPU, ücretli veritabanı, özel KMS anahtarı veya yedekleme
+   politikası oluşturmaz. Geçici public IPv4 adresi, ağ çıkışı ve varsa seçtiğin
+   DNS, TLS veya harici yedek hizmetlerinin ücretini ayrıca kontrol et.
+   Oracle'a göre [aylık ilk 10 TB internet çıkışı ücretsizdir](https://www.oracle.com/cloud/networking/pricing/);
+   eşik tüm kullanım için paylaşılır. PAYG'de aşım ücretlenebilir; bütçe
+   uyarısı sert bir durdurma sınırı değildir. A1 kapasite yetersizliğinde
+   ücretli şekle veya başka bölgeye otomatik geçiş yoktur.
+5. [Oracle'ın boşta kalan Always Free VM'leri geri alma koşulları](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
+   nedeniyle sürekli kullanılabilirlik garantisi yok. Kurtarma için şifreli
+   bir kopyayı ayrı yerde sakla. Ocak 12 promosyon bitişi ücretsiz kotayla aynı
+   şey değil; bu planı doğrulamak için promosyona güvenme.
+
+## 2. Oracle Resource Manager: Plan, sonra dur
+
+1. Önceden oluşturduğun AURA compartment'ını seç. Frankfurt Console →
+   **Developer Services → Resource Manager → Stacks → Create stack**.
+   **My configuration / ZIP file** seç; Terraform sürümü **1.5.x**, çalışma
+   klasörü ZIP kökü. ZIP içinde kullanıcı sırrı, özel anahtar veya tfstate yok.
+2. `compartment_ocid`, Frankfurt `availability_domain` (tenancy önekli tam
+   dize) ve kendi Ed25519 **açık** anahtarını `ssh_authorized_key` olarak
+   ver. Ana bölge, kapasite ve ücret kontrolünün ardından
+   `acknowledge_free_capacity=true` yap. Her iki dış girişin varsayılanı
+   kapalıdır. İlk kurulum için SSH açacaksan sadece Owner'ın denetimindeki
+   sabit IPv4 /32'yi `ssh_source_cidr` olarak gir. 443'ü, gerçek TLS ve
+   güvenli gateway ayrı test edilene kadar açma. Uygulama portları ve veritabanı
+   internetten erişilebilir olmamalı.
+3. **Plan** çalıştır; **Apply** çalıştırma. İlk iş tam olarak sekiz kaynağı
+   eklemeli; değiştirme/silme, ikinci VM, ek disk, GPU, geniş SSH veya ek
+   güvenlik listesi olmamalı. Plan maliyet faturası veya gerçek kapasite
+   rezervasyonu değildir.
+4. İsteğe bağlı: Yetkili, zaten yapılandırılmış OCI CLI hesabın varsa
+   [Plan JSON çıktısını](https://docs.oracle.com/en-us/iaas/Content/ResourceManager/Tasks/get-job-tf-plan.htm)
+   indir ve ZIP'i açtığın dizinde kontrol et. Dosyayı herkese açık paylaşma.
+
+   ```bash
+   umask 077
+   oci resource-manager job get-job-tf-plan --region eu-frankfurt-1 \
+     --job-id "$PLAN_JOB_OCID" --file tfplan.json --tf-plan-format JSON
+   python3 review_plan.py tfplan.json
+   # Plan SSH açık olarak oluşturulduysa aynı komuta şunu ekle:
+   # --ssh-source 203.0.113.42/32  (örnek; kendi onayladığın adresi gir)
+   ```
+
+   Bu kontrol ilk kurulum içindir, sonraki değişiklik planlarını onaylamaz.
+   JSON, aynı başarıyla bitmiş Plan işinden gelmeli. SSH/443 ile ilgili
+   değişiklikler için yeni bir Plan ve Owner incelemesi gerekir.
+
+## 3. Apply sonrası ayrı kabul
+
+- Ubuntu `uname -m` → `aarch64`; `/etc/os-release` → Ubuntu 24.04.
+  OCI Console'da iki diskin boyutunu, AD'yi ve attachment kimliğini kontrol et.
+  Başka bir disk otomatik formatlanmaz. Onaylı veri diski doğru UUID ile
+  bağlanmadan AURA durumu boot diski üzerinde başlatılmamalı.
+- İlk erişim ayrı bir Owner SSH anahtarı ile, sabit /32 ve doğrulanmış
+  host fingerprint üzerinden. Friday'e Oracle şifresi, private SSH anahtarı
+  veya Owner AURA anahtarı verilmez. Gelecekte geliştirici erişimi ayrı,
+  iptal edilebilir, süreli anahtarla ve sudo/OCI API erişimi olmadan açılır;
+  izinli inceleme ve test komutları ayrı bir işletim hesabında çalışır.
+- Core, Ollama ve PostgreSQL loopback/Unix socket sınırında kalır. MCP
+  yetkilendirmesi Core üzerinden geçer; TLS gateway yalnız ürünün izinli
+  rotalarını sunar. Owner yönetim anahtarları istemcilere verilmez.
+- Sunucu kabulü ayrı: gerçek ARM64 paket açılışı, aynı kullanıcıya ait
+  ayrı iptal edilebilir cihaz oturumları, ortak hafıza ve kalıcı görev,
+  izin verilmeyen rotaların kapalı olması, uçtan uca TLS, test geri yükleme,
+  sürüm rollback ve faturalama kontrolü. GPU çalışanı ancak kota **ve ayrı
+  açık onaydan** sonra bağlanır. Eğitim verisi ve model dosyaları,
+  disk kota kontrolü ve SHA-256 doğrulaması olmadan kopyalanmaz.
+
+**Rollback:** Uygulama sürümünü geri almak ile Terraform kaynağını silmek
+aynı değil. Veri diski `prevent_destroy` ile korunur. Stack'i silme veya
+Terraform destroy yapma. Ayrı onayla önce hizmetleri durdur, şifreli yedeği
+test et, uygulama sürümünü geri al; kaynak değişikliğine ancak yeni Plan
+ve onayla geç.
+
+Uygulama adımları: [FRANKFURT-APP.tr.md](FRANKFURT-APP.tr.md). Paketteki
+`aura-a1-pg-vault.sh` yalnız bağlı kalıcı diskte çalışır ve şifreli yedekten
+ayrı bir prova DB'sine geri yükleme yapar; veri tabanı veya servis kurmaz.
