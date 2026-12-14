@@ -226,6 +226,7 @@ PG_ACTIONS = ("backup-postgres", "restore-postgres", "backup-postgres-clips", "r
               "backup-postgres-device", "restore-postgres-device", "verify-postgres-device",
               "check-postgres-device")
 PG_TARGET_CHECK = "check-postgres-device"
+PG_ROTATE_KEY = "rotate-postgres-device-key"
 
 
 class PostgresTargetMismatch(ValueError):
@@ -251,11 +252,16 @@ def pg_fingerprint(raw, *, sealed=False, clips=False, combined=False):
     return "sha256:" + sha256(domain + raw).hexdigest()
 
 
-def pg_encryption_key(path, backup_parent):
-    path = path.absolute()
+def pg_separate_key_directory(path, backup_parent):
     parent = checked_dir(path.parent)
     if parent.is_relative_to(backup_parent) or backup_parent.is_relative_to(parent):
         raise ValueError("Yedek ve şifreleme anahtarı ayrı özel dizinlerde olmalı.")
+    return parent
+
+
+def pg_encryption_key(path, backup_parent):
+    path = path.absolute()
+    parent = pg_separate_key_directory(path, backup_parent)
     with private_directory(parent) as directory:
         flags = os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW
         with os.fdopen(os.open(path.name, flags, dir_fd=directory), "rb") as file:
@@ -473,8 +479,8 @@ def pg_device_document(raw, account):
     }
 
 
-def pg_open_backup(args, artifact, encryption_key, *, sealed, clips, combined, document):
-    """Authenticate and read a private artifact before attempting any DB connection."""
+def pg_authenticated_payload(args, artifact, encryption_key, *, sealed, clips, combined):
+    """Authenticate a private artifact before attempting any DB connection."""
     raw = pg_read(artifact, sealed=sealed, clips=clips, combined=combined)
     actual = pg_fingerprint(raw, sealed=sealed, clips=clips, combined=combined)
     if not DIGEST.fullmatch(args.expected_fingerprint) or not hmac.compare_digest(
@@ -482,7 +488,38 @@ def pg_open_backup(args, artifact, encryption_key, *, sealed, clips, combined, d
     ):
         raise ValueError("PostgreSQL yedeği güvenilen özetle eşleşmiyor.")
     plaintext = pg_unseal(raw, encryption_key, clips=clips, combined=combined) if sealed else raw
+    return raw, plaintext
+
+
+def pg_open_backup(args, artifact, encryption_key, *, sealed, clips, combined, document):
+    raw, plaintext = pg_authenticated_payload(args, artifact, encryption_key, sealed=sealed,
+                                              clips=clips, combined=combined)
     return raw, document(plaintext, args.account)
+
+
+def rotate_postgres_device_key(args):
+    """Re-seal one existing combined backup, without touching its database or original."""
+    if not SESSION_ID.fullmatch(args.account):
+        raise ValueError("Açık ve geçerli v1 sunucu hesap kimliği gerekli.")
+    source, source_parent = pg_file(args.source, sealed=True)
+    target, target_parent = pg_file(args.target, sealed=True)
+    if target.exists() or target.is_symlink():
+        raise ValueError("Var olan yedek dosyasının üzerine yazılmaz.")
+    # Neither key may be stored alongside either archive, even during rotation.
+    old_key = pg_encryption_key(args.encryption_key_file, source_parent)
+    new_key = pg_encryption_key(args.new_encryption_key_file, target_parent)
+    pg_separate_key_directory(args.encryption_key_file, target_parent)
+    pg_separate_key_directory(args.new_encryption_key_file, source_parent)
+    if hmac.compare_digest(old_key, new_key):
+        raise ValueError("Yeni yedek anahtarı eskisinden farklı olmalı.")
+    _, plaintext = pg_authenticated_payload(args, source, old_key, sealed=True,
+                                            clips=False, combined=True)
+    rows = pg_device_document(plaintext, args.account)
+    rotated = pg_seal(plaintext, new_key, combined=True)
+    pg_write(target, rotated, sealed=True)
+    return {"status": "backup_key_rotated_offline", "scope": "one_postgres_device_task_and_clip_account",
+            "records": sum(map(len, rows.values())), "groups": {name: len(group) for name, group in rows.items()},
+            "fingerprint": pg_fingerprint(rotated, sealed=True, combined=True), "cipher": "AES-256-GCM"}
 
 
 def pg_check_target(store, account, expected):
@@ -615,6 +652,11 @@ def main():
     for name in ("tasks-dir", "saved-chat-dir", "target", "encryption-key-file"):
         migrate.add_argument("--" + name, type=Path, required=True)
     migrate.add_argument("--account", required=True)
+    rotate = commands.add_parser(PG_ROTATE_KEY, help="Birleşik cihaz yedeğini çevrimdışı yeni anahtarla şifrele.")
+    for name in ("source", "target", "encryption-key-file", "new-encryption-key-file"):
+        rotate.add_argument("--" + name, type=Path, required=True)
+    rotate.add_argument("--account", required=True)
+    rotate.add_argument("--expected-fingerprint", required=True)
     for name in PG_ACTIONS:
         command = commands.add_parser(name)
         if name != "verify-postgres-device":
@@ -628,6 +670,9 @@ def main():
             command.add_argument("--expected-fingerprint", required=True)
     args = parser.parse_args()
     try:
+        if args.action == PG_ROTATE_KEY:
+            print(json.dumps(rotate_postgres_device_key(args), sort_keys=True))
+            return 0
         if args.action == FILE_MIGRATION:
             print(json.dumps(export_file_device(args), sort_keys=True))
             return 0
@@ -642,6 +687,8 @@ def main():
         else:
             snapshot = restore(args.source, args.target, args.expected_fingerprint)
     except (ImportError, OSError, ValueError, OverflowError, RecursionError) as exc:
+        if args.action == PG_ROTATE_KEY:
+            parser.exit(2, "Yedek anahtarı yenilenemedi; hesabı, güvenilen özeti, farklı özel anahtarları ve yeni .auraenc hedefini kontrol et.\n")
         if args.action == FILE_MIGRATION:
             parser.exit(2, "Cihaz kayıtları dışa aktarılamadı. Hesabı, özel kaynak dizinlerini, ayrı anahtarı ve yeni .auraenc hedefini kontrol et.\n")
         if args.action == PG_TARGET_CHECK:

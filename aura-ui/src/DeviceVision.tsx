@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import VisualNoteReview from "./vision/VisualNoteReview";
+import type { VisualNote, VisualNoteSave } from "./vision/visualNote";
 import { captureWindowPreview } from "./vision/localWindowPreview";
 
 const MAX_LOCAL_BYTES = 12 * 1024 * 1024;
@@ -148,7 +150,12 @@ function post(path: "/chat/vision/status" | "/chat/vision/describe", key: string
   });
 }
 
-export default function DeviceVision({ available, getKey }: { available: boolean; getKey: () => string }) {
+export default function DeviceVision({ available, getKey, saveNote, noteSavingDisabled }: {
+  available: boolean;
+  getKey: () => string;
+  saveNote: (note: VisualNote, key: string) => Promise<VisualNoteSave>;
+  noteSavingDisabled: boolean;
+}) {
   const [ready, setReady] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [working, setWorking] = useState(false);
@@ -530,6 +537,8 @@ export default function DeviceVision({ available, getKey }: { available: boolean
     {description && <section aria-label="Yerel görsel açıklama" aria-live="polite">
       <h2 className="font-semibold">Görsel açıklama</h2>
       <p className="whitespace-pre-wrap break-words">{description}</p>
+      <VisualNoteReview key={serial.current} description={description} getKey={getKey}
+        disabled={noteSavingDisabled} save={saveNote} />
     </section>}
     <p role="status" className="text-sm text-cyan-200">{preparing ? "Önizleme hazırlanıyor." : notice}</p>
   </details>;

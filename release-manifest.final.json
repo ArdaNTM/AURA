@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T00:40:58.735077+00:00",
-  "git_commit": "c0b1e42adf8f797296824a55a0e1fbbbf9a21f21",
+  "generated_at": "2026-12-14T01:10:09.098991+00:00",
+  "git_commit": "22ee3216980bfd229b7dbcd6d7dbe64b831d8a40",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:047096b6e8268c998ae6d819006a062f1dd9f512dd36a240419c3c5c63f10a50",
-  "file_count": 724,
+  "release_digest": "sha256:7ea2aca218f644e68898f665fc68aa09119acbe404e3b63b497b5d8f05638125",
+  "file_count": 726,
   "files": [
     {
       "path": ".gitattributes",
@@ -406,7 +406,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "b8922d4c97c6bb5d78fe0a1a8a8a5a826cbcca8c40a750fedc3a095999e95f77"
+      "sha256": "c92ab833851953801a591cfcc2ec72a4aeebe27af217bdbf5624c9d060cba899"
     },
     {
       "path": "aura-ui/src/DeviceDataExport.tsx",
@@ -422,7 +422,7 @@
     },
     {
       "path": "aura-ui/src/DeviceVision.tsx",
-      "sha256": "c4e9d3d85b820fad77c551b1b958b2bff61589c6e3756f75d22d6bde7591f922"
+      "sha256": "27052079f94a697bce5a4568a23abf929524dd8b3ca6d43c8bb1fb2fb225eeaf"
     },
     {
       "path": "aura-ui/src/documents/localCitationReport.ts",
@@ -619,6 +619,14 @@
     {
       "path": "aura-ui/src/vision/readLocalOcrPdf.ts",
       "sha256": "6db0f4ed62a39ec72b4a49e38711ccdb65c9b2a1d2c89e448e167e542886d067"
+    },
+    {
+      "path": "aura-ui/src/vision/visualNote.ts",
+      "sha256": "53bb6691ed0d801651fc29a29e5778e9e59474c892636bb582f3e93e87dd9b50"
+    },
+    {
+      "path": "aura-ui/src/vision/VisualNoteReview.tsx",
+      "sha256": "8db2bad022656eead1c347356926f80d1b3c7a71f062226ef447941071d8ccda"
     },
     {
       "path": "aura-ui/src/voice-home.css",
@@ -826,7 +834,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "5f62c5e245505a1d84849c1fc9b1b192a396e9564ef770c8d72256f9c9e01fe1"
+      "sha256": "eee965ebd7dd40495811ceec38582077ad7e9e5c9aea1b87e9257ba916a41fb9"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -850,7 +858,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_device_state.py",
-      "sha256": "d93c4509473c47dac02c256f2bae117a5ea9ee112bbd499d7138f5e4a942a75a"
+      "sha256": "75f87b1dfdea1cfcae9e779f70efa975595e80b7c75d741594d59180a7bfe697"
     },
     {
       "path": "core/deployment/oci/oci_a1_host.py",
@@ -858,7 +866,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_install_pair.py",
-      "sha256": "044e75df4d296aa90627c53080f34728c84c391ab606db4a5c9dda4c9592ad39"
+      "sha256": "fcd9a4eec4b7f178b897167899d5aac46525c4115dbd377c2f905dfd8aa33480"
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_local_https.py",
@@ -866,7 +874,7 @@
     },
     {
       "path": "core/deployment/oci/oci_a1_launch_pair.py",
-      "sha256": "3f56c039ae7c3f12e9653cbad955408363a39152ae9a420a746e6cd88a2ef823"
+      "sha256": "faec62ef613b4319627f5e35fefb88bd6493c2d55d124fd24c6833537e453a2b"
     },
     {
       "path": "core/deployment/oci/oci_a1_source_bundle.py",
@@ -1314,7 +1322,7 @@
     },
     {
       "path": "core/src/aura_core/application/local_model_preload.py",
-      "sha256": "5a6c2054e5d2da0b2c4623a65b2fe854a4b86e6f011dc45e2b6dc1dc8c748c7e"
+      "sha256": "2d96ea7dcf16bd6aa1f9a8a31cdc40cae543101f438bfeef1dc71bbbf69a0106"
     },
     {
       "path": "core/src/aura_core/application/local_model_readiness_api.py",
@@ -2866,11 +2874,11 @@
     },
     {
       "path": "scripts/local_gpu_handoff.py",
-      "sha256": "b98312521f41dd4490e45befd7bf0e4f8815b2263f32740e3af04513cdd45ae5"
+      "sha256": "e8d55adcc95d6ffad92024e48e2f67c6a6d35e327555d303dccfbdac4d6307bc"
     },
     {
       "path": "scripts/local_gpu_worker.py",
-      "sha256": "f7c1330831bd3d0bcca54709966ae6dcdde3f6ad79733ed03e33ac4beff28d8f"
+      "sha256": "14004c76cc0b1d4ec57b51d4670d4e78df88c7dcce559a389b7cc1ed83df5487"
     },
     {
       "path": "scripts/offline-hand-asset-pins.json",

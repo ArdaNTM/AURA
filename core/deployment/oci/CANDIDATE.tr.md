@@ -712,6 +712,25 @@ PostgreSQL bağlantı dosyası gerekmez; hedefin boş veya yazılabilir
 olduğunu kanıtlamaz. Güvenilir özeti kaynaktaki yedekleme makbuzundan
 ayrı bir kanaldan al; alınan dosyadan yeniden üretip güvenme.
 
+Mevcut birleşik yedeğin anahtarını veritabanına bağlanmadan değiştirmek
+için `rotate-postgres-device-key` kullan. Yeni 32 bayt rastgele anahtarın
+0600 izinli dosyası, her iki yedek dizininden ayrı özel bir dizinde olmalı.
+
+```sh
+python -IB /YOL/GUVENILIR/oci_a1_device_state.py rotate-postgres-device-key \
+  --account "$AURA_CIHAZ_HESABI" \
+  --source "$OZEL_UST_DIZIN/cihaz-pg.auraenc" \
+  --expected-fingerprint "$GUVENILEN_CIHAZ_PG_OZETI" \
+  --encryption-key-file "$OZEL_ANAHTAR_DIZINI/cihaz-kurtarma.key" \
+  --new-encryption-key-file "$OZEL_ANAHTAR_DIZINI/yeni-cihaz-kurtarma.key" \
+  --target "$OZEL_UST_DIZIN/cihaz-pg-yeni.auraenc"
+```
+
+Yeni makbuzdaki özeti ve yeni anahtarı kullanarak `verify-postgres-device`
+çalıştır. Eski arşiv değişmez; yeni arşiv de var olan bir dosyanın üzerine
+yazılmaz. Anahtar yenilemesi eski anahtarla açılabilen eski kopyaları iptal
+etmez; onları ayrı bir saklama kararıyla yönet.
+
 `check-postgres-device` aynı hesabın geri dönmüş görevlerini ve sohbetlerini
 salt okunur, ortak bir PostgreSQL anlık görünümünde zarfla karşılaştırır.
 Kimlik, zaman, görev durumu ve içerik eşleşirse `target_matches_backup`
@@ -896,6 +915,17 @@ olarak bildirdiği kontrol edilir. Etiket değişmişse veya model
 kullanılamıyorsa kısa ses yanıtı başarısız olur; başka modele
 sessizce geçilmez. Normal yazılı sohbet farklı bir model kullanmaya devam
 eder. İki seçenek de yoksa kısa ses yanıtında mevcut model kullanılır.
+
+İlk ses isteğinin modeli diskten beklememesi için ayrıca
+`--preload-device-voice-model` eklenebilir. Bu, açılışta yalnızca yerel
+Ollama'ya model yükletir ve çalışır modelin manifest özetini yeniden
+doğrular; konuşma üretmez ve kullanıcı verisi göndermez. Model
+yüklenemezse eşleşen çift hazır sayılmaz. Operatör çıktısındaki
+`device_voice_model_preload=verified_local_resident_at_start` sadece açılış
+anını doğrular. Beş dakikalık yerleşiklik istenir; Ollama bellek baskısı
+nedeniyle daha erken boşaltabilir. Bu seçenek yazılı modelin
+`--local-chat-preload-sha256` seçeneğiyle birlikte kullanılamaz. Gerekiyorsa
+mevcut `--timeout` değerini açılış yükleme süresine göre yükselt.
 
 Bu ayar istemciye model seçme yetkisi vermez. Mikrofon iznini, 48
 belirteç sınırını, istek zaman sınırını, tamamlanmadan seslendirmeme

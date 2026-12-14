@@ -4,6 +4,7 @@ import { DeviceTranscriptRetry } from "./voice/DeviceTranscriptRetry";
 import { useDeviceFileTranscription } from "./voice/useDeviceFileTranscription";
 import { selectedVoiceTaskPlan, selectedVoiceTaskTitle, validVoiceTaskTitle, voicePlanTitles } from "./voice/voiceTaskTitle";
 import DeviceVision from "./DeviceVision";
+import type { VisualNoteSave } from "./vision/visualNote";
 import DeviceDataExport from "./DeviceDataExport";
 
 type Turn = { message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
@@ -529,12 +530,14 @@ export default function DeviceChat() {
     setExportSession(previous => previous + 1);
   }
 
-  async function saved(action: "save" | "list" | "delete", payload: Record<string, string>) {
-    if (!available || busy || savedRequest.current || voiceTurn.current) return;
+  async function saved(action: "save" | "list" | "delete", payload: Record<string, string>,
+    reviewedVisionKey?: string): Promise<VisualNoteSave> {
+    if (!available || busy || pending.current || savedRequest.current || voiceTurn.current) return "unavailable";
     const key = credential.current?.value ?? "";
+    if (reviewedVisionKey !== undefined && key !== reviewedVisionKey) return "unavailable";
     if (!keyPattern.test(key)) {
       setStatus("Önce geçerli cihaz anahtarını gir.");
-      return;
+      return "unavailable";
     }
     const controller = new AbortController();
     savedRequest.current = controller;
@@ -546,7 +549,7 @@ export default function DeviceChat() {
         headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
         body: JSON.stringify(payload), signal: controller.signal,
       });
-      if (savedRequest.current !== controller) return;
+      if (savedRequest.current !== controller) return "uncertain";
       if (!response.ok) {
         if (response.status === 401) revokeVoiceAccess();
         setSnippets(null);
@@ -557,10 +560,10 @@ export default function DeviceChat() {
           : response.status === 404 ? "Sohbet kayıtları bu geçitte açık değil veya kayıt artık yok."
           : "Sohbet kaydı işlemi tamamlanamadı.";
         setStatus(reason);
-        return;
+        return [401, 404, 409, 422].includes(response.status) ? "rejected" : "uncertain";
       }
       const result = await response.json();
-      if (savedRequest.current !== controller) return;
+      if (savedRequest.current !== controller) return "uncertain";
       if (action === "list") {
         if (!Array.isArray(result.snippets) || result.snippets.length > 24 ||
             result.snippets.some((item: Snippet) => !item || typeof item.id !== "string"
@@ -576,14 +579,16 @@ export default function DeviceChat() {
           setSelectedClips(previous => previous.filter(clip => clip.id !== payload.id));
         }
       }
-      setStatus(action === "save" ? "Bu konuşma parçası kaydedildi." : action === "delete"
+      setStatus(action === "save" ? (reviewedVisionKey ? "Görsel notu kaydedildi." : "Bu konuşma parçası kaydedildi.") : action === "delete"
         ? "Konuşma kaydı silindi." : "Hesabındaki kayıtlar açıldı.");
+      return "saved";
     } catch {
       if (savedRequest.current === controller) {
         setSnippets(null);
         setSelectedClips([]);
         setStatus("Sohbet kaydı işlemi doğrulanamadı. Kayıtları yeniden açıp kontrol et.");
       }
+      return "uncertain";
     } finally {
       clearTimeout(timer);
       if (savedRequest.current === controller) { savedRequest.current = null; setSaving(false); }
@@ -989,7 +994,8 @@ export default function DeviceChat() {
           </div>
         </li>)}</ul>}
       </section>
-      <DeviceVision key={"vision-" + visionSession} available={available} getKey={() => credential.current?.value ?? ""} />
+      <DeviceVision key={"vision-" + visionSession} available={available} getKey={() => credential.current?.value ?? ""}
+        saveNote={(note, key) => saved("save", note, key)} noteSavingDisabled={busy || saving || voiceTurnBusy} />
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""}
         onInvalidKey={revokeVoiceAccess} onAsk={draftTaskHelp} voiceDraft={voiceTaskDraft} onVoiceDraft={setVoiceTaskDraft}
         voicePlan={voiceTaskPlan} onVoicePlan={setVoiceTaskPlan}

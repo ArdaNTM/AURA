@@ -46,6 +46,33 @@ Kaynaklar: [Ollama çalışan modeller](https://docs.ollama.com/api/ps),
 [Ollama metin çağrısı](https://docs.ollama.com/api/chat) ve
 [boş sohbetle model yükleme davranışı](https://github.com/ollama/ollama/blob/main/server/routes.go).
 
+## Kurulu GPU modelinin Türkçe kıyaslaması
+
+`benchmark` üç sabit ve birbirinden bağımsız Türkçe soruyu yalnızca
+önceden belleğe yüklenmiş yerel modele gönderir. Aynı makinede iki model
+veya iki sınır profilini, aynı ayarlar ve aynı paket sürümüyle ayrı ayrı
+ölçebilirsin. Kullanıcı metni, dosya veya stdin okumaz; model yanıtını
+göstermez ve rapor dosyası oluşturmaz. Geçici iş dizini mevcut ve 0700,
+ortak GPU kira dizininden ayrı olmalı:
+
+```bash
+is=$(mktemp -d)
+python3 -B scripts/local_gpu_handoff.py benchmark --directory "$is" \
+  --gpu-lease-dir "$ORTAK_GPU_KIRASI" \
+  --model aura-qwen:q4 --model-sha256 "$MODELIN_BAGIMSIZ_OLLAMA_SHA256_DEGERI" \
+  --context 2048 --max-tokens 64 --min-vram-mib 256 --max-vram-mib 6144 --timeout 90
+rmdir "$is"
+```
+
+Komut eğitim ve çıkarımla aynı kirayı tutar; GPU meşgulse hiç Ollama
+isteği göndermeden durur. Her sorunun öncesi ve sonrası model özeti, yüklü
+bağlam ve Ollama'nın bildirdiği GPU belleği doğrulanır; herhangi bir
+doğrulama veya zaman aşımı hatasında kısmi rapor ya da otomatik tekrar yok.
+`request_ms` tek tamponlanmış Ollama çağrısının süresi, `total_ms` ise
+kontroller dahil üç sorunun toplamıdır. `exact_expected_answers` yalnız
+bu üç kısa sorunun katı eşleşme sayısıdır. Bu ölçüm, ilk token gecikmesi,
+genel Türkçe kalitesi veya GPU katmanlarının tamamının kanıtı değildir.
+
 ## Yerel uygulama ve çalışan arasında tek iş teslimi
 
 `local_gpu_handoff.py` hazırlama, açık çalıştırma ve sonuç okuma adımlarını

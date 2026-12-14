@@ -222,6 +222,8 @@ def rendered_unit(args, stage, prefix):
     if getattr(args, "device_voice_model", None) is not None:
         argv.extend(("--device-voice-model", args.device_voice_model,
                      "--device-voice-model-sha256", args.device_voice_model_sha256))
+    if getattr(args, "preload_device_voice_model", False):
+        argv.append("--preload-device-voice-model")
     if args.device_microphone:
         argv.append("--device-microphone")
     if args.local_chat_preload_sha256:

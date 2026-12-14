@@ -23,6 +23,7 @@ _STARTED = False
 
 async def preload_local_chat_model(
     config: RuntimeConfig, backend: BackendConfig, expected_digest: str, *, prefix_prefill: bool = False,
+    require_resident: bool = False,
 ) -> None:
     """Load before ready; only the separately opted-in public prefix can generate."""
     if prefix_prefill and (config.model != _PREFIX_MODEL or expected_digest != _PREFIX_DIGEST):
@@ -68,8 +69,28 @@ async def preload_local_chat_model(
                 )
             if (not isinstance(loaded, dict) or loaded.get("done") is not True
                     or loaded.get("done_reason") != "load" or _tag(loaded.get("model")) != model
-                    or loaded.get("response") not in (None, "")):
+                    or loaded.get("response") not in (None, "")
+                    or any(loaded.get(k) for k in ("remote_host", "remote_model", "error"))):
                 raise ValueError("unexpected preload result")
+            if require_resident:
+                async with asyncio.timeout(3):
+                    running = await _bounded_json(client, "GET", endpoint.removesuffix("/tags") + "/ps")
+                rows = running.get("models") if isinstance(running, dict) else None
+                if not isinstance(rows, list) or len(rows) > 512:
+                    raise ValueError("invalid active models")
+                resident = [
+                    row for row in rows
+                    if isinstance(row, dict) and model in (_tag(row.get("name")), _tag(row.get("model")))
+                ]
+                if len(resident) != 1:
+                    raise ValueError("model not uniquely resident")
+                record = resident[0]
+                active_digest = record.get("digest")
+                if (any(_tag(record[k]) != model for k in ("name", "model") if k in record)
+                        or not isinstance(active_digest, str)
+                        or active_digest.removeprefix("sha256:") != expected_digest
+                        or any(record.get(k) for k in ("remote_host", "remote_model"))):
+                    raise ValueError("resident model identity changed")
             if prefix_prefill:
                 async with asyncio.timeout(25):
                     response = await _bounded_json(
@@ -93,6 +114,22 @@ async def preload_local_chat_model(
     except (httpx.HTTPError, TimeoutError, ValueError, RecursionError):
         # Do not log paths, provider bodies or model contents on failure.
         raise RuntimeError("Configured local Ollama chat model could not be preloaded") from None
+
+def preload_device_voice_from_environment() -> None:
+    """Load only the operator-pinned voice model before the paired runtime starts."""
+    if (os.getenv("AURA_LOCAL_CHAT_PRELOAD_SHA256")
+            or os.getenv("AURA_LOCAL_OWNER_PREFIX_PREFILL", "0") == "1"):
+        raise RuntimeError("Device voice warm-up cannot be combined with text model warm-up")
+    model = os.getenv("AURA_DEVICE_VOICE_MODEL", "")
+    digest = os.getenv("AURA_DEVICE_VOICE_MODEL_SHA256", "")
+    base = RuntimeConfig.from_environment()
+    if not model or not digest or model.casefold() == base.model.casefold():
+        raise RuntimeError("Device voice warm-up requires a distinct local model and its manifest digest")
+    asyncio.run(preload_local_chat_model(
+        RuntimeConfig(runtime=base.runtime, model=model), BackendConfig.from_environment(),
+        digest, require_resident=True,
+    ))
+
 
 def preload_from_environment() -> None:
     """Optional preparation in the verified pair's child before its Core starts."""

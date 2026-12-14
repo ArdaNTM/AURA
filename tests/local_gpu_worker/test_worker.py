@@ -5,11 +5,13 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "local_gpu_worker.py"
+HANDOFF = SCRIPT.with_name("local_gpu_handoff.py")
 TAG = "aura-test:q4"
 DIGEST = "1" * 64
 ANSWER = "Çalışma tamamlandı."
@@ -46,7 +48,8 @@ def endpoint(mode, *, first_chat_release=None, vram_mib=1536, context_length=204
                 if mode == "redirect":
                     self.send_json({}, 302)
                     return
-                if mode == "repin" and any(path == "/api/chat" for path, _ in calls):
+                if ((mode == "repin" and any(path == "/api/chat" for path, _ in calls))
+                        or (mode == "benchmark-repin" and sum(path == "/api/chat" for path, _ in calls) >= 2)):
                     row["digest"] = "2" * 64
                 if mode == "duplicate":
                     self.send_json({"models": [row, row]})
@@ -81,6 +84,12 @@ def endpoint(mode, *, first_chat_release=None, vram_mib=1536, context_length=204
                       "message": {"role": "assistant", "content": ANSWER}}
             if data["messages"] == []:
                 result["done_reason"] = "load"
+            elif mode in {"benchmark", "benchmark-repin", "benchmark-length"}:
+                i = sum(url == "/api/chat" for url, _ in calls)
+                result["message"]["content"] = ("Ankara.", "12", "SICAK")[i - 1]
+                result.update(eval_count=4, prompt_eval_count=31)
+                if mode == "benchmark-length" and i == 3:
+                    result["done_reason"] = "length"
             elif mode == "tools":
                 result["message"]["tool_calls"] = [{"type": "function"}]
             elif mode == "oversized_tokens":
@@ -194,6 +203,62 @@ class WorkerCLI(unittest.TestCase):
             self.assertIn("yüklü bağlamı", denied.stderr)
             self.assertEqual([url for url, _ in calls],
                              ["/api/tags", "/api/ps", "/api/chat", "/api/tags", "/api/ps"])
+
+    def run_benchmark(self, port, work, lease, *flags):
+        return subprocess.run(
+            [sys.executable, "-B", str(HANDOFF), "benchmark", "--model", TAG, "--model-sha256", DIGEST,
+             "--directory", str(work), "--gpu-lease-dir", str(lease), "--max-vram-mib", "1700",
+             "--port", str(port), *flags], input='{"message":"Özel yerel deneme."}', text=True,
+            capture_output=True, timeout=8,
+        )
+
+    def test_fixed_benchmark_publishes_only_metrics_after_three_independent_calls(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as lease, \
+                endpoint("benchmark") as (port, calls):
+            report = self.run_benchmark(port, work, lease)
+            self.assertEqual(list(Path(work).iterdir()), [])
+        self.assertEqual(report.returncode, 0, report.stderr)
+        telemetry = json.loads(report.stdout)
+        self.assertEqual(telemetry["benchmark"], "aura-tr-warm-v1")
+        self.assertEqual(telemetry["exact_expected_answers"], 3)
+        self.assertEqual(telemetry["model_digest"], DIGEST)
+        self.assertGreaterEqual(telemetry["total_ms"], telemetry["median_request_ms"])
+        self.assertEqual([x["eval_count"] for x in telemetry["cases"]], [4, 4, 4])
+        self.assertEqual([x["ollama_reported_gpu_mib"] for x in telemetry["cases"]], [1536] * 3)
+        self.assertNotIn("Ankara", report.stdout)
+        self.assertNotIn("SICAK", report.stdout)
+        self.assertNotIn("Özel", str(calls))
+        self.assertEqual([p for p, _ in calls], ["/api/tags", "/api/ps", "/api/chat", "/api/tags", "/api/ps"] * 3)
+        self.assertEqual(len({body["messages"][0]["content"] for path, body in calls if path == "/api/chat"}), 3)
+
+    def test_benchmark_rejects_lost_pin_without_partial_metrics_or_retry(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as lease, \
+                endpoint("benchmark-repin") as (port, calls):
+            self.assert_blocked(self.run_benchmark(port, work, lease))
+        self.assertEqual(sum(p == "/api/chat" for p, _ in calls), 2)
+
+    def test_benchmark_no_warmup_and_busy_shared_gpu_no_io(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as lease, \
+                endpoint("cold") as (port, calls):
+            fd = os.open(lease, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assert_blocked(self.run_benchmark(port, work, lease))
+                self.assertEqual(calls, [])
+            finally:
+                os.close(fd)
+            self.assert_blocked(self.run_benchmark(port, work, lease))
+            self.assertEqual([p for p, _ in calls], ["/api/tags", "/api/ps"])
+
+    def test_benchmark_length_not_scored_as_success_even_for_exact_text(self):
+        with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as lease, \
+                endpoint("benchmark-length") as (port, _):
+            report = self.run_benchmark(port, work, lease)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        telemetry = json.loads(report.stdout)
+        self.assertEqual(telemetry["exact_expected_answers"], 2)
+        self.assertEqual(telemetry["cases"][-1]["finish_reason"], "length")
 
 
 if __name__ == "__main__":

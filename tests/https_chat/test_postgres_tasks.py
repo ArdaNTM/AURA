@@ -483,7 +483,33 @@ class PostgresTaskAcceptance(unittest.TestCase):
                         self.assertEqual(await admin.fetchval("SELECT count(*) FROM aura_device.tasks_v1"), 0)
                         self.assertEqual(await admin.fetchval("SELECT count(*) FROM aura_device.saved_clips_v1"), 0)
                         await admin.execute("GRANT INSERT ON aura_device.saved_clips_v1 TO aura_device_recovery")
-                        restored_both = restore_with(master)
+                        rotated = both.with_name("device-new-key.auraenc")
+                        rotate = [*cli, "rotate-postgres-device-key", "--source", str(both),
+                                  "--target", str(rotated), "--expected-fingerprint", receipt_both["fingerprint"],
+                                  "--new-encryption-key-file", str(wrong)]
+                        self.assertEqual(verify_with("other-account", master, rotate).returncode, 2)
+                        self.assertFalse(rotated.exists())
+                        self.assertEqual(verify_with("my-account", wrong, rotate).returncode, 2)
+                        self.assertFalse(rotated.exists())
+                        rekeyed = verify_with("my-account", master, rotate)
+                        self.assertEqual(rekeyed.returncode, 0, rekeyed.stderr)
+                        new_receipt = json.loads(rekeyed.stdout)
+                        self.assertEqual(new_receipt["status"], "backup_key_rotated_offline")
+                        self.assertEqual(new_receipt["groups"], receipt_both["groups"])
+                        self.assertNotEqual(new_receipt["fingerprint"], receipt_both["fingerprint"])
+                        self.assertEqual(both.read_bytes(), original)
+                        self.assertEqual(rotated.stat().st_mode & 0o777, 0o600)
+                        rotated_bytes = rotated.read_bytes()
+                        self.assertEqual(verify_with("my-account", master, rotate).returncode, 2)
+                        self.assertEqual(rotated.read_bytes(), rotated_bytes)
+                        for private in (title.encode(), turn["message"].encode(), b"my-account"):
+                            self.assertNotIn(private, rotated_bytes + rekeyed.stdout + rekeyed.stderr)
+                        load_rotated = [str(rotated) if value == str(both) else new_receipt["fingerprint"]
+                                        if value == receipt_both["fingerprint"] else value for value in load_both]
+                        self.assertEqual(subprocess.run([*load_rotated, "--encryption-key-file", str(master)],
+                                                        capture_output=True, timeout=8).returncode, 2)
+                        restored_both = subprocess.run([*load_rotated, "--encryption-key-file", str(wrong)],
+                                                       capture_output=True, timeout=8)
                         self.assertEqual(restored_both.returncode, 0, restored_both.stderr)
                         self.assertEqual(json.loads(restored_both.stdout)["groups"], receipt_both["groups"])
                         self.assertEqual(await admin.fetchval("SELECT title FROM aura_device.tasks_v1"), title)

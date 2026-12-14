@@ -1,4 +1,4 @@
-"""One text-only job sent by its local operator to an installed Ollama GPU model."""
+"""One local text job or a fixed operator benchmark on a pinned Ollama GPU model."""
 from __future__ import annotations
 
 import argparse
@@ -16,6 +16,11 @@ INPUT_LIMIT = 8192
 OUTPUT_LIMIT = 256 * 1024
 MIB = 1024 ** 2
 UNBOUNDED_VRAM_MIB = 1024 * 1024
+BENCHMARK_CASES = (
+    ("baskent", "Türkiye'nin başkenti neresidir? Yalnız şehir adıyla yanıt ver.", "ankara"),
+    ("toplama", "Yedi ile beşin toplamı kaçtır? Yalnız rakamla yanıt ver.", "12"),
+    ("zit-anlam", "Soğuk sözcüğünün zıttı nedir? Yalnız bir sözcükle yanıt ver.", "sıcak"),
+)
 
 
 class WorkerError(ValueError):
@@ -177,11 +182,13 @@ def verify_reported_tokens(result, args):
         raise WorkerError("Modelin bildirdiği toplam bağlam sınırı aşıldı; yanıt yayımlanmadı.")
 
 
-def work(args, text, client):
+def work(args, text, client, *, benchmark_sample=None):
     before = admit(args, client)
+    started = time.monotonic_ns() if benchmark_sample is not None else None
     result = client.request("POST", "/api/chat", {
         **local_options(args), "messages": [{"role": "user", "content": text}],
     })
+    elapsed_ns = time.monotonic_ns() - started if started is not None else None
     message = result.get("message")
     if (result.get("model") != args.model or result.get("done") is not True
             or result.get("done_reason") not in {"stop", "length"} or not isinstance(message, dict)
@@ -195,9 +202,41 @@ def work(args, text, client):
     if not args.min_vram_mib * MIB <= after <= args.max_vram_mib * MIB:
         raise WorkerError("GPU bellek doğrulaması değişti; yanıt yayımlanmadı.")
     verify_loaded_context(args, context)
+    if benchmark_sample is not None:
+        benchmark_sample["request_ms"] = round(elapsed_ns / 1_000_000, 3)
+        # Optional server counters, distinct from round-trip wall time.
+        for field in ("prompt_eval_count", "eval_count"):
+            if field in result:
+                benchmark_sample[field] = result[field]
     return {"ok": True, "text": message["content"], "finish_reason": result["done_reason"],
             "ollama_reported_gpu_mib": min(before, after) // MIB,
             "ollama_reported_gpu_peak_sample_mib": (max(before, after) + MIB - 1) // MIB}
+
+
+def benchmark(args, client):
+    cases = []
+    started = time.monotonic_ns()
+    for case, fixed_prompt, expected in BENCHMARK_CASES:
+        sample = {"case": case}
+        result = work(args, fixed_prompt, client, benchmark_sample=sample)
+        answer = result["text"].strip().removesuffix(".").strip()
+        # Turkish case handling before casefold (not locale-dependent).
+        normalized = answer.translate(str.maketrans("Iİ", "ıi")).casefold()
+        cases.append({
+            **sample, "exact_expected_answer": result["finish_reason"] == "stop" and normalized == expected,
+            "finish_reason": result["finish_reason"],
+            "ollama_reported_gpu_mib": result["ollama_reported_gpu_mib"],
+            "ollama_reported_gpu_peak_sample_mib": result["ollama_reported_gpu_peak_sample_mib"],
+        })
+    return {
+        "ok": True, "benchmark": "aura-tr-warm-v1", "model": args.model, "model_digest": args.digest,
+        "context": args.context, "max_tokens": args.max_tokens, "min_vram_mib": args.min_vram_mib,
+        "max_vram_mib": args.max_vram_mib,
+        "total_ms": round((time.monotonic_ns() - started) / 1_000_000, 3),
+        "median_request_ms": sorted(case["request_ms"] for case in cases)[len(cases) // 2],
+        "exact_expected_answers": sum(case["exact_expected_answer"] for case in cases),
+        "cases": cases,
+    }
 
 
 def timeout_handler(signum, frame):

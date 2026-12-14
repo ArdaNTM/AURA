@@ -163,3 +163,82 @@ def test_prefill_opt_in_startup_never_repeats(monkeypatch):
     with pytest.raises(RuntimeError, match="already attempted"):
         preload.preload_from_environment()
     assert calls == [{"prefix_prefill": True}]
+
+
+def test_device_voice_preload_checks_resident_voice_digest_without_generating(monkeypatch):
+    from aura_core.application.local_model_preload import preload_device_voice_from_environment
+
+    voice = "qwen2.5:0.5b-instruct-q4_K_M"
+    other_digest = "b" * 64
+    seen = []
+    original = httpx.AsyncClient
+    resident = {"name": voice, "model": voice, "digest": other_digest, "size": 1}
+
+    def handle(request):
+        seen.append((request.method, request.url.path, json.loads(request.content) if request.content else None))
+        assert request.url.host == "127.0.0.1"
+        return httpx.Response(200, json={
+            "/api/tags": {"models": [{"name": TAG, "digest": DIGEST, "size": 1}, resident]},
+            "/api/generate": {"model": voice, "done": True, "done_reason": "load"},
+            "/api/ps": {"models": [resident]},
+        }[request.url.path])
+
+    def client(**kwargs):
+        assert kwargs["trust_env"] is False
+        assert kwargs["follow_redirects"] is False
+        return original(transport=httpx.MockTransport(handle), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    monkeypatch.setenv("AURA_RUNTIME", "ollama")
+    monkeypatch.setenv("AURA_MODEL", TAG)
+    monkeypatch.setenv("AURA_DEVICE_VOICE_MODEL", voice)
+    monkeypatch.setenv("AURA_DEVICE_VOICE_MODEL_SHA256", other_digest)
+    preload_device_voice_from_environment()
+    assert seen == [
+        ("GET", "/api/tags", None),
+        ("POST", "/api/generate", {"model": voice, "stream": False, "keep_alive": "5m"}),
+        ("GET", "/api/ps", None),
+    ]
+
+
+@pytest.mark.parametrize("override", [
+    {"AURA_LOCAL_CHAT_PRELOAD_SHA256": DIGEST},
+    {"AURA_LOCAL_OWNER_PREFIX_PREFILL": "1"},
+    {"AURA_DEVICE_VOICE_MODEL": TAG},
+    {"AURA_DEVICE_VOICE_MODEL_SHA256": ""},
+])
+def test_device_voice_preload_conflicts_fail_before_network(monkeypatch, override):
+    from aura_core.application.local_model_preload import preload_device_voice_from_environment
+
+    defaults = {"AURA_RUNTIME": "ollama", "AURA_MODEL": TAG,
+                "AURA_DEVICE_VOICE_MODEL": "qwen2.5:0.5b-instruct-q4_K_M",
+                "AURA_DEVICE_VOICE_MODEL_SHA256": "b" * 64}
+    for key, value in (defaults | override).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: pytest.fail("unexpected network"))
+    with pytest.raises(RuntimeError, match="voice warm-up"):
+        preload_device_voice_from_environment()
+
+
+@pytest.mark.parametrize("rows", [
+    [],
+    [{"name": TAG, "digest": "b" * 64}],
+    [{"name": TAG, "digest": DIGEST, "remote_model": "cloud"}],
+    [{"name": TAG, "digest": DIGEST}, {"name": TAG, "digest": DIGEST}],
+])
+def test_preload_resident_rejects_mismatch_or_eviction(monkeypatch, rows):
+    original = httpx.AsyncClient
+
+    def handle(request):
+        return httpx.Response(200, json={
+            "/api/tags": {"models": [{"name": TAG, "digest": DIGEST, "size": 1}]},
+            "/api/generate": {"model": TAG, "done": True, "done_reason": "load"},
+            "/api/ps": {"models": rows},
+        }[request.url.path])
+
+    monkeypatch.setattr(httpx, "AsyncClient",
+                        lambda **opts: original(transport=httpx.MockTransport(handle), **opts))
+    with pytest.raises(RuntimeError, match="could not be preloaded"):
+        asyncio.run(preload_local_chat_model(
+            RuntimeConfig(model=TAG, runtime="ollama"), BackendConfig(), DIGEST, require_resident=True,
+        ))

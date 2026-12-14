@@ -5,19 +5,21 @@ import argparse
 from contextlib import contextmanager, nullcontext
 import hashlib
 import hmac
+import http.client
 import io
 import json
 import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import stat
 import subprocess
 import sys
 import time
 
-from local_gpu_worker import (INPUT_LIMIT, SHA, TAG, UNBOUNDED_VRAM_MIB, WorkerError,
-                              job, number, unique_pairs, valid_budgets)
+from local_gpu_worker import (INPUT_LIMIT, SHA, TAG, UNBOUNDED_VRAM_MIB, Client, WorkerError,
+                              benchmark, job, number, timeout_handler, unique_pairs, valid_budgets)
 
 REQUEST = "request.json"
 RESULT = "result.json"
@@ -177,29 +179,47 @@ def run(args, fd, *, lease_fd=None):
             "result_sha256": sha}
 
 
+def run_benchmark(args, fd):
+    require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model)
+            and valid_budgets(args) and args.max_vram_mib < UNBOUNDED_VRAM_MIB,
+            "Kıyaslama için sabit yerel model ve sonlu GPU bellek tavanı gerekli.")
+    args.digest = args.model_sha256
+    with worker_lease(args.gpu_lease_dir, fd):
+        previous = signal.signal(signal.SIGALRM, timeout_handler)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, args.timeout)
+            return benchmark(args, Client(args.port, time.monotonic() + args.timeout))
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+
+
 def main():
     parser = argparse.ArgumentParser(description="AURA: tek yerel GPU işi hazırla, onayla ve sonucu al.")
     sub = parser.add_subparsers(dest="action", required=True)
-    for name in ("prepare", "run", "read"):
+    for name in ("prepare", "run", "read", "benchmark"):
         entry = sub.add_parser(name)
         entry.add_argument("--directory", type=Path, required=True)
-        if name != "prepare":
+        if name in {"run", "read"}:
             entry.add_argument("--request-sha256", type=pin, required=True)
-        if name == "run":
+        if name in {"run", "benchmark"}:
             entry.add_argument("--model", required=True)
             entry.add_argument("--model-sha256", type=pin, required=True)
             entry.add_argument("--port", type=number(1, 65535), default=11434)
             entry.add_argument("--timeout", type=number(1, 120), default=45)
-            entry.add_argument("--warmup", action="store_true")
-            entry.add_argument("--gpu-lease-dir", type=Path,
+            if name == "run":
+                entry.add_argument("--warmup", action="store_true")
+                entry.add_argument("--gpu-wait-seconds", type=number(0, 30), default=0,
+                                   help="Ortak kira için en çok 0–30 saniye bekle.")
+            else:
+                entry.set_defaults(warmup=False)
+            entry.add_argument("--gpu-lease-dir", type=Path, required=name == "benchmark",
                                help="Eğitim ve çıkarımın ortak 0700 izinli GPU kira dizini.")
-            entry.add_argument("--gpu-wait-seconds", type=number(0, 30), default=0,
-                               help="Ortak kira için en çok 0–30 saniye bekle.")
             entry.add_argument("--context", type=number(256, 8192), default=2048)
             entry.add_argument("--max-tokens", type=number(1, 1024), default=256)
             entry.add_argument("--min-vram-mib", type=number(256, UNBOUNDED_VRAM_MIB), default=256)
             entry.add_argument("--max-vram-mib", type=number(256, UNBOUNDED_VRAM_MIB),
-                               default=UNBOUNDED_VRAM_MIB)
+                               default=UNBOUNDED_VRAM_MIB, required=name == "benchmark")
         if name == "read":
             entry.add_argument("--result-sha256", type=pin, required=True)
     args = parser.parse_args()
@@ -216,6 +236,8 @@ def main():
                      if args.gpu_lease_dir is not None else nullcontext())
             with lease as lease_fd:
                 output = run(args, fd, lease_fd=lease_fd)
+        elif args.action == "benchmark":
+            output = run_benchmark(args, fd)
         else:
             body = read_at(fd, RESULT, LIMIT)
             require(hmac.compare_digest(digest(body), args.result_sha256), "Sonuç onaylanan özetle eşleşmedi.")
@@ -233,6 +255,9 @@ if __name__ == "__main__":
     except WorkerError as exc:
         print(str(exc), file=sys.stderr)
         raise SystemExit(2) from None
-    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+    except KeyboardInterrupt:
+        print("Yerel GPU işlemi kesildi.", file=sys.stderr)
+        raise SystemExit(130) from None
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError, http.client.HTTPException):
         print("Yerel GPU aktarımı tamamlanamadı; iş dosyalarını ve izinlerini kontrol et.", file=sys.stderr)
         raise SystemExit(2) from None

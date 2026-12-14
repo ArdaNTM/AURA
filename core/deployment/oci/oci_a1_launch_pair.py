@@ -48,6 +48,11 @@ LAUNCH_CORE = (
     "from aura_core.application.local_model_preload import preload_from_environment; "
     "preload_from_environment(); runpy.run_module('aura_core',run_name='__main__')"
 )
+LAUNCH_VOICE = (
+    "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); "
+    "from aura_core.application.local_model_preload import preload_device_voice_from_environment; "
+    "preload_device_voice_from_environment(); runpy.run_module('aura_core',run_name='__main__')"
+)
 VOICE_INIT = ("from aura_core.application.paired_device_voice import install_from_environment; "
               "install_from_environment(); ")
 TRANSCRIPTION_INIT = ("from aura_core.application.paired_device_transcription import install_from_environment; "
@@ -221,6 +226,10 @@ def check_profile(args):
                  or (voice_model or "").casefold().endswith(("-cloud", ":cloud"))
                  or not PRELOAD_DIGEST.fullmatch(voice_digest or ""))):
         raise LaunchBlocked("Cihaz ses yanıtı için sabit yerel Ollama etiketi ve SHA-256 birlikte gerekli.")
+    if getattr(args, "preload_device_voice_model", False) and (
+            voice_model is None or voice_digest is None or args.local_chat_preload_sha256
+            or voice_model.casefold() == args.model.casefold()):
+        raise LaunchBlocked("Ses modelini önceden yüklemek için yazılı sohbetten farklı sabit model gerekli; iki ön yükleme birlikte kullanılamaz.")
     if args.device_microphone and args.device_whisper_config is None:
         raise LaunchBlocked("Cihaz mikrofonu için --device-whisper-config gerekli.")
 
@@ -310,6 +319,8 @@ def run(args, *, staged_pair=None):
             if path is not None:
                 launcher.extend((option, str(regular_input(path, stage, private=True))))
         core_entry = LAUNCH_CORE if args.local_chat_preload_sha256 else LEGACY_LAUNCH_CORE
+        if getattr(args, "preload_device_voice_model", False):
+            core_entry = LAUNCH_VOICE
         if piper_config is not None:
             env["AURA_PAIRED_DEVICE_PIPER_CONFIG"] = str(piper_config)
             launcher.append("--device-voice")
@@ -332,6 +343,8 @@ def run(args, *, staged_pair=None):
                 wait_gateway(gateway, args.port, ctx, args.timeout, host=host)
                 result = {"status": "ready", "scope": "same_host_https" if peers is None else "opt_in_private_ipv4_https",
                           "commit": args.commit, "url": origin(args.port, host) + "/cihaz", "model_acceptance": "not_run"}
+                if getattr(args, "preload_device_voice_model", False):
+                    result["device_voice_model_preload"] = "verified_local_resident_at_start"
                 if device_key is not None:
                     result["model_acceptance"] = accept(
                         args.port, ctx, device_key, host=host, require_turkish_answer=require_turkish_answer,
@@ -374,6 +387,8 @@ def runtime_options(parser, *, probes=True, isolated_check=False):
                             help="İsteğe bağlı: kısa ses yanıtı için sabit yerel Ollama etiketi.")
         parser.add_argument("--device-voice-model-sha256", type=preload_digest,
                             help="Aynı Ollama sunucusundaki ses yanıtı modelinin doğrulanmış özeti.")
+        parser.add_argument("--preload-device-voice-model", action="store_true",
+                            help="İsteğe bağlı: sabit ses modelini açılışta, kullanıcı verisi olmadan yükle.")
         parser.add_argument("--device-microphone", action="store_true",
                             help="İsteğe bağlı: yalnız doğrulanmış cihaz sayfasında kısa elle kayıt.")
         parser.add_argument("--private-ip")

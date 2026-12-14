@@ -109,6 +109,34 @@ class DeviceState(unittest.TestCase):
             verified = self.command("verify-postgres-device", "--source", archive, "--expected-fingerprint",
                                     manifest["fingerprint"], "--encryption-key-file", key, "--account", "my-account")
             self.assertEqual(verified.returncode, 0, verified.stderr)
+            rotated = output / "rotated.auraenc"
+            rotate = ("rotate-postgres-device-key", "--source", archive, "--target", rotated, "--account", "my-account",
+                      "--expected-fingerprint", manifest["fingerprint"], "--encryption-key-file", key,
+                      "--new-encryption-key-file")
+            self.assertEqual(self.command(*rotate, key).returncode, 2)
+            wrong_location = output / "unsafe.key"
+            wrong_location.write_bytes(os.urandom(32))
+            wrong_location.chmod(0o600)
+            self.assertEqual(self.command(*rotate, wrong_location).returncode, 2)
+            next_key = keys / "next.key"
+            next_key.write_bytes(os.urandom(32))
+            next_key.chmod(0o600)
+            blocked = list(rotate)
+            blocked[blocked.index(manifest["fingerprint"])] = "sha256:" + "0" * 64
+            self.assertEqual(self.command(*blocked, next_key).returncode, 2)
+            self.assertFalse(rotated.exists())
+            result = self.command(*rotate, next_key)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            receipt = json.loads(result.stdout)
+            self.assertEqual(receipt["status"], "backup_key_rotated_offline")
+            self.assertEqual(receipt["groups"], manifest["groups"])
+            self.assertEqual(archive.read_bytes(), ciphertext)
+            self.assertNotEqual(rotated.read_bytes(), ciphertext)
+            verify = ("verify-postgres-device", "--source", rotated, "--expected-fingerprint",
+                      receipt["fingerprint"], "--account", "my-account", "--encryption-key-file")
+            self.assertEqual(self.command(*verify, key).returncode, 2)
+            self.assertEqual(self.command(*verify, next_key).returncode, 0)
+            self.assertEqual(self.command(*rotate, next_key).returncode, 2)
 
     def test_reject_registry_files_symlink_and_invalid_schema(self):
         with tempfile.TemporaryDirectory() as td:
