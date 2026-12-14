@@ -423,6 +423,7 @@ export default function DeviceChat() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [snippets, setSnippets] = useState<Snippet[] | null>(null);
+  const [clipReviewRevision, setClipReviewRevision] = useState(0);
   const [clipQuery, setClipQuery] = useState("");
   const clipTerms = clipSearchText(clipQuery).split(" ").filter(Boolean);
   const visibleSnippets = !clipTerms.length ? snippets : snippets?.filter(item => {
@@ -641,6 +642,8 @@ export default function DeviceChat() {
               || !/^[0-9a-f]{32}$/.test(item.id) || typeof item.message !== "string"
               || typeof item.answer !== "string")) throw new Error();
         setSnippets(result.snippets);
+        // Refresh invalidates editors even when another device kept a record ID unchanged.
+        setClipReviewRevision(previous => previous + 1);
         // A refresh may contain edits made on another device under the same ID.
         // Require a new explicit review before any saved content can be attached.
         setSelectedClips([]);
@@ -1262,7 +1265,7 @@ export default function DeviceChat() {
             </button> : <p className="text-sm text-cyan-200/80">Bu kayıt alıntı için fazla uzun.</p>}
             <button type="button" disabled={busy || saving} className="astral-pill"
               onClick={() => void saved("delete", { id: item.id })}>Bu kaydı sil</button>
-            <DeviceSavedClipEditor clip={item} disabled={busy || saving || voiceTurnBusy}
+            <DeviceSavedClipEditor key={clipReviewRevision} clip={item} disabled={busy || saving || voiceTurnBusy}
               submit={replacement => void saved("replace", replacement)} />
           </div>
         </li>)}</ul>}
