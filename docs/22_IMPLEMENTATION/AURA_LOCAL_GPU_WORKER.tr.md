@@ -422,8 +422,43 @@ bildirilen tek plan özetine sahiptir. İşçi kopyasında istek metni bulunmaz.
 Komut yeni anahtar üretmez, herhangi bir veri göndermez ve GPU'yu
 başlatmaz. İşlerin kimliklerini ve plan özetini yeniden incele; yalnız işçi
 kopyasını yetkili makineye taşı, mevcut süreçle ayrı anahtarları ve güvenilen
-CA dosyalarını kur, sonra her denetleyici teklifini açıkça başlat. Yarım
-kalan hazırlık dizinini yeniden kullanma; incele, ayrı özel ad seç.
+CA dosyalarını kur, sonra denetleyicide onaylı teklifleri açıkça başlat.
+Yarım kalan hazırlık dizinini yeniden kullanma; incele, ayrı özel ad seç.
+
+### Koordinatörde tüm onaylı teklifleri tek komutla aç
+
+Hazırlanan `controller/approved.json` dosyasını ve bağımsız, onaylı plan
+özetini kullan. Aynı 127.0.0.1 IP SAN'lı TLS sertifikası paketteki açık
+işlerin yaprak özetleriyle eşleşmeli. Her satırın ayrı koordinatör portu
+(`offer_host_port`) ile belirttiği, 0600 kipli tek kullanımlık kanal
+anahtarını `controller/` içine yerleştir. Tünel gerekiyorsa operatör iki
+loopback ucunu önceden kurar. Komut yeni tünel ya da internet dinleyicisi
+açmaz; işçinin yerel tünel portu (`channel_port`) farklı olabilir.
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py offer-batch \
+  --plan "$GPU_PAKETI/controller/approved.json" --plan-sha256 "$ONAYLI_PLAN_SHA256" \
+  --cert "$SUNUCU_SERTIFIKASI" --tls-key "$SUNUCU_TLS_ANAHTARI" --offer-seconds 180
+```
+
+Ardından işçide mevcut `pull-batch` komutunu çalıştır. Koordinatör,
+bütün ilgili girdileri doğrulayıp portları bağlamadan hazır bildirimi
+vermez ve hiçbir istek işlemez. Her iş yine ayrı kimlik, onaylı kaynak
+bütçesi ve kalıcı tek seferlik açıklama kaydı kullanır. Sonuç kabul edilen
+port kapanır. Çıkış raporunda yalnız iş/sonuç özetleri ve `result`, `claimed`
+veya `not_claimed` durumları bulunur; metin ve anahtar bulunmaz.
+Tümü kaydedildiyse kod 0, bitmemiş iş varsa 3, plan/TLS gibi başlangıç
+girdileri reddedilirse 2 döner.
+
+Aynı planı yeniden açmak yalnız hiç alınmamış teklifleri açar. `claimed`
+ancak sonucu olmayan bir satır için bu komut hiçbir zaman metni tekrar
+vermez; mevcut sonuç varsa aşağıdaki özetle sabitlenmiş kurtarmayı kullan.
+Bu koordinatör planında `batch-maintenance` ile değişiklik yapmak açık
+oturumda yeni açıklamayı engeller; tekrar açmak için yeni bir `offer-batch`
+komutu gerekir. Zaten açıklanmış bir işin aynı oturumda sonucunu teslim
+etmesi engellenmez. Çoklu sonuç kanıtı gerçek HTTPS, test Ollama'sı ile
+alınmıştır; fiziksel GPU veya Oracle dağıtımı kanıtı değildir.
+
 
 Her onaylı plan için ayrı bir **gözden geçirilmiş** SHA-256 değeri kullan.
 Aşağıdaki ilk komut ağ veya GPU kullanmadan yalnız yerel üst veriyi gösterir.

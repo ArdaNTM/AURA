@@ -719,6 +719,17 @@ class PostgresTaskAcceptance(unittest.TestCase):
                     self.assertEqual(request(second, "create-list", {"titles": ["Yazılmayacak", "İkinci adım"]})[0], 409)
                     self.assertEqual(request(second, "create-list", {"titles": ["Yazılmayacak", first]})[0], 422)
                     self.assertEqual(request(second, "list"), (200, {"tasks": created}))
+                    review = [{key: row[key] for key in ("id", "title")} for row in created[1:]]
+                    finish = {"reviews": review, "completed": True}
+                    invalid = {**finish, "reviews": [review[0], {**review[1], "title": "Eski başlık"}]}
+                    self.assertEqual(request(second, "set-list-status", invalid)[0], 409)
+                    self.assertEqual(request(first, "list"), (200, {"tasks": created}))
+                    expected = [created[0], *({**row, "completed": True} for row in created[1:])]
+                    self.assertEqual(request(second, "set-list-status", finish), (200, {"tasks": expected}))
+                    self.assertEqual(request(first, "list"), (200, {"tasks": expected}))
+                    self.assertEqual(request(first, "set-list-status", finish)[0], 409)
+                    self.assertEqual(request(first, "set-list-status", {**finish, "completed": False}),
+                                     (200, {"tasks": created}))
                     for row in created[1:]:
                         self.assertEqual(request(first, "delete", {"id": row["id"]})[0], 200)
                     self.assertEqual(request(first, "delete", {"id": task["id"]}), (200, {"tasks": []}))

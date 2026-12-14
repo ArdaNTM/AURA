@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
+import { DeviceTaskStatusGroup, type TaskStatusPayload } from "./DeviceTaskStatusGroup";
 import { deviceReplyCanBeSpoken, useDeviceReplyAudio } from "./voice/useDeviceReplyAudio";
 import { DeviceTranscriptRetry } from "./voice/DeviceTranscriptRetry";
 import { useDeviceFileTranscription } from "./voice/useDeviceFileTranscription";
@@ -40,6 +41,7 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
   voicePlan: string | null; onVoicePlan: (text: string | null) => void;
 }) {
   const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
+  const [taskSnapshot, setTaskSnapshot] = useState(0);
   const [title, setTitle] = useState("");
   const [listText, setListText] = useState("");
   const [voicePlanUncertain, setVoicePlanUncertain] = useState(false);
@@ -62,7 +64,7 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
   }, [voiceDraftReady]);
   useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
 
-  async function update(operation: "list" | "create" | "create-list" | "complete" | "reopen" | "rename" | "delete", payload: Record<string, string | string[]>, source: "text" | "voice-single" | "voice-plan" = "text") {
+  async function update(operation: "list" | "create" | "create-list" | "set-list-status" | "complete" | "reopen" | "rename" | "delete", payload: Record<string, string | string[] | boolean | TaskStatusPayload["reviews"]>, source: "text" | "voice-single" | "voice-plan" = "text") {
     if (!available || active.current) return;
     const key = getKey();
     if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
@@ -74,6 +76,7 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
+    setTaskSnapshot(previous => previous + 1);
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
       const result = await fetch("/chat/tasks/" + operation, {
@@ -90,13 +93,14 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
           return;
         }
         if (result.status === 401) onInvalidKey();
-        if (result.status === 401 || result.status === 404 || (result.status === 409 && operation === "rename")) {
+        if (result.status === 401 || result.status === 404 || (result.status === 409 && (operation === "rename" || operation === "set-list-status"))) {
           setTasks(null);
           setEdit(null);
         }
         setNotice(result.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
           : result.status === 404 ? "Görev listesi bu geçitte açık değil veya görev artık yok."
           : result.status === 409 && operation === "rename" ? "Görev başlığı başka bir cihazda değişti. Listeyi yeniden aç."
+          : result.status === 409 && operation === "set-list-status" ? "Görevlerden en az biri başka bir cihazda değişti. Hiçbir durum değiştirilmedi. Listeyi yeniden aç."
           : result.status === 409 && operation === "create-list" ? "Listeye hiçbir görev eklenmedi. Başlıklardan biri zaten var ya da listede yeterli yer yok."
           : result.status === 409 ? "Liste dolu. Yeni görev eklemek için önce bir görev sil."
           : result.status === 422 ? "Görev başlığı geçersiz. Başlığa gizli anahtar yazma."
@@ -119,7 +123,7 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
         else { setListText(""); setReviewedList(null); }
       }
       if (operation === "rename" || operation === "list") setEdit(null);
-      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", "create-list": "İncelenen görevlerin tamamı eklendi.", complete: "Görev tamamlandı.", reopen: "Görev yeniden açıldı.", rename: "Görev başlığı güncellendi.", delete: "Görev silindi." }[operation]);
+      setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", "create-list": "İncelenen görevlerin tamamı eklendi.", "set-list-status": "İncelenen görevlerin durumları birlikte güncellendi.", complete: "Görev tamamlandı.", reopen: "Görev yeniden açıldı.", rename: "Görev başlığı güncellendi.", delete: "Görev silindi." }[operation]);
     } catch {
       if (active.current === controller) {
         setTasks(null);
@@ -219,6 +223,8 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
             onClick={() => setReviewedList(null)}>Plan onayından vazgeç</button>
         </section>}
       </details>
+      <DeviceTaskStatusGroup key={taskSnapshot} tasks={tasks} disabled={busy || !available}
+        submit={review => void update("set-list-status", review)} />
       {tasks.length === 0 && <p>Henüz görev yok.</p>}
       <ul className="space-y-2">{tasks.map(task => <li key={task.id}
         className="break-words rounded-lg border border-cyan-900/70 p-3">
@@ -402,6 +408,8 @@ export default function DeviceChat() {
   const directConsent = useRef(false);
   const [voiceTurnBusy, setVoiceTurnBusy] = useState(false);
   const voiceTurn = useRef<{ sending: boolean } | null>(null);
+  const [heldVoice, setHeldVoice] = useState(false);
+  const heldPointer = useRef<{ id: number; key: string; turn: { sending: boolean } } | null>(null);
   const available = supportedHttpsHost();
   const voice = useDeviceReplyAudio();
   const transcription = useDeviceFileTranscription();
@@ -414,6 +422,8 @@ export default function DeviceChat() {
       directConsent.current = false;
       setDirectOptIn(false);
       if (!voiceTurn.current) return;
+      heldPointer.current = null;
+      setHeldVoice(false);
       voiceTurn.current = null;
       pending.current?.abort();
       pending.current = null;
@@ -434,6 +444,8 @@ export default function DeviceChat() {
   }, [stopReplyAudio, stopTranscription]);
 
   function finishVoiceTurn() {
+    heldPointer.current = null;
+    setHeldVoice(false);
     voiceTurn.current = null;
     setVoiceTurnBusy(false);
   }
@@ -626,11 +638,67 @@ export default function DeviceChat() {
     void submitChat(message.trim(), credential.current?.value ?? "", selectedClips.map(clip => clip.id));
   }
 
-  function sendRecording() {
+  function dismissHeldVoice() {
+    if (heldPointer.current) stop(false);
+  }
+
+  useEffect(() => {
+    const interrupt = () => {
+      if (!heldPointer.current) return;
+      heldPointer.current = null;
+      voiceTurn.current = null;
+      stopTranscription();
+      setHeldVoice(false);
+      setVoiceTurnBusy(false);
+      setStatus("Mikrofon durduruldu. Kayıt gönderilmedi.");
+    };
+    window.addEventListener("blur", interrupt);
+    return () => window.removeEventListener("blur", interrupt);
+  }, [stopTranscription]);
+
+  function beginHeldVoice(event: PointerEvent<HTMLButtonElement>) {
+    if (!event.isPrimary || event.button !== 0 || !event.nativeEvent.isTrusted ||
+        !transcription.microphoneAllowed || transcription.microphone.phase !== "idle" ||
+        transcription.file || transcription.working || transcription.review !== null ||
+        !directConsent.current || !available || voiceTurn.current || document.hidden || pending.current ||
+        savedRequest.current || composer.current?.value.trim() || selectedClips.length) return;
     const key = credential.current?.value ?? "";
-    if (!directConsent.current || !available || voiceTurn.current || document.hidden || pending.current ||
-        savedRequest.current || composer.current?.value.trim() || selectedClips.length || !keyPattern.test(key)) return;
+    if (!keyPattern.test(key)) return;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch { return; }
     const turn = { sending: false };
+    heldPointer.current = { id: event.pointerId, key, turn };
+    voiceTurn.current = turn;
+    setHeldVoice(true);
+    setVoiceTurnBusy(true);
+    voice.stop();
+    transcription.startMicrophone(key, false, true);
+  }
+
+  function endHeldVoice(event: PointerEvent<HTMLButtonElement>) {
+    const active = heldPointer.current;
+    if (!active || active.id !== event.pointerId || !event.nativeEvent.isTrusted) return;
+    const region = event.currentTarget.getBoundingClientRect();
+    const inside = event.clientX >= region.left && event.clientX < region.right &&
+      event.clientY >= region.top && event.clientY < region.bottom;
+    if (!inside || active.key !== credential.current?.value || transcription.microphone.phase !== "recording") {
+      stop(false);
+      return;
+    }
+    heldPointer.current = null;
+    setHeldVoice(false);
+    sendRecording(active.turn);
+  }
+
+  function sendRecording(reserved?: { sending: boolean }) {
+    const key = credential.current?.value ?? "";
+    if (!directConsent.current || !available || voiceTurn.current !== (reserved ?? null) || document.hidden ||
+        pending.current || savedRequest.current || composer.current?.value.trim() || selectedClips.length || !keyPattern.test(key)) {
+      if (reserved && voiceTurn.current === reserved) stop(false);
+      return;
+    }
+    const turn = reserved ?? { sending: false };
     voiceTurn.current = turn;
     setVoiceTurnBusy(true);
     const started = transcription.stopAndConvert(key, text => {
@@ -645,7 +713,10 @@ export default function DeviceChat() {
     }, () => {
       if (voiceTurn.current === turn && !turn.sending) finishVoiceTurn();
     });
-    if (!started) finishVoiceTurn();
+    if (!started) {
+      if (reserved) stop(false);
+      else finishVoiceTurn();
+    }
   }
 
   async function submitChat(text: string, key: string, clipIds: string[], direct?: { sending: boolean }) {
@@ -813,8 +884,9 @@ export default function DeviceChat() {
           }} />
           <span>Tek adımda sesli sohbet
             <span className="block text-cyan-200/80">Yalnız bu sayfada. “Kaydı sohbete gönder” kaydı yazıya çevirip
-              inceleme olmadan yerel modele gönderir. Yanıtı duymak için “Yeni yanıtları sesli oku”yu ayrıca aç.
-              Kayıt kendiliğinden başlamaz.</span>
+              inceleme olmadan yerel modele gönderir. “Basılı tut ve konuş” düğmesinde ise basılı tutarken kayıt
+              alınır ve düğmenin üzerinde bıraktığında gönderilir. Kaydı iptal etmek için düğme dışında bırak
+              veya Esc'ye bas. Yanıtı duymak için “Yeni yanıtları sesli oku”yu ayrıca aç.</span>
           </span>
         </label>}
         {transcription.review === null ? <>
@@ -825,7 +897,17 @@ export default function DeviceChat() {
               gönderir. Metin düzenlenebilir taslakta kalır; sohbet otomatik gönderilmez.
             </p>
             <div className="flex flex-wrap gap-2">
-              {transcription.microphone.phase === "idle" && !transcription.file && <>
+              {directOptIn && (heldVoice || (transcription.microphone.phase === "idle" && !transcription.file)) &&
+                <button type="button" className="astral-pill select-none touch-none"
+                  disabled={!heldVoice && (busy || saving || voiceTurnBusy || !!message.trim() || selectedClips.length > 0)}
+                  onPointerDown={beginHeldVoice} onPointerUp={endHeldVoice}
+                  onPointerCancel={event => { if (heldPointer.current?.id === event.pointerId) dismissHeldVoice(); }}
+                  onLostPointerCapture={event => { if (heldPointer.current?.id === event.pointerId) dismissHeldVoice(); }}
+                  onContextMenu={event => event.preventDefault()}
+                  onBlur={dismissHeldVoice}
+                  onKeyDown={event => { if (event.key === "Escape") dismissHeldVoice(); }}
+                >Basılı tut ve konuş</button>}
+              {!heldVoice && transcription.microphone.phase === "idle" && !transcription.file && <>
                 <button type="button" className="astral-pill" disabled={busy || saving || voiceTurnBusy}
                   onClick={() => {
                     voice.stop();
@@ -842,24 +924,26 @@ export default function DeviceChat() {
                     transcription.listenForReview(credential.current?.value ?? "", () => credential.current?.value ?? "");
                   }}>Dinle ve incelemeye hazırla</button>
               </>}
-              {transcription.microphone.phase === "recording" && <>
+              {!heldVoice && transcription.microphone.phase === "recording" && <>
                 {!transcription.microphone.oneShot && <button type="button" className="astral-pill"
                   onClick={() => transcription.stopAndConvert(credential.current?.value ?? "")}>Durdur ve yazıya çevir</button>}
                 {directOptIn && !transcription.microphone.oneShot && <button type="button" className="astral-pill"
                   disabled={busy || saving || voiceTurnBusy || !!message.trim() || selectedClips.length > 0}
-                  onClick={sendRecording}>Kaydı sohbete gönder</button>}
+                  onClick={() => sendRecording()}>Kaydı sohbete gönder</button>}
                 <button type="button" className="astral-pill"
                   onClick={transcription.microphone.stop}>{transcription.microphone.automaticReview
                     ? "Durdur ve incelemeye hazırla" : "Kaydı durdur"}</button>
               </>}
-              {transcription.microphone.phase !== "idle" &&
+              {(transcription.microphone.phase !== "idle" || heldVoice) &&
                 <button type="button" className="astral-pill"
-                  onClick={transcription.microphone.cancel}>Kaydı iptal et</button>}
+                  onClick={heldVoice ? dismissHeldVoice : transcription.microphone.cancel}>Kaydı iptal et</button>}
               {transcription.file && transcription.microphone.notice &&
                 <button type="button" className="astral-pill" onClick={transcription.stop}>Yerel kaydı sil</button>}
             </div>
             <p role="status" className="text-sm text-cyan-200">
               {transcription.microphone.phase === "starting" ? "Mikrofon izni bekleniyor."
+                : heldVoice && transcription.microphone.phase === "recording"
+                  ? "Mikrofon açık. Düğmenin üzerinde bıraktığında kayıt yerel sohbete gönderilecek."
                 : transcription.microphone.phase === "recording" ? transcription.microphone.oneShot
                   ? transcription.microphone.automaticReview
                     ? "Mikrofon açık. Duraklamadan sonra yalnız bu kayıt yazıya çevrilecek."
@@ -870,7 +954,7 @@ export default function DeviceChat() {
           </>}
           <label className="grid gap-1">WAV dosyası
             <input key={transcription.revision} type="file" accept=".wav,audio/wav,audio/x-wav"
-              disabled={transcription.working || transcription.microphone.phase !== "idle"}
+              disabled={heldVoice || transcription.working || transcription.microphone.phase !== "idle"}
               onChange={event => { transcription.microphone.cancel(); transcription.choose(event.target.files?.[0] ?? null); }} />
           </label>
           {transcription.working ? <button type="button" className="astral-pill"

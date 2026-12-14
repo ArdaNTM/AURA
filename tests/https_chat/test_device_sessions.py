@@ -356,6 +356,30 @@ class Sessions(unittest.TestCase):
                                 self.assertEqual(task(pc, "create-list", {"titles": titles})[0], 409)
                                 self.assertEqual(task(pc, "create-list", {"titles": ["Geçerli", tablet]})[0], 422)
                                 self.assertEqual(task(tablet, "list"), (200, {"tasks": batch_rows}))
+                                calls = []
+                                page.on("request", lambda req: calls.append(req.post_data)
+                                        if req.url.endswith("/chat/tasks/set-list-status") else None)
+                                page.get_by_role("button", name="Birden çok görevi tamamla").click()
+                                for title in titles:
+                                    page.get_by_role("checkbox", name=title).check()
+                                page.get_by_role("button", name="Durum değişikliğini incele").click()
+                                page.get_by_role("group", name="İncelenen görev durumları").get_by_text(titles[0]).wait_for()
+                                self.assertEqual(calls, [])
+                                self.assertEqual(task(tablet, "list"), (200, {"tasks": batch_rows}))
+                                page.get_by_role("button", name="Seçilen görevleri tamamla").click()
+                                page.get_by_text("İncelenen görevlerin durumları birlikte güncellendi.", exact=True).wait_for()
+                                self.assertEqual(len(calls), 1)
+                                tablet_page.get_by_role("button", name="Görev listesini yenile").click()
+                                tablet_page.get_by_role("button", name="Birden çok görevi yeniden aç").click()
+                                for title in titles:
+                                    tablet_page.get_by_role("checkbox", name=title).check()
+                                tablet_page.get_by_role("button", name="Durum değişikliğini incele").click()
+                                row = batch_rows[1]
+                                change = {"id": row["id"], "previous_title": row["title"], "title": "Güncel başlık"}
+                                self.assertEqual(task(pc, "rename", change)[0], 200)
+                                tablet_page.get_by_role("button", name="Seçilen görevleri yeniden aç").click()
+                                tablet_page.get_by_text("Hiçbir durum değiştirilmedi.", exact=False).wait_for()
+                                self.assertTrue(all(row["completed"] for row in task(pc, "list")[1]["tasks"]))
                                 self.assertEqual(len(observed), sent_before)
                                 for row in batch_rows:
                                     self.assertEqual(task(pc, "delete", {"id": row["id"]})[0], 200)
@@ -395,7 +419,7 @@ class Sessions(unittest.TestCase):
                                 page.get_by_label("Görev başlığı").fill("Türkçe cihaz görevi")
                                 page.get_by_role("button", name="Görev ekle").click()
                                 page.get_by_text("Görev eklendi.", exact=True).wait_for()
-                                tablet_page.get_by_role("button", name="Görev listesini yenile").click()
+                                tablet_page.get_by_role("button", name="Görev listesini aç").click()
                                 tablet_page.get_by_text("Türkçe cihaz görevi", exact=False).wait_for()
                                 tablet_page.get_by_role("button", name="Tamamlandı işaretle").click()
                                 tablet_page.get_by_text("Görev tamamlandı.", exact=True).wait_for()
@@ -442,6 +466,20 @@ class Sessions(unittest.TestCase):
                     self.assertEqual([row["title"] for row in rows], batch["titles"])
                     self.assertEqual(task(tablet, "create-list", {"titles": ["Ek kayıt", "Sonra incele"]})[0], 409)
                     self.assertEqual(task(tablet, "list"), (200, {"tasks": rows}))
+                    reviews = [{k: row[k] for k in ("id", "title")} for row in rows]
+                    close = {"reviews": reviews, "completed": True}
+                    for invalid in ({**close, "completed": 1}, {**close, "account": "other-account"},
+                                    {**close, "reviews": [reviews[0], reviews[0]]},
+                                    {**close, "reviews": [reviews[0], {**reviews[1], "title": tablet}]}):
+                        self.assertEqual(task(pc, "set-list-status", invalid)[0], 422)
+                    replaced = {**close, "reviews": [reviews[0], {**reviews[1], "id": "0" * 32}]}
+                    self.assertEqual(task(pc, "set-list-status", replaced)[0], 409)
+                    self.assertEqual(task(tablet, "list"), (200, {"tasks": rows}))
+                    closed = [{**row, "completed": True} for row in rows]
+                    self.assertEqual(task(pc, "set-list-status", close), (200, {"tasks": closed}))
+                    self.assertEqual(task(tablet, "set-list-status", close)[0], 409)
+                    self.assertEqual(task(tablet, "list"), (200, {"tasks": closed}))
+                    self.assertEqual(task(tablet, "set-list-status", {**close, "completed": False}), (200, {"tasks": rows}))
                     for row in rows:
                         self.assertEqual(task(pc, "delete", {"id": row["id"]})[0], 200)
                     self.assertEqual(task(pc, "create", {"title": tablet})[0], 422)

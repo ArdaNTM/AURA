@@ -34,7 +34,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}")
 ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javascript")}
 MAX_BODY = 17000
 SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete"}
-TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "create-list", "complete", "reopen", "rename", "delete")}
+TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "create-list", "set-list-status", "complete", "reopen", "rename", "delete")}
 DEVICE_SESSIONS_ROUTE = "/chat/device-sessions/list"
 DEVICE_LOGOUT_ROUTE = "/chat/device-sessions/revoke-current"
 TASK_LIMIT = 64
@@ -699,6 +699,16 @@ class DevicePostgres:
         )
 
 
+def reviewed_task_status_rows(rows, reviews, completed):
+    """Match the whole review to one locked, account-scoped snapshot."""
+    by_id = {row["id"]: row for row in rows}
+    matched = [by_id.get(review["id"]) for review in reviews]
+    if any(row is None or row["title"] != review["title"] or row["completed"] is completed
+           for row, review in zip(matched, reviews, strict=True)):
+        return None
+    return matched
+
+
 class PostgresTasks(DevicePostgres):
     application_name = "aura_device_tasks"
     table = "aura_device.tasks_v1"
@@ -765,6 +775,25 @@ class PostgresTasks(DevicePostgres):
                         if not authorized():
                             raise TaskSessionRevoked
                         return 200, updated
+                    if operation == "set-list-status":
+                        completed = data["completed"]
+                        matched = reviewed_task_status_rows(rows, data["reviews"], completed)
+                        if matched is None:
+                            return 409, None
+                        updated = await connection.fetch(
+                            "UPDATE aura_device.tasks_v1 AS t SET completed = $4 "
+                            "FROM unnest($2::text[], $3::text[]) AS picked(id, title) "
+                            "WHERE t.account = $1 AND t.id = picked.id AND t.title = picked.title "
+                            "AND t.completed <> $4 RETURNING t.id",
+                            account, [row["id"] for row in matched], [row["title"] for row in matched], completed,
+                        )
+                        if {row["id"] for row in updated} != {row["id"] for row in matched}:
+                            raise ValueError("Görev grubunun tamamı güncellenemedi.")
+                        if not authorized():
+                            raise TaskSessionRevoked
+                        for row in matched:
+                            row["completed"] = completed
+                        return 200, rows
                     item = next((row for row in rows if row["id"] == data["id"]), None)
                     if item is None:
                         return 404, None
@@ -1285,6 +1314,17 @@ class Handler(BaseHTTPRequestHandler):
                                or self.server.core_key in title for title in data["titles"])
                         or len(set(data["titles"])) != len(data["titles"])):
                     raise ValueError()
+            if operation == "set-list-status":
+                if (set(data) != {"reviews", "completed"} or type(data["completed"]) is not bool
+                        or not isinstance(data["reviews"], list)
+                        or not 2 <= len(data["reviews"]) <= TASK_BATCH_LIMIT
+                        or any(not isinstance(row, dict) or set(row) != {"id", "title"}
+                               or not isinstance(row["id"], str) or not SNIPPET_ID.fullmatch(row["id"])
+                               or not task_title(row["title"]) or DEVICE_KEY.search(row["title"])
+                               or _SERVICE_KEY.search(row["title"]) or self.server.core_key in row["title"]
+                               for row in data["reviews"])
+                        or len({row["id"] for row in data["reviews"]}) != len(data["reviews"])):
+                    raise ValueError()
             if operation == "save":
                 if (set(data) != {"message", "answer"} or not snippet_text(data["message"], 4000)
                         or not snippet_text(data["answer"], 12000)
@@ -1336,6 +1376,13 @@ class Handler(BaseHTTPRequestHandler):
                         self.fail(409)
                         return
                     rows.extend(entries)
+                elif operation == "set-list-status":
+                    matched = reviewed_task_status_rows(rows, data["reviews"], data["completed"])
+                    if matched is None:
+                        self.fail(409)
+                        return
+                    for row in matched:
+                        row["completed"] = data["completed"]
                 elif operation in {"complete", "reopen"}:
                     entry = next((row for row in rows if row["id"] == data["id"]), None)
                     if entry is None:

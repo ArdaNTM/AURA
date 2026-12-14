@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import selectors
 import signal
 import ssl
 import stat
@@ -171,7 +172,15 @@ class Exchange(BaseHTTPRequestHandler):
             return self.respond(404)
         if self.headers.get_all("Content-Length", []) not in ([], ["0"]) or not self.matches_pins():
             return self.respond(422)
-        self.respond(409 if self.server.claimed or present(self.server.job_fd, CLAIM) else 204)
+        if self.server.claimed or present(self.server.job_fd, CLAIM):
+            return self.respond(409)
+        check = getattr(self.server, "check_claim_window", None)
+        if check is not None:
+            try:
+                check()
+            except MaintenanceChanged:
+                return self.respond(503)
+        self.respond(204)
 
     def do_GET(self):
         if not self.allowed():
@@ -185,7 +194,13 @@ class Exchange(BaseHTTPRequestHandler):
         # Reserve disclosure durably before any request bytes are written to
         # the worker. Even a crash after this point must not reissue the job.
         try:
-            write_once(self.server.job_fd, CLAIM, claim_record(self.server.expected))
+            reserve = getattr(self.server, "reserve_claim", None)
+            if reserve is None:
+                write_once(self.server.job_fd, CLAIM, claim_record(self.server.expected))
+            else:
+                reserve()
+        except MaintenanceChanged:
+            return self.respond(503)
         except FileExistsError:
             return self.respond(409)
         except OSError:
@@ -838,6 +853,125 @@ def controller_evidence(fd, row):
     raw = read_at(fd, RESULT, LIMIT)
     check_result(raw, row)
     return {"status": "result", "result_sha256": digest(raw)}
+
+
+class BatchOfferServer(OfferServer):
+    def handle_error(self, _request, _client_address):
+        if isinstance(sys.exception(), ExchangeDeadline):
+            raise
+        # A disconnected client must not expose paths or stop other offers.
+        # The durable claim/result is the only source of delivery state.
+        if not isinstance(sys.exception(), OSError):
+            raise
+
+
+def offer_batch(args):
+    """Expose one explicit, pinned batch over the existing one-shot protocol."""
+    parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    # These are controller-side ports, not worker-local forwarding ports.
+    ports = [int(row.channel_host.split(":")[1]) for row in jobs]
+    require(len(set(ports)) == len(ports), "Her teklif ayrı koordinatör portu gerektirir.")
+    with ExitStack() as stack:
+        root = stack.enter_context(directory(parent))
+        opened = []
+        active = []
+        def report(status):
+            return {"status": status, "plan_sha256": args.plan_sha256, "jobs": [
+                {"request_sha256": row.request_sha256, **controller_evidence(fd, row)}
+                for row, fd in opened
+            ]}
+
+        # Lock and validate all rows before opening any selected listener.
+        # Existing results/claims are never opened as offers on restart.
+        for row, port in zip(jobs, ports, strict=True):
+            fd = stack.enter_context(directory(row.directory))
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise WorkerError("Koordinatör iş dizini zaten kullanımda; hiçbir teklif açılmadı.") from None
+            opened.append((row, fd))
+            row.recover_result_sha256 = None
+            if controller_evidence(fd, row)["status"] == "not_claimed":
+                active.append((row, fd, port))
+        if not active:
+            result = report("local_https_batch_no_new_offers")
+            return result, 0 if all(row["status"] == "result" for row in result["jobs"]) else 3
+
+        with maintenance_lock(root, fcntl.LOCK_SH):
+            require_batch_root(root, parent)
+            state = maintenance_state(root, args.plan_sha256)
+        if state["paused"]:
+            return report("local_https_batch_paused"), 3
+        epoch = state["revision"]
+
+        cert = validate_tls_file(args.cert)
+        with cert.open("rb") as stream:
+            pem = stream.read(65537)
+        cert_end = b"-----END CERTIFICATE-----"
+        leaf, sep, _chain = pem.partition(cert_end)
+        require(len(pem) <= 65536 and sep, "TLS yaprak sertifikası geçersiz.")
+        fingerprint = digest(ssl.PEM_cert_to_DER_cert((leaf + cert_end).decode("ascii")))
+        require(all(hmac.compare_digest(row.server_cert_sha256, fingerprint) for row, _, _ in active),
+                "TLS sertifikası onaylı iş planıyla eşleşmedi; hiçbir teklif açılmadı.")
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(cert, validate_tls_file(args.tls_key, private=True))
+        tokens = {row.request_sha256: private_token(row.channel_key_file) for row in jobs}
+        require(len(set(tokens.values())) == len(tokens), "Her toplu iş için ayrı kanal anahtarı gerekli.")
+        selector = stack.enter_context(selectors.DefaultSelector())
+
+        def claim_window(row, fd, *, reserve=False):
+            # Check HEAD nondestructively; keep the same maintenance check
+            # and durable write under one lock for the eventual GET.
+            with maintenance_lock(root, fcntl.LOCK_SH):
+                require_maintenance_epoch(root, args, epoch)
+                try:
+                    with directory(row.directory) as current:
+                        same_job = os.path.samestat(os.fstat(fd), os.fstat(current))
+                except (OSError, WorkerError):
+                    same_job = False
+                if not same_job:
+                    raise MaintenanceChanged("Koordinatör iş dizini değişti.")
+                if reserve:
+                    write_once(fd, CLAIM, claim_record(row))
+
+        servers = []
+        for row, fd, port in active:
+            server = stack.enter_context(BatchOfferServer((HOST, port), Exchange, bind_and_activate=False))
+            server.tls = context
+            server.expected, server.job_fd, server.authorization = row, fd, tokens[row.request_sha256]
+            server.request_bytes = approved_input(fd, row.request_sha256)
+            server.claimed, server.receipt, server.claim_at_start = False, None, False
+            server.canonical_host = row.channel_host
+            server.check_claim_window = lambda r=row, f=fd: claim_window(r, f)
+            server.reserve_claim = lambda r=row, f=fd: claim_window(r, f, reserve=True)
+            server.server_bind()
+            servers.append(server)
+        for server in servers:
+            server.server_activate()
+            selector.register(server, selectors.EVENT_READ)
+
+        print(encode({"status": "local_https_batch_offer_ready", "plan_sha256": args.plan_sha256,
+                      "ports": [server.server_port for server in servers]}).decode("utf-8"), end="", flush=True)
+        deadline = time.monotonic() + args.offer_seconds
+        previous = signal.signal(signal.SIGALRM, exchange_timeout)
+        signal.setitimer(signal.ITIMER_REAL, args.offer_seconds)
+        try:
+            while selector.get_map() and time.monotonic() < deadline:
+                for key, _ in selector.select(max(0, deadline - time.monotonic())):
+                    server = key.fileobj
+                    server.handle_request()
+                    if server.receipt is not None:
+                        selector.unregister(server)
+                        server.server_close()
+        except ExchangeDeadline:
+            # Durable claims/results survive the bounded service window.
+            pass
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous)
+        result = report("local_https_batch_offer_closed")
+        return result, 0 if all(row["status"] == "result" for row in result["jobs"]) else 3
 
 
 def reconciliation_status(controller, worker):
@@ -1591,6 +1725,12 @@ def main():
             batch.add_argument("--result-sha256", type=pin, required=True)
             batch.add_argument("--recovery-key-name", required=True,
                                help="Planın yanında ayrı, yeni tek kullanımlık kanal anahtarının dosya adı.")
+    offer_many = sub.add_parser("offer-batch", help="Onaylı işleri tek seferde ayrı loopback TLS kanallarıyla sun.")
+    offer_many.add_argument("--plan", type=Path, required=True)
+    offer_many.add_argument("--plan-sha256", type=pin, required=True)
+    offer_many.add_argument("--cert", type=Path, required=True)
+    offer_many.add_argument("--tls-key", type=Path, required=True)
+    offer_many.add_argument("--offer-seconds", type=number(10, 300), default=180)
     collect = sub.add_parser("collect-batch", help="Yalnız özetleri onaylanan koordinatör yanıtlarını özel rapora yaz.")
     collect.add_argument("--plan", type=Path, required=True)
     collect.add_argument("--plan-sha256", type=pin, required=True)
@@ -1677,6 +1817,10 @@ def main():
     if args.action == "recover-batch-result":
         sys.stdout.write(encode(recover_batch_result(args)).decode("utf-8"))
         return 0
+    if args.action == "offer-batch":
+        report, status = offer_batch(args)
+        sys.stdout.write(encode(report).decode("utf-8"))
+        return status
     if args.action == "collect-batch":
         sys.stdout.write(encode(collect_batch(args)).decode("utf-8"))
         return 0

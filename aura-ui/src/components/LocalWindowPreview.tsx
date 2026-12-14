@@ -8,6 +8,7 @@ import LocalOcrEvidenceExport from "./LocalOcrEvidenceExport";
 import LocalOcrDocumentReview from "./LocalOcrDocumentReview";
 import { MAX_OCR_DOCUMENT_SECTIONS, reviewOcrSection, type LocalOcrDocumentSection } from "../vision/localOcrDocument";
 import { initialOcrImageRegion, MAX_LOCAL_OCR_CROP_SIDE, readLocalOcrImage, selectLocalOcrPages } from "../vision/localOcrImage";
+import { cropMasks, MAX_VISION_REDACTIONS } from "../vision/visionRedaction";
 import { captureWindowPreview } from "../vision/localWindowPreview";
 
 const REGION_LABELS = {
@@ -27,6 +28,8 @@ export default function LocalWindowPreview() {
   const cropCanvas = useRef<HTMLCanvasElement>(null);
   const [crop, setCrop] = useState<ApprovedCrop | null>(null);
   const [region, setRegion] = useState<WindowOcrRegion | null>(null);
+  const [masks, setMasks] = useState<WindowOcrRegion[]>([]);
+  const [maskDraft, setMaskDraft] = useState<WindowOcrRegion | null>(null);
   const [readingText, setReadingText] = useState(false);
   const [result, setResult] = useState("");
   const [ocrHasText, setOcrHasText] = useState(false);
@@ -58,6 +61,8 @@ export default function LocalWindowPreview() {
       approved.current = encoded.current = drag.current = null;
       setCrop(null);
       setRegion(null);
+      setMasks([]);
+      setMaskDraft(null);
       setReadingText(false);
       setFrame(null);
       setFileSource(false);
@@ -132,15 +137,40 @@ export default function LocalWindowPreview() {
   }
 
   function previewRegion() {
-    if (!canReadLocal || !frame || !region || drawn.current !== frame || active.current) return;
+    if (!canReadLocal || !frame || !region || drawn.current !== frame || active.current || maskDraft
+        || document.visibilityState !== "visible") return;
     clearCrop();
     try {
-      const pixels = copyWindowOcrRegion(frame, region);
+      const pixels = copyWindowOcrRegion(frame, region, masks);
       const next = { frame, pixels: new ImageData(pixels, region.width, region.height), region };
       approved.current = next;
       setCrop(next);
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "Okuma alanı hazırlanamadı.");
+    }
+  }
+
+  function startMask() {
+    if (!frame || !region || masks.length >= MAX_VISION_REDACTIONS) return;
+    clearCrop();
+    setMaskDraft({
+      x: Number.isSafeInteger(region.x) ? Math.min(frame.width - 1, Math.max(0, region.x)) : 0,
+      y: Number.isSafeInteger(region.y) ? Math.min(frame.height - 1, Math.max(0, region.y)) : 0,
+      width: 1, height: 1,
+    });
+  }
+
+  function addMask() {
+    if (!frame || !maskDraft || masks.length >= MAX_VISION_REDACTIONS) return;
+    clearCrop();
+    const entireFrame = { x: 0, y: 0, width: frame.width, height: frame.height };
+    try {
+      // Validate in source coordinates even if the current read region differs.
+      cropMasks(entireFrame, entireFrame, [maskDraft]);
+      setMasks([...masks, maskDraft]);
+      setMaskDraft(null);
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Gizleme alanı eklenemedi.");
     }
   }
 
@@ -171,6 +201,8 @@ export default function LocalWindowPreview() {
     drawn.current = null;
     setFrame(null);
     setRegion(null);
+    setMasks([]);
+    setMaskDraft(null);
     setConsent(false);
     try {
       // Call the browser picker in the explicit click gesture; no auto capture.
@@ -206,6 +238,8 @@ export default function LocalWindowPreview() {
     drawn.current = null;
     setFrame(null);
     setRegion(null);
+    setMasks([]);
+    setMaskDraft(null);
     setConsent(false);
     try {
       const result = await render(operation.signal);
@@ -230,7 +264,7 @@ export default function LocalWindowPreview() {
     const selection = encoded.current;
     if (!canReadLocal || !frame || !selection || drawn.current !== frame
         || selection.crop.frame !== frame || selection.crop !== approved.current || selection.crop.region !== region
-        || active.current || reading.current || document.visibilityState !== "visible") return;
+        || maskDraft || active.current || reading.current || document.visibilityState !== "visible") return;
     const job = new AbortController();
     reading.current = job;
     setReadingText(true);
@@ -296,6 +330,8 @@ export default function LocalWindowPreview() {
     clearCrop();
     drawn.current = null;
     setRegion(null);
+    setMasks([]);
+    setMaskDraft(null);
     // Native picker cancellation may resolve later; don't start a second picker.
     setFrame(null);
     setFileSource(false);
@@ -391,6 +427,7 @@ export default function LocalWindowPreview() {
     {problem && <p role="alert" className="text-amber-300">{problem}</p>}
     {frame && <>
       <p role="status" className="text-xs text-slate-400">{fileSource ? `Sayfa ${(currentPage ?? 0) + 1} yerelde hazır. Pencere paylaşımı açılmadı.` : "Tek kare yerelde hazır. Pencere paylaşımı kapatıldı."}</p>
+      <div className="relative w-fit max-w-full">
       <canvas ref={canvas} width={frame.width} height={frame.height} role="img"
         aria-label={fileSource ? "Kullanıcının seçtiği belge sayfası" : "Kullanıcının seçtiği pencerenin tek karesi"}
         className={canReadLocal ? "h-auto max-w-full touch-none cursor-crosshair outline outline-1 outline-cyan-950" : "h-auto max-w-full rounded border border-cyan-950"}
@@ -406,13 +443,21 @@ export default function LocalWindowPreview() {
           const start = drag.current;
           if (!start || start.pointer !== event.pointerId) return;
           const end = point(event, frame);
-          chooseRegion({
+          const selected = {
             x: Math.min(start.x, end.x), y: Math.min(start.y, end.y),
             width: Math.abs(start.x - end.x) + 1, height: Math.abs(start.y - end.y) + 1,
-          });
+          };
+          drag.current = null;
+          if (maskDraft) setMaskDraft(selected);
+          else chooseRegion(selected);
         }} />
+        {masks.length > 0 && <svg aria-hidden="true" viewBox={`0 0 ${frame.width} ${frame.height}`}
+          preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
+          {masks.map((mask, index) => <rect key={index} {...mask} fill="black" />)}
+        </svg>}
+      </div>
       {canReadLocal && region && <>
-        <fieldset className="space-y-2">
+        <fieldset className="space-y-2" disabled={!!maskDraft}>
           <legend className="text-sm">Okunacak alanı seç</legend>
           <p className="text-xs text-slate-400">Görselde bir dikdörtgen çiz veya piksel değerlerini gir. Yalnız önizlenen alan okunur (en çok 1280 × 1280 piksel).</p>
           <div className="flex flex-wrap gap-2">
@@ -432,6 +477,43 @@ export default function LocalWindowPreview() {
             <button type="button" className="astral-pill" onClick={previewRegion}>Okunacak alanı önizle</button>
           </div>
         </fieldset>
+        <section className="space-y-2" aria-label="OCR gizleme alanları">
+          <p className="text-xs text-slate-400">Hassas alanları okumadan önce karart. Karartılan pikseller ve kırpımın dışı OCR’ye gitmez. Önizlemeyi kontrol et; kaynak dosya değişmez.</p>
+          {!maskDraft && <button type="button" className="astral-pill"
+            disabled={masks.length >= MAX_VISION_REDACTIONS} onClick={startMask}>Gizleme alanı seç</button>}
+          {maskDraft && <fieldset className="space-y-2">
+            <legend>Karartılacak alan</legend>
+            <p className="text-xs">Kaynak görüntüde dikdörtgen çiz veya piksel değerlerini gir.</p>
+            <div className="flex flex-wrap gap-2">
+              {FIELDS.map(field => <label key={field} className="flex flex-col gap-1 text-xs">
+                Gizleme · {REGION_LABELS[field]}
+                <input type="number" step={1} min={field === "x" || field === "y" ? 0 : 1}
+                  max={field === "x" || field === "width" ? frame.width : frame.height}
+                  value={Number.isNaN(maskDraft[field]) ? "" : maskDraft[field]}
+                  onChange={event => {
+                    const value = event.currentTarget.valueAsNumber;
+                    setMaskDraft({ ...maskDraft, [field]: value });
+                    setProblem("");
+                  }} className="w-24 rounded bg-slate-950 p-1" />
+              </label>)}
+            </div>
+            <button type="button" className="astral-pill" onClick={addMask}>Alanı karart</button>
+            <button type="button" className="astral-pill ml-2" onClick={() => {
+              clearCrop();
+              setMaskDraft(null);
+            }}>Gizleme seçimini iptal et</button>
+          </fieldset>}
+          {masks.length > 0 && <ol className="flex flex-wrap gap-2" aria-label="Karartılan alanlar">
+            {masks.map((mask, index) => <li key={index} className="text-xs">
+              <button type="button" className="astral-pill" disabled={!!maskDraft}
+                aria-label={`Gizleme alanı ${index + 1} kaldır`}
+                onClick={() => {
+                  clearCrop();
+                  setMasks(masks.filter((_, position) => position !== index));
+                }}>{index + 1}. alanı kaldır <span aria-hidden="true">({mask.width} × {mask.height})</span></button>
+            </li>)}
+          </ol>}
+        </section>
         {crop && <div className="relative w-fit max-w-full">
           <canvas ref={cropCanvas} width={crop.region.width} height={crop.region.height} role="img"
             aria-label="Yerel OCR’ye gidecek alanın gerçek piksel önizlemesi" className="block h-auto max-w-full outline outline-1 outline-cyan-800" />
@@ -471,7 +553,7 @@ export default function LocalWindowPreview() {
           }} />
           Satırları önizleme üzerinde incele
         </label>
-        <button type="button" className="astral-pill" disabled={!crop || readingText} onClick={() => void readPreview()}>
+        <button type="button" className="astral-pill" disabled={!crop || !!maskDraft || readingText} onClick={() => void readPreview()}>
           {readingText ? "Yerelde okunuyor…" : "Önizlemedeki metni yerelde oku"}
         </button>
       </>}

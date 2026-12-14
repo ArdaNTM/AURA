@@ -732,6 +732,133 @@ class LocalHttpsWorker(unittest.TestCase):
                 _, err = peer.communicate(timeout=8)
                 self.assertEqual(peer.returncode, 0, err)
 
+    def batch_coordinator_fixture(self, root, ollama_port):
+        cert, tls_key = root / "tls.crt", root / "tls.key"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=fixture", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-out", cert, "-keyout", tls_key], check=True, capture_output=True)
+        tls_key.chmod(0o600)
+        cert_sha = hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text())).hexdigest()
+        sockets = [socket.socket() for _ in range(2)]
+        try:
+            for sock in sockets:
+                sock.bind(("127.0.0.1", 0))
+            ports = [sock.getsockname()[1] for sock in sockets]
+        finally:
+            for sock in sockets:
+                sock.close()
+        candidates = {"version": 1, "model": TAG, "model_sha256": DIGEST, "budget": {
+            "context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1600,
+        }, "jobs": [
+            {"directory": f"job-{i}", "channel_key": f"token-{i}", "trust_ca": "ca.crt",
+             "channel_port": port, "offer_host_port": port, "server_cert_sha256": cert_sha,
+             "message": f"Türkçe güvenli ürün özeti {i}."} for i, port in enumerate(ports)
+        ]}
+        spec = root / "spec.json"
+        raw = json.dumps(candidates).encode()
+        spec.write_bytes(raw)
+        spec.chmod(0o600)
+        package = root / "package"
+        prefix = [sys.executable, "-IB", SCRIPT]
+        prepared = subprocess.run([*prefix, "prepare-batch", "--spec", spec, "--spec-sha256",
+                                   hashlib.sha256(raw).hexdigest(), "--output", package],
+                                  capture_output=True, text=True, timeout=5, check=True)
+        prepared = json.loads(prepared.stdout)
+        controller, worker = package / "controller", package / "worker"
+        lease = root / "lease"
+        lease.mkdir(mode=0o700)
+        for side in (controller, worker):
+            for i, letter in enumerate("xy"):
+                key = side / f"token-{i}"
+                key.write_text(f"aura-gpu-{letter * 43}\n")
+                key.chmod(0o600)
+        shutil.copyfile(cert, worker / "ca.crt")
+        c_plan = ["--plan", controller / "approved.json", "--plan-sha256", prepared["plan_sha256"]]
+        w_plan = ["--plan", worker / "approved.json", "--plan-sha256", prepared["plan_sha256"]]
+        offer = [*prefix, "offer-batch", *c_plan, "--cert", cert, "--tls-key", tls_key, "--offer-seconds", "10"]
+        pull = [*prefix, "pull-batch", *w_plan, "--port", str(ollama_port), "--gpu-lease-dir", lease,
+                "--batch-seconds", "12", "--timeout", "6"]
+        maintenance = [*prefix, "batch-maintenance", *c_plan, "--mode"]
+        return prepared, ports, controller, worker, offer, pull, maintenance
+
+    def start_coordinator_batch(self, command, ports, plan_sha):
+        daemon = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(self.close_server, daemon)
+        with selectors.DefaultSelector() as selector:
+            selector.register(daemon.stdout, selectors.EVENT_READ)
+            self.assertTrue(selector.select(timeout=5))
+        self.assertEqual(json.loads(daemon.stdout.readline()), {
+            "status": "local_https_batch_offer_ready", "ports": ports, "plan_sha256": plan_sha,
+        })
+        return daemon
+
+    def test_batch_coordinator_single_launch_delivers_two_pinned_results_once(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            prepared, ports, controller, worker, offer, pull, _ = self.batch_coordinator_fixture(Path(name), port)
+            daemon = self.start_coordinator_batch(offer, ports, prepared["plan_sha256"])
+            worker_run = subprocess.run(pull, text=True, capture_output=True, timeout=15, check=True)
+            out, err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, err)
+            report = json.loads(out)
+            worker_jobs = json.loads(worker_run.stdout)["jobs"]
+            self.assertEqual([job["status"] for job in report["jobs"]], ["result"] * 2)
+            self.assertEqual([job["result_sha256"] for job in report["jobs"]],
+                             [job["result_sha256"] for job in worker_jobs])
+            for i in range(2):
+                self.assertEqual((controller / f"job-{i}" / "result.json").read_bytes(),
+                                 (worker / f"job-{i}" / "result.json").read_bytes())
+            self.assertNotIn(ANSWER, out)
+            self.assertNotIn("aura-gpu-", out + err)
+            repeated = subprocess.run(offer, capture_output=True, text=True, timeout=5, check=True)
+            status = json.loads(repeated.stdout)
+            self.assertEqual(status["status"], "local_https_batch_no_new_offers")
+            self.assertEqual(status["jobs"], report["jobs"])
+            subprocess.run(pull, capture_output=True, timeout=5, check=True)
+            self.assertEqual([route for route, _ in calls].count("/api/chat"), 2)
+            # All completed listeners are closed and can be re-bound.
+            for channel in ports:
+                with socket.socket() as sock:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind(("127.0.0.1", channel))
+
+    def test_batch_coordinator_precheck_and_maintenance_fail_closed(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            prepared, ports, controller, worker, offer, pull, maintenance = self.batch_coordinator_fixture(Path(name), port)
+            def run(command):
+                return subprocess.run(command, capture_output=True, text=True, timeout=15)
+            victim = controller / "job-1" / "request.json"
+            original = victim.read_bytes()
+            victim.write_bytes(b'{"message":"Onaysiz degisiklik."}\n')
+            refusal = run(offer)
+            self.assertEqual(refusal.returncode, 2)
+            self.assertEqual(refusal.stdout, "")
+            victim.write_bytes(original)
+            with socket.socket() as conflict:
+                conflict.bind(("127.0.0.1", ports[1]))
+                conflict.listen()
+                refusal = run(offer)
+                self.assertEqual(refusal.returncode, 2)
+                self.assertEqual(refusal.stdout, "")
+                with socket.socket() as first:
+                    first.bind(("127.0.0.1", ports[0]))
+            self.assertEqual(run([*maintenance, "pause"]).returncode, 0)
+            paused = run(offer)
+            self.assertEqual(paused.returncode, 3)
+            self.assertEqual(json.loads(paused.stdout)["status"], "local_https_batch_paused")
+            self.assertEqual(run([*maintenance, "resume"]).returncode, 0)
+            daemon = self.start_coordinator_batch(offer, ports, prepared["plan_sha256"])
+            self.assertEqual(run([*maintenance, "pause"]).returncode, 0)
+            self.assertEqual(run([*maintenance, "resume"]).returncode, 0)
+            worker_run = run(pull)
+            self.assertEqual(worker_run.returncode, 3)
+            # After a changed epoch, no coordinator-side disclosure is allowed.
+            self.assertFalse(any(controller.glob("*/claim.json")))
+            self.assertFalse(any(worker.glob("*/batch-attempt.json")))
+            self.assertNotIn("/api/chat", [route for route, _ in calls])
+            out, err = daemon.communicate(timeout=12)
+            self.assertEqual(daemon.returncode, 3, err)
+            self.assertEqual([job["status"] for job in json.loads(out)["jobs"]], ["not_claimed"] * 2)
+
     def test_batch_runs_two_independent_tls_approvals_and_does_not_repeat(self):
         with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
             workers, lease, _, peers, run, inspect = self.batch_fixture(

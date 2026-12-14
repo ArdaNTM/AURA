@@ -149,14 +149,14 @@ export function useDeviceFileTranscription() {
     setNotice("");
   }
 
-  function startMicrophone(key: string, pauseStop = false) {
+  function startMicrophone(key: string, pauseStop = false, manualHold = false) {
     if (!available || !microphoneAllowed || file || review !== null || conversion.current || !DEVICE_KEY.test(key)) return;
     void microphone.start(async signal => {
       // The visible indicator is not an authorization cache for a new use.
       const current = await transcriptionStatus(key, signal);
       if (!current?.microphone && !signal.aborted) setMicrophoneAllowed(false);
       return current?.microphone === true;
-    }, choose, pauseStop);
+    }, choose, pauseStop, false, manualHold);
   }
 
   function listenForReview(key: string, getCurrentKey: () => string) {

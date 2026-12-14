@@ -122,3 +122,22 @@ test("OCR locations remain pixel-bounded and tied to the exact selected text", a
   assert.throws(() => parseOcrPreviewLines([{ ...voice, extra: true }], frame, "Başlık"));
   assert.throws(() => parseOcrPreviewLines(Array(257).fill(voice), frame, ""));
 });
+
+test("owner OCR replaces even transparent secret bytes before PNG, clipped to the approved read area", async () => {
+  const { copyWindowOcrRegion } = await import("../src/vision/encodeWindowOcr.ts");
+  const frame = {
+    width: 4, height: 3,
+    data: new Uint8ClampedArray(Array.from({ length: 48 }, (_, index) => index)),
+  };
+  const selection = { x: 1, y: 1, width: 2, height: 2 };
+  const masks = [
+    { x: 0, y: 0, width: 2, height: 2 },
+    { x: 2, y: 2, width: 2, height: 1 },
+    { x: 0, y: 2, width: 1, height: 1 },
+  ];
+  assert.deepEqual([...copyWindowOcrRegion(frame, selection, masks)],
+    [0, 0, 0, 255, 24, 25, 26, 27, 36, 37, 38, 39, 0, 0, 0, 255]);
+  assert.equal(frame.data[20], 20);
+  assert.throws(() => copyWindowOcrRegion(frame, selection, [{ x: 3, y: 2, width: 2, height: 1 }]), /dışında/);
+  assert.throws(() => copyWindowOcrRegion(frame, selection, Array(9).fill(masks[0])), /geçersiz/);
+});

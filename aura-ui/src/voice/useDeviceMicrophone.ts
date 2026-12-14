@@ -18,6 +18,7 @@ type Session = {
   frames: Float32Array[];
   endpoint?: ReturnType<typeof oneShotEndpoint>;
   automaticReview: boolean;
+  manualHold: boolean;
   complete: (file: File) => void;
 };
 
@@ -96,7 +97,7 @@ export function useDeviceMicrophone() {
     setPhase("idle");
     setOneShot(false);
     setAutomaticReview(false);
-    if (state && state.frames.length && (!state.endpoint || state.endpoint.heard()) && !document.hidden) {
+    if (state && state.frames.length >= (state.manualHold ? 3 : 1) && (!state.endpoint || state.endpoint.heard()) && !document.hidden) {
       const file = wav(state.frames);
       state.frames.length = 0;
       (convert ?? state.complete)(file);
@@ -128,7 +129,7 @@ export function useDeviceMicrophone() {
   }, [cancel, detach]);
 
   async function start(ready: (signal: AbortSignal) => Promise<boolean>, complete: Session["complete"],
-                       pauseStop = false, autoReview = false) {
+                       pauseStop = false, autoReview = false, manualHold = false) {
     if (current.current || !deviceMicrophoneSupported() || document.hidden || (autoReview && !pauseStop)) return;
     let context: AudioContext;
     try {
@@ -139,7 +140,7 @@ export function useDeviceMicrophone() {
       setNotice("Tarayıcı ses işlemcisini açamadı.");
       return;
     }
-    const state: Session = { gate: new AbortController(), context, frames: [], complete, automaticReview: autoReview,
+    const state: Session = { gate: new AbortController(), context, frames: [], complete, automaticReview: autoReview, manualHold,
       ...(pauseStop ? { endpoint: oneShotEndpoint() } : {}) };
     const active = () => current.current === state && !state.gate.signal.aborted && !document.hidden;
     current.current = state;
@@ -155,6 +156,12 @@ export function useDeviceMicrophone() {
     // An event-triggered resume rejection is safe even if a simultaneous
     // permission check fails first.
     const running = context.resume().then(() => true, () => false);
+    const finishAtLimit = () => {
+      if (!active()) return;
+      if (!state.manualHold) { stop(); return; }
+      cancel();
+      setNotice("15 saniye doldu. Kayıt iptal edildi ve gönderilmedi.");
+    };
     try {
       if (!Number.isInteger(context.sampleRate) || context.sampleRate < RATE ||
           context.sampleRate > 192000 || !context.audioWorklet) throw new Error("context");
@@ -187,13 +194,13 @@ export function useDeviceMicrophone() {
         else if (decision === "no-input") {
           cancel();
           setNotice("Belirgin ses algılanmadı. Mikrofon kapatıldı; kayıt saklanmadı.");
-        } else if (state.frames.length === PACKETS) stop();
+        } else if (state.frames.length === PACKETS) finishAtLimit();
       };
       state.source.connect(state.node);
       state.node.connect(state.silent);
       state.silent.connect(context.destination);
       clearTimeout(state.timer);
-      state.timer = setTimeout(stop, MAX_MS);
+      state.timer = setTimeout(finishAtLimit, MAX_MS);
       setPhase("recording");
     } catch {
       if (current.current === state) {

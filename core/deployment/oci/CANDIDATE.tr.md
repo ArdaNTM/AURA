@@ -885,6 +885,14 @@ Ollama'ya düşünme kapalı ve en fazla 48 çıktı belirteci iletilir. Mevcut
 zaman sınırı değişmez. Model açık bir tamamlanma bildirmezse kısmi yanıt
 seslendirilmez ve sohbet taslağı yeniden incelenebilir. Yazılı sohbetin
 yanıt biçimi ve sınırları değişmez.
+**Basılı tut ve konuş** aynı izinli konuşma zincirini tek hareketle açar.
+Düğmeye bas ve mikrofonun açık olduğu yazınca konuş. Mesajı göndermek için
+düğmenin üzerinde bırak. Kayıt düğme basılıyken cihazdan çıkmaz. Düğme
+dışında bırakmak, Esc, sekme/odak kaybı, izin/anahtar değişikliği ve 15
+saniyelik sınır kaydı göndermez. Çok kısa basışlar da gönderilmez.
+Klavye için **Mikrofonu başlat** ve ardından **Kaydı sohbete gönder**
+akışı kullanılmaya devam eder.
+
 Bu kip sürekli dinleme ya da uyandırma kelimesi değildir.
 
 

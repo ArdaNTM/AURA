@@ -35,3 +35,12 @@ bağlar. Türkçe dönüşü yerel, sentetik model sunucusu verir. İlk istemci
 iptal edilir; ikincisinin sohbeti devam eder. Test ayrıca tarayıcı
 başlıklarının, karışık anahtarların ve Owner yolunun reddedildiğini
 kontrol eder. Gerçek cihaz, model kalitesi ve dış ağ kullanılmaz.
+
+### Birden çok görevi aynı anda tamamla veya yeniden aç
+
+Görev listeni açtıktan sonra uygun durumdaki 2–12 görevi seç, başlıkları incele ve onayla.
+Dosya ve PostgreSQL depoları yalnızca etkin cihazın hesabında bütün seçimi tek işlemde uygular.
+Bir görevin başlığı veya durumu bu sırada başka bir cihazda değişirse hiçbir görev güncellenmez.
+Mevcut listeyi yeniden açıp seçimi yeniden oluştur. Bağlantı kesilirse AURA işlemi kendiliğinden
+tekrarlamaz; sonucu listeden kontrol et. Bu işlem yalnızca kayıtlı durumları değiştirir, görevleri
+çalıştırmaz ve ayrıcalıklı anahtar gerektirmez.
