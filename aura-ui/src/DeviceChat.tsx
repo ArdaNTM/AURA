@@ -641,7 +641,10 @@ export default function DeviceChat() {
               || !/^[0-9a-f]{32}$/.test(item.id) || typeof item.message !== "string"
               || typeof item.answer !== "string")) throw new Error();
         setSnippets(result.snippets);
-        setSelectedClips(previous => previous.filter(clip => result.snippets.some((item: Snippet) => item.id === clip.id)));
+        // A refresh may contain edits made on another device under the same ID.
+        // Require a new explicit review before any saved content can be attached.
+        setSelectedClips([]);
+        clearRestoredDraft();
       } else {
         if (result.ok !== true) throw new Error();
         if (action === "replace") {
@@ -655,7 +658,7 @@ export default function DeviceChat() {
         }
       }
       setStatus(action === "save" ? (reviewedVisionKey ? "Görsel notu kaydedildi." : "Bu konuşma parçası kaydedildi.") : action === "delete"
-        ? "Konuşma kaydı silindi." : action === "replace" ? "Konuşma kaydı düzeltildi. Yeni metni görmek için kayıtları aç." : "Hesabındaki kayıtlar açıldı.");
+        ? "Konuşma kaydı silindi." : action === "replace" ? "Konuşma kaydı düzeltildi. Yeni metni görmek için kayıtları aç." : "Hesabındaki kayıtlar açıldı. Önceki alıntı seçimleri temizlendi.");
       return "saved";
     } catch {
       if (savedRequest.current === controller) {
