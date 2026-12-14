@@ -23,6 +23,13 @@ export default function VoiceTranscriptRehearsal({ review, playback }: {
     return playback.stop; // An edit, discard, or navigation ends the old audition.
   }, [review, playback.stop]);
 
+  function previewRange() {
+    const input = field.current;
+    if (!input || input.value !== text) return;
+    playback.stop();
+    setSelection({ review, start: input.selectionStart, end: input.selectionEnd });
+  }
+
   function changeSource(value: RehearsalSource) {
     playback.stop();
     setSelection(null);
@@ -53,9 +60,10 @@ export default function VoiceTranscriptRehearsal({ review, playback }: {
             const { selectionStart: start, selectionEnd: end } = event.currentTarget;
             if (selection?.review === review && selection.start === start && selection.end === end) return;
             playback.stop();
-            setSelection({ review, start, end });
+            setSelection(null);
           }} />
       </label>
+      <button type="button" className="astral-pill" onClick={previewRange}>Seçimi önizle</button>
       {selected && <p className="break-words whitespace-pre-wrap" aria-label="Seslendirilecek metin">{selected}</p>}
       <p className="text-xs">En fazla {MAX_REHEARSAL_CHARS} karakter.
         {!playback.allowed && " Dinlemek için sesi açıp etkin mikrofonu kapat."}</p>
