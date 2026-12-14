@@ -25,3 +25,19 @@ test("filtering clears a prior bulk review; only visible tasks are offered for a
   assert.match(controls, /<DeviceTaskStatusGroup key=\{taskSnapshot\} tasks=\{visibleTasks\}/);
   assert.doesNotMatch(controls.split("<DeviceTaskStatusGroup")[0], /fetch\(|update\(|localStorage|sessionStorage/);
 });
+test("local task order uses Turkish letters and natural numeric ordering", async () => {
+  const { orderDeviceTasks } = await import("../src/deviceTaskFilter.ts");
+  const input = Object.freeze([
+    { title: "İş 10" }, { title: "İş 2" }, { title: "Işık" }, { title: "Cuma" }, { title: "Çarşamba" },
+  ]);
+  assert.deepEqual(orderDeviceTasks(input, "title-asc").map(x => x.title), ["Cuma", "Çarşamba", "Işık", "İş 2", "İş 10"]);
+  assert.deepEqual(orderDeviceTasks(input, "title-desc").map(x => x.title), ["İş 10", "İş 2", "Işık", "Çarşamba", "Cuma"]);
+  assert.deepEqual(orderDeviceTasks(input, "original"), input);
+  assert.notEqual(orderDeviceTasks(input, "original"), input);
+  assert.equal(input[0].title, "İş 10");
+});
+test("changing task order resets the local draft and keeps only filtered tasks", () => {
+  const source = readFileSync(new URL("../src/DeviceChat.tsx", import.meta.url), "utf8");
+  assert.match(source, /orderDeviceTasks\(filterDeviceTasks\(tasks, taskQuery, taskView\), taskOrder\)/);
+  assert.match(source, /setTaskOrder\(order\); setEdit\(null\); setTaskSnapshot/);
+});

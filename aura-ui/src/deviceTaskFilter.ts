@@ -14,3 +14,14 @@ export function filterDeviceTasks<T extends { title: string; completed: boolean 
     return terms.every(term => title.includes(term));
   });
 }
+
+export type TaskOrder = "original" | "title-asc" | "title-desc";
+
+const titleSort = new Intl.Collator("tr-TR", { usage: "sort", sensitivity: "base", numeric: true });
+
+export function orderDeviceTasks<T extends { title: string }>(tasks: readonly T[], order: TaskOrder): T[] {
+  const copy = [...tasks];
+  if (order === "original") return copy;
+  const direction = order === "title-asc" ? 1 : -1;
+  return copy.sort((a, b) => direction * titleSort.compare(a.title.normalize("NFC"), b.title.normalize("NFC")));
+}
