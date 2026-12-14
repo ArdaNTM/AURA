@@ -198,6 +198,8 @@ resource "oci_core_instance" "aura" {
   }
 
   lifecycle {
+    prevent_destroy = true
+
     precondition {
       condition     = var.acknowledge_free_capacity
       error_message = "Review Always Free tenancy capacity and billing checklist before planning."
@@ -217,12 +219,35 @@ resource "oci_core_volume" "data" {
   }
 }
 
+variable "acknowledge_pv_attachment_compatibility" {
+  type        = bool
+  default     = false
+  description = "Owner has reviewed live A1, boot and device capability evidence; false blocks attachment."
+}
+
 resource "oci_core_volume_attachment" "data" {
   attachment_type                     = "paravirtualized"
   instance_id                         = oci_core_instance.aura.id
   volume_id                           = oci_core_volume.data.id
   is_pv_encryption_in_transit_enabled = true
   device                              = "/dev/oracleoci/oraclevdb"
+
+  lifecycle {
+    precondition {
+      condition     = var.acknowledge_pv_attachment_compatibility
+      error_message = "Attachment blocked: Owner must review the live encrypted PV compatibility preflight."
+    }
+    precondition {
+      condition = try(
+        oci_core_instance.aura.launch_options[0].is_pv_encryption_in_transit_enabled == true &&
+        oci_core_instance.aura.launch_options[0].boot_volume_type == "PARAVIRTUALIZED" &&
+        oci_core_instance.aura.launch_options[0].remote_data_volume_type == "PARAVIRTUALIZED" &&
+        oci_core_instance.aura.launch_options[0].network_type == "PARAVIRTUALIZED",
+        false
+      )
+      error_message = "Attachment blocked: instance PV encryption or paravirtualized boot/network not proven."
+    }
+  }
 }
 
 output "aura_public_ip" { value = oci_core_instance.aura.public_ip }

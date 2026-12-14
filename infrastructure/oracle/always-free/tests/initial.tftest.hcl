@@ -5,6 +5,7 @@ variables {
   availability_domain       = "test:EU-FRANKFURT-1-AD-1"
   ssh_authorized_key        = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA mock-only"
   acknowledge_free_capacity = true
+  acknowledge_pv_attachment_compatibility = true
 }
 
 run "default_closed" {
@@ -67,4 +68,12 @@ run "refuse_without_quota_confirmation" {
     acknowledge_free_capacity = false
   }
   expect_failures = [oci_core_instance.aura]
+}
+
+run "refuse_encrypted_attach_without_evidence_ack" {
+  command = plan
+  variables {
+    acknowledge_pv_attachment_compatibility = false
+  }
+  expect_failures = [oci_core_volume_attachment.data]
 }

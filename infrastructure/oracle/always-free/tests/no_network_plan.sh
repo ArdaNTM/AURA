@@ -21,6 +21,7 @@ openssl genrsa -out "$OCI_PRIVATE_KEY_PATH" 2048 >/dev/null 2>&1
 export TF_VAR_compartment_ocid=ocid1.compartment.oc1..aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 export TF_VAR_availability_domain=scope:EU-FRANKFURT-1-AD-1
 export TF_VAR_acknowledge_free_capacity=true
+export TF_VAR_acknowledge_pv_attachment_compatibility=true
 ssh-keygen -q -t ed25519 -N '' -f "$tmp/test-ssh"
 TF_VAR_ssh_authorized_key=$(cat "$tmp/test-ssh.pub")
 export TF_VAR_ssh_authorized_key
