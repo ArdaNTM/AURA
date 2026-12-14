@@ -28,7 +28,7 @@ def plan():
             "shape": "VM.Standard.A1.Flex",
             "shape_config": [{"ocpus": 2, "memory_in_gbs": 12}],
             "source_details": [{"source_type": "image", "source_id": review.IMAGE, "boot_volume_size_in_gbs": "50", "boot_volume_vpus_per_gb": "10"}],
-            "launch_options": [{"is_pv_encryption_in_transit_enabled": True}],
+            "launch_options": [{"is_pv_encryption_in_transit_enabled": True, "network_type": "PARAVIRTUALIZED"}],
             "instance_options": [{"are_legacy_imds_endpoints_disabled": True}],
             "create_vnic_details": [{"assign_public_ip": True}],
         },
@@ -87,11 +87,88 @@ def row(value, name):
     return next(x["change"] for x in value["resource_changes"] if x["address"] == name)
 
 
+def recovery():
+    value = plan()
+    raw = {"version": 4, "serial": 7, "lineage": "owner-stack-lineage", "resources": []}
+    ids = {addr: f"ocid1.{kind}.oc1.eu-frankfurt-1.aaaaexample" for addr, kind in review.OCI_IDS.items()}
+    for addr, ocid in ids.items():
+        resource, name = addr.split(".")
+        raw["resources"].append({"type": resource, "name": name, "mode": "managed",
+                                 "instances": [{"attributes": {"id": ocid}}]})
+        change = row(value, addr)
+        change["after"]["id"] = ocid
+        change["actions"] = ["no-op"]
+    for entry in value["configuration"]["root_module"]["resources"]:
+        change = row(value, entry["address"])
+        for attr, exp in entry["expressions"].items():
+            items = [(attr, exp, change["after"], change["after_unknown"])]
+            if isinstance(exp, list):
+                items = [(key, edge, change["after"][attr][0], change["after_unknown"][attr][0])
+                         for key, edge in exp[0].items()]
+            for key, edge, dst, unknown in items:
+                refs = [ref[:-3] for ref in edge["references"] if ref.endswith(".id")]
+                if refs[0] in ids:
+                    dst[key] = [ids[refs[0]]] if key == "security_list_ids" else ids[refs[0]]
+                    del unknown[key]
+        if entry["address"] in ids:
+            change["before"] = copy.deepcopy(change["after"])
+            change["after_unknown"] = {}
+    return value, raw
+
+
 def ingress(source, port):
     return {"protocol": "6", "source_type": "CIDR_BLOCK", "stateless": False, "source": source, "tcp_options": [{"min": port, "max": port}]}
 
 
 class PlanReview(unittest.TestCase):
+    def test_recovery_exact_six_unchanged_two_create(self):
+        value, raw = recovery()
+        review.check(value, **KW, recovery_state=raw)
+        with self.assertRaises(ValueError):
+            review.check(value, **KW)
+        with self.assertRaises(ValueError):
+            review.check(plan(), **KW, recovery_state=raw)
+
+    def test_recovery_rejects_replaced_drifted_or_wrong_state(self):
+        for kind in ("replace", "delete", "update", "drift", "wrong_id", "wrong_volume_ref",
+                     "wrong_subnet_ref", "wrong_before", "import", "extra_state", "tainted"):
+            with self.subTest(kind=kind):
+                value, raw = recovery()
+                volume = row(value, "oci_core_volume.data")
+                if kind in {"replace", "delete", "update"}:
+                    volume["actions"] = ["delete", "create"] if kind == "replace" else [kind]
+                elif kind == "drift":
+                    value["resource_drift"] = [{"address": "oci_core_volume.data"}]
+                elif kind == "wrong_id":
+                    raw["resources"][0]["instances"][0]["attributes"]["id"] += "wrong"
+                elif kind == "wrong_volume_ref":
+                    row(value, "oci_core_volume_attachment.data")["after"]["volume_id"] += "wrong"
+                elif kind == "wrong_subnet_ref":
+                    row(value, "oci_core_instance.aura")["after"]["create_vnic_details"][0]["subnet_id"] += "wrong"
+                elif kind == "wrong_before":
+                    volume["before"]["size_in_gbs"] = "51"
+                elif kind == "import":
+                    volume["importing"] = {"id": volume["after"]["id"]}
+                elif kind == "extra_state":
+                    raw["resources"].append(copy.deepcopy(raw["resources"][0]))
+                elif kind == "tainted":
+                    raw["resources"][0]["instances"][0]["status"] = "tainted"
+                with self.assertRaises(ValueError):
+                    review.check(value, **KW, recovery_state=raw)
+
+    def test_launch_network_mandatory_and_encryption_intact(self):
+        for network, enabled in ((None, True), ("VFIO", True), ("PARAVIRTUALIZED", False)):
+            with self.subTest(network=network, enabled=enabled):
+                value = plan()
+                launch = row(value, "oci_core_instance.aura")["after"]["launch_options"][0]
+                if network is None:
+                    launch.pop("network_type")
+                else:
+                    launch["network_type"] = network
+                launch["is_pv_encryption_in_transit_enabled"] = enabled
+                with self.assertRaises(ValueError):
+                    review.check(value, **KW)
+
     def test_exact_default(self):
         review.check(plan(), **KW)
 

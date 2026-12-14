@@ -1,5 +1,7 @@
 # AURA Central · Frankfurt Always Free · Resource Manager
 
+**Yarım kalan Apply için:** Yeni stack oluşturma. [Kurtarma kılavuzunu](RECOVERY.tr.md) izleyip **aynı stack’te yalnızca Plan** çalıştır.
+
 **Bu ZIP ile ilk adım yalnızca Plan.** Stack bir A1 VM ve toplam 100 GB iki disk
 tanımlar. AURA uygulamasını kurmaz, GPU kiralamaz, Oracle'a giriş yapmaz, bütçe
 ya da promosyon kredisi kullanımı başlatmaz. Ubuntu ilk önyükleme yapana kadar

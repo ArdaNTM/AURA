@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read only: review the INITIAL plan JSON produced by terraform show -json."""
+"""Read only: review initial or partial recovery plan JSON produced by terraform show -json."""
 import argparse
 import base64
 import hashlib
@@ -93,7 +93,7 @@ def harden(plan, expected_compartment, expected_ad, expected_fingerprint, ssh_so
         label = f"{address}.{field}"
         if nested is not None:
             check(len(expr[nested]) == len(obj[nested]) == 1, address + "." + nested)
-            expr, obj, unknown = expr[nested][0], obj[nested][0], unknown.get(nested, [{}])[0]
+            expr, obj, unknown = expr[nested][0], obj[nested][0], (unknown.get(nested) or [{}])[0]
         edge = expr[field]
         check(set(edge) == {"references"} and set(edge["references"]) in (
             {target + ".id"}, {target + ".id", target}), label + " reference")
@@ -157,11 +157,54 @@ def harden(plan, expected_compartment, expected_ad, expected_fingerprint, ssh_so
     }, "egress")
 
 
-def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False):
+RECOVERY_CREATES = {"oci_core_instance.aura", "oci_core_volume_attachment.data"}
+PRESERVED = EXPECTED - RECOVERY_CREATES
+OCI_IDS = {
+    "oci_core_vcn.aura": "vcn",
+    "oci_core_internet_gateway.aura": "internetgateway",
+    "oci_core_route_table.aura": "routetable",
+    "oci_core_security_list.aura": "securitylist",
+    "oci_core_subnet.aura": "subnet",
+    "oci_core_volume.data": "volume",
+}
+
+
+def recovery_ids(state):
+    """Pin each retained resource to its reconciled state identity, not to the plan itself."""
+    if state.get("version") != 4 or not isinstance(state.get("serial"), int) or not state.get("lineage"):
+        raise ValueError("Kurtarma state biçimi geçersiz.")
+    found = {}
+    for item in state["resources"]:
+        address = item["type"] + "." + item["name"]
+        instances = item["instances"]
+        if (item.get("module") or item.get("mode") != "managed" or address not in PRESERVED
+                or address in found or len(instances) != 1):
+            raise ValueError("Kurtarma state beklenen altı tekil kaynağı içermiyor.")
+        inst = instances[0]
+        if inst.get("status") or "index_key" in inst or "deposed" in inst:
+            raise ValueError("Kurtarma state tainted, indeksli veya deposed kaynak içeriyor.")
+        identifier = inst["attributes"]["id"]
+        pattern = rf"ocid1\.{OCI_IDS[address]}\.oc1\.eu-frankfurt-1\.[a-z0-9]+"
+        if not isinstance(identifier, str) or not re.fullmatch(pattern, identifier):
+            raise ValueError("Kurtarma state kaynak kimliği geçersiz.")
+        found[address] = identifier
+    if set(found) != PRESERVED:
+        raise ValueError("Kurtarma state beklenen altı tekil kaynağı içermiyor.")
+    return found
+
+
+def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False, recovery_state=None):
     if not isinstance(plan.get("format_version"), str) or not plan["format_version"].startswith("1."):
         raise ValueError("Tanınmayan Terraform plan JSON biçimi.")
     if plan.get("errored") or plan.get("complete") is False or plan.get("applyable") is False or plan.get("deferred_changes") or plan.get("resource_drift"):
         raise ValueError("Başarısız, eksik, ertelenmiş veya drift içeren plan.")
+    if plan.get("target_addrs") or plan.get("deferred_changes") or plan.get("action_invocations"):
+        raise ValueError("Beklenmeyen hedef veya ek plan işlemi.")
+    keep = recovery_ids(recovery_state) if recovery_state is not None else {}
+    cfg = plan["configuration"]["root_module"]
+    addresses = [item["address"] for item in cfg["resources"]]
+    if cfg.get("module_calls") or len(addresses) != len(EXPECTED) or set(addresses) != EXPECTED:
+        raise ValueError("Beklenmeyen Terraform yapılandırma adresi.")
     rows = {}
     seen = set()
     for entry in plan["resource_changes"]:
@@ -174,9 +217,19 @@ def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False):
             raise ValueError(f"Tekrarlanan adres: {name}")
         seen.add(name)
         change = entry["change"]
-        if change["actions"] != ["create"] or name not in EXPECTED:
+        expected = ["no-op"] if name in keep else ["create"]
+        if (change["actions"] != expected or name not in EXPECTED or
+                entry.get("deposed") or entry.get("previous_address") or change.get("importing")
+                or change.get("generated_config") or change.get("replace_paths")):
             raise ValueError(f"Beklenmeyen yönetilen kaynak/işlem: {name}")
-        rows[name] = change["after"]
+        after = change["after"]
+        if name in keep:
+            if (change.get("before") != after or after.get("id") != keep[name]
+                    or change["after_unknown"].get("id")):
+                raise ValueError("Kurtarma planındaki mevcut kaynak state ile eşleşmiyor.")
+        elif change.get("before") is not None or after.get("id") is not None:
+            raise ValueError("Beklenmeyen mevcut kimlik/yeni kaynak durumu.")
+        rows[name] = after
     if any(entry.get("mode") != "managed" for entry in plan["resource_changes"]):
         raise ValueError("Unexpected data source or resource mode.")
     if set(rows) != EXPECTED:
@@ -189,7 +242,9 @@ def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False):
             (s["source_type"], s["source_id"], int(s["boot_volume_size_in_gbs"]), int(s["boot_volume_vpus_per_gb"]))
             for s in inst["source_details"]
         ] == [("image", IMAGE, 50, 10)],
-        "Boot aktarım şifrelemesi": [x["is_pv_encryption_in_transit_enabled"] for x in inst["launch_options"]] == [True],
+        "Paravirtualized ağ ve boot aktarım şifrelemesi": [
+            (x.get("network_type"), x["is_pv_encryption_in_transit_enabled"]) for x in inst["launch_options"]
+        ] == [("PARAVIRTUALIZED", True)],
         "IMDSv1 kapalı": [x["are_legacy_imds_endpoints_disabled"] for x in inst["instance_options"]] == [True],
         "50 GB veri diski + Lower Cost": int(rows["oci_core_volume.data"]["size_in_gbs"]) == 50 and int(rows["oci_core_volume.data"]["vpus_per_gb"]) == 0,
         "Veri diski aktarım şifrelemesi": rows["oci_core_volume_attachment.data"]["is_pv_encryption_in_transit_enabled"] is True,
@@ -205,6 +260,7 @@ def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("plan_json", type=Path)
+    parser.add_argument("--recovery-state", type=Path, help="Aynı stack’in uzlaştırılmış ve dışa aktarılmış ham Terraform state dosyası")
     parser.add_argument("--ssh-source", help="Gerçek plan için Owner'ın beklediği IPv4 /32")
     parser.add_argument("--https", action="store_true", help="Plan için public HTTPS ayrıca onaylandıysa")
     parser.add_argument("--compartment-ocid", required=True)
@@ -214,16 +270,18 @@ def main():
     try:
         # Plan metni hassas olabilir; hiçbir alanı veya girdiyi çıktı olarak basma.
         check(json.loads(args.plan_json.read_text()), compartment=args.compartment_ocid, ad=args.availability_domain,
-              ssh_key_fingerprint=args.ssh_key_fingerprint, ssh=args.ssh_source, https=args.https)
+              ssh_key_fingerprint=args.ssh_key_fingerprint, ssh=args.ssh_source, https=args.https,
+              recovery_state=json.loads(args.recovery_state.read_text()) if args.recovery_state is not None else None)
     except (OSError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
         # Only known validation messages; never print raw plan input or bad values.
-        if isinstance(exc, ValueError) and str(exc).startswith(("security check failed: ", "Tanınmayan", "Başarısız", "Veri kaynağında", "Tekrarlanan", "Beklenmeyen", "Plan tam", "Sınır", "SSH kaynağı", "Geniş", "Ingress")):
+        if isinstance(exc, ValueError) and str(exc).startswith(("security check failed: ", "Tanınmayan", "Başarısız", "Veri kaynağında", "Tekrarlanan", "Beklenmeyen", "Plan tam", "Sınır", "SSH kaynağı", "Geniş", "Ingress", "Kurtarma")):
             msg = str(exc).split(":")[0] if str(exc).startswith(("Tekrarlanan", "Beklenmeyen yönetilen")) else str(exc)
         else:
             msg = "Dosya okunamadı veya beklenen alan eksik/geçersiz."
         print(f"RED: {msg}", file=sys.stderr)
         return 2
-    print("GEÇTİ: İlk plan sınırları karşılandı. Bu çıktı fiyat veya Apply onayı değildir.")
+    scope = "Kurtarma: 2 ekleme, 0 değişiklik, 0 silme; 6 kaynak aynı." if args.recovery_state else "İlk plan sınırları karşılandı."
+    print(f"GEÇTİ: {scope} Bu çıktı fiyat veya Apply onayı değildir.")
     return 0
 
 
