@@ -8,3 +8,23 @@ export async function acceptLocalVideoFile(file: File) {
   return (mp4 && (file.type === "video/mp4" || file.type === ""))
     || (webm && (file.type === "video/webm" || file.type === ""));
 }
+
+
+// Retain the actual decoded timestamp and exported size, but never the source filename.
+export function localFrameDownloadName(second: number, width: number, height: number): string {
+  const ms = Math.round(second * 1000);
+  const time = String(Math.floor(ms / 1000)).padStart(4, "0") + "-" + String(ms % 1000).padStart(3, "0");
+  return `aura-video-karesi-${time}sn-${width}x${height}.png`;
+}
+
+
+// Accept Turkish decimal commas and playback timestamps without rounding or locale guessing.
+export function parseLocalFrameTime(text: string): number | undefined {
+  const clean = text.trim();
+  const clock = /^([0-9]{1,2}):([0-5][0-9])(?:[.,]([0-9]{1,3}))?$/.exec(clean);
+  if (clock) {
+    return Number(clock[1]) * 60 + Number(clock[2]) + Number((clock[3] ?? "").padEnd(3, "0")) / 1000;
+  }
+  if (!/^[0-9]{1,4}(?:[.,][0-9]{1,3})?$/.test(clean)) return undefined;
+  return Number(clean.replace(",", "."));
+}

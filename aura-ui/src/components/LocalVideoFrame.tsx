@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { fitWindowFrame } from "../vision/localWindowPreview";
 
 import LocalVideoFrameProduct from "./LocalVideoFrameProduct";
-import { acceptLocalVideoFile } from "../vision/localVideoFile";
+import { acceptLocalVideoFile, localFrameDownloadName, parseLocalFrameTime } from "../vision/localVideoFile";
 const MAX_SECONDS = 20 * 60;
 const WAIT_MS = 5000;
 type Source = { element: HTMLVideoElement; url: string; abort: AbortController };
 type Frame = { blob: Blob; second: number; width: number; height: number };
+type ReferenceFrame = Omit<Frame, "blob"> & { url: string };
 const timeLabel = new Intl.NumberFormat("tr-TR", { maximumFractionDigits: 3 });
 
 function waitForVideo(source: Source, event: "loadeddata" | "seeked", action: () => void) {
@@ -51,20 +52,42 @@ function png(canvas: HTMLCanvasElement) {
 
 
 export default function LocalVideoFrame() {
+  const timeHelp = useId();
   const active = useRef<Source | null>(null);
   const generation = useRef(0);
   const fileInput = useRef<HTMLInputElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const saving = useRef(false);
+  const referenceUrl = useRef<string | null>(null);
   const [open, setOpen] = useState(false);
   const [seconds, setSeconds] = useState<number>();
   const [position, setPosition] = useState("0");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [frame, setFrame] = useState<Frame>();
+  const [reference, setReference] = useState<ReferenceFrame>();
+
+  function releaseReferenceUrl() {
+    if (referenceUrl.current) URL.revokeObjectURL(referenceUrl.current);
+    referenceUrl.current = null;
+  }
+
+  function clearReference() {
+    releaseReferenceUrl();
+    setReference(undefined);
+  }
+
+  function pinReference() {
+    if (!frame || busy || document.visibilityState !== "visible") return;
+    const url = URL.createObjectURL(frame.blob);
+    releaseReferenceUrl();
+    referenceUrl.current = url;
+    setReference({ url, second: frame.second, width: frame.width, height: frame.height });
+  }
 
   function reset() {
     generation.current += 1;
+    clearReference();
     release(active.current);
     active.current = null;
     if (fileInput.current) fileInput.current.value = "";
@@ -82,6 +105,7 @@ export default function LocalVideoFrame() {
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       generation.current += 1;
+      releaseReferenceUrl();
       release(active.current);
       active.current = null;
     };
@@ -116,14 +140,14 @@ export default function LocalVideoFrame() {
     } finally { if (generation.current === current) setBusy(false); }
   }
 
-  const requested = Number(position);
-  const valid = position.trim() !== "" && Number.isFinite(requested)
-    && seconds !== undefined && requested >= 0 && requested < seconds;
+  const requested = parseLocalFrameTime(position);
+  const valid = requested !== undefined && seconds !== undefined && requested < seconds;
+  const timeInvalid = position.trim() !== "" && !valid;
 
   async function preview() {
     const source = active.current;
     const target = canvas.current;
-    if (!source || !target || !valid || busy || saving.current || document.visibilityState !== "visible") return;
+    if (!source || !target || requested === undefined || !valid || busy || saving.current || document.visibilityState !== "visible") return;
     saving.current = true;
     const current = generation.current;
     setBusy(true);
@@ -134,7 +158,8 @@ export default function LocalVideoFrame() {
       if (element.seeking || Math.abs(element.currentTime - requested) > 0.000001) {
         await waitForVideo(source, "seeked", () => { element.currentTime = requested; });
       }
-      if (generation.current !== current || element.readyState < 2) return;
+      if (generation.current !== current) return;
+      if (element.readyState < 2) throw new Error("Seçilen saniyedeki kare okunamadı. Yakın bir saniye seçip tekrar dene.");
       const { width, height } = fitWindowFrame(element.videoWidth, element.videoHeight, true);
       target.width = width;
       target.height = height;
@@ -167,8 +192,15 @@ export default function LocalVideoFrame() {
       </label>
       {seconds !== undefined && <div className="space-y-2">
         <label className="grid gap-1">
-          Saniye (0–{timeLabel.format(seconds)})
-          <input type="number" min={0} max={seconds} step={0.001} value={position} disabled={busy}
+          Kare zamanı (0–{timeLabel.format(seconds)} sn)
+          <input type="text" maxLength={12} value={position} disabled={busy} autoComplete="off"
+            aria-invalid={timeInvalid || undefined} aria-describedby={timeHelp}
+            onKeyDown={event => {
+              if (event.key !== "Enter" || event.repeat || !event.nativeEvent.isTrusted
+                || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              void preview();
+            }}
             onChange={event => {
               setPosition(event.currentTarget.value);
               if (canvas.current) canvas.current.width = canvas.current.height = 0;
@@ -176,21 +208,42 @@ export default function LocalVideoFrame() {
               setError("");
             }} />
         </label>
+        <p id={timeHelp} aria-live="polite">
+          {timeInvalid
+            ? "Video süresi içinde bir zaman gir. Örnek: 1,25 veya 0:01,250."
+            : "Saniye veya dakika:saniye yazabilirsin. Örnek: 1,25 veya 0:01,250. Önizlemek için Enter’a bas."}
+        </p>
         <button className="astral-pill" type="button" disabled={!valid || busy}
           onClick={event => { if (event.nativeEvent.isTrusted) void preview(); }}>Kareyi önizle</button>
       </div>}
       {busy && <p role="status">Yerel video hazırlanıyor…</p>}
       {error && <p role="alert">{error}</p>}
-      <canvas ref={canvas} hidden={!frame} role="img" aria-label="Seçilen video karesi"
-        className="h-auto max-w-full rounded border border-slate-700" />
+      <div role="group" aria-label="Yerel kare karşılaştırması"
+        className={reference ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "space-y-2"}>
+        {reference && <figure className="min-w-0">
+          <img src={reference.url} alt="Sabitlenen video karesi" className="h-auto max-w-full rounded border border-slate-700" />
+          <figcaption>Referans · {timeLabel.format(reference.second)} sn · {reference.width} × {reference.height}</figcaption>
+        </figure>}
+        <figure className="min-w-0" hidden={!frame}>
+          <canvas ref={canvas} hidden={!frame} role="img" aria-label="Seçilen video karesi"
+            className="h-auto max-w-full rounded border border-slate-700" />
+          {frame && <figcaption>Seçilen kare · {timeLabel.format(frame.second)} sn · {frame.width} × {frame.height}</figcaption>}
+        </figure>
+        {reference && !frame && <p role="status">Karşılaştırmak için başka bir zamanı önizle.</p>}
+      </div>
+      {reference && <button className="astral-pill" type="button" onClick={event => {
+        if (event.nativeEvent.isTrusted) clearReference();
+      }}>Referansı temizle</button>}
       {frame && <>
-        <p>{timeLabel.format(frame.second)} sn · {frame.width} × {frame.height}</p>
+        <button className="astral-pill" type="button" disabled={busy} onClick={event => {
+          if (event.nativeEvent.isTrusted) pinReference();
+        }}>{reference ? "Referansı bu kareyle değiştir" : "Kareyi referans olarak sabitle"}</button>
         <button className="astral-pill" type="button" onClick={event => {
           if (!event.nativeEvent.isTrusted || document.visibilityState !== "visible") return;
           const url = URL.createObjectURL(frame.blob);
           const link = document.createElement("a");
           link.href = url;
-          link.download = "aura-video-karesi.png";
+          link.download = localFrameDownloadName(frame.second, frame.width, frame.height);
           try { document.body.append(link); link.click(); }
           finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
         }}>Önizlenen kareyi PNG indir</button>
