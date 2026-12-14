@@ -73,8 +73,9 @@ export default function VoiceTranscriptRehearsal({ review, playback }: {
             onClick={() => {
               const input = field.current;
               if (!selected || !input || !playback.allowed || playback.active || document.hidden) return;
-              // Recheck the live DOM selection as well as React's preview.
-              if (rehearsalSelection(review, source, input.selectionStart, input.selectionEnd) !== selected) return;
+              // The explicit preview is the approved selection. A focus change
+              // can collapse the native text caret without changing that preview.
+              if (input.value !== text || selection?.review !== review) return;
               playback.play(selected);
             }}>Yalnız seçili kısmı seslendir</button>}
       {playback.message && <p role={playback.error ? "alert" : "status"}>{playback.message}</p>}

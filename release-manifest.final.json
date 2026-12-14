@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T02:45:09.872389+00:00",
-  "git_commit": "9c1857ee1ea49771d4acef689b26889f236f5e16",
+  "generated_at": "2026-12-14T02:48:24.234359+00:00",
+  "git_commit": "cc7ed4396a222be24c8a845c88c9a619cabc7285",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:8a3bc5800f2d2f8927baf8799a55a6b60bdff3b499d9e0f91ef827a9018bb295",
+  "release_digest": "sha256:fc9b723ea374a38216644b96e816eaa8dc16035cd30196aab2a129dcb92b0e16",
   "file_count": 737,
   "files": [
     {
@@ -402,7 +402,7 @@
     },
     {
       "path": "aura-ui/src/components/VoiceTranscriptRehearsal.tsx",
-      "sha256": "ae948b6a5a14d76c1462d00762c08bf1cfd53aca217e8cd966d825d5b88decf4"
+      "sha256": "e8012456622fc09720f8b2d097933cdda594b6b1f2a738ddd44bb7484833fc30"
     },
     {
       "path": "aura-ui/src/components/VoiceTranscriptReview.tsx",
