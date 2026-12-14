@@ -13,6 +13,7 @@ import base64
 import binascii
 import hashlib
 import math
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -28,6 +29,7 @@ from aura_core.mcp.mcp_provider import MCPTool
 from aura_core.mcp.provider import ProviderRegistry, ProviderDefinition
 from aura_core.providers.ollama_vision_mcp import _validate_image, _validate_identity
 from aura_core.providers.ocr_png_gate import normalize_ocr_png
+from aura_core.providers.ocr_tsv import OCRLine, extract_tsv, validate_lines
 
 _CAP = "vision.ocr.extract"
 _OP = "vision.ocr.extract"
@@ -63,6 +65,7 @@ class OCREvidence:
     provider_id: str = _PROVIDER
     trust: str = "UNTRUSTED_OCR_TEXT"
     physical_action: bool = False
+    lines: tuple[OCRLine, ...] | None = None
 
 
 def _lang(language: str) -> str:
@@ -121,6 +124,7 @@ class LocalTesseractOCRProvider:
                 "properties": {
                     "image_base64": {"type": "string", "minLength": 20, "maxLength": _MAX_BASE64},
                     "language": {"type": "string", "enum": sorted(_ALLOWED_LANGUAGES)},
+                    "line_boxes": {"type": "boolean"},
                 },
                 "required": ["image_base64", "language"],
                 "additionalProperties": False,
@@ -130,14 +134,17 @@ class LocalTesseractOCRProvider:
     async def call_tool(
         self, name: str,
         arguments: dict[str, object] | None = None,
-    ) -> dict[str, str]:
+    ) -> dict[str, object]:
         grant = current_dispatch()
         if (grant is None or grant.capability_id != _CAP
                 or grant.tool_name != _TOOL or grant.risk_level != "medium"
                 or name != _TOOL):
             raise OCRDenied("Authorized AURA MCP Gateway dispatch is required")
-        if not isinstance(arguments, dict) or set(arguments) != {"image_base64", "language"}:
+        if (not isinstance(arguments, dict) or set(arguments) not in (
+                {"image_base64", "language"}, {"image_base64", "language", "line_boxes"})
+                or type(arguments.get("line_boxes", False)) is not bool):
             raise ValueError("Unsupported OCR tool input")
+        line_boxes = arguments.get("line_boxes", False)
         language = _lang(arguments["language"])
         encoded = arguments["image_base64"]
         if not isinstance(encoded, str) or not 20 <= len(encoded) <= _MAX_BASE64:
@@ -157,6 +164,7 @@ class LocalTesseractOCRProvider:
             proc = await asyncio.create_subprocess_exec(
                 self._executable,
                 "stdin", "stdout", *options, "-l", language, "--psm", "6",
+                *(("-c", "tessedit_create_tsv=1") if line_boxes else ()),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE if uses_turkish else asyncio.subprocess.DEVNULL,
@@ -182,7 +190,17 @@ class LocalTesseractOCRProvider:
                 return {"status": _TURKISH_DATA_UNAVAILABLE}
         if proc.returncode != 0 or not isinstance(output, bytes) or len(output) > _MAX_STDOUT:
             raise OCRUnavailable("Local Tesseract OCR failed or returned excessive text")
-        decoded = output.decode("utf-8", errors="replace").replace("\x00", "").strip()
+        extras = {}
+        if line_boxes:
+            try:
+                decoded_tsv = output.decode("utf-8")
+                layout = extract_tsv(decoded_tsv, struct.unpack_from(">II", safe_png, 16))
+            except ValueError as exc:
+                raise OCRUnavailable("Local OCR returned invalid line layout") from exc
+            extras["lines"] = layout
+            decoded = "\n".join(line["text"] for line in layout)
+        else:
+            decoded = output.decode("utf-8", errors="replace").replace("\x00", "").strip()
         if len(decoded) > _MAX_TEXT:
             raise OCRUnavailable("OCR text exceeds configured limit")
         return {
@@ -190,6 +208,7 @@ class LocalTesseractOCRProvider:
             "language": language,
             "image_sha256": hashlib.sha256(image).hexdigest(),
             "trust": "UNTRUSTED_OCR_TEXT",
+            **extras,
         }
 
 
@@ -243,11 +262,13 @@ class GovernedOCRReader:
     async def read(
         self,
         image: bytes, *, language: str = "eng",
-        capture_confirmed: bool,
+        capture_confirmed: bool, line_boxes: bool = False,
     ) -> OCREvidence:
         if capture_confirmed is not True:
             raise OCRDenied("Explicit image consent is required")
         _validate_image(image)
+        if type(line_boxes) is not bool:
+            raise ValueError("Invalid OCR line mode")
         language = _lang(language)
         try:
             response = await self._gateway.invoke(MCPGatewayRequest(
@@ -260,6 +281,7 @@ class GovernedOCRReader:
                 arguments={
                     "image_base64": base64.b64encode(image).decode("ascii"),
                     "language": language,
+                    **({"line_boxes": True} if line_boxes else {}),
                 },
             ))
         except Exception as exc:
@@ -281,7 +303,15 @@ class GovernedOCRReader:
             or response.provider_id != _PROVIDER
         ):
             raise OCRUnavailable("Local OCR result failed validation")
+        lines = None
+        if line_boxes:
+            try:
+                lines = validate_lines(result.get("lines"), struct.unpack_from(">II", image, 16))
+                if "\n".join(line.text for line in lines) != result["text"]:
+                    raise ValueError("OCR layout text mismatch")
+            except (ValueError, struct.error) as exc:
+                raise OCRUnavailable("Local OCR returned invalid line layout") from exc
         return OCREvidence(
             text=result["text"], language=language,
-            image_sha256=result["image_sha256"],
+            image_sha256=result["image_sha256"], lines=lines,
         )

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-fQLYoV0J3tCw7O9+QRzbbX5VRnk2PW5Ytq3PEPtkbmI='; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>AURA: tek adımlı yerel işlem provası</title>
+<style>
+  body { font: 18px system-ui; margin: 2rem; background: #101926; color: #e6effc }
+  #reference { border: 2px solid #6f9bc2; padding: 1rem; width: min(230px, 85%) }
+  #reference[data-layout=genis] { width: min(500px, 85%); background: #153950 }
+  button { margin: .2rem; padding: .5rem; font: inherit }
+</style>
+<h1>Tek adımlı yerel işlem provası</h1>
+<p>Bu sayfa yalnız kendi örnek panelini değiştirir. Gerçek uygulama veya masaüstü erişimi yoktur.</p>
+<section id="reference" aria-label="Örnek panel" data-layout="normal">
+  <h2>Örnek panel</h2>
+  <p>Yerleşim: <strong id="state">Normal</strong></p>
+</section>
+<p><button id="prepare">Genişletmeyi incele</button>
+<button id="approve" disabled>Onayla ve paneli genişlet</button>
+<button id="cancel" disabled>Vazgeç</button></p>
+<p id="review" role="status">İşlem bekleniyor.</p>
+<p id="evidence">Başlangıç: normal.</p>
+<script>"use strict";
+const q = (id) => document.getElementById(id);
+const app = q("reference");
+const prepare = q("prepare");
+const approve = q("approve");
+const cancel = q("cancel");
+let pending = null;
+let consumed = false;
+
+function disarm() {
+  pending = null;
+  approve.disabled = cancel.disabled = true;
+  prepare.disabled = consumed;
+}
+
+prepare.addEventListener("click", (event) => {
+  if (!event.isTrusted || pending || consumed || app.dataset.layout !== "normal") return;
+  pending = Object.freeze({ before: app.dataset.layout, width: app.getBoundingClientRect().width });
+  prepare.disabled = true;
+  approve.disabled = cancel.disabled = false;
+  q("review").textContent = "Yalnız bu örnek panel: normal → geniş.";
+  q("evidence").textContent = "Önce: " + app.dataset.layout + ". Henüz değişiklik yok.";
+});
+
+cancel.addEventListener("click", (event) => {
+  if (!event.isTrusted || !pending) return;
+  disarm();
+  q("review").textContent = "Onay iptal edildi.";
+  q("evidence").textContent = "Sonra: " + app.dataset.layout + ". İşlem yapılmadı.";
+});
+
+// Disposable reference-app adapter: no target/selector or action input.
+function expandReferencePanelOnce(receipt) {
+  if (app.dataset.layout !== receipt.before || receipt.before !== "normal" ||
+      app.getBoundingClientRect().width !== receipt.width) return null;
+  app.dataset.layout = "genis";
+  q("state").textContent = "Geniş";
+  return {
+    before: receipt.before, after: app.dataset.layout,
+    changed: app.getBoundingClientRect().width > receipt.width,
+  };
+}
+
+approve.addEventListener("click", (event) => {
+  if (!event.isTrusted || !pending || consumed) return;
+  const receipt = pending;
+  consumed = true;
+  disarm(); // No retry even if the snapshot or postcondition fails.
+  const result = expandReferencePanelOnce(receipt);
+  if (!result) {
+    q("review").textContent = "Hedef değişti. İşlem durduruldu.";
+    return;
+  }
+  q("review").textContent = result.changed
+    ? "Onay kullanıldı. Başka işlem yapılamaz."
+    : "Panel değişikliği doğrulanamadı. İşlem durduruldu.";
+  q("evidence").textContent = "Önce: " + result.before + ". Sonra: " + result.after + ".";
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden || !pending) return;
+  disarm();
+  q("review").textContent = "Sekme gizlendi. Onay iptal edildi.";
+});
+</script>
+</html>

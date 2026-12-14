@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-QFe8s8lRK8PsijdGmPXJOhXHGL3tYlycs9KJOPrO+U0='; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>AURA: çevrimdışı form doldurma provası</title>
+<style>
+  body { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; font: 1.1rem system-ui; color: #edf4ff; background: #102032 }
+  label { display: block; margin: .5rem 0 }
+  input, select, button { margin: .3rem; padding: .5rem; font: inherit }
+  :focus-visible { outline: 3px solid #ffc85d; outline-offset: 3px }
+</style>
+<h1>Çevrimdışı form doldurma provası</h1>
+<p>Örnek iş: kitap teslimi için yerel görev taslağı. Gerçek dosya, hesap veya ağ erişimi yoktur.</p>
+<section aria-label="Örnek görev taslağı">
+  <label>Başlık <input id="title" maxlength="64"></label>
+  <label>Kategori <select id="category"><option value="">Seçilmedi</option><option value="is">İş</option><option value="kisisel">Kişisel</option></select></label>
+  <label>Tamamlandı <input id="done" type="checkbox"></label>
+</section>
+<button id="preview">Doldurmayı incele</button>
+<button id="apply" disabled>Onayla ve taslağı doldur</button>
+<button id="cancel" disabled>Vazgeç</button>
+<p id="status" role="status">Taslak değişmedi.</p>
+<dl id="review" aria-label="Önerilen değişiklikler"></dl>
+<script>"use strict";
+const q = (id) => document.getElementById(id);
+const fields = [q("title"), q("category"), q("done")];
+const proposed = Object.freeze(["Kütüphane kitabını iade et", "kisisel", false]);
+const inputNames = ["Başlık", "Kategori", "Tamamlandı"];
+const snapshot = () => [fields[0].value, fields[1].value, fields[2].checked];
+const same = (left, right) => left.every((value, i) => value === right[i]);
+const display = (value, i) => i === 1 ? ({is: "İş", kisisel: "Kişisel"}[value] || "Seçilmedi")
+  : i === 2 ? (value ? "Evet" : "Hayır") : (value || "Boş");
+let pending = null;
+let consumed = false;
+
+function disarm(message) {
+  pending = null;
+  q("preview").disabled = consumed;
+  q("apply").disabled = q("cancel").disabled = true;
+  q("status").textContent = message;
+  q("review").replaceChildren();
+}
+
+q("preview").addEventListener("click", (event) => {
+  if (!event.isTrusted || pending || consumed || document.hidden) return;
+  if (!same(snapshot(), ["", "", false])) {
+    disarm("Mevcut düzenlemeler korunuyor. Yalnız boş taslak doldurulabilir.");
+    return;
+  }
+  pending = Object.freeze(snapshot());
+  proposed.forEach((value, index) => {
+    const term = document.createElement("dt");
+    term.textContent = inputNames[index];
+    const change = document.createElement("dd");
+    change.textContent = display(pending[index], index) + " → " + display(value, index);
+    q("review").append(term, change);
+  });
+  q("preview").disabled = true;
+  q("apply").disabled = q("cancel").disabled = false;
+  q("status").textContent = "Üç alan önizleniyor. Henüz hiçbir alan değişmedi.";
+});
+
+q("apply").addEventListener("click", (event) => {
+  if (!event.isTrusted || !pending || consumed || document.hidden) return;
+  const before = pending;
+  if (!same(snapshot(), before)) {
+    disarm("Taslak değişti. Mevcut düzenlemelere dokunulmadı.");
+    return;
+  }
+  consumed = true;
+  fields[0].value = proposed[0];
+  fields[1].value = proposed[1];
+  fields[2].checked = proposed[2];
+  disarm(same(snapshot(), proposed)
+    ? "Örnek görev dolduruldu. Hiçbir veri kaydedilmedi veya gönderilmedi."
+    : "Taslak doğrulanamadı. İşlem durduruldu.");
+});
+q("cancel").addEventListener("click", (event) => {
+  if (event.isTrusted && pending) disarm("İşlem iptal edildi. Taslak değişmedi.");
+});
+for (const field of fields) field.addEventListener("input", () => {
+  if (pending) disarm("Taslak değişti. Mevcut düzenlemelere dokunulmadı.");
+});
+document.addEventListener("keydown", (event) => {
+  if (event.isTrusted && event.key === "Escape" && pending) disarm("İşlem iptal edildi. Taslak değişmedi.");
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && pending) disarm("Sekme gizlendi. Onay iptal edildi.");
+});
+</script>
+</html>
