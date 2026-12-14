@@ -1,6 +1,6 @@
 # AURA Central · Frankfurt Always Free · Resource Manager
 
-**A1 oluştu ama şifreli disk bağlantısı reddedildiyse:** [v4 disk bağlantısı kılavuzu](ATTACHMENT-RECOVERY.tr.md). Önce salt okunur kontrol; Apply yok.
+**A1 oluştu ama şifreli disk bağlantısı reddedildiyse:** [v5 disk bağlantısı kılavuzu](ATTACHMENT-RECOVERY.tr.md). Önce salt okunur kontrol; Apply yok.
 
 **Yarım kalan Apply için:** Yeni stack oluşturma. [Kurtarma kılavuzunu](RECOVERY.tr.md) izleyip **aynı stack’te yalnızca Plan** çalıştır.
 

@@ -1,4 +1,4 @@
-# Frankfurt v4 · kalan şifreli disk bağlantısı
+# Frankfurt v5 · kalan şifreli disk bağlantısı
 
 **Yalnız teşhis ve Plan. Üçüncü bir Apply denemesi yapma.** Mevcut A1,
 açılış diski, ayrı 50 GB veri diski ve ağ kaynaklarına dokunma. Bu ZIP,
@@ -21,7 +21,10 @@ python3 attachment_preflight.py --profile "$PROFILE" \
 Araç yalnız Oracle okumaları yapar: imaj/A1 eşleşmesi, PV ağ ve disk
 modları, şifreleme göstergeleri, aynı AD'de mevcut iki 50 GB disk,
 önceden bağlı olmayan veri diski ve boş aygıt yolu. JSON çıktısında
-OCID, anahtar veya ham API içeriği yoktur. Bir alan yoksa veya olumsuzsa
+OCID, anahtar veya ham API içeriği yoktur. Veri diski bağlantı listesi
+Frankfurt API'sine imzalı, salt okunur GET ile alınır. Başarı için tam
+`200 OK`, JSON dizi ve sayfalama başlığı bulunmayan başlık nesnesi gerekir.
+Boş stdout ve sayfalama, boş bağlantı listesi sayılmaz. Bir alan yoksa veya olumsuzsa
 uyumluluğu varsayma. **Tümü olumlu olsa bile önceki API reddini
 geçersiz kılmaz.**
 
@@ -56,10 +59,12 @@ Ben Oracle Support'a ulaşmadım.
 
 ## 3. Yalnız Plan: 1/0/0
 
-Mevcut stack'e v4 ZIP yüklenebilir. Destek açıkça doğrulanıncaya dek
+Mevcut stack'e v5 ZIP yüklenebilir. Destek açıkça doğrulanıncaya dek
 `acknowledge_pv_attachment_compatibility` **false** kalır ve Terraform
 bağlantıyı planlamayı durdurur. Destek doğrulanırsa önce yalnız
-**Plan** al ve o işin JSON'unu güncel, aynı stack'ten alınmış state
+**Plan** al. Advanced options altında **Refresh resource states before
+checking for differences** açık olsun. O işin JSON'unu aynı stack'ten
+Plan öncesi dışa aktarılmış güncel state
 ile kontrol et:
 
 ```bash
@@ -72,7 +77,11 @@ python3 review_plan.py tfplan.json --recovery-state existing-stack.tfstate \
 onaylanmış `--https` değerini kullan. Tek izin verilen ekleme
 `oci_core_volume_attachment.data`; yedi kaynak ve OCID aynı kalmalı.
 Şifreleme, kimlik veya aygıt değişikliği; VM güncelleme, reboot,
-replace; state drift; ilave disk ya da servis varsa dur. Sonuç ayrı
+replace; ilave disk ya da servis varsa dur. Tek izin verilen yenileme farkı
+aynı VM için önceki `false` → mevcut `true` PV aktarım şifrelemesi; bu
+dışarıda önceden yapılmış işlemin okunmasıdır. Plan VM kaynak işlemi
+`no-op` kalmalıdır. Diğer drift veya eski `false` state ve yenileme
+kanıtı bulunmaması reddedilir. State dosyasını elle düzenleme. Sonuç ayrı
 Apply yetkisi vermez. Mevcut 50+50 GB'a veya SKU'lara ek yoktur;
 hesap düzeyindeki gerçek maliyet bu denetimle garanti edilmez.
 

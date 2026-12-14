@@ -2,6 +2,7 @@
 """Read only: review initial or partial recovery plan JSON produced by terraform show -json."""
 import argparse
 import base64
+import copy
 import hashlib
 import re
 import ipaddress
@@ -201,10 +202,44 @@ def recovery_ids(state, attachment_only=False):
     return found
 
 
+INSTANCE = "oci_core_instance.aura"
+PV_FLAG = "is_pv_encryption_in_transit_enabled"
+
+
+def check_attachment_refresh(plan, state, current):
+    """Permit observing exactly one previously authorized console toggle, never applying it."""
+    vm = next(r for r in state["resources"] if r["type"] + "." + r["name"] == INSTANCE)
+    state_launch = vm["instances"][0]["attributes"]["launch_options"]
+    if len(state_launch) != 1 or any(state_launch[0].get(k) != "PARAVIRTUALIZED" for k in (
+            "network_type", "boot_volume_type", "remote_data_volume_type")):
+        raise ValueError("Kurtarma state VM başlatma bilgisi eksik veya PV modları değişmiş.")
+    old_flag = state_launch[0].get(PV_FLAG)
+    drift = plan.get("resource_drift", [])
+    if not drift and old_flag is True:
+        return
+    if old_flag is not False or len(drift) != 1:
+        raise ValueError("Kurtarma state ve yenilenen şifreleme durumu uyuşmuyor.")
+    entry = drift[0]
+    change = entry["change"]
+    before = change.get("before")
+    after = change.get("after")
+    if (entry.get("address") != INSTANCE or entry.get("mode") != "managed"
+            or entry.get("type") != "oci_core_instance" or entry.get("name") != "aura"
+            or entry.get("deposed") or entry.get("previous_address")
+            or change.get("actions") != ["update"] or change.get("importing")
+            or change.get("generated_config") or change.get("replace_paths")
+            or change.get("after_unknown") or not isinstance(before, dict) or after != current):
+        raise ValueError("Kurtarma için beklenmeyen veya bilinmeyen değişiklik.")
+    previous = copy.deepcopy(current)
+    previous["launch_options"][0][PV_FLAG] = False
+    if before != previous or len(current["launch_options"]) != 1 or current["launch_options"][0].get(PV_FLAG) is not True:
+        raise ValueError("Kurtarma için yalnız önceden onaylanmış PV şifreleme yenilemesi kabul edilir.")
+
+
 def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False, recovery_state=None, attachment_only=False):
     if not isinstance(plan.get("format_version"), str) or not plan["format_version"].startswith("1."):
         raise ValueError("Tanınmayan Terraform plan JSON biçimi.")
-    if plan.get("errored") or plan.get("complete") is False or plan.get("applyable") is False or plan.get("deferred_changes") or plan.get("resource_drift"):
+    if plan.get("errored") or plan.get("complete") is False or plan.get("applyable") is False or plan.get("deferred_changes") or (plan.get("resource_drift") and not attachment_only):
         raise ValueError("Başarısız, eksik, ertelenmiş veya drift içeren plan.")
     if plan.get("target_addrs") or plan.get("deferred_changes") or plan.get("action_invocations"):
         raise ValueError("Beklenmeyen hedef veya ek plan işlemi.")
@@ -262,6 +297,7 @@ def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False, 
         "Tek VNIC, beklenen public IP": len(inst["create_vnic_details"]) == 1 and (inst["create_vnic_details"][0]["assign_public_ip"] is True or inst["create_vnic_details"][0]["assign_public_ip"] == "true"),
     }
     if attachment_only:
+        check_attachment_refresh(plan, recovery_state, inst)
         launch = inst["launch_options"][0]
         if (launch.get("boot_volume_type") != "PARAVIRTUALIZED"
                 or launch.get("remote_data_volume_type") != "PARAVIRTUALIZED"

@@ -1,5 +1,8 @@
 import copy
 import unittest
+from unittest.mock import patch
+from subprocess import CompletedProcess
+from urllib.parse import parse_qs, urlsplit
 
 import attachment_preflight as check
 
@@ -28,14 +31,18 @@ class AttachmentPreflight(unittest.TestCase):
                 {"lifecycle-state": "ATTACHED", "instance-id": VM, "boot-volume-id": BOOT}],
             ("bv", "boot-volume", "get"): {**scope, "id": BOOT, "lifecycle-state": "AVAILABLE",
                                           "size-in-gbs": 50, "vpus-per-gb": 10},
-            ("compute", "volume-attachment", "list"): [],
+            ("raw-request",): {"status": "200 OK", "headers": {"opc-request-id": "fake"}, "data": []},
             ("compute", "device", "list-instance"): [{"name": check.DEVICE, "is-available": True}],
         }
         self.calls = []
 
     def inspect(self):
-        def get(*command):
+        def get(*command, envelope=False):
             self.calls.append(command)
+            if command[0] == "raw-request":
+                self.assertTrue(envelope)
+                return self.fixtures[command[:1]]
+            self.assertFalse(envelope)
             return self.fixtures[command[:3]]
         return check.inspect(get, VM, VOL, COMP, AD)
 
@@ -47,7 +54,12 @@ class AttachmentPreflight(unittest.TestCase):
         self.assertEqual(len(self.calls), 8)
         self.assertIn("--shape-name", self.calls[3])
         self.assertFalse(any(c in str(report) for c in (VM, VOL, BOOT)))
-        self.assertIn("--all", self.calls[-2])
+        raw = next(call for call in self.calls if call[0] == "raw-request")
+        self.assertEqual(raw[:4], ("raw-request", "--http-method", "GET", "--target-uri"))
+        target = urlsplit(raw[4])
+        self.assertEqual((target.scheme, target.netloc, target.path),
+                         ("https", "iaas.eu-frankfurt-1.oraclecloud.com", "/20160918/volumeAttachments"))
+        self.assertEqual(parse_qs(target.query), {"compartmentId": [COMP], "volumeId": [VOL]})
 
     def test_configured_true_does_not_override_null_image_capability(self):
         self.fixtures["compute", "image", "get"]["launch-options"]["is-pv-encryption-in-transit-enabled"] = None
@@ -68,11 +80,34 @@ class AttachmentPreflight(unittest.TestCase):
                 self.fixtures[key].update(update)
                 self.assertFalse(self.inspect()["observable_prerequisites_met"])
         self.fixtures = original
-        self.fixtures["compute", "volume-attachment", "list"] = [{"lifecycle-state": "ATTACHING"}]
+        self.fixtures["raw-request",]["data"] = [{"lifecycleState": "ATTACHING", "volumeId": VOL}]
         self.assertFalse(self.inspect()["observable_prerequisites_met"])
-        self.fixtures["compute", "volume-attachment", "list"] = []
+        self.fixtures["raw-request",]["data"] = []
         self.fixtures["compute", "device", "list-instance"] = []
         self.assertFalse(self.inspect()["observable_prerequisites_met"])
+
+    def test_strict_rest_envelope(self):
+        for bad in (
+            {}, {"status": "403 Forbidden", "headers": {}, "data": []},
+            {"status": "200 OK", "headers": {"Opc-Next-Page": "next"}, "data": []},
+            {"status": "200 OK", "headers": None, "data": []},
+            {"status": "200 OK", "headers": {}, "data": ""},
+            {"status": "200 OK", "headers": {}, "data": {}},
+            {"status": "200 OK", "headers": {}, "data": [{"lifecycleState": "DETACHED"}]},
+        ):
+            with self.subTest(bad=bad):
+                self.fixtures["raw-request",] = bad
+                with self.assertRaises(ValueError):
+                    self.inspect()
+
+    def test_cli_blank_or_malformed_stdout_is_never_an_empty_list(self):
+        for raw in (b"", b"not-json"):
+            with self.subTest(raw=raw), patch("tenancy_preflight.shutil.which", return_value="/oci"), patch(
+                    "tenancy_preflight.subprocess.run", return_value=CompletedProcess([], 0, stdout=raw)) as run:
+                with self.assertRaises(ValueError):
+                    check.list_attachment_rows(check.cli("OWNER"), COMP, VOL)
+                self.assertIn("--no-retry", run.call_args.args[0])
+                self.assertNotIn("--query", run.call_args.args[0])
 
 
 if __name__ == "__main__":

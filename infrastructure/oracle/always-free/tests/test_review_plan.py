@@ -104,6 +104,8 @@ def recovery(attachment_only=False):
         inst["after"]["launch_options"][0].update(boot_volume_type="PARAVIRTUALIZED",
                                                   remote_data_volume_type="PARAVIRTUALIZED")
         value["variables"] = {"acknowledge_pv_attachment_compatibility": {"value": True}}
+        next(r for r in raw["resources"] if r["type"] == "oci_core_instance")[
+            "instances"][0]["attributes"]["launch_options"] = copy.deepcopy(inst["after"]["launch_options"])
     for entry in value["configuration"]["root_module"]["resources"]:
         change = row(value, entry["address"])
         for attr, exp in entry["expressions"].items():
@@ -203,6 +205,40 @@ class PlanReview(unittest.TestCase):
                                                       "mode": "managed", "change": {"actions": ["create"]}})
                 else:
                     attachment["after"]["is_pv_encryption_in_transit_enabled"] = False
+                with self.assertRaises(ValueError):
+                    review.check(value, **KW, recovery_state=raw, attachment_only=True)
+
+    def test_attachment_refresh_accepts_only_observing_the_console_toggle(self):
+        for kind in ("valid", "other-drift", "reversed", "wrong-id", "unknown", "changed-vm", "stale-no-refresh", "extra-reboot-field"):
+            with self.subTest(kind=kind):
+                value, raw = recovery(attachment_only=True)
+                vm = row(value, "oci_core_instance.aura")
+                state_vm = next(r for r in raw["resources"] if r["type"] == "oci_core_instance")
+                state_vm["instances"][0]["attributes"]["launch_options"][0][review.PV_FLAG] = False
+                after = copy.deepcopy(vm["after"])
+                before = copy.deepcopy(after)
+                before["launch_options"][0][review.PV_FLAG] = False
+                drift_change = {"actions": ["update"], "before": before, "after": after, "after_unknown": {}}
+                entry = {"mode": "managed", "type": "oci_core_instance", "name": "aura",
+                         "address": "oci_core_instance.aura", "change": drift_change}
+                value["resource_drift"] = [entry]
+                if kind == "valid":
+                    review.check(value, **KW, recovery_state=raw, attachment_only=True)
+                    continue
+                if kind == "other-drift":
+                    value["resource_drift"].append(copy.deepcopy(entry))
+                elif kind == "reversed":
+                    drift_change["before"], drift_change["after"] = after, before
+                elif kind == "wrong-id":
+                    before["id"] += "wrong"
+                elif kind == "unknown":
+                    drift_change["after_unknown"] = {"launch_options": True}
+                elif kind == "changed-vm":
+                    vm["actions"] = ["update"]
+                elif kind == "stale-no-refresh":
+                    value["resource_drift"] = []
+                else:
+                    before["display_name"] = "unreviewed"
                 with self.assertRaises(ValueError):
                     review.check(value, **KW, recovery_state=raw, attachment_only=True)
 
