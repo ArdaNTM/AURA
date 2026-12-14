@@ -2,8 +2,11 @@ import copy
 import hashlib
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "model_factory"))
 
 from a10_compare import MIXED_PROBE_SHA, REFERENCE, REV, compare, load
 
