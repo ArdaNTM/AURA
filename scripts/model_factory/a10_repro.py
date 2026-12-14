@@ -371,7 +371,7 @@ def main():
         def cancel(_signum,_frame):raise KeyboardInterrupt("Operatör iptal etti.")
         signal.signal(signal.SIGTERM,cancel)
         try:
-            result=suite(x,deadline)
+            result=g.run_with_unchanged_host(lambda: suite(x,deadline),uuid=x.gpu_uuid,deadline=deadline)
         except (ValueError,OSError,KeyboardInterrupt,subprocess.SubprocessError) as e:
             result=dict(status="bounded_512_reproducibility_blocked",error=str(e),billed_cost_usd=None,quality_acceptance=False,production_acceptance=False)
         finally: signal.signal(signal.SIGTERM,previous)
@@ -379,7 +379,7 @@ def main():
         if result["status"].endswith("_passed"):
             result["suite_wall_non_padding_tokens_per_second"]=result["non_padding_tokens"]/elapsed
         result.update(current,profile=x.profile,elapsed_seconds_including_setup_and_evidence=elapsed,
-                      comparison_receipt_version=1,gpu_uuid=x.gpu_uuid,
+                      comparison_receipt_version=2,gpu_uuid=x.gpu_uuid,
                       approval_reference=x.approval_reference,dataset_sha256=x.dataset_sha256,
                       provider_claim="operator supplied; no cloud API attestation")
         with (x.run_root/"a10-repro-receipt.json").open("x",encoding="utf-8") as f:

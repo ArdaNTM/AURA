@@ -26,6 +26,52 @@ MAX_GAP = 1.0
 APPROVAL = "approved-isolated-oracle-a10-fit"
 
 
+DRIVER = re.compile(r"[0-9]{2,4}(?:\.[0-9]{1,3}){1,2}\Z", re.ASCII)
+PCI_BUS = re.compile(r"[0-9a-f]{8}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]\Z", re.ASCII)
+DEVICE_UUID = re.compile(r"GPU-[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z", re.ASCII)
+
+
+def read_host_identity(smi, uuid, *, invoke=subprocess.run):
+    """Observe driver and PCI identity without starting CUDA or allocating memory."""
+    out = invoke([str(smi), "-i", uuid,
+                  "--query-gpu=uuid,name,driver_version,pci.bus_id",
+                  "--format=csv,noheader,nounits"],
+                 capture_output=True, text=True, timeout=SAMPLE_TIMEOUT, check=True)
+    rows = list(csv.reader(out.stdout.splitlines(), skipinitialspace=True))
+    if len(rows) != 1 or len(rows[0]) != 4:
+        raise ValueError("Tek ve kesin A10 sürücü kimliği alınamadı.")
+    rid, name, driver, pci = (x.strip() for x in rows[0])
+    identity = dict(gpu_uuid=rid, driver_version=driver, pci_bus_id=pci.lower())
+    if rid != uuid or name != "NVIDIA A10" or not valid_host_identity(identity, uuid):
+        raise ValueError("NVIDIA A10 veya sürücü kimliği doğrulanamadı.")
+    return identity
+
+
+def valid_host_identity(identity, uuid):
+    return (type(identity) is dict and set(identity) == {"gpu_uuid", "driver_version", "pci_bus_id"}
+            and all(type(value) is str for value in identity.values())
+            and bool(DEVICE_UUID.fullmatch(identity["gpu_uuid"])) and identity["gpu_uuid"] == uuid
+            and bool(DRIVER.fullmatch(identity["driver_version"]))
+            and bool(PCI_BUS.fullmatch(identity["pci_bus_id"])))
+
+
+def run_with_unchanged_host(work, *, uuid, deadline, observe=read_host_identity, clock=time.monotonic):
+    def identity():
+        if deadline - clock() <= SAMPLE_TIMEOUT:
+            raise TimeoutError("A10 sürücü doğrulaması için süre doldu.")
+        value = observe(Path("/usr/bin/nvidia-smi"), uuid)
+        if not valid_host_identity(value, uuid) or clock() >= deadline:
+            raise ValueError("A10 sürücü kimliği onay penceresinde doğrulanamadı.")
+        return value
+
+    before = identity()
+    result = work()
+    after = identity()
+    if before != after:
+        raise ValueError("A10 sürücü veya PCI kimliği benchmark sırasında değişti.")
+    return dict(result, gpu_host_identity=before)
+
+
 def parse_sample(raw, uuid):
     rows = list(csv.reader(raw.splitlines(), skipinitialspace=True))
     if len(rows) != 1 or len(rows[0]) != 6:
