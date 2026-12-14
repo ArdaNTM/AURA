@@ -1,3 +1,5 @@
+import LocalProductCamera from "./LocalProductCamera";
+import LocalVisualDiff from "./LocalVisualDiff";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { getCapabilityCenter, getContinuousEvolutionStatus, getSelfPatches, getPendingApprovals,
   type CapabilityCenterResponse, type ContinuousEvolutionStatus, type SelfPatchReview, type PendingApproval } from "../api/client";
@@ -80,7 +82,11 @@ export default function SystemDrawer({ open, onClose, startSection, sections }: 
         </section>
         {tabs.filter(([id]) => id !== "system").map(([id, label]) => (
           <section key={id} id={"aura-drawer-section-" + id} aria-label={label}
-            className="astral-drawer-section" hidden={section !== id}>{sections[id]}</section>
+            className="astral-drawer-section" hidden={section !== id}>
+              {id === "image" && section === id && <LocalProductCamera />}
+              {sections[id]}
+              {id === "image" && section === id && <LocalVisualDiff />}
+            </section>
         ))}
       </div>
     </dialog>

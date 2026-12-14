@@ -369,3 +369,83 @@ def test_benchmark_model_lookup_is_offline_and_requires_tokenizer(monkeypatch, t
     (model_dir / "tokenizer.json").write_text("{}")
     checker._load_model("cpu", "int8", local_files_only=True)
     assert called[-1] == ("load", str(model_dir))
+
+
+def test_speech_inline_returns_only_to_requester_without_legacy_event():
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from aura_core.application.full_duplex_session import EventBusAudioPlayer
+    from aura_core.application.speech_api import router, authenticated_principal
+    from aura_core.kernel.events import EventBus
+
+    audio = {"audio_base64": "UklGRg==", "mime_type": "audio/wav"}
+    spoken = []
+
+    class LocalSynth:
+        async def synthesize(self, text, *, session_id):
+            spoken.append((text, session_id))
+            return audio
+
+    app = FastAPI()
+    app.include_router(router)
+    app.dependency_overrides[authenticated_principal] = lambda: "test-local"
+    bus = EventBus()
+    bus.subscribe("*", lambda event: None)
+    app.state.speech_session_manager = FullDuplexSessionManager(
+        recognizer=Recognizer(), synthesizer=LocalSynth(),
+        player=EventBusAudioPlayer(bus),
+    )
+    broadcasts = []
+    bus.subscribe("SpeechAudioReady", lambda event: broadcasts.append(dict(event.payload)))
+    body = {"session_id": "valid", "text": "Türkçe ses", "confirmed": True}
+    with TestClient(app) as client:
+        assert client.post("/api/speech/sessions", json=body).status_code == 200
+        inline = {**body, "return_audio": True}
+        assert client.post("/api/speech/sessions/speak", json={**inline, "confirmed": False}).status_code == 409
+        assert client.post("/api/speech/sessions/speak", json={**inline, "session_id": "wrong"}).status_code == 404
+        assert client.post("/api/speech/sessions/speak", json={**inline, "return_audio": "true"}).status_code == 422
+        assert not spoken
+        result = client.post("/api/speech/sessions/speak", json=inline)
+        assert result.status_code == 200
+        assert result.headers["Cache-Control"] == "no-store"
+        assert result.json()["audio"] == audio
+        assert spoken == [(body["text"], "valid")]
+        while asyncio.run(bus.dispatch_once()):
+            pass
+        assert not broadcasts
+        # The older path still uses SSE and receives no audio body.
+        result = client.post("/api/speech/sessions/speak", json=body)
+        assert result.status_code == 200 and "audio" not in result.json()
+        assert asyncio.run(bus.dispatch_once())
+        assert broadcasts == [{"session_id": "valid", **audio}]
+        audio["audio_base64"] = "!" * 16_000_001
+        assert client.post("/api/speech/sessions/speak", json=inline).status_code == 502
+
+
+def test_session_preparation_cannot_leave_microphone_session_after_disconnect():
+    class WarmingRecognizer:
+        def __init__(self):
+            self.calls = 0
+
+        async def prepare_session(self):
+            self.calls += 1
+            return True
+
+    async def scenario():
+        recognizer = WarmingRecognizer()
+        session = FullDuplexSessionManager(
+            recognizer=recognizer, synthesizer=Synthesizer(), player=Player(),
+        )
+
+        async def disconnected():
+            return True
+
+        with pytest.raises(RuntimeError, match="bağlantı kapandı"):
+            await session.start("old", disconnected=disconnected)
+        assert session.snapshot().state == "idle"
+        assert not session.snapshot().session_id
+        assert (await session.start("new")).session_id == "new"
+        assert (await session.start("new")).session_id == "new"
+        assert recognizer.calls == 2
+
+    asyncio.run(scenario())

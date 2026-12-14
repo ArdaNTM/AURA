@@ -1,7 +1,10 @@
 import { useEffect, useRef } from "react";
 
-import { AuraApiError, respondAsAssistant, synthesizeLocalSpeech } from "./api/client";
+import { AuraApiError, respondAsAssistant, streamAssistantResponse, synthesizeLocalSpeech } from "./api/client";
 import { OrderedAudioPlayback } from "./voice/orderedAudioPlayback";
+import { playIncrementalSpeech } from "./voice/prefetchSpeech";
+import { IncrementalSpeechQueue } from "./voice/incrementalSpeech";
+import type { ModelTurnOutcome } from "./voice/modelTextTiming";
 
 /** Speech text is presentation-only; untrusted research/tool evidence is untouched. */
 export function normalizeSpeechText(text: string): string {
@@ -44,76 +47,141 @@ type AuraJarvisBridgeProps = {
   directive?: string;
   researchOutput?: unknown;
   requestId?: number;
+  replyId?: string | null;
   onStatus?: (
     status: "processing" | "ready" | "speaking" | "error",
     errorMessage?: string,
     degraded?: boolean,
   ) => void;
-  speakThroughSession?: (text: string) => Promise<boolean>;
+  speakThroughSession?: (segments: AsyncIterable<string>, signal: AbortSignal) => Promise<boolean>;
   sessionActive?: boolean;
   enableSpeech?: boolean;
+  shortReviewed?: boolean;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
-  onDelta?: (delta: string) => void;
+  onDelta?: (delta: string, replyId: string | null) => void;
+  onTurnEnd?: (replyId: string, outcome: ModelTurnOutcome) => void;
 };
 
 export default function AuraJarvisBridge({
   directive,
   researchOutput,
   requestId = 0,
+  replyId = null,
   onStatus,
   speakThroughSession,
   sessionActive = false,
   enableSpeech = false,
   history = [],
+  shortReviewed = false,
   onDelta,
+  onTurnEnd,
 }: AuraJarvisBridgeProps) {
-  const latest = useRef({ directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta });
-  latest.current = { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta };
+  const latest = useRef({ directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, history, onDelta, replyId, onTurnEnd });
+  latest.current = { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, history, onDelta, replyId, onTurnEnd };
   useEffect(() => {
-    const { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta } = latest.current;
+    const { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, history, onDelta, replyId, onTurnEnd } = latest.current;
     if (requestId <= 0 || !directive?.trim()) return;
 
     const abort = new AbortController();
+    const speechAbort = new AbortController();
+    const queue = new IncrementalSpeechQueue(text => speechChunks(text, 420));
+    const stopSpeech = () => {
+      queue.cancel();
+      speechAbort.abort();
+      playback.cancel();
+    };
     let cancelled = false;
     const playback = new OrderedAudioPlayback();
+    let settled = false;
+    const settle = (outcome: ModelTurnOutcome) => {
+      if (settled) return;
+      settled = true;
+      if (replyId) onTurnEnd?.(replyId, outcome);
+    };
     const bargeIn = () => {
       cancelled = true;
       abort.abort();
-      playback.cancel();
+      stopSpeech();
+      settle("cancelled");
       onStatus?.("ready");
     };
-    const mute = () => playback.cancel();
+    const mute = () => stopSpeech();
     window.addEventListener("aura:voice-barge-in", bargeIn);
     window.addEventListener("aura:voice-mute", mute);
     const run = async () => {
       onStatus?.("processing");
       let inferred = false;
+      let completed = false;
       try {
-        const result = await respondAsAssistant(directive.trim(), researchOutput, history, abort.signal);
-        if (cancelled) return;
-        if (result.degraded) {
-          onStatus?.("error", "LLM OFFLINE / DEGRADED", true);
-          return;
-        }
-        if (!result.assistant_reply?.trim()) throw new Error("Yerel model boş yanıt üretti.");
-        inferred = true;
-        onDelta?.(result.assistant_reply);
-        if (enableSpeech && latest.current.enableSpeech) {
-          for (const segment of speechChunks(result.assistant_reply, 420)) {
-            if (cancelled) return;
-            if (!latest.current.enableSpeech) break;
-            if (sessionActive && speakThroughSession) {
-              if (!await speakThroughSession(segment)) throw new Error("Ses oturumu kapandı.");
-            } else {
-              const audio = await synthesizeLocalSpeech(segment);
-              if (cancelled) return;
-              if (!latest.current.enableSpeech) break;
+        const isSpeechEnabled = () => !cancelled && latest.current.enableSpeech;
+        let speechError: unknown = null;
+        const speak = async () => {
+          if (sessionActive && speakThroughSession) {
+            if (!await speakThroughSession(queue, speechAbort.signal) && !speechAbort.signal.aborted) {
+              throw new Error("Ses oturumu kapandı.");
+            }
+          } else {
+            await playIncrementalSpeech(queue, synthesizeLocalSpeech, (audio, onStarted) => {
               const bytes = Uint8Array.from(atob(audio.audio_base64), ch => ch.charCodeAt(0));
-              await playback.enqueue(new Blob([bytes], { type: audio.mime_type }), () => onStatus?.("speaking"));
+              return playback.enqueue(new Blob([bytes], { type: audio.mime_type }), () => {
+                if (speechAbort.signal.aborted || !isSpeechEnabled()) return;
+                onStatus?.("speaking");
+                onStarted();
+              });
+            }, speechAbort.signal, isSpeechEnabled);
+          }
+        };
+        const speaking = enableSpeech && isSpeechEnabled() && !speechAbort.signal.aborted
+          ? speak().catch(error => {
+              speechError = error;
+              stopSpeech();
+            })
+          : undefined;
+        let shortSpeech = "";
+        const accept = (delta: string) => {
+          if (cancelled || !delta) return;
+          if (delta.trim()) inferred = true;
+          onDelta?.(delta, replyId);
+          if (speaking && shortReviewed) shortSpeech += delta;
+          else if (speaking) queue.push(delta);
+        };
+        let legacy = !enableSpeech && !shortReviewed;
+        let truncated = false;
+        if (!legacy) {
+          try {
+            const terminal = await streamAssistantResponse(directive.trim(), researchOutput, accept, abort.signal, history, shortReviewed);
+            truncated = shortReviewed ? terminal.finish_reason !== "stop" : terminal.finish_reason === "length";
+          } catch (error) {
+            // Old Core can lack the streaming route. Never retry a rejected
+            // model request or replay a turn after receiving any content.
+            if (!shortReviewed && !cancelled && !inferred && error instanceof AuraApiError && [404, 405].includes(error.status)) {
+              legacy = true;
+            } else {
+              throw error;
             }
           }
         }
-        if (!cancelled) onStatus?.("ready");
+        if (legacy && !cancelled) {
+          const result = await respondAsAssistant(directive.trim(), researchOutput, history, abort.signal);
+          if (cancelled) return;
+          if (result.degraded) {
+            onStatus?.("error", "LLM OFFLINE / DEGRADED", true);
+            return;
+          }
+          accept(result.assistant_reply ?? "");
+        }
+        if (cancelled) return;
+        const limitMessage = shortReviewed ? "Kısa yanıt yarıda kaldı. İstersen metni normal yanıt için yeniden gönder." : "Model yanıtı token sınırında kesildi. AURA_MAX_TOKENS değerini artırın.";
+        if (!inferred) throw new Error(truncated ? limitMessage : "Yerel model boş yanıt üretti.");
+        if (!truncated && shortSpeech) queue.push(shortSpeech);
+        queue.finish({ truncated });
+        await speaking;
+        if (truncated) throw new Error(limitMessage);
+        if (speechError && !cancelled) throw speechError;
+        if (!cancelled) {
+          completed = true;
+          onStatus?.("ready");
+        }
       } catch (error) {
         if (!cancelled) {
           const degraded = !inferred && error instanceof AuraApiError && error.status === 503;
@@ -122,6 +190,8 @@ export default function AuraJarvisBridge({
           onStatus?.("error", message, degraded);
         }
       } finally {
+        stopSpeech();
+        settle(cancelled ? "cancelled" : completed ? "complete" : "failed");
         await playback.close().catch(() => undefined);
       }
     };
@@ -131,7 +201,8 @@ export default function AuraJarvisBridge({
       window.removeEventListener("aura:voice-mute", mute);
       cancelled = true;
       abort.abort();
-      playback.cancel();
+      stopSpeech();
+      settle("cancelled");
       void playback.close().catch(() => undefined);
     };
   }, [requestId]);
