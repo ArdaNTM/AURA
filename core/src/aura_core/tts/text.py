@@ -10,6 +10,13 @@ import re
 import unicodedata
 
 
+# Local speech engines can announce pictogram names ("ağzı açık gülme")
+# verbatim. Omit pictograms without deleting ordinary mathematical notation,
+# currency, Turkish characters, or the digit in an emoji-style keycap.
+_SPOKEN_PICTOGRAMS = re.compile(r"[\U0001f1e6-\U0001f1ff\U0001f300-\U0001faff\u2600-\u26ff\u2700-\u27bf]")
+_EMOJI_FORMAT = re.compile(r"[\ufe0e\ufe0f\u20e3]")
+
+
 def clean_for_speech(source: str) -> str:
     text = source[:16000]
     # Decode bounded nested HTML escapes *before* filtering markup and URLs:
@@ -32,5 +39,7 @@ def clean_for_speech(source: str) -> str:
     text = re.sub(r"<[^>]*>", " ", text)
     text = re.sub(r"\[\^?\d+\]|\[kaynak\s*\d+\]", " ", text, flags=re.I)
     text = re.sub(r"[*#`~_]+", " ", text)
+    text = _EMOJI_FORMAT.sub("", text)
+    text = _SPOKEN_PICTOGRAMS.sub(" ", text)
     text = re.sub(r"\s+([,.!?;:])", r"\1", text)
     return re.sub(r"\s+", " ", text).strip()
