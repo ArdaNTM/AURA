@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import stat
 import tempfile
 
@@ -239,6 +240,43 @@ def export_workspace(source: Path, workspace: Path, draft: Path, *,
             "patch_sha256": hashlib.sha256(patch.encode("utf-8")).hexdigest(), "patch": patch}
 
 
+REVIEW_DECISIONS = ("no_findings", "changes_requested", "deferred")
+
+
+def _handoff_digest(handoff: dict[str, str | int]) -> str:
+    payload = json.dumps(handoff, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def review_disposition(handoff: dict[str, str | int], decision: str) -> dict[str, str | int]:
+    if decision not in REVIEW_DECISIONS:
+        raise PatchRejected("Unknown review disposition")
+    return {"version": 1, "status": "review_disposition_only", "decision": decision,
+            "handoff_sha256": _handoff_digest(handoff)}
+
+
+def compare_disposition(handoff: dict[str, str | int], raw: bytes) -> dict[str, str | int]:
+    """Bind the returned opinion to the independently reverified local snapshot."""
+    try:
+        if len(raw) > 1024:
+            raise ValueError("oversized")
+
+        def unique(pairs):
+            obj = dict(pairs)
+            if len(obj) != len(pairs):
+                raise ValueError("duplicate keys")
+            return obj
+
+        receipt = json.loads(raw.decode("ascii"), object_pairs_hook=unique)
+        if not isinstance(receipt, dict) or type(receipt.get("version")) is not int:
+            raise ValueError("invalid shape")
+        expected = review_disposition(handoff, receipt.get("decision"))
+        if receipt != expected:
+            raise ValueError("snapshot mismatch")
+    except (ValueError, RecursionError):
+        raise PatchRejected("Disposition is invalid or does not match this review snapshot") from None
+    return {**expected, "status": "snapshot_matched_opinion_only"}
+
 def rollback_workspace(source: Path, workspace: Path, draft: Path, *,
                        expected_base: str, expected_id: str, expected_tree: str) -> dict[str, str]:
     """Reverse only the exact reviewed staged change in its disposable clone."""
@@ -268,18 +306,29 @@ def main() -> int:
     mode.add_argument("--rollback-checkout", type=Path, help="Reverse the exact approved stage in a disposable clone")
     mode.add_argument("--export-checkout", type=Path,
                       help="Print portable review-only JSON from the exact staged clone")
+    opinion = parser.add_mutually_exclusive_group()
+    opinion.add_argument("--record-review-disposition", choices=REVIEW_DECISIONS,
+                         help="Return a snapshot-bound opinion only, not approval")
+    opinion.add_argument("--compare-review-disposition", action="store_true",
+                         help="Compare one limited disposition from stdin, not an authorization check")
     parser.add_argument("--expected-staged-tree", help="Exact preparation tree for export or rollback")
     parser.add_argument("--draft", type=Path, required=True)
     parser.add_argument("--expected-base", required=True)
     parser.add_argument("--approve-draft-id", required=True,
                         help="Full digest explicitly selected after human review; not a signed receipt")
     args = parser.parse_args()
+    if (args.record_review_disposition or args.compare_review_disposition) and args.export_checkout is None:
+        parser.error("Disposition requires --export-checkout")
     if args.export_checkout is not None:
         if not args.expected_staged_tree:
             parser.error("--export-checkout requires --expected-staged-tree")
         handoff = export_workspace(Path(__file__).resolve().parents[2], args.export_checkout, args.draft,
                                    expected_base=args.expected_base, expected_id=args.approve_draft_id,
                                    expected_tree=args.expected_staged_tree)
+        if args.record_review_disposition:
+            handoff = review_disposition(handoff, args.record_review_disposition)
+        elif args.compare_review_disposition:
+            handoff = compare_disposition(handoff, sys.stdin.buffer.read(1025))
         print(json.dumps(handoff, ensure_ascii=True, sort_keys=True))
         return 0
     if args.rollback_checkout is not None:

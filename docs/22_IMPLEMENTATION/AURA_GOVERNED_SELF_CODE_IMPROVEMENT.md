@@ -325,3 +325,14 @@ varsa çıktı üretilmez. Kayıt yalnızca inceleme verisidir: özeti bütünl�
 kontrolüdür, imza veya sahip onayı değildir. Diff kaynak kodu içerdiği için
 yalnız yetkili alıcıyla paylaşılmalıdır. Komut dosya değişikliğini uygulamaz,
 aday kodu/test çalıştırmaz veya ağa bağlantı kurmaz.
+
+Bağımsız bir inceleme sonucunu aynı değişiklikle eşleştirmek için iki taraf da
+hazırlama makbuzuyla yukarıdaki komutu kullanabilir. İnceleyen,
+`--record-review-disposition changes_requested` ekler; diğer değerler
+`no_findings` ve `deferred`. Çıkan JSON yalnızca varsa bulgu durumunu ve tam
+inceleme kaydının özetini içerir, yamayı tekrar içermez. Teslim alan, kendi
+doğrulanmış çalışma kopyasında aynı komuta `--compare-review-disposition`
+ekler ve dönen JSON'u standart girdiye verir. Başka taslağa veya ağaca ait
+kayıt reddedilir. Eşleşme, **aynı içeriğe ait görüş** demektir; inceleyicinin
+kimliğini doğrulamaz, değişiklik yetkisi vermez, testi veya Owner onayını
+atlamaz. Görüşü yalnızca güvenilir ve önceden yetkilendirilmiş kanaldan kabul et.

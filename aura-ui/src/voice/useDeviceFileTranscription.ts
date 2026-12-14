@@ -33,7 +33,7 @@ export function useDeviceFileTranscription() {
   const [glossary, setGlossary] = useState("");
   const [microphoneAllowed, setMicrophoneAllowed] = useState(false);
   const [livePreview, setLivePreview] = useState<string | null>(null);
-  const [previewMode, setPreviewMode] = useState(false);
+  const [previewMode, setPreviewMode] = useState<false | "single" | "segments">(false);
   const microphone = useDeviceMicrophone();
   const cancelMicrophone = microphone.cancel;
   const [file, setFile] = useState<File | null>(null);
@@ -167,20 +167,23 @@ export function useDeviceFileTranscription() {
     }, choose, pauseStop, false, manualHold);
   }
 
-  // The keyboard/click action authorizes one preview, not repeated uploads or chat.
-  function startPreview(key: string, getCurrentKey: () => string) {
+  // Each trusted gesture selects an explicit, bounded disclosure budget.
+  function startPreview(key: string, getCurrentKey: () => string, segmented = false) {
     if (!available || !microphoneAllowed || file || review !== null || conversion.current ||
         microphone.phase !== "idle" || document.hidden || !DEVICE_KEY.test(key) || getCurrentKey() !== key) return;
-    setPreviewMode(true);
+    setPreviewMode(segmented ? "segments" : "single");
+    let pending = false;
+    let exhausted = false;
     setLivePreview(null);
     void microphone.start(async signal => {
       const current = await transcriptionStatus(key, signal);
       return current?.microphone === true && !signal.aborted && getCurrentKey() === key;
     }, choose, false, false, false, (recording, signal) => {
-      if (signal.aborted || document.hidden || getCurrentKey() !== key) return;
+      if (signal.aborted || document.hidden || getCurrentKey() !== key || pending || exhausted) return;
+      pending = true;
       void (async () => {
         const bounded = new AbortController();
-        const abort = () => bounded.abort();
+        const abort = () => { exhausted = true; bounded.abort(); };
         signal.addEventListener("abort", abort, { once: true });
         const timer = setTimeout(abort, 5000);
         const active = () => !bounded.signal.aborted && !document.hidden && getCurrentKey() === key;
@@ -198,14 +201,15 @@ export function useDeviceFileTranscription() {
           if (!record(result) || Object.keys(result).length !== 1 || typeof result.text !== "string"
               || !result.text.trim() || result.text.length > MAX_DRAFT || result.text.includes(key)
               || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(result.text)) throw new Error("response");
-          setLivePreview(result.text);
-        } catch { if (active()) setLivePreview(""); }
+          setLivePreview(previous => [previous, result.text].filter(Boolean).join(" ").slice(0, MAX_DRAFT));
+        } catch { if (active()) setLivePreview(previous => previous ?? ""); }
         finally {
+          pending = false;
           clearTimeout(timer);
           signal.removeEventListener("abort", abort);
         }
       })();
-    });
+    }, segmented ? 3 : 1);
   }
 
   function listenForReview(key: string, getCurrentKey: () => string) {

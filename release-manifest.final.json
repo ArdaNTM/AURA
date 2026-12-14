@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T04:41:09.765124+00:00",
-  "git_commit": "040a3bf2735a8f2265bafc3c327c6a61d43626ba",
+  "generated_at": "2026-12-14T05:08:18.052401+00:00",
+  "git_commit": "aa07b67fa17e40532d865271dab6c562e71b15d1",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:eff76d97672eca97d4b5c7ada776c1dd97f2c09048793401827b7bfffd4e9e62",
+  "release_digest": "sha256:8ec19aebac896a44fd95ac1eb4bd689c0728b383d264922d1ecd414ab0a871de",
   "file_count": 741,
   "files": [
     {
@@ -422,7 +422,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "70ea165d122221e97e6a24cdb4478fa930fb8e37b72d4ac8639c92ec936927d9"
+      "sha256": "1b447a05217d33d51b7626666b4aecb8368c7b5eba2dc54e50cae032175b16d9"
     },
     {
       "path": "aura-ui/src/DeviceDataExport.tsx",
@@ -750,11 +750,11 @@
     },
     {
       "path": "aura-ui/src/voice/useDeviceFileTranscription.ts",
-      "sha256": "21c0b8103db7d269be87624f55f35895a5dc5e3d7abb1c15fcbe9959fd0bc48d"
+      "sha256": "c0067529889a1a8c4b75595814f9e9e4519dbd33ab0d2eb2807f152d7b849024"
     },
     {
       "path": "aura-ui/src/voice/useDeviceMicrophone.ts",
-      "sha256": "753fa5ba37f38f84875b49713bf24895dfc683dd34b7d985268d738ca49b66b2"
+      "sha256": "ce4cf8f5a08bd7711857a083ba0cfa886550a5c15ca104580121d237328c9b92"
     },
     {
       "path": "aura-ui/src/voice/useDeviceReplyAudio.ts",
@@ -1074,7 +1074,7 @@
     },
     {
       "path": "core/scripts/stage_self_patch.py",
-      "sha256": "2c1765b3e262f2855b6e5db1473a73e47688108cd103b81a1d552b4e5a232142"
+      "sha256": "2cde9885d5ab9900c572273df6be115da35d8403918b885d3cb2aba418e2659b"
     },
     {
       "path": "core/scripts/start_owner_control_plane.py",
@@ -2826,7 +2826,7 @@
     },
     {
       "path": "core/tests/test_self_patch_review.py",
-      "sha256": "0688a270570acc332d4aa71448ea21ba21d552c9e84e4a6445eb2df9fdeabd97"
+      "sha256": "1d9d5eba6fa9df2153107807c3c851a81de44bee7b95212e348674963efe5c5a"
     },
     {
       "path": "core/tests/test_startup_responsiveness.py",
@@ -2842,7 +2842,7 @@
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_GOVERNED_SELF_CODE_IMPROVEMENT.md",
-      "sha256": "0114480df613c45abfb5a59bc64d8ffbd559c49bcd4fd7982da7b9a5d7f6234d"
+      "sha256": "d01c1c985c5ff84d56977765d94f6e01a05e77ae20ceb76b7e9ba4010715ac3b"
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_JARVIS_LOCAL_SUBSYSTEMS.md",

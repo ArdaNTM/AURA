@@ -132,12 +132,13 @@ def main():
         try:
             script = "device-live-transcript-browser.cjs" if server.live else "device-barge-in-browser.cjs"
             subprocess.run(["node", str(ROOT / "aura-ui/tests" / script)],
-                           env={**os.environ, "URL": f"https://127.0.0.1:{server.server_port}"},
-                           check=True, timeout=35)
+                           env={**os.environ, "DEVICE_TEST_STUB": str(int(server.whisper is None)), "URL": f"https://127.0.0.1:{server.server_port}"},
+                           check=True, timeout=50)
             if server.live:
-                first, final, canceled = server.preview_frames
+                first, final, canceled, *segments = server.preview_frames
+                assert segments == [40000, 40000, 40000], segments
                 assert first == canceled == 40_000 and 40_000 < final <= 240_000
-                print(f"Accepted WAV frame counts: preview={first}, full={final}, canceled preview already disclosed={canceled}")
+                print(f"Accepted WAV frame counts: preview={first}, full={final}, canceled preview already disclosed={canceled}, segments={segments}")
         finally:
             server.shutdown()
             thread.join(5)

@@ -132,7 +132,7 @@ export function useDeviceMicrophone() {
 
   async function start(ready: (signal: AbortSignal) => Promise<boolean>, complete: Session["complete"],
                        pauseStop = false, autoReview = false, manualHold = false,
-                       preview?: Session["preview"]) {
+                       preview?: Session["preview"], previewParts: 1 | 3 = 1) {
     if (current.current || !deviceMicrophoneSupported() || document.hidden || (autoReview && !pauseStop)) return;
     let context: AudioContext;
     try {
@@ -192,8 +192,9 @@ export function useDeviceMicrophone() {
             event.data.byteLength !== PER_PACKET * 4 || state.frames.length >= PACKETS) return;
         const packet = new Float32Array(event.data);
         state.frames.push(packet);
-        if (state.preview && state.frames.length === PREVIEW_PACKETS) {
-          state.preview(wav(state.frames), state.gate.signal);
+        if (state.preview && state.frames.length % PREVIEW_PACKETS === 0 &&
+            state.frames.length <= previewParts * PREVIEW_PACKETS) {
+          state.preview(wav(state.frames.slice(-PREVIEW_PACKETS)), state.gate.signal);
         }
         const decision = state.endpoint?.observe(packet);
         if (decision === "silence") finish(undefined, true);

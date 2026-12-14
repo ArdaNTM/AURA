@@ -51,6 +51,21 @@ const { chromium } = require(process.env.PW);
     assert.equal(await page.getByText(/^Geçici önizleme: /).count(), 0, "delayed preview cannot return after cancel");
     assert.equal(uploads.length, 3);
     assert.equal(chats, 0);
+    const segments = button("Parçalı canlı dökümle kaydet");
+    await segments.evaluate(el => el.click());
+    assert.equal(uploads.length, 3, "synthetic click may not authorize segmented disclosure");
+    await segments.click();
+    await text("Mikrofon açık. En fazla üç parça önizleme için çevrilir.").waitFor();
+    await page.waitForFunction(() => document.body.innerText.includes("Geçici önizleme:"));
+    await page.waitForTimeout(8000);
+    assert.equal(uploads.length, 6, "exactly three additional chunks, never automatic full upload");
+    if (process.env.DEVICE_TEST_STUB === "1") {
+      const shown = await page.getByText(/^Geçici önizleme: /).textContent();
+      assert.match(shown, /Sesli soru 4 Sesli soru 5 Sesli soru 6/);
+    }
+    await button("Kaydı iptal et").click();
+    assert.equal(await page.getByText(/^Geçici önizleme: /).count(), 0);
+    assert.equal(chats, 0);
     console.log("Chromium: ordinary recording transmitted 0 WAVs; live mode sent exactly one 2.5s WAV while recording; full WAV sent only after explicit request; no chat.");
   } finally { await browser.close(); }
 })().catch(err => { console.error(err); process.exitCode = 1; });

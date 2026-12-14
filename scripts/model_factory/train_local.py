@@ -4,6 +4,8 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager
 import fnmatch
+import hashlib
+import re
 import json
 import os
 from pathlib import Path
@@ -274,12 +276,12 @@ def verify_checkpoint(path, step, *, require_scaler=False):
 
 
 @contextmanager
-def run_lock(run):
+def run_lock(run, *, create=True):
     """Linux releases an advisory lease even after a hard process stop."""
     import fcntl
 
-    fd = os.open(run / ".training.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
-                 | os.O_NONBLOCK, 0o600)
+    flags = os.O_RDWR | os.O_CREAT if create else os.O_RDONLY
+    fd = os.open(run / ".training.lock", flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
     try:
         info = os.fstat(fd)
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
@@ -293,6 +295,63 @@ def run_lock(run):
         yield
     finally:
         os.close(fd)
+
+
+def resume_checkpoint(run, step, identity):
+    require(not (run / "adapter").exists() and not (run / "adapter").is_symlink(),
+            "Bitmiş adapter zaten var.")
+    checkpoints = run / "checkpoints"
+    private_dir(checkpoints)
+    entries = [p.name[11:] for p in checkpoints.glob("checkpoint-*")]
+    require(all(re.fullmatch(r"[1-9][0-9]{0,5}", n) for n in entries),
+            "Beklenmeyen checkpoint adı var.")
+    found = [int(n) for n in entries]
+    require(0 < step <= identity["max_steps"] and max(found, default=0) == step,
+            "Yalnız son tamamlanmış nokta ile devam edilir.")
+    path = checkpoints / f"checkpoint-{step}"
+    verify_checkpoint(path, step, require_scaler=identity["precision"] == "fp16")
+    return path
+
+
+def plan_resume(args):
+    """Report exact continuation arguments without importing a model or loading a checkpoint."""
+    require(sys.platform == "linux", "Bu işlem Linux veya WSL2 Ubuntu gerektirir.")
+    run = local(args.run_dir)
+    private_dir(run)
+    with run_lock(run, create=False):
+        path = run / RUN
+        require(file_ready(path, max_bytes=1024**2), "Özel çalışma kimliği bulunamadı.")
+        raw = path.read_bytes()
+        digest = hashlib.sha256(raw).hexdigest()
+        identity = json.loads(raw, object_pairs_hook=gate.unique_object)
+        require(type(identity) is dict and digest == args.run_identity_sha256,
+                "Onaylanan çalışma kimliği özetiyle eşleşmiyor.")
+        expected = source(args.revision)
+        numeric = {"max_length": (128, col.MAX_CONTEXT), "max_steps": (1, 100000),
+                   "save_steps": (1, 100000), "accumulate": (1, 64), "seed": (0, 2**32-1)}
+        licenses = identity.get("licenses")
+        require(set(identity) == set(expected) | set(numeric) |
+                {"precision", "profile", "licenses", "dataset_sha256"} and
+                all(identity.get(k) == v for k, v in expected.items()) and
+                identity.get("profile") == "qlora-nf4-r8-v1" and identity.get("precision") in ("bf16", "fp16") and
+                all(type(identity.get(k)) is int and a <= identity[k] <= b for k, (a, b) in numeric.items()) and
+                identity["max_length"] % 8 == 0 and identity["save_steps"] <= identity["max_steps"] and
+                type(licenses) is list and bool(licenses) and
+                all(gate.exact(x, gate.LICENSE) and x.upper() not in
+                    {"NONE", "NOASSERTION", "UNKNOWN", "UNLICENSED"} for x in licenses) and
+                sorted(set(licenses)) == licenses and
+                identity.get("dataset_sha256") == args.dataset_sha256 and
+                re.fullmatch(r"[a-f0-9]{64}", args.dataset_sha256),
+                "Çalışma modeli, Parquet veya devam parametreleri geçersiz.")
+        resume_checkpoint(run, args.resume_step, identity)
+        recipe = ["--dataset-sha256", args.dataset_sha256, "--resume-step", str(args.resume_step)]
+        for field in ("max_length", "max_steps", "save_steps", "accumulate", "seed"):
+            flag = "steps" if field == "max_steps" else field.replace("_", "-")
+            recipe.extend(["--" + flag, str(identity[field])])
+        for license_id in licenses:
+            recipe.extend(["--allow-license", license_id])
+        return {"status": "checkpoint_resume_plan_only", "run_identity_sha256": digest,
+                "precision": identity["precision"], "revision": args.revision, "train_arguments": recipe}
 
 
 def make_collator(torch, tokenizer, max_length):
@@ -654,13 +713,7 @@ def train(args):
         else:
             require(0 < args.resume_step <= args.steps and read_json(run / RUN) == identity,
                     "Devam parametreleri özel çalışma kaydıyla eşleşmiyor.")
-            private_dir(checkpoints)
-            require(not adapter.exists() and not adapter.is_symlink(), "Bitmiş adapter zaten var.")
-            candidate = checkpoints / f"checkpoint-{args.resume_step}"
-            verify_checkpoint(candidate, args.resume_step, require_scaler=not bf16)
-            steps = [int(p.name[11:]) for p in checkpoints.glob("checkpoint-*") if p.name[11:].isdigit()]
-            require(max(steps, default=0) == args.resume_step, "Yalnız son tamamlanmış nokta ile devam edilir.")
-            resume = str(candidate)
+            resume = str(resume_checkpoint(run, args.resume_step, identity))
 
         progress = TrainingProgress(run, args.steps, args.resume_step or 0, torch.cuda)
         with progress.track():
@@ -726,6 +779,13 @@ def main():
     build.add_argument("--resume-step", type=int)
     build.add_argument("--pause-after-checkpoint", type=int,
                        help="Toplam eğitim planını değiştirmeden seçilen ara checkpoint tamamlanınca dur")
+    continuation = commands.add_parser("plan-resume", allow_abbrev=False,
+                                       help="Eğitim başlatmadan onaylı devam noktasını doğrula")
+    continuation.add_argument("--run-dir", required=True, type=Path)
+    continuation.add_argument("--revision", required=True, type=pinned_revision)
+    continuation.add_argument("--run-identity-sha256", required=True)
+    continuation.add_argument("--dataset-sha256", required=True)
+    continuation.add_argument("--resume-step", required=True, type=int)
     info = commands.add_parser("progress", help="Yerel eğitim adımını ve ölçümlerini oku")
     info.add_argument("--run-dir", required=True, type=Path)
     probe = commands.add_parser("cuda-smoke", allow_abbrev=False, help="Veri indirmeden gerçek, küçük NF4 CUDA eğitimi dene")
@@ -747,6 +807,8 @@ def main():
                     "CUDA sığma denemesi için bağlam 128–2048 arası ve 8’in katı olmalı.")
             with gpu_lease(args.gpu_lease_dir):
                 result = cuda_smoke(args.base, args.revision, args.max_length)
+        elif args.command == "plan-resume":
+            result = plan_resume(args)
         elif args.command == "progress":
             require(sys.platform == "linux", "Eğitim ilerlemesi Linux veya WSL2 Ubuntu gerektirir.")
             result = read_progress(local(args.run_dir))

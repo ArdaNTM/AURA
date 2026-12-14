@@ -183,6 +183,20 @@ def test_stage_operator_applies_only_to_separate_clean_branch(review, tmp_path):
         assert handoff["patch_sha256"] == __import__("hashlib").sha256(handoff["patch"].encode()).hexdigest()
         assert handoff["base_commit"] == sha and handoff["staged_tree"] == proof["staged_tree"]
         assert str(made) not in str(handoff)
+        disposition = module.review_disposition(handoff, "changes_requested")
+        returned = json.dumps(disposition).encode("ascii")
+        reverified = module.export_workspace(isolated, made, draft, **rollback)
+        comparison = module.compare_disposition(reverified, returned)
+        assert comparison["status"] == "snapshot_matched_opinion_only"
+        assert comparison["decision"] == "changes_requested"
+        assert set(comparison) == {"version", "status", "decision", "handoff_sha256"}
+        with pytest.raises(PatchRejected, match="snapshot"):
+            module.compare_disposition({**reverified, "staged_tree": "0" * 40}, returned)
+        for malformed in (returned + b" " * 1024, b'{"version":true}',
+                          returned[:-1] + b', "decision":"no_findings"}',
+                          json.dumps({**disposition, "approve": True}).encode("ascii")):
+            with pytest.raises(PatchRejected, match="invalid"):
+                module.compare_disposition(reverified, malformed)
         assert (made / REL).read_text() == SOURCE.replace(RESPONSE["old"], RESPONSE["new"])
         with pytest.raises(PatchRejected, match="receipt"):
             module.export_workspace(isolated, made, draft, **{**rollback, "expected_tree": "0" * 40})

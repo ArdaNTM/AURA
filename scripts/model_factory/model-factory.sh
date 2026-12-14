@@ -16,6 +16,7 @@ AURA Model Factory (başka bir WSL dağıtımını değiştirmez)
   model-factory.sh gguf setup-tools --workspace DIZIN Sabit kaynağı ve CPU araçlarını tek adımda hazırla
   model-factory.sh gguf fetch-source --output DIZIN Sabit llama.cpp kaynak kodunu indir
   model-factory.sh gguf [produce_gguf seçenekleri] llama.cpp, birleştirme ve GGUF
+  model-factory.sh plan-resume [seçenekler]       Eğitim başlatmadan SHA onaylı devam planı
   model-factory.sh progress --run-dir DIZIN      Aktif/son eğitimin özel ilerleme kaydı
   model-factory.sh evaluate [değerlendirme seçenekleri]
   model-factory.sh release init|register|candidate|show|select|rollback [seçenekler]
@@ -176,6 +177,10 @@ case "$sub" in
     ;;
   evaluate)
     exec "$python" -B "$here/run_ollama_evaluation.py" "$@"
+    ;;
+  plan-resume)
+    for arg in "$@"; do case "$arg" in --revision|--revision=*) fail "Revision bu giriş noktasında sabittir.";; esac; done
+    exec "$python" -B "$here/train_local.py" plan-resume --revision "$hf_revision" "$@"
     ;;
   progress)
     exec "$python" -B "$here/train_local.py" progress "$@"

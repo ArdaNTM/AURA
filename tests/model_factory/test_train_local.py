@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -43,6 +44,46 @@ class TrainingContract(unittest.TestCase):
             train.verify_checkpoint(p, 2)
             with self.assertRaises(train.gate.ValidationError):
                 train.verify_checkpoint(p, 3)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux training lease")
+    def test_read_only_resume_plan_binds_latest_private_checkpoint(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            checkpoints = run / "checkpoints"
+            checkpoints.mkdir(mode=0o700)
+            cp = checkpoints / "checkpoint-5"
+            cp.mkdir(mode=0o700)
+            receipt = run / train.RUN
+            train.write_json(receipt, {**train.source(train.PRODUCTION_REVISION),
+                "dataset_sha256": "a" * 64, "licenses": ["MIT"],
+                "max_length": 512, "max_steps": 10, "save_steps": 5, "accumulate": 4,
+                "seed": 42, "precision": "fp16", "profile": "qlora-nf4-r8-v1"})
+            args = SimpleNamespace(run_dir=run, resume_step=5, dataset_sha256="a"*64,
+                                   revision=train.PRODUCTION_REVISION,
+                                   run_identity_sha256=hashlib.sha256(receipt.read_bytes()).hexdigest())
+            for name in train.CHECKPOINT_FILES:
+                (cp / name).write_text('{"global_step": 5}')
+            (cp / train.DONE).write_text('{"step": 5}')
+            with train.run_lock(run):
+                with self.assertRaises(train.gate.ValidationError):
+                    train.plan_resume(args)
+            with self.assertRaises(train.gate.ValidationError):
+                train.plan_resume(args)  # No FP16 scaler.
+            (cp / "scaler.pt").write_bytes(b"never unpickled")
+            existing = sorted(run.rglob("*"))
+            plan = train.plan_resume(args)
+            self.assertEqual(plan["status"], "checkpoint_resume_plan_only")
+            self.assertIn("--resume-step", plan["train_arguments"])
+            self.assertNotIn(str(run), json.dumps(plan))
+            self.assertEqual(existing, sorted(run.rglob("*")))
+            (checkpoints / "checkpoint-10").mkdir()  # Incomplete later checkpoint.
+            with self.assertRaises(train.gate.ValidationError):
+                train.plan_resume(args)
+            (checkpoints / "checkpoint-10").rmdir()
+            receipt.write_bytes(receipt.read_bytes() + b" ")
+            with self.assertRaises(train.gate.ValidationError):
+                train.plan_resume(args)
 
     def test_planned_pause_only_stops_after_complete_exact_checkpoint(self):
         from types import SimpleNamespace

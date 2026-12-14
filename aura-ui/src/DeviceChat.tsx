@@ -1021,6 +1021,13 @@ export default function DeviceChat() {
                     transcription.startPreview(credential.current?.value ?? "", () => credential.current?.value ?? "");
                   }}>Canlı metin önizlemesiyle kaydet</button>
                 <span className="text-sm text-cyan-100">Bu seçenek ilk 2,5 saniyeyi kayıt sürerken eşleştiğin AURA sunucusundaki Whisper’a gönderir. Tam kayıt ve sohbet otomatik gönderilmez.</span>
+                <button type="button" className="astral-pill" disabled={busy || saving || voiceTurnBusy}
+                  onClick={event => {
+                    if (!event.nativeEvent.isTrusted) return;
+                    voice.stop();
+                    transcription.startPreview(credential.current?.value ?? "", () => credential.current?.value ?? "", true);
+                  }}>Parçalı canlı dökümle kaydet</button>
+                <span className="text-sm text-cyan-100">Bu seçenek ilk 7,5 saniyeden en fazla üç ayrı ses parçasını kayıt sürerken AURA sunucusundaki Whisper’a gönderir. Sunucu yetişemezse parça atlanır; sohbet otomatik gönderilmez.</span>
               </>}
               {!heldVoice && transcription.microphone.phase === "recording" && <>
                 {!transcription.previewMode && !transcription.microphone.oneShot && <button type="button" className="astral-pill"
@@ -1047,7 +1054,9 @@ export default function DeviceChat() {
                     ? "Mikrofon açık. Duraklamadan sonra yalnız bu kayıt yazıya çevrilecek."
                     : "Mikrofon açık. Duraklayınca kapanacak; ses bu cihazda kalacak."
                   : transcription.previewMode
-                    ? "Mikrofon açık. Yalnızca ilk 2,5 saniye önizleme için çevrilir."
+                    ? transcription.previewMode === "segments"
+                      ? "Mikrofon açık. En fazla üç parça önizleme için çevrilir."
+                      : "Mikrofon açık. Yalnızca ilk 2,5 saniye önizleme için çevrilir."
                     : "Mikrofon açık, ses bu cihazda kaydediliyor."
                 : transcription.microphone.notice}
             </p>

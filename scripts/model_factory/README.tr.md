@@ -526,3 +526,22 @@ kalır. CUDA'nın görünen aygıtı UUID ile sınırlandırılır; Ollama VRAM 
 tam GPU offload veya fiziksel UUID attestation kanıtı değildir. Zorla
 öldürülme/makine kapanması sonrası işletimci geçici süreci ve boş kalan depoyu
 kontrol etmelidir; Windows veya sistem servisi kalıcı olarak değiştirilmez.
+
+### Bir eğitim durduğunda devam planını inceleme
+
+GPU işçisi üzerinde, mevcut özel çalışma klasörünün hangi adımdan devam
+edebileceğini CUDA kullanmadan ve ağırlık/parquet içeriklerini açmadan sınamak için:
+
+```bash
+./model-factory.sh plan-resume --run-dir "$RUN" --resume-step 5 \
+  --run-identity-sha256 "$ONAYLI_CALISMA_SHA256" --dataset-sha256 "$ONAYLI_PARQUET_SHA256"
+```
+
+Çalışma özeti, daha önce gözden geçirilmiş `aura-run.json` dosyasının ham SHA-256
+değeridir (`sha256sum`). Girdi pinleri operatör tarafından sağlanır; komut dosyaları
+veya checkpoint'i başka makineye taşımaz. Özel çalışma kilidi başka bir eğitime
+aitse, adapter yayımlanmışsa, daha yeni bir checkpoint varsa veya hazır işaretleri
+eksikse plan verilmez. Başarılı JSON içindeki `train_arguments` gözden geçirme
+içindir; otomatik çalıştırılmaz. Devam etmek için mevcut `train` komutuna
+ayrıca çalışma dizini ve onaylı Parquet yolu verilir. Gerçek eğitim CUDA,
+veri ve çalışma kimliği kontrollerini yeniden yapar.
