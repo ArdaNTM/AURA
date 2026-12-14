@@ -23,7 +23,7 @@ class AttachmentPreflight(unittest.TestCase):
                                          "launch-options": {"is-pv-encryption-in-transit-enabled": True}},
             ("bv", "volume", "get"): {**scope, "id": VOL, "lifecycle-state": "AVAILABLE",
                                      "size-in-gbs": 50, "vpus-per-gb": 0},
-            ("compute", "image-shape-compatibility-entry", "get"): {"shape": check.SHAPE},
+            ("compute", "image-shape-compatibility-entry", "get"): {"shape": check.SHAPE, "image-id": check.IMAGE},
             ("compute", "boot-volume-attachment", "list"): [
                 {"lifecycle-state": "ATTACHED", "instance-id": VM, "boot-volume-id": BOOT}],
             ("bv", "boot-volume", "get"): {**scope, "id": BOOT, "lifecycle-state": "AVAILABLE",
@@ -45,6 +45,7 @@ class AttachmentPreflight(unittest.TestCase):
         self.assertTrue(report["previous_api_rejection_still_requires_oracle_confirmation"])
         self.assertFalse(report["apply_authorized"])
         self.assertEqual(len(self.calls), 8)
+        self.assertIn("--shape-name", self.calls[3])
         self.assertFalse(any(c in str(report) for c in (VM, VOL, BOOT)))
         self.assertIn("--all", self.calls[-2])
 

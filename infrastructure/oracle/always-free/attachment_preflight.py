@@ -25,7 +25,7 @@ def inspect(get, instance_id, volume_id, compartment, ad):
     vm = get("compute", "instance", "get", "--instance-id", instance_id)
     image = get("compute", "image", "get", "--image-id", IMAGE)
     disk = get("bv", "volume", "get", "--volume-id", volume_id)
-    compat = get("compute", "image-shape-compatibility-entry", "get", "--image-id", IMAGE, "--shape", SHAPE)
+    compat = get("compute", "image-shape-compatibility-entry", "get", "--image-id", IMAGE, "--shape-name", SHAPE)
     scope = ["--compartment-id", compartment, "--availability-domain", ad]
     boot = get("compute", "boot-volume-attachment", "list", *scope, "--instance-id", instance_id, "--all")
     links = get("compute", "volume-attachment", "list", *scope, "--volume-id", volume_id, "--all")
@@ -57,7 +57,7 @@ def inspect(get, instance_id, volume_id, compartment, ad):
             and vm.get("compartment-id") == compartment and vm.get("availability-domain") == ad
             and vm.get("lifecycle-state") == "RUNNING"
             and shape_config.get("ocpus") == 2 and shape_config.get("memory-in-gbs") == 12),
-        "exact_platform_image_shape_compatible": image.get("id") == IMAGE and compat.get("shape") == SHAPE,
+        "exact_platform_image_shape_compatible": image.get("id") == IMAGE and compat.get("image-id") == IMAGE and compat.get("shape") == SHAPE,
         "image_reports_pv_transit_support": im_launch.get("is-pv-encryption-in-transit-enabled") is True,
         "instance_launch_modes_and_transit": (
             all(launch.get(key) == PV for key in ("network-type", "boot-volume-type", "remote-data-volume-type"))
