@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sys
 
+from gpu_guard import valid_host_identity
 from a10_repro import MIXED_PROBE_SHA, REFERENCE, REV, read
 
 HEX = re.compile('[0-9a-f]{64}')
@@ -33,7 +34,7 @@ def positive(value):
 
 def measure(receipt, profile):
     require(type(receipt) is dict, 'Makbuz bir JSON nesnesi olmalı.')
-    expected = dict(comparison_receipt_version=1, status='bounded_512_reproducibility_passed',
+    expected = dict(comparison_receipt_version=2, status='bounded_512_reproducibility_passed',
                     workload='paired-192-320', context=512, profile=profile,
                     effective_examples_per_optimizer_update=4, complete_epoch_count=2,
                     steps_per_path=6, non_padding_tokens=18432, dataset_sha256=MIXED_PROBE_SHA,
@@ -45,6 +46,8 @@ def measure(receipt, profile):
         require(isinstance(value, str) and HEX.fullmatch(value), 'Makbuz kimliği geçersiz: '+key)
     require(isinstance(receipt.get('gpu_uuid'), str) and GPU.fullmatch(receipt['gpu_uuid']),
             'Fiziksel GPU kimliği eksik.')
+    require(valid_host_identity(receipt.get("gpu_host_identity"), receipt["gpu_uuid"]),
+            "Sürücü ve PCI kimliği eksik veya geçersiz.")
     steady = receipt.get('steady_state')
     require(type(steady) is dict and steady.get('measured_optimizer_steps') == 10
             and steady.get('measured_segments') == 3, 'Beklenen ölçüm pencereleri eksik.')
@@ -68,7 +71,7 @@ def measure(receipt, profile):
 def compare(reference, packed):
     r = measure(reference, REFERENCE)
     p = measure(packed, 'nf4-fp16-fa2-pack')
-    require(all(reference[k] == packed[k] for k in (*KEYS,'gpu_uuid')),
+    require(all(reference[k] == packed[k] for k in (*KEYS,'gpu_uuid','gpu_host_identity')),
             'Makbuzlar aynı fiziksel GPU veya sabitlenmiş ortamdan gelmiyor.')
     return dict(reference=r, packed=p, steady_speedup=p['steady_tokens_per_second']/r['steady_tokens_per_second'],
                 wall_speedup=p['wall_tokens_per_second']/r['wall_tokens_per_second'],

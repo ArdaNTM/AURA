@@ -6,19 +6,21 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "model_factory"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"scripts"/"model_factory"))
 
 from a10_compare import MIXED_PROBE_SHA, REFERENCE, REV, compare, load
 
 
 def receipt(profile, tokens, cuda, wall):
-    return dict(comparison_receipt_version=1, status='bounded_512_reproducibility_passed',
+    return dict(comparison_receipt_version=2, status='bounded_512_reproducibility_passed',
                 workload='paired-192-320', context=512, profile=profile,
                 effective_examples_per_optimizer_update=4, complete_epoch_count=2,
                 steps_per_path=6, non_padding_tokens=18432, dataset_sha256=MIXED_PROBE_SHA,
                 revision=REV, factory_sha256='1'*64, trainer_sha256='2'*64,
                 environment_sha256='3'*64, adapter_sha256='4'*64, run_identity_sha256='5'*64,
                 gpu_uuid='GPU-12345678-9abc-def0-1234-56789abcdef0',
+                gpu_host_identity=dict(gpu_uuid='GPU-12345678-9abc-def0-1234-56789abcdef0',
+                                       driver_version='570.124.01',pci_bus_id='00000000:00:04.0'),
                 steady_state=dict(measured_segments=3,measured_optimizer_steps=10,
                     non_padding_tokens=tokens,cuda_step_window_seconds=cuda,
                     non_padding_tokens_per_second=tokens/cuda),
