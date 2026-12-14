@@ -28,3 +28,14 @@ export function parseLocalFrameTime(text: string): number | undefined {
   if (!/^[0-9]{1,4}(?:[.,][0-9]{1,3})?$/.test(clean)) return undefined;
   return Number(clean.replace(",", "."));
 }
+
+
+// Seek on the shared millisecond input grid; the exact duration is not seekable.
+export function stepLocalFrameTime(second: number, duration: number, direction: -1 | 1): number | undefined {
+  if (!Number.isFinite(second) || !Number.isFinite(duration) || second < 0 || second >= duration) return undefined;
+  const last = Math.ceil(duration * 1000) - 1;
+  const current = Math.round(second * 1000);
+  const target = Math.max(0, Math.min(last, current + direction * 250));
+  return target === current || (direction > 0 && target / 1000 <= second)
+    || (direction < 0 && target / 1000 >= second) ? undefined : target / 1000;
+}

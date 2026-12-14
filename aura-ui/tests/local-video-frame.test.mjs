@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptLocalVideoFile, localFrameDownloadName, parseLocalFrameTime } from "../src/vision/localVideoFile.ts";
+import { acceptLocalVideoFile, localFrameDownloadName, parseLocalFrameTime, stepLocalFrameTime } from "../src/vision/localVideoFile.ts";
 
 test("local frame input checks size, MIME and browser video container signature", async () => {
   const mp4 = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109]);
@@ -80,4 +80,16 @@ test("returning to the pinned time explicitly seeks that exact timestamp and kee
   assert.match(action, /void preview\(reference\.second\)/);
   assert.doesNotMatch(action, /clearReference|pinReference|fetch/);
   assert.match(ui, /element\.currentTime = second/);
+});
+
+test("quarter-second preview steps never seek to the excluded endpoint", () => {
+  assert.equal(stepLocalFrameTime(1.165, 4, 1), 1.415);
+  assert.equal(stepLocalFrameTime(1.165, 4, -1), 0.915);
+  assert.equal(stepLocalFrameTime(0.1, 4, -1), 0);
+  assert.equal(stepLocalFrameTime(0, 4, -1), undefined);
+  assert.equal(stepLocalFrameTime(3.9, 4, 1), 3.999);
+  assert.equal(stepLocalFrameTime(3.999, 4, 1), undefined);
+  assert.equal(stepLocalFrameTime(0, 0.0015, 1), 0.001);
+  assert.equal(stepLocalFrameTime(4, 4, 1), undefined);
+  assert.equal(stepLocalFrameTime(NaN, 4, 1), undefined);
 });
