@@ -495,3 +495,34 @@ oluşmamışsa aynı yeni hedefle tekrar çalıştır; mevcut bir hedefe hiçbir
 zaman yazılmaz. Zorla sonlandırma, ayrı bir özel geçici dizin bırakabilir.
 Bu bir derleme önbelleği değil, `gguf prepare` ve `gguf from-run` için
 kullanıma hazır doğrulanabilir araç paketidir.
+
+### Tek onaylı işi, geçici NVIDIA Ollama süreciyle çalıştır
+
+Ayrı GPU sunucusunu başlatmak yerine, tam AURA kaynak ağacında etkin ve
+önceden doğrulanmış Q4/Q5 modeli bir defaya özel başlatabilirsin. Bu akış yalnız
+güvenilen tek kullanıcılı Linux/WSL2 makinesi içindir: geçici Ollama portu
+yalnız loopback'tedir; Ollama bu yerel porta ayrı kimlik doğrulama uygulamaz.
+`nvidia-smi --query-gpu=uuid --format=csv,noheader` çıktısından tek bir NVIDIA
+UUID seç. Aynı GPU'yu kullanan tüm AURA işleri için **aynı özel kira dizinini**
+ver. GPU, sürücü ve Ollama'nın yerel CUDA çalışma zamanı önceden hazır olmalı.
+Kurulum veya sürücü değişikliği yapılmaz.
+
+```bash
+./scripts/model_factory/model-factory.sh release run-selected-cuda-job \
+  --store-root "$STORE_ROOT" --expect-active "$ACTIVE" \
+  --ollama-binary "$OLLAMA_BIN" --ollama-sha256 "$OLLAMA_SHA256" \
+  --gpu-uuid "$GPU_UUID" --gpu-lease-dir "$GPU_LEASE_DIR" \
+  --job-directory "$JOB_DIRECTORY" --request-sha256 "$APPROVED_REQUEST_SHA256" \
+  --max-vram-mib 6144 --max-tokens 128 --allow-empty-preload
+```
+
+`--allow-empty-preload` özel isteği göndermeden yapılacak model yüklemesine
+açık onaydır. VRAM değeri fiziksel tahsis tavanı değildir: yükleme sırasında
+sürücü daha fazla bellek isteyebilir. Yükleme sonrasında ölçülen VRAM izinli
+aralıkta değilse veya dosya/etiket/bağlam uyuşmuyorsa özel istek açılmaz;
+CPU'ya sessizce geçilmez. Normal başlatma ve iş akışında lease tutulur, sonrasında
+geçici depo silinir ve sunucu kapatılır. Yalnız özel `result.json` dosyası
+kalır. CUDA'nın görünen aygıtı UUID ile sınırlandırılır; Ollama VRAM bildirimi
+tam GPU offload veya fiziksel UUID attestation kanıtı değildir. Zorla
+öldürülme/makine kapanması sonrası işletimci geçici süreci ve boş kalan depoyu
+kontrol etmelidir; Windows veya sistem servisi kalıcı olarak değiştirilmez.

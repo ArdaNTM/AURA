@@ -190,5 +190,5 @@ export default function DeviceDataExport({ available, getKey, onInvalidKey }: {
       <button className="astral-pill" type="button" onClick={clear}>Dışa aktarımdan vazgeç</button>
     </div>}
     <p aria-live="polite" className="text-sm text-cyan-200">{notice}</p>
-  </details><DeviceArchiveViewer /></>;
+  </details><DeviceArchiveViewer available={available} getKey={getKey} onInvalidKey={onInvalidKey} /></>;
 }

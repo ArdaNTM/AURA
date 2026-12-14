@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import ExitStack
 from contextlib import contextmanager
 import hashlib
 import http.client
@@ -206,13 +207,42 @@ def infer_selected_gpu(args, chosen, receipt, registry_fd):
     args.model = chosen["ollama_tag"]
     args.model_sha256 = args.digest = receipt["ollama_manifest_sha256"]
     args.warmup = False
-    require(1 <= args.port <= 65535 and 1 <= args.timeout <= 120
+    cuda = args.operation == "run-selected-cuda-job"
+    if cuda:
+        require(args.allow_empty_preload and re.fullmatch(
+            r"GPU-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", args.gpu_uuid, re.IGNORECASE | re.ASCII
+        ) and 1 <= args.ready_timeout <= 300,
+            "Tek bir NVIDIA GPU UUID ve boş model yüklemeye açık onay gerekli.")
+        args.ollama_sha256 = digest(args.ollama_sha256)
+    require((cuda or 1 <= args.port <= 65535) and 1 <= args.timeout <= 120
             and 1 <= args.max_tokens <= 1024
             and 256 <= args.min_vram_mib <= args.max_vram_mib < handoff.UNBOUNDED_VRAM_MIB
             and handoff.valid_budgets(args)
             and digest(args.request_sha256) != "0" * 64,
             "Geçerli yerel port, süre, belirteç ve sonlu GPU bellek sınırı gerekli.")
-    def preflight():
+    def preflight(runtime, job_fd, lease):
+        if cuda:
+            import serve_ollama
+
+            args.port, process = runtime.enter_context(
+                serve_ollama.selected_daemon(args, chosen, receipt, cuda_uuid=args.gpu_uuid,
+                                             locks=(job_fd, lease)))
+            # The only request allowed before admission is a fixed empty
+            # preload. It contains no job bytes. Allocation itself is not
+            # capped by Ollama; admission samples residency before disclosure.
+            deadline = time.monotonic() + args.ready_timeout
+            old = signal.signal(signal.SIGALRM, worker.timeout_handler)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, args.ready_timeout)
+                client = worker.Client(args.port, deadline)
+                worker.model_pin(args, client)
+                warmed = client.request("POST", "/api/chat", {**worker.local_options(args), "messages": []})
+                require(process.poll() is None and warmed.get("done") is True
+                        and warmed.get("model") == args.model and warmed.get("done_reason") == "load",
+                        "Sabit yerel modelin boş yüklemesi doğrulanamadı.")
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, old)
         # Bound local metadata requests, without delaying unrelated model
         # operations or using the job content. Share this deadline with the
         # worker. The worker rechecks exact model/context/VRAM before chat.
@@ -236,7 +266,9 @@ def infer_selected_gpu(args, chosen, receipt, registry_fd):
             with handoff.worker_lease(args.gpu_lease_dir, job_fd) as lease:
                 # The already-held registry flock prevents a hardware lease
                 # through any second FD to that inode, including alias paths.
-                result = handoff.run(args, job_fd, lease_fd=lease, preflight=preflight)
+                with ExitStack() as runtime:
+                    result = handoff.run(args, job_fd, lease_fd=lease,
+                                         preflight=lambda: preflight(runtime, job_fd, lease))
     except handoff.WorkerError as exc:
         raise produce.Invalid(str(exc)) from None
     return {**result, "active_release": selection_id(chosen), "ollama_tag": args.model,
@@ -278,7 +310,7 @@ def run(args) -> dict:
                     "previous": current["previous"]}
         expected = "none" if active is None else selection_id(active)
         require(args.expect_active == expected, "Beklenen aktif sürüm eşleşmedi; önce durumu yeniden oku.")
-        if operation == "infer-selected-gpu":
+        if operation in {"infer-selected-gpu", "run-selected-cuda-job"}:
             require(active is not None, "GPU işi için etkin, hazırlanmış model gerekli.")
             registry_path = args.registry.absolute()
             require(args.job_directory.absolute() != registry_path and args.gpu_lease_dir.absolute() != registry_path,
@@ -321,7 +353,7 @@ def main():
     parser = argparse.ArgumentParser(description="Yerel Model Factory: doğrulanmış GGUF seçimi ve geri alma")
     commands = parser.add_subparsers(dest="operation", required=True)
     for operation in ("init", "register", "select", "show", "candidate", "rollback",
-                      "stage-ollama", "select-staged", "rollback-staged", "serve-selected", "infer-selected-gpu"):
+                      "stage-ollama", "select-staged", "rollback-staged", "serve-selected", "infer-selected-gpu", "run-selected-cuda-job"):
         sub = commands.add_parser(operation)
         sub.add_argument("--registry", required=True, type=Path)
         if operation in ("register", "select", "candidate", "stage-ollama", "select-staged"):
@@ -330,18 +362,23 @@ def main():
             sub.add_argument("--directory", required=True, type=Path)
         if operation in ("select", "candidate", "stage-ollama", "select-staged"):
             sub.add_argument("--quantization", required=True, choices=produce.QUANTS)
-        if operation in ("select", "rollback", "select-staged", "rollback-staged", "serve-selected", "infer-selected-gpu"):
+        if operation in ("select", "rollback", "select-staged", "rollback-staged", "serve-selected", "infer-selected-gpu", "run-selected-cuda-job"):
             sub.add_argument("--expect-active", required=True, help="none veya SHA-256:Q4_K_M/Q5_K_M")
-        if operation in ("stage-ollama", "select-staged", "rollback-staged", "serve-selected", "infer-selected-gpu"):
+        if operation in ("stage-ollama", "select-staged", "rollback-staged", "serve-selected", "infer-selected-gpu", "run-selected-cuda-job"):
             sub.add_argument("--store-root", required=True, type=Path)
-        if operation in ("stage-ollama", "serve-selected"):
+        if operation in ("stage-ollama", "serve-selected", "run-selected-cuda-job"):
             sub.add_argument("--ollama-binary", required=True, type=Path)
             sub.add_argument("--ollama-sha256", required=True)
-        if operation == "infer-selected-gpu":
+        if operation in {"infer-selected-gpu", "run-selected-cuda-job"}:
             sub.add_argument("--job-directory", required=True, type=Path)
             sub.add_argument("--request-sha256", required=True)
             sub.add_argument("--gpu-lease-dir", required=True, type=Path)
-            sub.add_argument("--port", required=True, type=int)
+            if operation == "infer-selected-gpu":
+                sub.add_argument("--port", required=True, type=int)
+            else:
+                sub.add_argument("--gpu-uuid", required=True)
+                sub.add_argument("--ready-timeout", type=int, default=60)
+                sub.add_argument("--allow-empty-preload", action="store_true")
             sub.add_argument("--min-vram-mib", type=int, default=256)
             sub.add_argument("--max-vram-mib", required=True, type=int)
             sub.add_argument("--max-tokens", type=int, default=128)
@@ -352,18 +389,19 @@ def main():
     args = parser.parse_args()
     try:
         require(sys.platform == "linux", "Bu işlem Linux özel dosya ve kilit sınırlarını gerektirir.")
-        if args.operation == "serve-selected":
+        if args.operation in {"serve-selected", "run-selected-cuda-job"}:
             import serve_ollama
 
             try:
                 with serve_ollama.foreground_signals():
-                    run(args)
+                    report = run(args)
             except serve_ollama.StopServing as exc:
                 return 128 + exc.signum
             except RuntimeError:
                 print("Denetlenen yerel Ollama beklenmedik biçimde kapandı.", file=sys.stderr)
                 return 1
-        report = run(args)
+        else:
+            report = run(args)
     except KeyboardInterrupt:
         print("Yerel model işlemi kesildi.", file=sys.stderr)
         return 130

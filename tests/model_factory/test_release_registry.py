@@ -361,6 +361,134 @@ class ReleaseRegistry(unittest.TestCase):
                 server.shutdown()
                 thread.join(2)
 
+    def test_one_shot_cuda_daemon_is_bounded_and_private(self):
+        import fcntl
+        import os
+        import socket
+        from types import SimpleNamespace
+
+        source = self.transfer("cuda")
+        self.register(source)
+        stores = self.root / "stages"
+        stores.mkdir(mode=0o700)
+        lease = self.root / "shared-gpu"
+        lease.mkdir(mode=0o700)
+        active = source[1] + ":Q4_K_M"
+        with patch.object(staged, "stage", side_effect=self.create_store):
+            receipt = registry.run(SimpleNamespace(operation="stage-ollama",
+                registry=self.registry, manifest_sha256=source[1], quantization="Q4_K_M",
+                store_root=stores, ollama_binary=Path(sys.executable), ollama_sha256="1"*64))["runtime"]
+        self.call("select-staged", "--store-root", stores, "--manifest-sha256", source[1],
+                  "--quantization", "Q4_K_M", "--expect-active", "none")
+        original = (self.registry / "selection.json").read_bytes()
+        traces = self.root / "test-trace"
+        uuid = "GPU-12345678-0000-0000-0000-000000000001"
+        binary = self.root / "fixture-ollama"
+        fixture = r'''#!/usr/bin/python3
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import os, json, sys
+assert sys.argv[1:] == ["serve"]
+assert set(os.environ) - {"LC_CTYPE"} == {"HOME", "PATH", "TMPDIR", "OLLAMA_HOST", "OLLAMA_MODELS",
+  "OLLAMA_NO_CLOUD", "OLLAMA_NOPRUNE", "OLLAMA_NUM_PARALLEL", "OLLAMA_MAX_LOADED_MODELS",
+  "CUDA_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "OLLAMA_CONTEXT_LENGTH"}
+assert os.environ["CUDA_VISIBLE_DEVICES"] == UUID and os.environ["ROCR_VISIBLE_DEVICES"] == "-1"
+assert os.environ["OLLAMA_HOST"] == "127.0.0.1:0" and os.environ["OLLAMA_CONTEXT_LENGTH"] == "2048"
+row = {"name": TAG, "digest": PIN, "details":{"format":"gguf"}, "context_length":2048, "size_vram":VRAM}
+trace = Path(TRACE)
+def log(key):
+    with trace.open("a") as out:
+        out.write(str(key) + chr(10))
+class Handler(BaseHTTPRequestHandler):
+    def send(self,value):
+        payload=json.dumps(value).encode()
+        self.send_response(200); self.send_header("Content-Type","application/json")
+        self.send_header("Content-Length",str(len(payload))); self.end_headers(); self.wfile.write(payload)
+    def do_GET(self):
+        assert self.path in {"/api/tags","/api/ps"}
+        self.send({"models":[row]})
+    def do_POST(self):
+        body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert self.path == "/api/chat" and body["model"] == TAG and body["options"]["num_ctx"] == 2048
+        if body["messages"] == []:
+            log("preload")
+            self.send({"done":True,"model":TAG,"done_reason":"load"})
+        else:
+            assert body["messages"] == [{"role":"user","content":"Ankara?"}]
+            log("private")
+            self.send({"model":TAG,"done":True,"done_reason":"stop",
+                "message":{"role":"assistant","content":"Ankara"}})
+with HTTPServer(("127.0.0.1",0),Handler) as server:
+    port = server.server_address[1]
+    log(port)
+    print(f"Listening on 127.0.0.1:{port} (version 0.40.21)",flush=True)
+    server.serve_forever()
+'''
+        def setup(vram):
+            header = "".join(f"{key} = {value!r}\n" for key, value in {
+                "TAG":receipt["ollama_tag"], "PIN":receipt["ollama_manifest_sha256"],
+                "UUID":uuid, "VRAM":vram, "TRACE":str(traces)}.items())
+            binary.write_text(fixture.replace("from pathlib import Path", header + "from pathlib import Path"))
+            binary.chmod(0o700)
+            traces.unlink(missing_ok=True)
+
+        def args(job, approved):
+            return ("--store-root", stores, "--expect-active", active, "--ollama-binary", binary,
+                    "--ollama-sha256", hashlib.sha256(binary.read_bytes()).hexdigest(),
+                    "--gpu-uuid", uuid, "--gpu-lease-dir", lease, "--max-vram-mib", 4096,
+                    "--job-directory", job, "--request-sha256", approved)
+
+        def closed():
+            rows = traces.read_text().splitlines()
+            with socket.socket() as sock:
+                sock.settimeout(1)
+                self.assertNotEqual(sock.connect_ex(("127.0.0.1", int(rows[0]))), 0)
+            self.assertFalse(list(stores.glob(".aura-serving-*")))
+            return rows[1:]
+
+        job = self.root / "prompt"
+        job.mkdir(mode=0o700)
+        data = b'{"message":"Ankara?"}'
+        approval = hashlib.sha256(data).hexdigest()
+        setup(1536 * (1024**2))
+        self.call("run-selected-cuda-job", *args(job, approval), expected=2)
+        self.assertFalse(traces.exists(), "No startup without operator preload permission")
+        fd = os.open(lease, os.O_RDONLY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.call("run-selected-cuda-job", *args(job, approval), "--allow-empty-preload", expected=2)
+            self.assertFalse(traces.exists(), "No startup while GPU lease is held")
+        finally:
+            os.close(fd)
+
+        # CPU-only runtime declines before even opening the missing input.
+        setup(0)
+        denied = self.invoke("run-selected-cuda-job", *args(job, approval), "--allow-empty-preload")
+        self.assertEqual(denied.returncode, 2, denied.stderr)
+        self.assertIn("Yeterli GPU belleği", denied.stderr)
+        self.assertEqual(closed(), ["preload"])
+        self.assertFalse((job / "result.json").exists())
+        setup(4608 * (1024**2))
+        denied = self.invoke("run-selected-cuda-job", *args(job, approval), "--allow-empty-preload")
+        self.assertEqual(denied.returncode, 2, denied.stderr)
+        self.assertIn("GPU bellek üst sınırı", denied.stderr)
+        self.assertEqual(closed(), ["preload"])
+        self.assertFalse((job / "result.json").exists())
+        (job / "request.json").write_bytes(data)
+        (job / "request.json").chmod(0o600)
+        setup(1536 * (1024**2))
+        self.call("run-selected-cuda-job", *args(job, "b" * 64), "--allow-empty-preload", expected=2)
+        self.assertEqual(closed(), ["preload"])
+        setup(1536 * (1024**2))
+        result = self.call("run-selected-cuda-job", *args(job, approval), "--allow-empty-preload")
+        self.assertEqual(closed(), ["preload", "private"])
+        self.assertEqual(result["status"], "local_result_ready")
+        result_bytes = (job / "result.json").read_bytes()
+        self.assertEqual(hashlib.sha256(result_bytes).hexdigest(), result["result_sha256"])
+        self.assertEqual(json.loads(result_bytes)["reply"]["text"], "Ankara")
+        self.assertEqual((self.registry / "selection.json").read_bytes(), original)
+        self.assertEqual(staged.inspect(stores, self.call("show")["active"]), receipt)
+
     def test_serve_selected_no_mutation_stale_or_unstaged_and_busy_port(self):
         import os
         import selectors

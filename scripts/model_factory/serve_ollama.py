@@ -107,7 +107,8 @@ def stop_child(proc):
         proc.wait(8)
 
 
-def serve(args, chosen, receipt):
+@contextmanager
+def selected_daemon(args, chosen, receipt, *, cuda_uuid=None, locks=()):
     binary = trusted_binary(args.ollama_binary, args.ollama_sha256)
     pin = receipt["ollama_manifest_sha256"]
     root = folder(args.store_root)
@@ -119,9 +120,11 @@ def serve(args, chosen, receipt):
         # Match the independent native staging profile. In particular no
         # inherited cloud token, proxy, route or default Ollama store.
         env = {"HOME": str(home), "PATH": "/usr/bin:/bin", "TMPDIR": str(home),
-               "OLLAMA_HOST": f"127.0.0.1:{args.port}", "OLLAMA_MODELS": str(run_store),
+               "OLLAMA_HOST": f"127.0.0.1:{0 if cuda_uuid else args.port}", "OLLAMA_MODELS": str(run_store),
                "OLLAMA_NO_CLOUD": "1", "OLLAMA_NOPRUNE": "1", "OLLAMA_NUM_PARALLEL": "1",
-               "OLLAMA_MAX_LOADED_MODELS": "1", "CUDA_VISIBLE_DEVICES": "-1", "ROCR_VISIBLE_DEVICES": "-1"}
+               "OLLAMA_MAX_LOADED_MODELS": "1", "CUDA_VISIBLE_DEVICES": cuda_uuid or "-1", "ROCR_VISIBLE_DEVICES": "-1"}
+        if cuda_uuid:
+            env["OLLAMA_CONTEXT_LENGTH"] = str(args.context)
         # Delay handling termination only during Popen to avoid an orphan if a
         # signal lands between process creation and storing its handle.
         blocked = {signal.SIGTERM, signal.SIGINT, signal.SIGHUP}
@@ -134,7 +137,7 @@ def serve(args, chosen, receipt):
             try:
                 proc = subprocess.Popen([str(binary), "serve"], env=env, cwd=home, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True,
-                                        umask=0o077, preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, old))
+                                        umask=0o077, pass_fds=locks, preexec_fn=lambda: signal.pthread_sigmask(signal.SIG_SETMASK, old))
             finally:
                 signal.pthread_sigmask(signal.SIG_SETMASK, old)
             assert proc.stdout is not None
@@ -143,16 +146,13 @@ def serve(args, chosen, receipt):
             deadline = time.monotonic() + args.ready_timeout
             while proc.poll() is None and time.monotonic() < deadline and not ports:
                 time.sleep(0.05)
-            require(proc.poll() is None and ports and ports[0] == args.port,
+            require(proc.poll() is None and ports and 0 < ports[0] <= 65535
+                    and (cuda_uuid is not None or ports[0] == args.port),
                     "Doğrulanmış Ollama çalıştırıcısı verilen loopback portunda başlatılamadı.")
-            exact_tag(args.port, chosen, pin)
+            port = ports[0]
+            exact_tag(port, chosen, pin)
             require(proc.poll() is None, "Yerel Ollama hazır olmadan kapandı.")
-            print(json.dumps({"status": "selected_model_serving",
-                              "endpoint": f"http://127.0.0.1:{args.port}",
-                              "ollama_tag": chosen["ollama_tag"],
-                              "ollama_manifest_sha256": pin}, sort_keys=True), flush=True)
-            proc.wait()
-            raise RuntimeError("The supervised Ollama process stopped unexpectedly.")
+            yield port, proc
         finally:
             if proc is not None:
                 stop_child(proc)
@@ -160,3 +160,13 @@ def serve(args, chosen, receipt):
                     reader.join(timeout=2)
                 if proc.stdout is not None:
                     proc.stdout.close()
+
+
+def serve(args, chosen, receipt):
+    with selected_daemon(args, chosen, receipt) as (port, proc):
+        print(json.dumps({"status": "selected_model_serving",
+                          "endpoint": f"http://127.0.0.1:{port}",
+                          "ollama_tag": chosen["ollama_tag"],
+                          "ollama_manifest_sha256": receipt["ollama_manifest_sha256"]}, sort_keys=True), flush=True)
+        proc.wait()
+        raise RuntimeError("The supervised Ollama process stopped unexpectedly.")

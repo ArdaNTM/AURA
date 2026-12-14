@@ -21,6 +21,7 @@ AURA Model Factory (başka bir WSL dağıtımını değiştirmez)
   model-factory.sh release init|register|candidate|show|select|rollback [seçenekler]
   model-factory.sh release serve-selected [seçenekler] Seçili modeli özel loopback adayında çalıştır
   model-factory.sh release infer-selected-gpu [seçenekler] Seçili GGUF ile onaylı tek GPU işi çalıştır
+  model-factory.sh release run-selected-cuda-job [seçenekler] Seçili modeli özel geçici CUDA sürecinde çalıştır
 İşlem kendiliğinden başlamaz. Windows kurulumu ayrı, açık onay gerektirir.
 Ayrıntılar: README.tr.md
 HELP
@@ -181,7 +182,7 @@ case "$sub" in
     ;;
   release)
     operation=${1:-}
-    [[ -n "$operation" ]] || fail 'Sürüm işlemi gerekli: init, register, candidate, show, select, rollback, stage-ollama, select-staged, rollback-staged, serve-selected veya infer-selected-gpu.'
+    [[ -n "$operation" ]] || fail 'Sürüm işlemi gerekli: init, register, candidate, show, select, rollback, stage-ollama, select-staged, rollback-staged, serve-selected, infer-selected-gpu veya run-selected-cuda-job.'
     shift
     for arg in "$@"; do case "$arg" in --registry|--registry=*|--reg*) fail 'Kayıt dizini bu giriş noktasında sabittir.';; esac; done
     exec "$python" -B "$here/release_registry.py" "$operation" "$@" --registry "$root/releases"

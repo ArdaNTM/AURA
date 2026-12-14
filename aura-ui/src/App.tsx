@@ -905,15 +905,19 @@ export default function App() {
               <option value="0.8">0,8×</option><option value="1">1×</option><option value="1.2">1,2×</option>
             </select>
           </label>
-          {replay.active
+          {replay.active && replay.kind === "response"
             ? <button type="button" className="astral-pill" onClick={replay.stop}>Okumayı durdur</button>
-            : <button type="button" className="astral-pill" disabled={!canReplay || announcements.playing}
+            : <button type="button" className="astral-pill" disabled={!canReplay || announcements.playing || replay.active}
                 title={!canReplay ? "Tekrar okumak için sesi aç, etkin mikrofonu durdur ve yanıtı bekle." : undefined}
                 onClick={() => replay.play(latestReply.content, replayRate)}>Son yanıtı seslendir</button>}
-          {replay.message && <span role={replay.state === "error" ? "alert" : "status"} className="text-xs">{replay.message}</span>}
+          {replay.kind === "response" && replay.message && <span role={replay.state === "error" ? "alert" : "status"} className="text-xs">{replay.message}</span>}
         </div></details>}
         {voiceReview && <VoiceTranscriptReview pending={voiceReview} hasDraft={Boolean(command.trim())} blocked={blocked}
-          onSend={sendVoiceReview} onEdit={correctVoiceReview} onInsert={insertVoiceReview} onDiscard={discardVoiceReview} onShortcut={applyVoiceHudShortcut} />}
+          onSend={sendVoiceReview} onEdit={correctVoiceReview} onInsert={insertVoiceReview} onDiscard={discardVoiceReview} onShortcut={applyVoiceHudShortcut}
+          playback={{ allowed: canReplay && !announcements.playing, active: replay.active,
+            transcriptActive: replay.active && replay.kind === "transcript",
+            message: replay.kind === "transcript" ? replay.message : "", error: replay.state === "error",
+            play: text => replay.play(text, 1, "transcript"), stop: replay.stopTranscript }} />}
         {!voiceReview && lastVoiceTiming && <details className="text-xs">
           <summary>Son ses metni zamanlaması</summary>
           <dl>

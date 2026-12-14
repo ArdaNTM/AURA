@@ -225,3 +225,18 @@ Dosya şifrelenmemiştir; yalnızca açıkça kaydedilmiş soru ve yanıt metni,
 görev başlıkları ve tamamlanma durumlarını içerir. Oturum anahtarları,
 hesap/kayıt kimlikleri ve kaydedilmemiş sohbet dahil değildir. Bu kişisel
 kopya, şifrelenmiş operatör yedeği veya geri yükleme paketi değildir.
+
+### Şifreli arşivden açık görevleri kopyalama
+
+`/cihaz` sayfasında **Şifreli arşivi bu cihazda aç** bölümüne yalnızca
+kendi AURA arşivini ve arşiv parolanı gir. Dosya ve parola tarayıcıdan
+çıkmaz. Açık görevlerden 2–12 tanesini seçip listeyi incele. **Onayla ve
+açık görevleri kopyala** düğmesi yalnız bu başlıkları, etkin cihaz
+anahtarının hesabına tek işlemde ekler. Tamamlanmış görevler, konuşmalar,
+kaynak hesabın kimliği ve arşiv parolası işleme dahil değildir.
+
+Sistem eski görevleri değiştirmez ve görevleri çalıştırmaz. Yinelenen başlık
+veya yetersiz yer varsa tüm işlem reddedilir. Yanıt alınamazsa yeniden
+göndermeden önce görev listesini yenile; ağ hatası işlemin geri alındığı
+anlamına gelmez. Numara, süre ve tamamlanma durumunu içeren sunucu
+yedekleri için mevcut işletimci yedekleme/kurtarma işlemini kullan.

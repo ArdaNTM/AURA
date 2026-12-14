@@ -1,5 +1,6 @@
 import { useCallback, useId, useRef, useState } from "react";
 import TranscriptTaskReview from "./TranscriptTaskReview";
+import VoiceTranscriptRehearsal, { type VoiceTranscriptPlayback } from "./VoiceTranscriptRehearsal";
 import { correctedVoiceReview, MAX_VOICE_REVIEW_EDIT_LENGTH, originalVoiceReview, voiceHudShortcut, type ReviewedTranscript, type VoiceHudShortcut } from "../voice/reviewTranscript";
 
 const CAPTURE_LABELS = {
@@ -14,7 +15,7 @@ const SHORTCUT_LABELS = {
   hud: "Ana ekrana dön",
 };
 
-export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSend, onEdit, onInsert, onDiscard, onShortcut }: {
+export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSend, onEdit, onInsert, onDiscard, onShortcut, playback }: {
   pending: ReviewedTranscript;
   hasDraft: boolean;
   blocked: boolean;
@@ -23,6 +24,7 @@ export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSe
   onInsert: () => void;
   onDiscard: () => void;
   onShortcut: (shortcut: VoiceHudShortcut) => void;
+  playback: VoiceTranscriptPlayback;
 }) {
   const shortcut = voiceHudShortcut(pending.text);
   const wasCorrected = pending.originalText !== undefined;
@@ -94,6 +96,7 @@ export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSe
           <div role="region" aria-label="İlk algılanan ses metni" aria-describedby={keyboardHelp} tabIndex={0}
             className="max-h-28 overflow-auto whitespace-pre-wrap break-words focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2">{pending.originalText}</div>
         </details>}
+        <VoiceTranscriptRehearsal key={pending.text + "\0" + pending.originalText} review={pending} playback={playback} />
         {!blocked && <TranscriptTaskReview text={pending.text} />}
       </>}
     </section>

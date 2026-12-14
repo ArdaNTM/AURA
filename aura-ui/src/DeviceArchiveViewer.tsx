@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { MAX_ARCHIVE_BYTES, openAccountArchive, validArchivePassphrase, type AccountSnapshot } from "./devices/accountArchive.ts";
+import DeviceArchiveTaskCopy from "./DeviceArchiveTaskCopy.tsx";
 
-export default function DeviceArchiveViewer() {
+export default function DeviceArchiveViewer({ available, getKey, onInvalidKey }: {
+  available: boolean; getKey: () => string; onInvalidKey: () => void;
+}) {
   const [file, setFile] = useState<File | null>(null);
   const [phrase, setPhrase] = useState("");
   const [snapshot, setSnapshot] = useState<AccountSnapshot | null>(null);
@@ -35,7 +38,8 @@ export default function DeviceArchiveViewer() {
 
   return <details className="mt-4 space-y-3" onToggle={event => { if (!event.currentTarget.open) reset(); }}>
     <summary className="cursor-pointer">Şifreli arşivi bu cihazda aç</summary>
-    <p className="text-sm text-cyan-200/80">Dosya yalnızca bu tarayıcıda okunur. Hesaba geri yüklenmez ve görünüm kapatılınca temizlenir.</p>
+    <p className="text-sm text-cyan-200/80">Dosya yalnızca bu tarayıcıda açılır ve görünüm kapatılınca temizlenir.
+      Hesabına otomatik geri yükleme yapılmaz.</p>
     <label className="block">Şifreli AURA dosyası <input ref={input} type="file" accept=".aura-archive,application/json"
       onChange={event => {
         epoch.current += 1;
@@ -53,6 +57,8 @@ export default function DeviceArchiveViewer() {
         <li key={i}>{task.completed ? "Tamamlandı: " : "Açık: "}{task.title}</li>)}</ul></div>}
       {snapshot.clips && <div><h3>Kayıtlı konuşmalar</h3>{snapshot.clips.map((clip, i) =>
         <article className="whitespace-pre-wrap" key={i}><p>{clip.message}</p><p>{clip.answer}</p></article>)}</div>}
+      {snapshot.tasks && <DeviceArchiveTaskCopy tasks={snapshot.tasks} available={available}
+        getKey={getKey} onInvalidKey={onInvalidKey} />}
     </div>}
   </details>;
 }

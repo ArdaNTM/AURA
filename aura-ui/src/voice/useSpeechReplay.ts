@@ -2,14 +2,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { speechChunks } from "../AuraJarvisBridge";
 import { synthesizeLocalSpeech } from "../api/client";
 import { OrderedAudioPlayback } from "./orderedAudioPlayback";
+import { MAX_REHEARSAL_CHARS } from "./rehearsalSelection";
 
 type ReplayState = "idle" | "preparing" | "playing" | "error";
-type ReplaySession = { abort: AbortController; player: OrderedAudioPlayback };
+type ReplayKind = "response" | "transcript";
+type ReplaySession = { abort: AbortController; player: OrderedAudioPlayback; kind: ReplayKind };
 
-/** Replay only a deliberately selected response, without model inference or microphone capture. */
+/** Replay a deliberately selected response or reviewed transcript excerpt, without model inference or capture. */
 export function useSpeechReplay(allowed: boolean) {
   const [state, setState] = useState<ReplayState>("idle");
   const [message, setMessage] = useState("");
+  const [kind, setKind] = useState<ReplayKind>("response");
   const ref = useRef<ReplaySession | null>(null);
 
   const release = useCallback(() => {
@@ -27,26 +30,35 @@ export function useSpeechReplay(allowed: boolean) {
     setMessage("Seslendirme durduruldu.");
   }, [release]);
 
+  const stopTranscript = useCallback(() => {
+    if (ref.current?.kind === "transcript") stop();
+  }, [stop]);
+
   useEffect(() => { if (!allowed) stop(); }, [allowed, stop]);
   useEffect(() => {
+    const hide = () => { if (document.hidden) stopTranscript(); };
+    document.addEventListener("visibilitychange", hide);
     window.addEventListener("aura:voice-mute", stop);
     window.addEventListener("aura:voice-barge-in", stop);
     return () => {
+      document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("aura:voice-mute", stop);
       window.removeEventListener("aura:voice-barge-in", stop);
       release();
     };
-  }, [stop, release]);
+  }, [stop, stopTranscript, release]);
 
-  function play(raw: string, rate: number) {
-    if (!allowed || ref.current) return;
-    const chunks = speechChunks(raw.slice(0, 6000), 420);
+  function play(raw: string, rate: number, playbackKind: ReplayKind = "response") {
+    if (!allowed || ref.current || (playbackKind === "transcript" && document.hidden)) return;
+    if (playbackKind === "transcript" && (!raw.trim() || raw.length > MAX_REHEARSAL_CHARS)) return;
+    const chunks = playbackKind === "transcript" ? [raw] : speechChunks(raw.slice(0, 6000), 420);
+    setKind(playbackKind);
     if (!chunks.length) {
       setState("error");
       setMessage("Bu yanıtta seslendirilecek metin bulunmuyor.");
       return;
     }
-    const session: ReplaySession = { abort: new AbortController(), player: new OrderedAudioPlayback() };
+    const session: ReplaySession = { abort: new AbortController(), player: new OrderedAudioPlayback(), kind: playbackKind };
     ref.current = session;
     const current = () => ref.current === session && !session.abort.signal.aborted;
     setState("preparing");
@@ -65,7 +77,8 @@ export function useSpeechReplay(allowed: boolean) {
           await session.player.enqueue(new Blob([bytes], { type: audio.mime_type }), () => {
             if (!current()) return;
             setState("playing");
-            setMessage(bounded ? "Yanıtın ilk 6000 karakteri seslendiriliyor." : "Yanıt seslendiriliyor.");
+            setMessage(playbackKind === "transcript" ? "Seçili metin seslendiriliyor."
+              : bounded ? "Yanıtın ilk 6000 karakteri seslendiriliyor." : "Yanıt seslendiriliyor.");
           }, rate);
         }
         if (current()) {
@@ -84,5 +97,5 @@ export function useSpeechReplay(allowed: boolean) {
     })();
   }
 
-  return { state, message, play, stop, active: state === "preparing" || state === "playing" };
+  return { state, message, kind, play, stop, stopTranscript, active: state === "preparing" || state === "playing" };
 }
