@@ -10,10 +10,12 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 import inspect_gguf
 import produce_gguf as produce
@@ -177,6 +179,70 @@ def staged_details(fd, args, chosen, *, create=False):
     return actual
 
 
+def infer_selected_gpu(args, chosen, receipt, registry_fd):
+    # The GPU worker and handoff are fixed sibling scripts in this checkout.
+    # No job bytes can select a Python module, model, route, or runtime options.
+    sibling = str(Path(__file__).resolve().parents[1])
+    sys.path.insert(0, sibling)
+    try:
+        try:
+            import local_gpu_handoff as handoff
+            import local_gpu_worker as worker
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"local_gpu_handoff", "local_gpu_worker"}:
+                raise
+            raise produce.Invalid("GPU işi için tam AURA kaynak paketi gerekli.") from None
+    finally:
+        sys.path.remove(sibling)
+
+    with produce.open_regular(Path(chosen["modelfile"]), 64 * 1024) as stream:
+        raw = stream.read(64 * 1024 + 1)
+    require(hashlib.sha256(raw).hexdigest() == chosen["modelfile_sha256"],
+            "Seçili modelin bağlam ayarı değişti.")
+    context = re.search(rb"(?m)^PARAMETER num_ctx ([0-9]{3,5})$", raw)
+    require(context is not None and 256 <= int(context[1]) <= 8192,
+            "Seçili modelin bağlamı yerel GPU iş sınırına uymuyor (256–8192).")
+    args.context = int(context[1])
+    args.model = chosen["ollama_tag"]
+    args.model_sha256 = args.digest = receipt["ollama_manifest_sha256"]
+    args.warmup = False
+    require(1 <= args.port <= 65535 and 1 <= args.timeout <= 120
+            and 1 <= args.max_tokens <= 1024
+            and 256 <= args.min_vram_mib <= args.max_vram_mib < handoff.UNBOUNDED_VRAM_MIB
+            and handoff.valid_budgets(args)
+            and digest(args.request_sha256) != "0" * 64,
+            "Geçerli yerel port, süre, belirteç ve sonlu GPU bellek sınırı gerekli.")
+    def preflight():
+        # Bound local metadata requests, without delaying unrelated model
+        # operations or using the job content. Share this deadline with the
+        # worker. The worker rechecks exact model/context/VRAM before chat.
+        deadline = time.monotonic() + args.timeout
+        old = signal.signal(signal.SIGALRM, worker.timeout_handler)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, args.timeout)
+            worker.admit(args, worker.Client(args.port, deadline))
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+        return deadline
+
+    # Keep secrets and result bytes in the original private, one-job protocol.
+    try:
+        with handoff.directory(args.job_directory) as job_fd:
+            info = os.fstat(registry_fd)
+            job_info = os.fstat(job_fd)
+            require((job_info.st_dev, job_info.st_ino) != (info.st_dev, info.st_ino),
+                    "Kayıt ve iş dizini aynı olamaz.")
+            with handoff.worker_lease(args.gpu_lease_dir, job_fd) as lease:
+                # The already-held registry flock prevents a hardware lease
+                # through any second FD to that inode, including alias paths.
+                result = handoff.run(args, job_fd, lease_fd=lease, preflight=preflight)
+    except handoff.WorkerError as exc:
+        raise produce.Invalid(str(exc)) from None
+    return {**result, "active_release": selection_id(chosen), "ollama_tag": args.model,
+            "ollama_manifest_sha256": args.model_sha256, "context": args.context}
+
+
 def run(args) -> dict:
     if args.operation == "init":
         # Explicit new registry only, not a cwd/account takeover.
@@ -212,6 +278,14 @@ def run(args) -> dict:
                     "previous": current["previous"]}
         expected = "none" if active is None else selection_id(active)
         require(args.expect_active == expected, "Beklenen aktif sürüm eşleşmedi; önce durumu yeniden oku.")
+        if operation == "infer-selected-gpu":
+            require(active is not None, "GPU işi için etkin, hazırlanmış model gerekli.")
+            registry_path = args.registry.absolute()
+            require(args.job_directory.absolute() != registry_path and args.gpu_lease_dir.absolute() != registry_path,
+                    "Kayıt, iş ve GPU kira dizinleri ayrı olmalı.")
+            chosen = details(fd, active)
+            verified = staged_details(fd, args, chosen)
+            return infer_selected_gpu(args, chosen, verified, fd)
         if operation == "serve-selected":
             import serve_ollama
 
@@ -247,7 +321,7 @@ def main():
     parser = argparse.ArgumentParser(description="Yerel Model Factory: doğrulanmış GGUF seçimi ve geri alma")
     commands = parser.add_subparsers(dest="operation", required=True)
     for operation in ("init", "register", "select", "show", "candidate", "rollback",
-                      "stage-ollama", "select-staged", "rollback-staged", "serve-selected"):
+                      "stage-ollama", "select-staged", "rollback-staged", "serve-selected", "infer-selected-gpu"):
         sub = commands.add_parser(operation)
         sub.add_argument("--registry", required=True, type=Path)
         if operation in ("register", "select", "candidate", "stage-ollama", "select-staged"):
@@ -256,13 +330,22 @@ def main():
             sub.add_argument("--directory", required=True, type=Path)
         if operation in ("select", "candidate", "stage-ollama", "select-staged"):
             sub.add_argument("--quantization", required=True, choices=produce.QUANTS)
-        if operation in ("select", "rollback", "select-staged", "rollback-staged", "serve-selected"):
+        if operation in ("select", "rollback", "select-staged", "rollback-staged", "serve-selected", "infer-selected-gpu"):
             sub.add_argument("--expect-active", required=True, help="none veya SHA-256:Q4_K_M/Q5_K_M")
-        if operation in ("stage-ollama", "select-staged", "rollback-staged", "serve-selected"):
+        if operation in ("stage-ollama", "select-staged", "rollback-staged", "serve-selected", "infer-selected-gpu"):
             sub.add_argument("--store-root", required=True, type=Path)
         if operation in ("stage-ollama", "serve-selected"):
             sub.add_argument("--ollama-binary", required=True, type=Path)
             sub.add_argument("--ollama-sha256", required=True)
+        if operation == "infer-selected-gpu":
+            sub.add_argument("--job-directory", required=True, type=Path)
+            sub.add_argument("--request-sha256", required=True)
+            sub.add_argument("--gpu-lease-dir", required=True, type=Path)
+            sub.add_argument("--port", required=True, type=int)
+            sub.add_argument("--min-vram-mib", type=int, default=256)
+            sub.add_argument("--max-vram-mib", required=True, type=int)
+            sub.add_argument("--max-tokens", type=int, default=128)
+            sub.add_argument("--timeout", type=int, default=45)
         if operation == "serve-selected":
             sub.add_argument("--port", required=True, type=int)
             sub.add_argument("--ready-timeout", type=int, default=60)
@@ -281,6 +364,9 @@ def main():
                 print("Denetlenen yerel Ollama beklenmedik biçimde kapandı.", file=sys.stderr)
                 return 1
         report = run(args)
+    except KeyboardInterrupt:
+        print("Yerel model işlemi kesildi.", file=sys.stderr)
+        return 130
     except (produce.Invalid, inspect_gguf.Invalid) as exc:
         print(str(exc), file=sys.stderr)
         return 2

@@ -238,6 +238,129 @@ class ReleaseRegistry(unittest.TestCase):
         self.call("rollback-staged", "--store-root", stores, "--expect-active", a[1] + ":Q4_K_M", expected=2)
         self.assertEqual(state.read_bytes(), snapshot)
 
+    def test_selected_model_runs_only_one_confirmed_gpu_job_and_fails_closed(self):
+        import fcntl
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+        from types import SimpleNamespace
+
+        source = self.transfer("approved")
+        self.register(source)
+        store = self.root / "private-stores"
+        store.mkdir(mode=0o700)
+        gpu = self.root / "shared-gpu-lease"
+        gpu.mkdir(mode=0o700)
+        active = source[1] + ":Q4_K_M"
+        with patch.object(staged, "stage", side_effect=self.create_store):
+            receipt = registry.run(SimpleNamespace(operation="stage-ollama",
+                registry=self.registry, manifest_sha256=source[1], quantization="Q4_K_M",
+                store_root=store, ollama_binary=Path(sys.executable), ollama_sha256="1"*64))["runtime"]
+        self.call("select-staged", "--store-root", store, "--manifest-sha256", source[1],
+                  "--quantization", "Q4_K_M", "--expect-active", "none")
+        tag, pin = receipt["ollama_tag"], receipt["ollama_manifest_sha256"]
+        self.assertGreater(len(tag.split(":")[1]), 63)
+        baseline = (self.registry / "selection.json").read_bytes()
+        settings = {"context_length": 2048, "size_vram": 1024**3, "digest": pin}
+        posts = []
+        probed = []
+
+        class Runtime(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def answer(self, data, status=200):
+                content = json.dumps(data).encode()
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(content)))
+                self.end_headers()
+                self.wfile.write(content)
+
+            def do_GET(self):
+                probed.append(self.path)
+                row = {"name": tag, "digest": settings["digest"], "details": {"format": "gguf"}}
+                if self.path == "/api/tags":
+                    self.answer({"models": [row]})
+                elif self.path == "/api/ps":
+                    self.answer({"models": [{**row, "size_vram": settings["size_vram"],
+                                             "context_length": settings["context_length"]}]})
+                else:
+                    self.answer({}, 404)
+
+            def do_POST(self):
+                posts.append((self.path, json.loads(self.rfile.read(int(self.headers["Content-Length"])))))
+                self.answer({"model": tag, "done": True, "done_reason": "stop",
+                             "message": {"role": "assistant", "content": "Ankara"}})
+
+        message = b'{"message":"Turkiye baskenti?"}\n'
+        request_sha = hashlib.sha256(message).hexdigest()
+        with HTTPServer(("127.0.0.1", 0), Runtime) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                def run(suffix, *, expected=2, selection=active, approval=request_sha):
+                    path = self.root / suffix
+                    if not path.exists():
+                        path.mkdir(mode=0o700)
+                        request = path / "request.json"
+                        request.write_bytes(message)
+                        request.chmod(0o600)
+                    report = self.call("infer-selected-gpu", "--expect-active", selection,
+                        "--store-root", store, "--job-directory", path, "--request-sha256", approval,
+                        "--gpu-lease-dir", gpu, "--max-vram-mib", "2048",
+                        "--port", server.server_port, "--max-tokens", "24", expected=expected)
+                    self.assertEqual((self.registry / "selection.json").read_bytes(), baseline)
+                    if expected and suffix != "approved-job":
+                        self.assertFalse((path / "result.json").exists())
+                    return path, report
+
+                no_file = self.root / "no-request-bytes"
+                no_file.mkdir(mode=0o700)
+                with patch.dict(settings, {"size_vram": 0}):
+                    result = self.invoke("infer-selected-gpu", "--expect-active", active,
+                        "--store-root", store, "--job-directory", no_file, "--request-sha256", request_sha,
+                        "--gpu-lease-dir", gpu, "--max-vram-mib", "2048", "--port", server.server_port)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("Yeterli GPU belleği bildirilmedi", result.stderr)
+                self.assertEqual(probed, ["/api/tags", "/api/ps"])
+                self.assertEqual(list(no_file.iterdir()), [])
+                run("bad-approval", approval="2"*64)
+                run("stale-selection", selection=source[1]+":Q5_K_M")
+                settings["digest"] = "2"*64
+                run("wrong-runtime")
+                settings["digest"] = pin
+                for field, rejected in (("size_vram", 0), ("size_vram", 3*1024**3),
+                                        ("context_length", 4096)):
+                    with patch.dict(settings, {field: rejected}):
+                        run(field+str(rejected))
+                fd = registry.private_dir(gpu)
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    run("busy-gpu")
+                finally:
+                    import os
+                    os.close(fd)
+                self.assertEqual(posts, [])
+
+                job, report = run("approved-job", expected=0)
+                self.assertEqual(report["status"], "local_result_ready")
+                self.assertEqual(report["active_release"], active)
+                self.assertEqual(report["ollama_tag"], tag)
+                self.assertEqual(report["ollama_manifest_sha256"], pin)
+                self.assertEqual(report["context"], 2048)
+                result = (job / "result.json").read_bytes()
+                self.assertEqual(hashlib.sha256(result).hexdigest(), report["result_sha256"])
+                self.assertEqual(json.loads(result)["reply"]["text"], "Ankara")
+                run("approved-job")
+                self.assertEqual(posts, [("/api/chat", {
+                    "model": tag, "stream": False, "keep_alive": "2m",
+                    "options": {"num_ctx": 2048, "num_predict": 24, "temperature": 0.0},
+                    "messages": [{"role": "user", "content": "Turkiye baskenti?"}],
+                })])
+            finally:
+                server.shutdown()
+                thread.join(2)
+
     def test_serve_selected_no_mutation_stale_or_unstaged_and_busy_port(self):
         import os
         import selectors

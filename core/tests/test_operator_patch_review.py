@@ -137,6 +137,85 @@ def test_render_requires_identical_verified_packet_and_current_source(operation)
     assert not list(op.records.glob("*.html"))
 
 
+def test_operator_corrects_exact_review_and_peer_can_reconstruct_without_source_write(operation, tmp_path, monkeypatch, capsys):
+    op, base, draft = operation
+    packet = op.prepare(draft, expected_release=base.release_digest)
+    review_path = op.records / f"{packet}.operator-review.json"
+    original = review_path.read_bytes()
+    inbox, peer = tmp_path / "revision-input", tmp_path / "peer-output"
+    inbox.mkdir(mode=0o700)
+    peer.mkdir(mode=0o700)
+    path = inbox / "correction.json"
+    replacement = "    return value.replace('_', r'\\_')"
+    path.write_text(json.dumps({"summary": "Alt çizgiyi koru", "replacement": replacement,
+                                "test_plan": "Alt çizgi ve boş metin için ayrı test."}), encoding="utf-8")
+    path.chmod(0o600)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    cmd = ["op", "--checkout", str(op._queue.checkout), "--records", str(op.records),
+           "--drafts", str(op._queue.directory), "--expected-draft", draft, "--expected-release", base.release_digest,
+           "revise", "--expected-packet", packet, "--revision", str(path), "--expected-revision", digest]
+    monkeypatch.setattr("sys.argv", cmd)
+    assert main() == 0
+    output = capsys.readouterr().out
+    assert replacement not in output
+    revised = json.loads(output)
+    assert revised["previous_packet_id"] == packet and revised["revision_sha256"] == digest
+    assert revised["draft_id"] != draft and revised["packet_id"] != packet
+    assert all(not revised[key] for key in ("authorization_granted", "execution_performed", "tests_passed"))
+    identity = revised["handoff_sha256"]
+    handoff = op.records / f"{identity}.operator-handoff.json"
+    new = json.loads(handoff.read_bytes())["packet"]
+    assert new["untrusted_proposal"]["before"] == RESPONSE["old"]
+    assert new["untrusted_proposal"]["after"] == replacement
+    monkeypatch.setattr("sys.argv", [
+        "op", "--checkout", str(op._queue.checkout), "--records", str(peer),
+        "--expected-draft", revised["draft_id"], "--expected-release", base.release_digest,
+        "inspect-handoff", "--expected-packet", revised["packet_id"], "--incoming", str(handoff),
+        "--expected-digest", identity,
+    ])
+    assert main() == 0
+    html = (peer / f"{identity}.operator-handoff.html").read_text(encoding="utf-8")
+    assert revised["packet_id"] in html and "Alt çizgiyi koru" in html
+    assert (op._queue.checkout / REL).read_text() == SOURCE
+    assert review_path.read_bytes() == original and len(op._queue.pending()) == 1
+    assert not list(op.records.glob("*.disposition.json"))
+    monkeypatch.setattr("sys.argv", cmd)
+    with pytest.raises(SystemExit) as repeated:
+        main()
+    assert repeated.value.code == 2 and hashlib.sha256(handoff.read_bytes()).hexdigest() == identity
+
+
+@pytest.mark.parametrize("kind", ["wrong_hash", "wrong_base", "wrong_packet", "outside_scope", "authority",
+                                  "duplicate", "stale_source", "same", "unsafe_location"])
+def test_bad_operator_revision_creates_no_handoff(operation, tmp_path, kind):
+    op, base, draft = operation
+    packet = op.prepare(draft, expected_release=base.release_digest)
+    inbox = tmp_path / "inbox"
+    inbox.mkdir(mode=0o700)
+    path = (op.records if kind == "unsafe_location" else inbox) / "correction.json"
+    payload = {"summary": "Düzeltme", "replacement": "    return value.strip()", "test_plan": "UTF-8 örneği"}
+    if kind == "outside_scope":
+        payload["replacement"] = "    return value\n\ndef other():\n    return 'not allowed'"
+    if kind == "same":
+        payload["replacement"] = RESPONSE["new"]
+    if kind == "authority":
+        payload["authorization_granted"] = True
+    raw = json.dumps(payload)
+    if kind == "duplicate":
+        raw = raw[:-1] + ', "summary":"second"}'
+    path.write_bytes(raw.encode())
+    path.chmod(0o600)
+    if kind == "stale_source":
+        (op._queue.checkout / REL).write_bytes((SOURCE + "\n").encode())
+    with pytest.raises(PatchRejected):
+        op.revise(
+            draft, expected_release="sha256:" + "0" * 64 if kind == "wrong_base" else base.release_digest,
+            expected_packet="0" * 64 if kind == "wrong_packet" else packet,
+            revision=path, expected_revision="0" * 64 if kind == "wrong_hash" else hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
+    assert not list(op.records.glob("*.operator-handoff.json"))
+
+
 def test_handoff_reconstructs_without_draft_queue_and_preserves_exact_html(operation, tmp_path):
     import shutil
     from aura_core.evolution.operator_patch_review import inspect_handoff

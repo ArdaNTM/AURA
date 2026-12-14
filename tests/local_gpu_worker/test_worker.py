@@ -18,7 +18,7 @@ ANSWER = "Çalışma tamamlandı."
 
 
 @contextmanager
-def endpoint(mode, *, first_chat_release=None, vram_mib=1536, context_length=2048):
+def endpoint(mode, *, first_chat_release=None, vram_mib=1536, context_length=2048, model_tag=TAG):
     calls = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -37,7 +37,7 @@ def endpoint(mode, *, first_chat_release=None, vram_mib=1536, context_length=204
                 pass
 
         def model(self):
-            return {"name": TAG, "digest": DIGEST, "details": {"format": "gguf"}}
+            return {"name": model_tag, "digest": DIGEST, "details": {"format": "gguf"}}
 
         def do_GET(self):
             calls.append((self.path, None))
@@ -80,7 +80,7 @@ def endpoint(mode, *, first_chat_release=None, vram_mib=1536, context_length=204
                 time.sleep(2)
             if first_chat_release is not None and sum(url == "/api/chat" for url, _ in calls) == 1:
                 first_chat_release.wait(6)
-            result = {"model": TAG, "done": True, "done_reason": "stop",
+            result = {"model": model_tag, "done": True, "done_reason": "stop",
                       "message": {"role": "assistant", "content": ANSWER}}
             if data["messages"] == []:
                 result["done_reason"] = "load"

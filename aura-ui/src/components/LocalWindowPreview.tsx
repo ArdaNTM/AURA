@@ -5,6 +5,8 @@ import { copyWindowOcrRegion, encodeWindowOcr, type WindowOcrRegion } from "../v
 import { parseOcrPreviewLines, type OcrPreviewLine } from "../vision/localOcrLines";
 import { verifyLocalOcrCrop, type LocalOcrSource } from "../vision/localOcrEvidence";
 import LocalOcrEvidenceExport from "./LocalOcrEvidenceExport";
+import LocalOcrDocumentReview from "./LocalOcrDocumentReview";
+import { MAX_OCR_DOCUMENT_SECTIONS, reviewOcrSection, type LocalOcrDocumentSection } from "../vision/localOcrDocument";
 import { initialOcrImageRegion, MAX_LOCAL_OCR_CROP_SIDE, readLocalOcrImage, selectLocalOcrPages } from "../vision/localOcrImage";
 import { captureWindowPreview } from "../vision/localWindowPreview";
 
@@ -27,6 +29,10 @@ export default function LocalWindowPreview() {
   const [region, setRegion] = useState<WindowOcrRegion | null>(null);
   const [readingText, setReadingText] = useState(false);
   const [result, setResult] = useState("");
+  const [ocrHasText, setOcrHasText] = useState(false);
+  const [resultAdded, setResultAdded] = useState(false);
+  const [documentSections, setDocumentSections] = useState<LocalOcrDocumentSection[]>([]);
+  const sectionSerial = useRef(0);
   const [locateLines, setLocateLines] = useState(false);
   const [lines, setLines] = useState<OcrPreviewLine[]>([]);
   const [evidenceSource, setEvidenceSource] = useState<LocalOcrSource | null>(null);
@@ -59,9 +65,12 @@ export default function LocalWindowPreview() {
       setPdf(null);
       setCurrentPage(null);
       setResult("");
+      setOcrHasText(false);
+      setResultAdded(false);
       setLines([]);
       setEvidenceSource(null);
       setSelectedLine(null);
+      setDocumentSections([]);
       setProblem("");
       setConsent(false);
     };
@@ -109,6 +118,8 @@ export default function LocalWindowPreview() {
     setCrop(null);
     setReadingText(false);
     setResult("");
+    setOcrHasText(false);
+    setResultAdded(false);
     setLines([]);
     setEvidenceSource(null);
     setSelectedLine(null);
@@ -151,6 +162,7 @@ export default function LocalWindowPreview() {
     const operation = new AbortController();
     active.current = operation;
     setWorking("window");
+    setDocumentSections([]);
     setFileSource(false);
     setPages([]);
     setPdf(null);
@@ -224,6 +236,8 @@ export default function LocalWindowPreview() {
     setReadingText(true);
     setProblem("");
     setResult("");
+    setOcrHasText(false);
+    setResultAdded(false);
     setLines([]);
     setEvidenceSource(null);
     setSelectedLine(null);
@@ -247,7 +261,9 @@ export default function LocalWindowPreview() {
           setLines(reviewedLines);
           setEvidenceSource({ language, sha256, width, height });
         }
-        setResult(ocr.text || "Metin bulunamadı.");
+        if (document.visibilityState !== "visible") return;
+        setOcrHasText(Boolean(ocr.text.trim()));
+        setResult(ocr.text.trim() ? ocr.text : "Metin bulunamadı.");
       }
     } catch (error) {
       if (reading.current === job && !job.signal.aborted) {
@@ -258,6 +274,20 @@ export default function LocalWindowPreview() {
         reading.current = null;
         setReadingText(false);
       }
+    }
+  }
+
+  function appendResult() {
+    if (!fileSource || currentPage === null || !ocrHasText || resultAdded || reading.current
+        || document.visibilityState !== "visible" || documentSections.length >= MAX_OCR_DOCUMENT_SECTIONS) return;
+    try {
+      const text = reviewOcrSection(highlighted?.text ?? result);
+      const next = { id: ++sectionSerial.current, page: currentPage + 1, text };
+      setDocumentSections(previous => previous.length < MAX_OCR_DOCUMENT_SECTIONS ? [...previous, next] : previous);
+      setResultAdded(true);
+      setProblem("");
+    } catch (error) {
+      setProblem(error instanceof Error ? error.message : "Metin bölümü eklenemedi.");
     }
   }
 
@@ -272,6 +302,7 @@ export default function LocalWindowPreview() {
     setPages([]);
     setPdf(null);
     setCurrentPage(null);
+    setDocumentSections([]);
     setProblem("");
     setConsent(false);
   }
@@ -415,6 +446,8 @@ export default function LocalWindowPreview() {
             const next = event.currentTarget.value;
             if (next === "tur" || next === "eng" || next === "eng+tur") {
               setResult("");
+              setOcrHasText(false);
+              setResultAdded(false);
               setLines([]);
               setEvidenceSource(null);
               setSelectedLine(null);
@@ -429,6 +462,8 @@ export default function LocalWindowPreview() {
           <input type="checkbox" checked={locateLines} disabled={readingText} onChange={event => {
             setLocateLines(event.currentTarget.checked);
             setResult("");
+            setOcrHasText(false);
+            setResultAdded(false);
             setLines([]);
             setEvidenceSource(null);
             setSelectedLine(null);
@@ -442,7 +477,14 @@ export default function LocalWindowPreview() {
       </>}
       {result && <div><p role="status" className="text-xs">Yerel OCR sonucu. Metin komut olarak çalıştırılmaz.</p>
         {lines.length > 0 ? <LocalOcrEvidenceExport key={evidenceSource?.sha256 ?? "no-export"}
-          source={evidenceSource} lines={lines} highlighted={selectedLine} onHighlight={setSelectedLine} /> : <p className="whitespace-pre-wrap break-words">{result}</p>}</div>}
+          source={evidenceSource} lines={lines} highlighted={selectedLine} onHighlight={index => { setSelectedLine(index); setResultAdded(false); }} />
+          : <p className="whitespace-pre-wrap break-words">{result}</p>}
+        {fileSource && ocrHasText && <button type="button" className="astral-pill mt-2"
+          disabled={readingText || resultAdded || documentSections.length >= MAX_OCR_DOCUMENT_SECTIONS}
+          onClick={appendResult}>{resultAdded ? "Metin belge taslağına eklendi"
+            : highlighted ? "Vurgulanan satırı belge taslağına ekle" : "Okunan alanı belge taslağına ekle"}</button>}
+      </div>}
     </>}
+    {documentSections.length > 0 && <LocalOcrDocumentReview sections={documentSections} update={setDocumentSections} />}
   </section>;
 }

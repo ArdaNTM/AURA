@@ -114,6 +114,16 @@ def _from_document(base: SourceSnapshot, doc: dict, draft_id: str) -> dict:
 _HANDOFF_SCHEMA = "aura.operator-patch-handoff.v1"
 _HANDOFF_LIMIT = _MAX_DRAFT + 128
 _HTML_LIMIT = 96_000
+_REVISION_LIMIT = 8192
+
+
+def _unique_pairs(pairs: list[tuple[str, object]]) -> dict:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise PatchRejected("Duplicate revision field")
+        result[key] = value
+    return result
 
 
 def _handoff_locations(checkout: Path, records: Path, incoming: Path, expected_digest: str,
@@ -271,6 +281,48 @@ class OperatorPatchReview:
         _create(self.records / (identity + ".operator-handoff.json"), payload, limit=_HANDOFF_LIMIT)
         return identity
 
+    def revise(self, draft_id: str, *, expected_release: str, expected_packet: str,
+               revision: Path, expected_revision: str) -> dict:
+        """Create a fresh, inert review handoff for a human correction, not an approval."""
+        selected = self._checked_packet(draft_id, expected_release, expected_packet)
+        if not revision.is_absolute() or not _HEX.fullmatch(expected_revision):
+            raise PatchRejected("Expected an absolute local revision and its full SHA-256")
+        inbox = _checked(revision.parent)
+        roots = (self._queue.checkout, self._queue.directory, self.records)
+        if any(inbox.is_relative_to(root) or root.is_relative_to(inbox) for root in roots):
+            raise PatchRejected("Revision inbox must be separate from source, drafts and output")
+        _private(inbox, directory=True)
+        _private(revision, directory=False)
+        raw = _read(revision, _REVISION_LIMIT)
+        if _hash(raw) != expected_revision:
+            raise PatchRejected("Selected revision bytes changed")
+        edit = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
+        if (type(edit) is not dict or set(edit) != {"summary", "replacement", "test_plan"}
+                or any(type(value) is not str for value in edit.values())):
+            raise PatchRejected("Expected only the revision summary, replacement and test plan")
+        previous = selected["untrusted_proposal"]
+        if edit["replacement"] == previous["after"]:
+            raise PatchRejected("No change to the selected replacement")
+        base = self._queue.read_target(selected["path"])
+        if base.release_digest != expected_release or base.source_sha256 != selected["base_source_sha256"]:
+            raise PatchRejected("Selected source changed")
+        corrected, _ = _document(base, {
+            "summary": edit["summary"], "old": previous["before"],
+            "new": edit["replacement"], "test_plan": edit["test_plan"],
+        })
+        if self._checked_packet(draft_id, expected_release, expected_packet) != selected:
+            raise PatchRejected("Selected review changed")
+        revised = _from_document(base, corrected, corrected["draft_id"])
+        payload = _canonical({"schema": _HANDOFF_SCHEMA, "packet": revised}) + b"\n"
+        identity = _hash(payload)
+        _private(self.records, directory=True)
+        _create(self.records / (identity + ".operator-handoff.json"), payload, limit=_HANDOFF_LIMIT)
+        return {
+            "handoff_sha256": identity, "draft_id": revised["draft_id"], "packet_id": revised["packet_id"],
+            "previous_packet_id": expected_packet, "revision_sha256": expected_revision,
+            "base_release_digest": expected_release, "state": "NEEDS_OWNER_REVIEW", **_NO_AUTHORITY,
+        }
+
     def record(
         self, draft_id: str, *, expected_release: str, expected_packet: str,
         decision: str, reason: str,
@@ -307,6 +359,10 @@ def main() -> int:
     actions.add_parser("prepare")
     actions.add_parser("render").add_argument("--expected-packet", required=True)
     actions.add_parser("handoff").add_argument("--expected-packet", required=True)
+    revise = actions.add_parser("revise")
+    revise.add_argument("--expected-packet", required=True)
+    revise.add_argument("--revision", type=Path, required=True)
+    revise.add_argument("--expected-revision", required=True)
     for action in ("inspect-handoff", "carry-handoff"):
         transfer = actions.add_parser(action)
         transfer.add_argument("--incoming", type=Path, required=True)
@@ -354,6 +410,12 @@ def main() -> int:
             digest = workflow.handoff(args.expected_draft, expected_release=args.expected_release,
                                        expected_packet=args.expected_packet)
             print(f"Özel teslim dosyası: {digest}.operator-handoff.json | SHA-256: {digest}. Onay değildir.")
+        elif args.action == "revise":
+            result = workflow.revise(
+                args.expected_draft, expected_release=args.expected_release, expected_packet=args.expected_packet,
+                revision=args.revision, expected_revision=args.expected_revision,
+            )
+            print(json.dumps(result, sort_keys=True))
         else:
             state = "REJECTED" if args.action == "reject" else "DEFERRED"
             record_id = workflow.record(

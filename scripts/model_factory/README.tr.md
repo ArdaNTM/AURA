@@ -177,6 +177,48 @@ normal kapanışta temizlenir. İstenen etkin kimliği yeniden doğrulayıp
 `serve-selected` çalıştır. Ani güç kaybı veya SIGKILL sonrası kalan
 geçici kopyayı araç tekrar benimsemez; önce sürecin kapandığını doğrula.
 
+### Seçili GGUF ile onaylı tek GPU işi
+
+Etkin ve daha önce hazırlanmış Q4/Q5 sürümünü özel bir çıkarım işiyle
+bağlamak için tam AURA kaynak paketinden aşağıdaki akışı kullan. İş dosyası,
+etkin aktarım kimliği ve çalışma zamanı ayrı ayrı doğrulanır; model etiketi,
+Ollama manifest özeti ve bağlam boyutu doğrulanmış kayıttan alınır, elle
+tekrar yazılmaz.
+
+```bash
+# İki dizin de Linux dosya sisteminde, bu kullanıcıya ait ve 0700 olmalı.
+# KIRA aynı GPU'yu kullanan Model Factory eğitimi/pull-batch ile aynı dizin.
+python3 ../local_gpu_handoff.py prepare --directory "$IS" < "$TEK_ISTEK_JSON"
+# Yukarıdaki JSON'da yalnız message alanı bulunur; ayrıntıyı kontrol et.
+# Hazırlama çıktısından IS_SHA değerini bağımsız olarak al.
+./model-factory.sh release infer-selected-gpu --store-root "$OZEL_ADAY_DEPOLARI" \
+  --expect-active "${YENI_SHA}:Q5_K_M" --job-directory "$IS" --request-sha256 "$IS_SHA" \
+  --gpu-lease-dir "$KIRA" --port "$GPU_LOOPBACK_PORT" --max-vram-mib "$ONAYLI_VRAM" \
+  --max-tokens 128 --timeout 45
+# Çıktı metin değil sonuç özetidir; onaylanan özeti kullanarak özel dosyayı aç:
+python3 ../local_gpu_handoff.py read --directory "$IS" --request-sha256 "$IS_SHA" \
+  --result-sha256 "$SONUC_SHA"
+```
+
+Bu komut Ollama başlatmaz, model çekmez, ısıtmaz ve CPU'ya düşmez. Önce ekip
+tarafından bağımsız başlatılmış, yalnız loopback'te dinleyen, sabit aday
+deposunun ayrı kopyasını kullanan ve aynı güven sınırındaki GPU Ollama
+sürecinde **aynı etiket ve manifest** önceden yüklenmiş olmalıdır.
+`serve-selected` CPU profili bu iş için kullanılmaz. Aktif seçim, depodaki
+makbuz, yerel model özeti, onaylanan bağlam ve Ollama'nın bildirdiği VRAM
+uyuşmazsa iş dosyası okunmaz. İşçinin gönderim öncesi ve sonrası kontrolleri
+ayrıca geçmelidir; başarısızlıkta sonuç yayımlanmaz. VRAM ölçümü donanımsal kota/tepe kullanım ispatı değildir.
+Yalnız bu hesapta güvenilen, özel Ollama uç noktasını kullan; çıplak portu
+paylaşma. Seçim ve aktarım dosyaları değişmez; sonuç mevcut iş dosyasının
+üstüne yazılmaz.
+
+Aynı Factory etiketi, ayrıca açıkça onaylanmış mevcut TLS iş aktarımında veya
+toplu GPU planında kullanılabilir. Bu aktarım için eski kurallar geçerlidir:
+işe ve profile özel onay, cihazlar arasında paylaşılan model manifest özeti,
+uç nokta sertifika özeti ve gizli kanal anahtarı ayrı ayrı gereklidir.
+İki makinede birbirinden farklı derlenmiş model manifestlerini birbirinin
+yerine kullanma.
+
 ### Eğitim ilerlemesi ve kaynak kullanımı
 
 Eğitim başlatıldıktan sonra başka bir terminalde, eğitimde kullandığın aynı

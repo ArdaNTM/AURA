@@ -242,3 +242,30 @@ tek bayt farkında bile durur; farklı bir konuma otomatik yama uygulamaz.
 Yeni dosyayı bu kimliklerle `inspect-handoff` üzerinden incele. Önceki sürümün
 kararları ve test sonuçları taşınmaz; yeni sürümde yeniden onay ve test gerekir.
 İki checkout'ta da kaynak yazılmaz, çalıştırılmaz veya dağıtılmaz.
+
+### İnceleme sırasında küçük bir düzeltmeyi öneriye geri ver
+
+Yalnızca seçili önerinin değiştirdiği satırların yerine yeni satırlar
+yazabilirsin. Özgün hedef dosyası, sürüm özeti ve değiştirilen eski satırlar
+sabit kalır. Yeni öneri için model çağrısı yapma veya JAS dosyalarını düzenleme
+gerekmez. Düzeltme dosyasını kaynak, taslak ve çıktı klasörlerinin dışında
+yalnız senin erişebildiğin bir klasöre kaydet. UTF-8 JSON, örneğin:
+
+```json
+{
+  "summary": "Alt çizgi kaçışını düzelt",
+  "replacement": "    return value.replace('_', r'\\_')",
+  "test_plan": "Metin içinde alt çizginin kaçışını ve normal metnin korunduğunu denetle."
+}
+```
+
+```powershell
+$RevisionSha = (Get-FileHash -LiteralPath $PrivateRevisionFile -Algorithm SHA256).Hash.ToLowerInvariant()
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs `
+  revise --expected-packet $ReviewedPacket --revision $PrivateRevisionFile --expected-revision $RevisionSha
+```
+
+Çıktı yeni teslim dosyasının SHA-256, taslak ve paket kimliklerini verir.
+Bağımsız inceleyen kişi bunları `inspect-handoff` ile doğrulayabilir. Önceki
+öneri ve karar aynı kalır. Yeni teslim dosyası onay veya test sonucu değildir;
+hiçbir kaynak dosyası değiştirilmez, kod çalıştırılmaz veya dosya gönderilmez.

@@ -8,9 +8,9 @@ import hmac
 import http.client
 import io
 import json
+import math
 import os
 from pathlib import Path
-import re
 import secrets
 import signal
 import stat
@@ -18,8 +18,8 @@ import subprocess
 import sys
 import time
 
-from local_gpu_worker import (INPUT_LIMIT, SHA, TAG, UNBOUNDED_VRAM_MIB, Client, WorkerError,
-                              benchmark, job, number, timeout_handler, unique_pairs, valid_budgets)
+from local_gpu_worker import (INPUT_LIMIT, SHA, UNBOUNDED_VRAM_MIB, Client, WorkerError,
+                              allowed_model_tag, benchmark, job, number, timeout_handler, unique_pairs, valid_budgets)
 
 REQUEST = "request.json"
 RESULT = "result.json"
@@ -135,7 +135,7 @@ def worker_lease(path, job_fd, *, wait_seconds=0, confirm_wait=None):
         yield lease
 
 
-def run(args, fd, *, lease_fd=None):
+def run(args, fd, *, lease_fd=None, preflight=None):
     import fcntl
 
     # Linux releases the directory lock on process exit; it cannot get stale.
@@ -144,13 +144,19 @@ def run(args, fd, *, lease_fd=None):
     except BlockingIOError:
         raise WorkerError("Bu dizindeki iş zaten çalışıyor.") from None
     require(not present(fd, RESULT), "Bu iş için sonuç zaten var; yeni iş dizini kullan.")
+    # A caller may require metadata-only admission under both locks before
+    # even opening the private request. The worker repeats admission before
+    # its actual prompt request; the first check cannot grant later authority.
+    deadline = preflight() if preflight is not None else None
     raw = read_at(fd, REQUEST, INPUT_LIMIT)
     require(hmac.compare_digest(digest(raw), args.request_sha256), "İş onaylanan özetle eşleşmedi.")
     clean = encode({"message": job(io.BytesIO(raw))})
-    require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model),
+    require(allowed_model_tag(args.model),
             "Yerel model için sabit ad:etiket gerekli.")
+    remaining = args.timeout if deadline is None else deadline - time.monotonic()
+    require(remaining > 0, "Yerel iş zaman sınırını aştı.")
     argv = [sys.executable, "-IB", str(WORKER), "--model", args.model, "--digest", args.model_sha256,
-            "--port", str(args.port), "--timeout", str(args.timeout)]
+            "--port", str(args.port), "--timeout", str(math.ceil(remaining))]
     if args.warmup:
         argv.append("--warmup")
     for key in ("min_vram_mib", "max_vram_mib", "context", "max_tokens"):
@@ -160,7 +166,8 @@ def run(args, fd, *, lease_fd=None):
     # Keep both open-file descriptions in the fixed worker until it exits.
     # A killed parent must not release the job or GPU lock mid-inference.
     inherited_locks = (fd,) if lease_fd is None else (fd, lease_fd)
-    result = subprocess.run(argv, input=clean, capture_output=True, timeout=args.timeout + 2,
+    result = subprocess.run(argv, input=clean, capture_output=True,
+                            timeout=args.timeout + 2 if deadline is None else remaining,
                             pass_fds=inherited_locks, env={"PATH": os.defpath, "LANG": "C.UTF-8"})
     require(result.returncode == 0 and 0 < len(result.stdout) <= LIMIT, "Yerel GPU işi tamamlanamadı.")
     reply = json.loads(result.stdout, object_pairs_hook=unique_pairs)
@@ -180,7 +187,7 @@ def run(args, fd, *, lease_fd=None):
 
 
 def run_benchmark(args, fd):
-    require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model)
+    require(allowed_model_tag(args.model)
             and valid_budgets(args) and args.max_vram_mib < UNBOUNDED_VRAM_MIB,
             "Kıyaslama için sabit yerel model ve sonlu GPU bellek tavanı gerekli.")
     args.digest = args.model_sha256

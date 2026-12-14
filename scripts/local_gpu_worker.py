@@ -11,6 +11,7 @@ import sys
 import time
 
 TAG = re.compile(r"[a-z0-9][a-z0-9._-]{0,62}:[a-z0-9][a-z0-9._-]{0,62}", re.ASCII)
+FACTORY_TAG = re.compile(r"aura-local:[0-9a-f]{64}-q[45]_k_m", re.ASCII)
 SHA = re.compile(r"[0-9a-f]{64}", re.ASCII)
 INPUT_LIMIT = 8192
 OUTPUT_LIMIT = 256 * 1024
@@ -25,6 +26,13 @@ BENCHMARK_CASES = (
 
 class WorkerError(ValueError):
     """Fixed diagnostic, never model or prompt content."""
+
+
+def allowed_model_tag(value):
+    # The only exception to the 63-character component limit is the exact
+    # content-addressed alias produced by the Model Factory release registry.
+    return ((TAG.fullmatch(value) is not None or FACTORY_TAG.fullmatch(value) is not None)
+            and "cloud" not in re.split(r"[:._-]", value))
 
 
 def unique_pairs(items):
@@ -255,8 +263,8 @@ def main(argv=None):
     p.add_argument("--timeout", type=number(1, 120), default=45)
     p.add_argument("--warmup", action="store_true", help="Gerekirse modelin boş mesajla yüklenmesine izin ver.")
     args = p.parse_args(argv)
-    if (not TAG.fullmatch(args.model) or not SHA.fullmatch(args.digest) or args.digest == "0" * 64
-            or "cloud" in re.split(r"[:._-]", args.model) or not valid_budgets(args)):
+    if (not allowed_model_tag(args.model) or not SHA.fullmatch(args.digest) or args.digest == "0" * 64
+            or not valid_budgets(args)):
         p.error("Sabit bir yerel model etiketi, bağımsız özet ve geçerli bağlam sınırı gerekli.")
     if sys.platform != "linux":
         p.error("Bu işlem sınırlı zamanlayıcılı Linux veya WSL2 çalıştırması gerektirir.")

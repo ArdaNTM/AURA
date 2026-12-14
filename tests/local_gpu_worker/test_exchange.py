@@ -72,7 +72,7 @@ sys.exit(module.main())
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux and OpenSSL")
 class LocalHttpsWorker(unittest.TestCase):
-    def profile(self, root, *, drop=None, message=MESSAGE, resource_limits=(), token=TOKEN):
+    def profile(self, root, *, drop=None, message=MESSAGE, resource_limits=(), token=TOKEN, model_tag=TAG):
         for name in ("controller", "worker", "reject", "lease"):
             (root / name).mkdir(mode=0o700)
         key = root / "channel-key"
@@ -93,7 +93,7 @@ class LocalHttpsWorker(unittest.TestCase):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-        args = ["--model", TAG, "--model-sha256", DIGEST, "--request-sha256", request_sha,
+        args = ["--model", model_tag, "--model-sha256", DIGEST, "--request-sha256", request_sha,
                 "--channel-port", str(port), *resource_limits]
         daemon = self.offer(root, key, cert, args, drop=drop)
         return key, wrong_key, cert, cert_sha, request_sha, args, daemon
@@ -972,6 +972,30 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertNotIn(ANSWER, worker.stdout + worker.stderr + server_out + server_err)
             self.assertEqual(self.invoke(p / "worker", key, cert, cert_sha, port, args).returncode, 2)
             self.assertEqual(len(calls), len(COMPLETED_CALLS))
+
+    def test_factory_alias_routes_approved_job_through_tls_and_rejects_long_lookalikes(self):
+        tag = "aura-local:" + "f" * 64 + "-q5_k_m"
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", model_tag=tag) as (port, calls):
+            root = Path(name)
+            key, _, cert, cert_sha, _, args, daemon = self.profile(
+                root, model_tag=tag, resource_limits=("--max-vram-mib", "1600"))
+            self.addCleanup(self.close_server, daemon)
+            for lookalike in ("aura-fake:" + "f"*64 + "-q5_k_m", tag.replace("q5_k_m", "q8_0")):
+                altered = [lookalike if part == tag else part for part in args]
+                refused = self.invoke(root / "reject", key, cert, cert_sha, port, altered)
+                self.assertEqual(refused.returncode, 2, refused.stderr)
+                self.assertEqual(calls, [])
+            worker = self.invoke(root / "worker", key, cert, cert_sha, port, args)
+            self.assertEqual(worker.returncode, 0, worker.stderr)
+            server_out, server_err = daemon.communicate(timeout=5)
+            self.assertEqual(daemon.returncode, 0, server_err)
+            self.assertEqual(json.loads(server_out)["result_sha256"],
+                             json.loads(worker.stdout)["result_sha256"])
+            self.assertEqual([path for path, _ in calls], COMPLETED_CALLS)
+            self.assertEqual(calls[4][1]["model"], tag)
+            controller = (root / "controller" / "result.json").read_bytes()
+            self.assertEqual(controller, (root / "worker" / "result.json").read_bytes())
+            self.assertEqual(json.loads(controller)["reply"]["text"], ANSWER)
 
     def test_unapproved_digest_and_cpu_do_not_send_user_prompt(self):
         for mismatch in (True, False):

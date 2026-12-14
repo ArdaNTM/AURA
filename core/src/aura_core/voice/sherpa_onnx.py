@@ -102,6 +102,26 @@ class SherpaOnnxConfig:
                 "pcm_chunk_ms": 100, "wake_phrase": "Hey AURA"}
 
 
+def _new_keyword_spotter(config: SherpaOnnxConfig):
+    """Use exactly the same acoustic profile in live and offline review."""
+    import sherpa_onnx
+
+    return sherpa_onnx.KeywordSpotter(
+        tokens=str(config.kws_tokens_path), encoder=str(config.kws_encoder_path),
+        decoder=str(config.kws_decoder_path), joiner=str(config.kws_joiner_path),
+        keywords_file=str(config.kws_keywords_path), num_threads=1,
+        sample_rate=16000, feature_dim=80, provider="cpu",
+    )
+
+
+def _feed_wake_chunk(kws, stream, samples: np.ndarray) -> bool:
+    if samples.size:
+        stream.accept_waveform(16000, samples)
+    while kws.is_ready(stream):
+        kws.decode_stream(stream)
+    return kws.get_result(stream) == _WAKE_LABEL
+
+
 class SherpaOnnxRecognizer:
     def __init__(self, config: SherpaOnnxConfig) -> None:
         health = config.health()
@@ -117,12 +137,7 @@ class SherpaOnnxRecognizer:
     def _load(self) -> None:
         import sherpa_onnx
         c = self._config
-        kws = sherpa_onnx.KeywordSpotter(
-            tokens=str(c.kws_tokens_path), encoder=str(c.kws_encoder_path),
-            decoder=str(c.kws_decoder_path), joiner=str(c.kws_joiner_path),
-            keywords_file=str(c.kws_keywords_path), num_threads=1,
-            sample_rate=16000, feature_dim=80, provider="cpu",
-        )
+        kws = _new_keyword_spotter(c)
         if c.asr_profile == "whisper-tr":
             from aura_core.application.full_duplex_session import FasterWhisperRecognizer
 
@@ -201,13 +216,7 @@ class SherpaOnnxRecognizer:
         command_decoded = False
         transcript = ""
         if not state["wake"]:
-            kws_stream = state["kws_stream"]
-            if samples.size:
-                kws_stream.accept_waveform(16000, samples)
-            while self._kws.is_ready(kws_stream):
-                self._kws.decode_stream(kws_stream)
-            keyword = self._kws.get_result(kws_stream)
-            if keyword == _WAKE_LABEL:
+            if _feed_wake_chunk(self._kws, state["kws_stream"], samples):
                 state["wake"] = True
                 if turkish:
                     state.update(command_frames=[], command_samples=0)

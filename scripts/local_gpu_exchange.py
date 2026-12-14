@@ -28,7 +28,7 @@ from local_gpu_handoff import (
     encode, job, number, pin, present, read_at, require, run, unique_pairs,
     worker_lease, write_once,
 )
-from local_gpu_worker import MIB, TAG, UNBOUNDED_VRAM_MIB, Client, admit, model_pin, running_usage, valid_budgets
+from local_gpu_worker import MIB, UNBOUNDED_VRAM_MIB, Client, admit, allowed_model_tag, model_pin, running_usage, valid_budgets
 
 HOST = "127.0.0.1"
 JOB = "/v1/job"
@@ -526,7 +526,7 @@ def batch_profile(plan, parent, filename):
     require(isinstance(plan, dict) and set(plan) == fields and type(plan["version"]) is int
             and plan["version"] == 1, "GPU toplu iş planı sürümü veya biçimi geçersiz.")
     model = plan["model"]
-    require(isinstance(model, str) and TAG.fullmatch(model) and "cloud" not in re.split(r"[:._-]", model),
+    require(isinstance(model, str) and allowed_model_tag(model),
             "Sabit yerel model etiketi gerekli.")
     model_sha = batch_pin(plan["model_sha256"])
     budget = plan["budget"]
@@ -1686,7 +1686,7 @@ def main():
     if args.action == "prepare-partition-follow-up":
         sys.stdout.write(encode(prepare_partition_follow_up(args)).decode("utf-8"))
         return 0
-    require(TAG.fullmatch(args.model) and "cloud" not in re.split(r"[:._-]", args.model),
+    require(allowed_model_tag(args.model),
             "Sabit yerel model etiketi gerekli.")
     require(valid_budgets(args),
             "GPU bütçesi geçersiz; VRAM üst sınırı varken model önceden yüklü olmalı.")
