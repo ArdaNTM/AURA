@@ -556,3 +556,25 @@ aldığında checkpoint'i açıp eğitim durumunu yüklemeden önce baytları ye
 doğrular. Özet bir kaynağın güvenilir olduğunu kanıtlamaz; yalnız kendi
 güvenilir eğitiminden gelen checkpoint'i kullan. Mevcut pinsiz devam
 komutları uyumluluk nedeniyle korunur.
+
+### İsteğe bağlı ön token dosyası
+
+Onaylanmış Parquet ve kaynağı doğrulanmış yerel model kullanın. Önce kendi
+Linux çalışma alanınızda kullanıcıya özel bir dizin oluşturun (`chmod 700`).
+`model-factory.sh prepare-pretoken-cache --dataset <Parquet>
+--dataset-sha256 <onaylı SHA> --allow-license <lisans> --max-length 512
+--output <özel dizin>/tokens.json` CUDA veya eğitim başlatmaz. Çıkan SHA-256'yı
+güvenilen bir yerde tutun; dosyayı haricen paylaşmayın, özel eğitim tokenları içerir.
+Eğitim ayrıca onaylandığında mevcut `train` komutuna `--pretoken-cache <dosya>
+--pretoken-cache-sha256 <güvenilen SHA>` ekleyin. Bu iki seçenek birlikte verilmezse
+önbellek kullanılmaz veya eksik eşleşme reddedilir. Eğitim, önbellek kullanırken de
+onaylı Parquet özeti, lisanslar, satır hizası ve maskeleri doğrular. Dosya değişikliği,
+farklı kaynak/tokenizer/bağlam veya kayıp özeti hata verir; sessizce kaynak değiştirmez.
+
+### İsteğe bağlı 512-token eğitim düzeni
+
+Varsayılan eğitim yolu değişmedi. A10 için [bütçeli CUDA sığma ve profil
+seçimi](GPU-GUARD.tr.md) yönergesine bak. Yeni eğitim düzenleri aynı Parquet,
+ağırlık SHA-256, lisans ve checkpoint onay sınırını kullanır. Paketli FA2 512
+ile sınırlı; mevcut 2048 sınırı genişletilmedi. İlk ekran/test, gerçek Oracle
+kaynağı veya model kalitesi onayı yerine geçmez.

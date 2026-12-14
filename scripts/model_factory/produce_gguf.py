@@ -700,7 +700,7 @@ def from_run(args) -> dict:
         digest, licenses = identity.get("dataset_sha256"), identity.get("licenses")
         precision, steps = identity.get("precision"), identity.get("max_steps")
         if (any(identity.get(k) != v for k, v in training.source(revision).items())
-                or identity.get("profile") != "qlora-nf4-r8-v1" or precision not in ("fp16", "bf16")
+                or not training.layout.valid_identity(identity) or precision not in ("fp16", "bf16")
                 or type(steps) is not int or not 1 <= steps <= 100000
                 or not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest)
                 or not isinstance(licenses, list) or not licenses or

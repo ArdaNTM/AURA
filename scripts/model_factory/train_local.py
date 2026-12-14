@@ -18,12 +18,16 @@ import time
 import dataset_manifest as gate
 from plan_training import MODEL_ID, pinned_revision
 from produce_gguf import file_summary, flush_directory, rename_no_replace
+import pretoken_cache as cache
 import verify_collator as col
 import verify_dataset as data
 import verify_tokenizer as tok
+import training_layout as layout
+from packed_collator import collate_group
 
 SOURCE = ".aura-source.json"
 RUN = "aura-run.json"
+STRICT_FIT_PROFILE = "qlora-nf4-r8-fp16-256-deterministic-v1"
 DONE = ".aura-checkpoint-complete"
 MODEL_FILES = ("LICENSE", "NOTICE", "config.json", "generation_config.json", "tokenizer.json",
                "tokenizer_config.json", "special_tokens_map.json", "vocab.json",
@@ -139,6 +143,16 @@ def base_ready(path):
         require(len(shards) == 1 and shards[0].name == "model.safetensors", "Model parça dizini eksik.")
 
 
+def verify_production_weights(path, revision):
+    require(revision == PRODUCTION_REVISION,
+            "Deneysel profil yalnız onaylı Qwen3 4B revision ile çalışır.")
+    for name, (size, sha) in PRODUCTION_LFS.items():
+        item = path / name
+        require(file_ready(item) and item.stat().st_size == size
+                and file_summary(item, size)["sha256"] == sha,
+                "Sabit Qwen ağırlığı veya tokenizer SHA-256 ile eşleşmedi.")
+
+
 def snapshot_files(download, revision):
 
     base_ready(download)
@@ -148,11 +162,7 @@ def snapshot_files(download, revision):
     require(file_ready(download / "LICENSE", max_bytes=64 * 1024),
             "Temel modelin lisans dosyası eksik.")
     if revision == PRODUCTION_REVISION:
-        for name, (size, sha) in PRODUCTION_LFS.items():
-            path = download / name
-            require(file_ready(path) and path.stat().st_size == size
-                    and file_summary(path, size)["sha256"] == sha,
-                    "Sabit Qwen ağırlığı veya tokenizer SHA-256 ile eşleşmedi.")
+        verify_production_weights(download, revision)
     return entries
 
 
@@ -354,10 +364,10 @@ def plan_resume(args):
         numeric = {"max_length": (128, col.MAX_CONTEXT), "max_steps": (1, 100000),
                    "save_steps": (1, 100000), "accumulate": (1, 64), "seed": (0, 2**32-1)}
         licenses = identity.get("licenses")
-        require(set(identity) == set(expected) | set(numeric) |
+        require(set(identity) - {"execution"} == set(expected) | set(numeric) |
                 {"precision", "profile", "licenses", "dataset_sha256"} and
                 all(identity.get(k) == v for k, v in expected.items()) and
-                identity.get("profile") == "qlora-nf4-r8-v1" and identity.get("precision") in ("bf16", "fp16") and
+                layout.valid_identity(identity) and
                 all(type(identity.get(k)) is int and a <= identity[k] <= b for k, (a, b) in numeric.items()) and
                 identity["max_length"] % 8 == 0 and identity["save_steps"] <= identity["max_steps"] and
                 type(licenses) is list and bool(licenses) and
@@ -376,6 +386,7 @@ def plan_resume(args):
             recipe.extend(["--" + flag, str(identity[field])])
         for license_id in licenses:
             recipe.extend(["--allow-license", license_id])
+        recipe.extend(layout.resume_options(identity))
         return {"status": "checkpoint_resume_plan_only", "run_identity_sha256": digest,
                 "precision": identity["precision"], "revision": args.revision,
                 "checkpoint_sha256": checksum, "train_arguments": recipe}
@@ -557,7 +568,7 @@ def require_cuda(torch):
     return torch.cuda.is_bf16_supported(including_emulation=False)
 
 
-def qlora_base(base, torch, *, bf16):
+def qlora_base(base, torch, *, bf16, attention="sdpa"):
     from peft import prepare_model_for_kbit_training
     from transformers import AutoModelForCausalLM, BitsAndBytesConfig
 
@@ -566,10 +577,38 @@ def qlora_base(base, torch, *, bf16):
         base, quantization_config=BitsAndBytesConfig(load_in_4bit=True,
             bnb_4bit_quant_type="nf4", bnb_4bit_use_double_quant=True, bnb_4bit_compute_dtype=dtype),
         dtype=dtype, local_files_only=True, trust_remote_code=False, use_safetensors=True,
-        device_map={"": 0}, attn_implementation="sdpa")
+        device_map={"": 0}, attn_implementation=attention)
     model.config.use_cache = False
     return prepare_model_for_kbit_training(model, use_gradient_checkpointing=True,
                                           gradient_checkpointing_kwargs={"use_reentrant": False})
+
+
+def experimental_base(base, torch, execution, bf16):
+    attention = "flash_attention_2" if execution["layout"] == layout.PACK512 else "sdpa"
+    if execution["weight_dtype"] == "nf4":
+        return qlora_base(base, torch, bf16=bf16, attention=attention)
+    from transformers import AutoModelForCausalLM
+    model = AutoModelForCausalLM.from_pretrained(base, dtype=torch.bfloat16,
+        local_files_only=True, trust_remote_code=False, use_safetensors=True,
+        device_map={"": 0}, attn_implementation=attention)
+    model.config.use_cache = False
+    return model
+
+def build_experimental_datasets(execution, torch, tokenizer, max_length, split_rows, Dataset):
+    collator = make_collator(torch, tokenizer, max_length)
+    rows = split_rows["train"]
+    if execution["layout"] == layout.PACK512:
+        plain = collator
+        def collator(batch):
+            if "packed_rows" not in batch[0]:
+                return plain(batch)
+            require(len(batch) == 1, "Paketli FA2 yolunda her mikro parti tek fiziksel paket olmalı.")
+            packed, _ = collate_group(torch, batch[0]["packed_rows"], context=max_length,
+                vocab_size=len(tokenizer), eos_id=tokenizer.eos_token_id,
+                pad_id=tokenizer.pad_token_id, backend="flash_attention_2")
+            return packed
+        rows = [{"packed_rows": [rows[i] for i in g.indices]} for g in layout.plan_packs(rows,max_length)]
+    return collator, Dataset.from_list(rows), Dataset.from_list(split_rows["validation"])
 
 
 def lora_model(model):
@@ -579,19 +618,33 @@ def lora_model(model):
                           target_modules=["q_proj", "k_proj", "v_proj", "o_proj"], task_type="CAUSAL_LM", bias="none"))
 
 
-def cuda_smoke(snapshot_path=None, revision=None, max_length=128):
+def cuda_smoke(snapshot_path=None, revision=None, max_length=128, *, strict=False, micro_batch=1):
     """Execute one real, bounded NF4 CUDA optimizer step without owner data."""
     require(sys.platform == "linux", "CUDA denemesi Linux veya WSL2 Ubuntu gerektirir.")
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_DATASETS_OFFLINE="1",
                       HF_HUB_DISABLE_TELEMETRY="1")
     import torch
 
+    if strict:
+        require(snapshot_path is not None, "Deterministik sığma denemesi sabit 4B model gerektirir.")
+        require(os.environ.get("CUBLAS_WORKSPACE_CONFIG", ":4096:8") == ":4096:8",
+                "Deterministik CUDA sığma profili için CUBLAS_WORKSPACE_CONFIG=:4096:8 gerekli.")
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
     bf16 = require_cuda(torch)
+    if strict:
+        bf16 = False
+        torch.use_deterministic_algorithms(True)
+        torch.backends.cudnn.benchmark = False
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        layout.check_headroom(torch.cuda)
     if snapshot_path is not None:
         snapshot_path = local(snapshot_path)
         require(read_json(snapshot_path / SOURCE) == source(revision),
                 "Model kaynağı veya commit eşleşmiyor.")
         base_ready(snapshot_path)
+        if strict:
+            verify_production_weights(snapshot_path, revision)
         config = read_json(snapshot_path / "config.json")
         require(config.get("hidden_size") == 2560 and config.get("num_hidden_layers") == 36
                 and config.get("vocab_size") == 151936
@@ -625,7 +678,7 @@ def cuda_smoke(snapshot_path=None, revision=None, max_length=128):
         # Exercise the entire requested window without using any customer text or labels.
         inputs = [2] + [4 + (i % 60) for i in range(max_length - 2)] + [3]
         rows = [{"input_ids": inputs, "labels": [-100] * (max_length // 2) + inputs[max_length // 2:]}]
-    fixture = Dataset.from_list(rows)
+    fixture = Dataset.from_list(rows * micro_batch)
     config = Qwen3Config(vocab_size=len(tokens), hidden_size=512, intermediate_size=1024,
                          num_hidden_layers=1, num_attention_heads=8, num_key_value_heads=4,
                          head_dim=64, max_position_embeddings=128, pad_token_id=1,
@@ -652,11 +705,20 @@ def cuda_smoke(snapshot_path=None, revision=None, max_length=128):
         options = trainer_options(args, checkpoints, bf16=bf16)
         # One training step and its checkpoint suffice; no validation corpus.
         options["eval_strategy"] = "no"
+        options["per_device_train_batch_size"] = micro_batch
         trainer = SFTTrainer(model=model, processing_class=tokenizer,
                              data_collator=make_collator(torch, tokenizer, args.max_length),
                              args=SFTConfig(**options), train_dataset=fixture,
                              callbacks=[checkpoint_callback(TrainerCallback, require_scaler=not bf16)])
         trainer.remove_callback(PrinterCallback)
+        if strict:
+            require(trainer.accelerator.scaler is not None, "Deterministik FP16 scaler yüklenemedi.")
+            trainer.accelerator.scaler = torch.amp.GradScaler("cuda", init_scale=256.)
+            class StrongFitStep(TrainerCallback):
+                def on_step_end(self, args, state, control, **kwargs):
+                    require(not trainer.accelerator.optimizer_step_was_skipped, "Fiziksel optimizer adımı atlandı.")
+                    layout.check_headroom(torch.cuda)
+            trainer.add_callback(StrongFitStep())
         result = trainer.train()
         torch.cuda.synchronize(0)
         require(trainer.state.global_step == 1 and progress_number(result.training_loss) is not None,
@@ -674,6 +736,8 @@ def cuda_smoke(snapshot_path=None, revision=None, max_length=128):
         status = ("cuda_4b_one_step_fit_not_training_accepted" if snapshot_path is not None
                   else "cuda_nf4_smoke_pass_not_4b_accepted")
         return {"status": status, "optimizer_steps": 1,
+                **({"training_profile": STRICT_FIT_PROFILE, "micro_batch_size": micro_batch,
+                    "non_padding_tokens": max_length * micro_batch} if strict else {}),
                 **({"revision": revision, "synthetic_sequence_tokens": max_length,
                     "scope": "one_optimizer_step_no_owner_data_no_published_adapter"}
                    if snapshot_path is not None else {}),
@@ -685,15 +749,81 @@ def cuda_smoke(snapshot_path=None, revision=None, max_length=128):
                 "elapsed_seconds": round(time.monotonic() - started, 3)}
 
 
+def prepare_rows(args, tokenizer, pa, pq, *, create_cache=None):
+    split_rows = {"train": [], "validation": []}
+    prepared = 0
+    pretoken_path = getattr(args, "pretoken_cache", None)
+    pretoken_sha = getattr(args, "pretoken_cache_sha256", None)
+    require((pretoken_path is None) == (pretoken_sha is None) or create_cache is not None,
+            "Ön token dosyası ve SHA-256 birlikte verilmeli.")
+    cached = None
+    end_cache = object()
+    prepared_cache = [] if create_cache is not None else None
+    if pretoken_path is not None or create_cache is not None:
+        key = cache.identity(args, tokenizer, Path(__file__).read_bytes(), Path(tok.__file__).read_bytes())
+        if pretoken_path is not None:
+            cached = cache.records(local(pretoken_path), pretoken_sha, key)
+
+    def observe(split, messages):
+        nonlocal prepared
+        if split in split_rows:
+            if cached is None:
+                ids, labels = encode_chat(tokenizer, messages, args.max_length)
+            else:
+                record = next(cached, end_cache)
+                ids, labels = cache.select(record, split, messages)
+                require(labels.count(tokenizer.eos_token_id) ==
+                        sum(m["role"] == "assistant" for m in messages) and
+                        all(type(i) is int and 0 <= i < len(tokenizer) for i in ids),
+                        "Ön token sınırları eşleşmiyor.")
+            if prepared_cache is not None:
+                prepared_cache.append([split, cache.row_digest(messages), ids, labels])
+            prepared += len(ids)
+            require(prepared <= MAX_PREPARED_TOKENS, "Hazırlanan token sayısı iş istasyonu sınırını aştı.")
+            col.collate([(ids, labels)], pad_id=tokenizer.pad_token_id,
+                        max_sequence_tokens=args.max_length, align=8)
+            split_rows[split].append({"input_ids": ids, "labels": labels})
+
+    counts = data.verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe)
+    require(all(split_rows.values()), "Eğitim ve doğrulama verisi gerekli.")
+    require(cached is None or next(cached, end_cache) is end_cache, "Ön token dosyasında fazla satır var.")
+    if create_cache is not None:
+        return {"sha256": cache.write(local(create_cache), key, prepared_cache),
+                "rows": counts, "status": "pretoken_cache_created"}
+    return split_rows, counts
+
+
+def prepare_cache(args):
+    require(128 <= args.max_length <= col.MAX_CONTEXT and args.max_length % 8 == 0,
+            "Ön token bağlam sınırı geçersiz.")
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from transformers import AutoTokenizer
+    base = local(args.base)
+    require(read_json(base / SOURCE) == source(args.revision), "Model kaynağı veya commit eşleşmiyor.")
+    base_ready(base)
+    tokenizer = AutoTokenizer.from_pretrained(base, use_fast=True, local_files_only=True, trust_remote_code=False)
+    require(tokenizer.is_fast and tokenizer.pad_token == col.PAD_TOKEN and tokenizer.eos_token == tok.END
+            and tokenizer.pad_token_id != tokenizer.eos_token_id, "Qwen hızlı tokenizer sınırları eşleşmiyor.")
+    return prepare_rows(args, tokenizer, pa, pq, create_cache=args.output)
+
+
 def train(args):
     require(sys.platform == "linux", "Bu eğitim Linux veya WSL2 Ubuntu gerektirir.")
     require(128 <= args.max_length <= col.MAX_CONTEXT and args.max_length % 8 == 0
             and 1 <= args.steps <= 100000 and 1 <= args.save_steps <= args.steps
             and 1 <= args.accumulate <= 64 and 0 <= args.seed < 2**32, "Eğitim sınırları geçersiz.")
+    execution = layout.requested(args)
+    if execution is not None:
+        require(os.environ.get("CUBLAS_WORKSPACE_CONFIG", ":4096:8") == ":4096:8",
+                "Deterministik deneysel eğitim için CUBLAS_WORKSPACE_CONFIG=:4096:8 gerekli.")
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
     validate_pause(args.pause_after_checkpoint, args.steps, args.save_steps, args.resume_step)
     pin = getattr(args, "checkpoint_sha256", None)
     require(pin is None or (args.resume_step is not None and re.fullmatch(r"[a-f0-9]{64}", pin)),
             "Checkpoint SHA-256 yalnız devam adımıyla birlikte kullanılabilir.")
+    require(execution is None or args.resume_step is None or pin is not None,
+            "Deneysel eğitim devamı onaylı checkpoint SHA-256 gerektirir.")
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -706,30 +836,23 @@ def train(args):
     base, run = local(args.base), local(args.run_dir)
     require(read_json(base / SOURCE) == source(args.revision), "Model kaynağı veya commit eşleşmiyor.")
     base_ready(base)
-    bf16 = require_cuda(torch)
+    native_bf16 = require_cuda(torch)
+    bf16 = native_bf16 if execution is None else args.training_precision == "bf16"
+    if execution is not None:
+        layout.runtime_check(torch, execution, native_bf16, bf16)
+        verify_production_weights(base, args.revision)
     tokenizer = AutoTokenizer.from_pretrained(base, use_fast=True, local_files_only=True, trust_remote_code=False)
     require(tokenizer.is_fast and tokenizer.pad_token == col.PAD_TOKEN
             and tokenizer.eos_token == tok.END and tokenizer.pad_token_id != tokenizer.eos_token_id,
             "Qwen hızlı tokenizer sınırları eşleşmiyor.")
-    split_rows = {"train": [], "validation": []}
-    prepared = 0
-
-    def observe(split, messages):
-        nonlocal prepared
-        if split in split_rows:
-            ids, labels = encode_chat(tokenizer, messages, args.max_length)
-            prepared += len(ids)
-            require(prepared <= MAX_PREPARED_TOKENS, "Hazırlanan token sayısı iş istasyonu sınırını aştı.")
-            col.collate([(ids, labels)], pad_id=tokenizer.pad_token_id,
-                        max_sequence_tokens=args.max_length, align=8)
-            split_rows[split].append({"input_ids": ids, "labels": labels})
-
-    counts = data.verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe)
-    require(all(split_rows.values()), "Eğitim ve doğrulama verisi gerekli.")
+    split_rows, counts = prepare_rows(args, tokenizer, pa, pq)
     identity = {**source(args.revision), "dataset_sha256": args.dataset_sha256,
                 "licenses": sorted(set(args.allow_license)), "max_length": args.max_length,
                 "max_steps": args.steps, "save_steps": args.save_steps, "accumulate": args.accumulate,
                 "seed": args.seed, "precision": "bf16" if bf16 else "fp16", "profile": "qlora-nf4-r8-v1"}
+    if execution is not None:
+        identity["execution"] = layout.package_identity(execution, split_rows["train"], args.max_length)
+        identity["profile"] = layout.STOCK if execution["weight_dtype"] == "nf4" else layout.BF16_LORA
     checkpoints = run / "checkpoints"
     adapter = run / "adapter"
     if args.resume_step is None:
@@ -751,7 +874,14 @@ def train(args):
         progress = TrainingProgress(run, args.steps, args.resume_step or 0, torch.cuda)
         with progress.track():
             set_seed(args.seed)
-            model = qlora_base(base, torch, bf16=bf16)
+            if execution is not None:
+                torch.use_deterministic_algorithms(True)
+                torch.backends.cuda.matmul.allow_tf32 = False
+                torch.backends.cudnn.allow_tf32 = False
+            model = (qlora_base(base, torch, bf16=bf16) if execution is None
+                     else experimental_base(base, torch, execution, bf16))
+            if execution is not None:
+                layout.check_headroom(torch.cuda)
             if args.resume_step == args.steps:
                 # Trainer.train() can execute another step when the checkpoint was
                 # saved at max_steps mid-epoch. Re-export the verified final LoRA
@@ -761,17 +891,60 @@ def train(args):
             else:
                 model = lora_model(model)
 
-                trainer = SFTTrainer(model=model, processing_class=tokenizer,
-                    data_collator=make_collator(torch, tokenizer, args.max_length),
-                    args=SFTConfig(**trainer_options(args, checkpoints, bf16=bf16)),
-                    train_dataset=Dataset.from_list(split_rows["train"]),
-                    eval_dataset=Dataset.from_list(split_rows["validation"]),
-                    callbacks=[checkpoint_callback(TrainerCallback, require_scaler=not bf16,
-                                                   pause_after=args.pause_after_checkpoint),
-                                   progress.callback(TrainerCallback)])
+                options = trainer_options(args, checkpoints, bf16=bf16)
+                callbacks = [checkpoint_callback(TrainerCallback, require_scaler=not bf16,
+                                                  pause_after=args.pause_after_checkpoint),
+                             progress.callback(TrainerCallback)]
+                if execution is None:
+                    trainer_type = SFTTrainer
+                    collator = make_collator(torch, tokenizer, args.max_length)
+                    train_data = Dataset.from_list(split_rows["train"])
+                    eval_data = Dataset.from_list(split_rows["validation"])
+                else:
+                    from transformers import Trainer
+                    trainer_type = layout.make_trainer_class(Trainer)
+                    collator, train_data, eval_data = build_experimental_datasets(
+                        execution, torch, tokenizer, args.max_length, split_rows, Dataset)
+                    options = layout.experimental_trainer_options(options, execution)
+                trainer = trainer_type(model=model, processing_class=tokenizer,
+                    data_collator=collator, args=SFTConfig(**options),
+                    train_dataset=train_data, eval_dataset=eval_data, callbacks=callbacks)
+                if execution is not None:
+                    class CheckAcceptedStep(TrainerCallback):
+                        def on_substep_end(self, args, state, control, **kwargs):
+                            layout.check_headroom(torch.cuda)
+                        def on_step_end(self, args, state, control, **kwargs):
+                            require(not trainer.accelerator.optimizer_step_was_skipped,
+                                    "Atlanan optimizer adımı: deneysel eğitim durdu.")
+                            layout.check_headroom(torch.cuda)
+                    trainer.add_callback(CheckAcceptedStep())
+                    if not bf16:
+                        require(trainer.accelerator.scaler is not None, "Deterministik FP16 scaler yüklenemedi.")
+                        trainer.accelerator.scaler = torch.amp.GradScaler("cuda", init_scale=256.)
                 trainer.remove_callback(PrinterCallback)
+                previous_tokens = 0
+                if execution is not None and resume is not None:
+                    previous_tokens = read_json(Path(resume) / "trainer_state.json").get("num_input_tokens_seen")
+                    require(type(previous_tokens) is int and previous_tokens > 0,
+                            "Checkpoint toplam giriş token sayısı eksik.")
+                began = time.monotonic()
                 trainer.train(resume_from_checkpoint=resume)
                 completed_steps = trainer.state.global_step
+                if execution is not None:
+                    elapsed = time.monotonic() - began
+                    tokens = trainer.state.num_input_tokens_seen - previous_tokens
+                    require(type(tokens) is int and tokens > 0 and elapsed > 0,
+                            "Gerçek eğitim token sayımı geçersiz.")
+                    report_id = f"experiment-step-{completed_steps}.json"
+                    write_json(run / report_id, {"schema": 1, "profile": identity["profile"],
+                        "non_padding_tokens_since_resume": tokens,
+                        "wall_seconds_including_eval_checkpoint": elapsed,
+                        "wall_non_padding_tokens_per_second": tokens / elapsed,
+                        "checkpoint_save_count": trainer.checkpoint_count,
+                        "checkpoint_save_wall_seconds": trainer.checkpoint_seconds,
+                        "peak_cuda_allocated_bytes": progress._memory("max_memory_allocated"),
+                        "peak_cuda_reserved_bytes": progress._memory("max_memory_reserved"),
+                        "billing_cost_usd": None, "physical_acceptance": False})
                 if args.pause_after_checkpoint is not None:
                     require(completed_steps == args.pause_after_checkpoint,
                             "Eğitim istenen checkpoint adımında durmadı.")
@@ -809,10 +982,26 @@ def main():
     build.add_argument("--save-steps", type=int, default=5)
     build.add_argument("--accumulate", type=int, default=4)
     build.add_argument("--seed", type=int, default=42)
+    build.add_argument("--pretoken-cache", type=Path)
+    build.add_argument("--pretoken-cache-sha256")
+    prep = commands.add_parser("prepare-pretoken-cache", allow_abbrev=False,
+                               help="CUDA ve eğitim başlatmadan özel ön token dosyası oluştur")
+    for flag in ("base", "dataset", "output"):
+        prep.add_argument("--" + flag, required=True, type=Path)
+    prep.add_argument("--revision", required=True, type=pinned_revision)
+    prep.add_argument("--dataset-sha256", required=True)
+    prep.add_argument("--allow-license", required=True, action="append")
+    prep.add_argument("--max-length", type=int, default=512)
     build.add_argument("--resume-step", type=int)
     build.add_argument("--checkpoint-sha256")
     build.add_argument("--pause-after-checkpoint", type=int,
                        help="Toplam eğitim planını değiştirmeden seçilen ara checkpoint tamamlanınca dur")
+    build.add_argument("--batch-layout", choices=("legacy","bucketed",layout.PACK512), default="legacy")
+    build.add_argument("--training-precision", choices=("auto","fp16","bf16"), default="auto")
+    build.add_argument("--training-weights", choices=("nf4","bf16"), default="nf4")
+    build.add_argument("--micro-batch-size", type=int, default=1)
+    build.add_argument("--training-optimizer", choices=("paged-adamw-8bit","adamw-torch","adamw-torch-fused"),
+                       default="paged-adamw-8bit")
     continuation = commands.add_parser("plan-resume", allow_abbrev=False,
                                        help="Eğitim başlatmadan onaylı devam noktasını doğrula")
     continuation.add_argument("--run-dir", required=True, type=Path)
@@ -829,19 +1018,28 @@ def main():
     fit.add_argument("--base", required=True, type=Path)
     fit.add_argument("--revision", required=True, type=pinned_revision)
     fit.add_argument("--max-length", type=int, default=128)
+    fit.add_argument("--training-profile", choices=(STRICT_FIT_PROFILE,))
+    fit.add_argument("--fit-micro-batch-size", type=int, default=1)
     for entry in (build, probe, fit):
         entry.add_argument("--gpu-lease-dir", type=Path,
                            help="Yerel GPU çıkarımıyla aynı, mevcut ve 0700 özel kira dizini")
     args = parser.parse_args()
     try:
-        if args.command == "cuda-smoke":
+        if args.command == "prepare-pretoken-cache":
+            result = prepare_cache(args)
+        elif args.command == "cuda-smoke":
             with gpu_lease(args.gpu_lease_dir):
                 result = cuda_smoke()
         elif args.command == "cuda-fit":
             require(128 <= args.max_length <= col.MAX_CONTEXT and args.max_length % 8 == 0,
                     "CUDA sığma denemesi için bağlam 128–2048 arası ve 8’in katı olmalı.")
+            require(args.fit_micro_batch_size == 1 or (args.training_profile and args.max_length == 512
+                    and 2 <= args.fit_micro_batch_size <= 4),
+                    "Mikro parti 2–4 yalnız deterministik 512-token sığma denemesinde desteklenir.")
             with gpu_lease(args.gpu_lease_dir):
-                result = cuda_smoke(args.base, args.revision, args.max_length)
+                result = (cuda_smoke(args.base, args.revision, args.max_length, strict=True,
+                                     micro_batch=args.fit_micro_batch_size)
+                          if args.training_profile else cuda_smoke(args.base, args.revision, args.max_length))
         elif args.command == "plan-resume":
             result = plan_resume(args)
         elif args.command == "progress":
