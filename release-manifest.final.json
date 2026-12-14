@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T09:08:31.534829+00:00",
-  "git_commit": "0ac984121498226936ca49e2fdbaeb5e28cd3f22",
+  "generated_at": "2026-12-14T19:40:20.593885+00:00",
+  "git_commit": "78ba74d0cdfbae1855e0f0a19c0b740a3be64e84",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:a70e95583c3c52cfce5cccfbafe0fe83c0bd103fabac7991697f65ffbf73b952",
+  "release_digest": "sha256:597819d3854ad477ef0262755b266e2984f8eeb45ed81825e8c4a235e9f6e136",
   "file_count": 749,
   "files": [
     {
@@ -442,7 +442,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "0b50888560ece33feecbddff5b2293e709917624c20bbccca86d1ca2f93fddc4"
+      "sha256": "fff14e460eee894619cfda03c2311a1fc59cd0b5cfb09866272889ffae6b9f0d"
     },
     {
       "path": "aura-ui/src/DeviceDataExport.tsx",
@@ -926,7 +926,7 @@
     },
     {
       "path": "core/deployment/oci/DEVICE-SESSION-LOCAL.tr.md",
-      "sha256": "93bba5fc33d7bc99ae24d4a9f108cfe6e54f31ca71532f0832a502825b8647e7"
+      "sha256": "672e4b2d288a2318600b85580bf24a1cd7018a78d68c612d9f51cd6e16b4ddfe"
     },
     {
       "path": "core/deployment/oci/oci_a1_candidate.py",

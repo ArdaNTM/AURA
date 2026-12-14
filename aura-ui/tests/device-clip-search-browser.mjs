@@ -59,6 +59,22 @@ try {
   assert.match(await selected.innerText(), /1 kayıt/);
   assert.deepEqual(outgoing, [["/chat/saved/list", {}]], "query, clip or draft never sent on search");
 
+  const close = button(history, "Kayıt görünümünü kapat");
+  await close.evaluate(element => element.click());
+  assert.equal(await selected.count(), 1, "an artificial click must not dismiss the review");
+  await close.click();
+  assert.equal(await search.count(), 0);
+  assert.equal(await selected.count(), 0);
+  assert.equal(await draft.inputValue(), "", "the account-derived draft is cleared");
+  assert.deepEqual(outgoing, [["/chat/saved/list", {}]], "closing performs no additional network request");
+
+  await draft.fill("Bağımsız bir taslak");
+  await open();
+  await search.waitFor();
+  await button(history, "Bu kayıttan devam et").first().click();
+  await close.click();
+  assert.equal(await draft.inputValue(), "Bağımsız bir taslak", "a manually written draft is preserved");
+
   await keyOf(tab).fill(rejectedKey);
   assert.equal(await draft.inputValue(), "");
   assert.equal(await selected.count(), 0);
@@ -72,7 +88,7 @@ try {
   assert.equal(await search.inputValue(), "");
   assert.equal(await button(history, "Bu kayıttan devam et").count(), 2);
   assert.deepEqual(await tab.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
-  assert.deepEqual(outgoing, Array(3).fill(["/chat/saved/list", {}]));
+  assert.deepEqual(outgoing, Array(4).fill(["/chat/saved/list", {}]));
   console.log("PASS: Turkish Unicode search over both sides; no search/draft uploads; key reset clears query/context.");
 } finally {
   await browser.close();
