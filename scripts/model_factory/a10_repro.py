@@ -20,6 +20,8 @@ HERE=Path(__file__).resolve().parent
 REV=g.REVISION
 DATA="LicenseRef-AURA-Benchmark-Only"
 PROBE_SHA="95359619443cf66af439d24c01ead79e47d6310b3813308dbcf298eba3d2fabd"
+MIXED_PROBE_SHA="cbcdcd8f126d309849a86c0ae23a6b880b2c4f20cd0c3344becbc4f572bdec23"
+MIXED_PROFILES={"nf4-fp16-reference","nf4-fp16-fa2-pack"}
 STEPS=6
 PAUSE=2
 CONTEXT=512
@@ -93,13 +95,27 @@ def pins():
             "environment_sha256":digest_json(dict(python=sys.version,executable=sha(Path(sys.executable).resolve(),system=True),dist=dists))}
 
 
-def checkpoint(run,step,deadline=None,precision="fp16"):
+def workload(args):
+    chosen=getattr(args,"workload","uniform-512")
+    need(chosen in ("uniform-512","paired-192-320"),"Bilinmeyen tanı iş yükü.")
+    return chosen
+
+def mixed_checkpoint_tokens(step, packed):
+    if packed:
+        return {step*1024}
+    epochs, steps=divmod(step,3)
+    seen=4*steps
+    return {epochs*3072 + seen*320 - short*128
+            for short in range(max(0,seen-6),min(6,seen)+1)}
+
+
+def checkpoint(run,step,deadline=None,precision="fp16",allowed_tokens=None):
     p=run/"checkpoints"/f"checkpoint-{step}"
     need(p.resolve()==p and p.is_dir(),"Checkpoint dizini eksik veya yönlendirilmiş.")
     state=js(p/"trainer_state.json")
     need(js(p/".aura-checkpoint-complete")=={"step":step} and state.get("global_step")==step
          and type(state.get("num_input_tokens_seen")) is int
-         and state["num_input_tokens_seen"]==step*2*CONTEXT,"Checkpoint adımı veya token sayısı eşleşmedi.")
+         and state["num_input_tokens_seen"] in ({step*2*CONTEXT} if allowed_tokens is None else allowed_tokens),"Checkpoint adımı veya token sayısı eşleşmedi.")
     need(precision in ("fp16","bf16"),"Checkpoint precision invalid")
     if precision=="bf16":
         need(not (p/"scaler.pt").exists() and not (p/"scaler.pt").is_symlink(),"Unexpected BF16 scaler file")
@@ -108,14 +124,15 @@ def checkpoint(run,step,deadline=None,precision="fp16"):
             "state_sha256":digest_json({name:sha(p/name,deadline=deadline) for name in files})}
 
 
-def verified_steady(obj,expected_tokens):
+def verified_steady(obj,expected_tokens,window=None):
     need(type(obj) is dict and set(obj)=={"measured_optimizer_steps","non_padding_tokens",
           "cuda_step_window_seconds","non_padding_tokens_per_second","warmup_optimizer_steps"},
          "CUDA steady-state receipt schema invalid")
     n,t,seconds,tps,w=(obj[x] for x in ("measured_optimizer_steps","non_padding_tokens",
           "cuda_step_window_seconds","non_padding_tokens_per_second","warmup_optimizer_steps"))
+    expected=(max(0,expected_tokens//(CONTEXT*2)-2), max(0,expected_tokens//(CONTEXT*2)-2)*2*CONTEXT) if window is None else window
     need(type(n) is int and type(t) is int and type(w) is int and w==2 and
-         n==max(0,expected_tokens//(CONTEXT*2)-w) and t==n*2*CONTEXT,
+         (n,t)==expected,
          "CUDA steady-state update or token budget differs")
     if n==0:
         need((seconds is None or type(seconds) in (int,float) and seconds==0) and tps is None,"Empty CUDA window has a rate")
@@ -126,7 +143,7 @@ def verified_steady(obj,expected_tokens):
     return obj
 
 
-def metrics(run,step,expected_tokens,model_profile="qlora-nf4-r8-v1"):
+def metrics(run,step,expected_tokens,model_profile="qlora-nf4-r8-v1",window=None):
     report=js(run/f"experiment-step-{step}.json")
     tokens=report.get("non_padding_tokens_since_resume")
     wall=report.get("wall_seconds_including_eval_checkpoint")
@@ -141,9 +158,10 @@ def metrics(run,step,expected_tokens,model_profile="qlora-nf4-r8-v1"):
          and type(checkpoint_wall) in (float,int) and math.isfinite(checkpoint_wall) and 0<=checkpoint_wall<=wall
          and type(alloc) is int and type(reserve) is int and 0<alloc<=reserve<=24576*2**20,
          "Eğitim kaydı, token veya VRAM doğrulaması başarısız.")
+    need(window is None or "steady_state" in report,"Karma profilde CUDA ölçüm zarfı gerekli.")
     return dict(nonpadding=tokens,trainer_wall_seconds=wall,checkpoint_seconds=checkpoint_wall,
                 checkpoint_count=count,torch_peak_allocated_bytes=alloc,torch_peak_reserved_bytes=reserve,
-                steady_state=verified_steady(report["steady_state"],expected_tokens) if "steady_state" in report else None)
+                steady_state=verified_steady(report["steady_state"],expected_tokens,window) if "steady_state" in report else None)
 
 
 def execute_once(argv, *, root, name, deadline, uuid, clock=time.monotonic, guardian=g.guard):
@@ -167,7 +185,13 @@ def suite(args, deadline, run=execute_once, clock=time.monotonic):
     requested=getattr(args,"profile",REFERENCE)
     need(requested in PROFILES,"Bilinmeyen A10 profili.")
     layout,precision,weights,micro,accum,optimizer=PROFILES[requested]
-    need(micro*accum==2,"Unequal input rows per optimizer update")
+    mixed=workload(args)=="paired-192-320"
+    packed=layout=="pack512-fa2"
+    if mixed:
+        need(requested in MIXED_PROFILES,"Karma tanı yalnız eşleştirilmiş NF4 referans ve FA2 profillerini destekler.")
+        micro,accum = (1,2) if packed else (2,2)
+    else:
+        need(micro*accum==2,"Unequal input rows per optimizer update")
     model_profile="lora-bf16-r8-v1" if weights=="bf16" else "qlora-nf4-r8-v1"
     common=[sys.executable,"-B",str(HERE/"train_local.py")]
     train=common+["train","--base",str(args.base),"--revision",REV,"--dataset",str(args.dataset),
@@ -182,6 +206,15 @@ def suite(args, deadline, run=execute_once, clock=time.monotonic):
         verify_liger_wheel(wheel)
         train+=["--training-loss-backend","liger-ce","--liger-wheel",str(wheel)]
     telemetry={}
+    def evidence(folder,step):
+        allowed=mixed_checkpoint_tokens(step,packed) if mixed else None
+        return checkpoint(folder,step,deadline,precision,allowed)
+    def measured(folder,step,start,cps):
+        prior=0 if start==0 else cps[start]["tokens"]
+        current=cps[step]["tokens"]
+        warm_end=min(step,start+2)
+        window=(step-warm_end,current-cps[warm_end]["tokens"]) if mixed else None
+        return metrics(folder,step,current-prior,model_profile,window)
     def invoke(name,arguments,expect):
         result,guard=run(arguments,root=root,name=name,deadline=deadline,uuid=args.gpu_uuid)
         need(result.get("status")==expect,"Unexpected stage status: "+name)
@@ -192,6 +225,8 @@ def suite(args, deadline, run=execute_once, clock=time.monotonic):
         identity_path=folder/"aura-run.json"
         identity=js(identity_path)
         expected_execution={"layout":layout,"weight_dtype":weights,"micro_batch_size":micro,"optimizer":optimizer}
+        if mixed:
+            expected_execution["pack_sha256"]=(digest_json([[[i,i+1],512] for i in range(0,12,2)]) if packed else None)
         if liger:
             expected_execution.update(loss_backend="liger-ce",liger_wheel_sha256=LIGER_SHA256)
         elif "loss_backend" in (identity.get("execution") or {}):
@@ -211,16 +246,17 @@ def suite(args, deadline, run=execute_once, clock=time.monotonic):
         folder=root/name;out=invoke(name,train+["--run-dir",str(folder)],"local_adapter_saved")
         need(out.get("steps")==STEPS and out.get("precision")==precision,"Full run optimizer count/profile failed")
         source_identities[name]=verify_profile(folder)
-        rows[name]=metrics(folder,STEPS,STEPS*2*CONTEXT,model_profile)
-        checkpoints[name]=[checkpoint(folder,k,deadline,precision) for k in (PAUSE,4,STEPS)]
+        cps={k:evidence(folder,k) for k in (PAUSE,4,STEPS)}
+        rows[name]=measured(folder,STEPS,0,cps)
+        checkpoints[name]=[cps[k] for k in (PAUSE,4,STEPS)]
     need(checkpoints["full-a"]==checkpoints["full-b"],"Kesintisiz koşuların checkpoint durumları eşleşmedi.")
     need(source_identities["full-a"]==source_identities["full-b"],"Continuous run identities differ")
     folder=root/"restarted"
     cmd=train+["--run-dir",str(folder)]
     paused=invoke("pause",cmd+["--pause-after-checkpoint",str(PAUSE)],"checkpoint_paused")
     need(paused.get("resume_step")==PAUSE,"Pause step differs")
-    rows["pause"]=metrics(folder,PAUSE,PAUSE*2*CONTEXT,model_profile)
-    pause_state=checkpoint(folder,PAUSE,deadline,precision)
+    pause_state=evidence(folder,PAUSE)
+    rows["pause"]=measured(folder,PAUSE,0,{PAUSE:pause_state})
     need(pause_state==checkpoints["full-a"][0],"Duraklatılan checkpoint kesintisiz koşularla eşleşmedi.")
     identity=verify_profile(folder)
     need(identity==source_identities["full-a"],"Paused run identity differs")
@@ -233,8 +269,9 @@ def suite(args, deadline, run=execute_once, clock=time.monotonic):
     done=invoke("resume",cmd+["--resume-step",str(PAUSE),"--checkpoint-sha256",cp],"local_adapter_saved")
     need(done.get("steps")==STEPS and done.get("precision")==precision,"Resumed optimizer count/profile failed")
     need(verify_profile(folder)==identity,"Run identity changed after resume")
-    rows["resume"]=metrics(folder,STEPS,(STEPS-PAUSE)*2*CONTEXT,model_profile)
-    checkpoints["restarted"]=[checkpoint(folder,k,deadline,precision) for k in (PAUSE,4,STEPS)]
+    cps={k:evidence(folder,k) for k in (PAUSE,4,STEPS)}
+    rows["resume"]=measured(folder,STEPS,PAUSE,cps)
+    checkpoints["restarted"]=[cps[k] for k in (PAUSE,4,STEPS)]
     need(checkpoints["restarted"]==checkpoints["full-a"],"Devam koşusunun checkpoint durumları eşleşmedi.")
     adapters=[sha(root/n/"adapter"/"adapter_model.safetensors",deadline=deadline) for n in ("full-a","full-b","restarted")]
     need(len(set(adapters))==1,"Son adapter dosyaları eşleşmedi.")
@@ -254,7 +291,10 @@ def suite(args, deadline, run=execute_once, clock=time.monotonic):
     return dict(status="bounded_512_reproducibility_passed",context=CONTEXT,steps_per_path=STEPS,
         profile=requested,profile_parameters=dict(precision=precision,weights=weights,batch_layout=layout,
             micro_batch_size=micro,accumulate=accum,optimizer=optimizer),
-        uniform_context_probe=True,packing_uplift_measured=False,steady_state=steady,
+        workload=workload(args),uniform_context_probe=not mixed,
+        effective_examples_per_optimizer_update=4 if mixed else 2,
+        complete_epoch_count=2 if mixed else None,
+        packing_uplift_measured=False,steady_state=steady,
         run_identity_sha256=source_identities["full-a"],
         checkpoint_state_sha256=checkpoints["full-a"],adapter_sha256=adapters[0],telemetry=telemetry,
         training_segments=rows,non_padding_tokens=total,
@@ -266,7 +306,8 @@ def suite(args, deadline, run=execute_once, clock=time.monotonic):
 
 
 def preflight_data(x):
-    need(x.dataset_sha256==PROBE_SHA,"Yalnız sabit 512-token donanım tanı Parquet dosyası kabul edilir.")
+    mixed=workload(x)=="paired-192-320"
+    need(x.dataset_sha256==(MIXED_PROBE_SHA if mixed else PROBE_SHA),"Sabit tanı Parquet SHA-256 değeri eşleşmedi.")
     import pyarrow as pa
     import pyarrow.parquet as pq
     from transformers import AutoTokenizer
@@ -274,14 +315,20 @@ def preflight_data(x):
     import verify_dataset as data
     tokenizer=AutoTokenizer.from_pretrained(x.base,local_files_only=True,use_fast=True,trust_remote_code=False)
     overlap=data.PromptOverlap()
+    observed=[]
     def observe(split,messages):
         overlap.observe(split,messages)
         ids,labels=encode_chat(tokenizer,messages,CONTEXT)
-        need(len(ids)==CONTEXT and sum(y==tokenizer.eos_token_id for y in labels)==sum(m["role"]=="assistant" for m in messages),
+        observed.append((split,len(ids)))
+        need((mixed or len(ids)==CONTEXT) and labels[0]==-100 and
+             sum(y==tokenizer.eos_token_id for y in labels)==sum(m["role"]=="assistant" for m in messages),
              "Probe sequence length or labels differ")
     counts=data.verify(x.dataset,x.dataset_sha256,{DATA},pa,pq,observe=observe)
-    need(counts=={"train":8,"validation":2,"test":2} and overlap.report()["distinct_overlapping_prompts"]==0,
+    need(counts=={"train":12 if mixed else 8,"validation":2,"test":2} and overlap.report()["distinct_overlapping_prompts"]==0,
          "Benchmark split counts or cross-split separation differ")
+    if mixed:
+        expected=[(k,n) for k,pairs in (("train",6),("validation",1),("test",1)) for n in (192,320)*pairs]
+        need(observed==expected,"Karma tanı sırası veya 192/320 token boyutları eşleşmedi.")
 
 
 def main():
@@ -298,6 +345,7 @@ def main():
     a.add_argument("--approval",required=True,choices=(APPROVAL,))
     a.add_argument("--profile",choices=tuple(PROFILES),default=REFERENCE)
     a.add_argument("--liger-wheel",type=Path)
+    a.add_argument("--workload",choices=("uniform-512","paired-192-320"),default="uniform-512")
     x=p.parse_args()
     if x.action=="pins":
         try:
@@ -314,7 +362,8 @@ def main():
         need(all(getattr(x,k)==current[k] for k in ("factory_sha256","environment_sha256","trainer_sha256")),"Model Factory veya ortam SHA-256 kimliği eşleşmedi.")
         deadline=started+g.budget_seconds(x.max_cost_cents,x.hourly_cost_cents,x.max_seconds)
         need(all(y==y.resolve() and not y.is_relative_to("/mnt") for y in (x.base,x.dataset,x.run_root,x.gpu_lease_dir)) and x.base.name==REV and x.base.is_dir(),"Canonical isolated paths/revision required")
-        need(x.dataset.suffix==".parquet" and x.dataset_sha256==PROBE_SHA and sha(x.dataset,2**20)==PROBE_SHA,"Onaylı 512-token tanı Parquet SHA-256 değeri eşleşmedi.")
+        pin=MIXED_PROBE_SHA if workload(x)=="paired-192-320" else PROBE_SHA
+        need(x.dataset.suffix==".parquet" and x.dataset_sha256==pin and sha(x.dataset,2**20)==pin,"Onaylı 512-token tanı Parquet SHA-256 değeri eşleşmedi.")
         preflight_data(x)
         need(time.monotonic()<deadline-1.5,"Approval window elapsed during preflight")
         x.run_root.mkdir(mode=0o700,parents=False,exist_ok=False)
