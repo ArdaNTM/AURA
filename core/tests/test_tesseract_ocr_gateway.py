@@ -482,3 +482,57 @@ def test_opt_in_pinned_turkish_model_reads_diacritics_through_http(monkeypatch, 
         assert response.json()["language"] == "tur"
         assert response.json()["cloud_used"] is False
         assert response.headers["cache-control"] == "no-store"
+
+
+def _tsv_fixture(*rows):
+    fields = "level page_num block_num par_num line_num word_num left top width height conf text"
+    return ("\t".join(fields.split()) + "\n" + "\n".join(rows) + "\n").encode()
+
+
+_LINE = "4\t1\t1\t1\t1\t0\t0\t0\t1\t1\t-1\t"
+_WORD = "5\t1\t1\t1\t1\t1\t0\t0\t1\t1\t94.12\tMETİN"
+
+
+def test_lines_are_opt_in_and_dispatched_through_existing_ocr_permission(monkeypatch):
+    reader, _, engine, calls, *_ = _setup(
+        monkeypatch, decision=AuthorizationDecision.ALLOW, fake_result=_tsv_fixture(_LINE, _WORD),
+    )
+    result = _read(reader, language="eng", line_boxes=True)
+    assert result.text == "METİN"
+    assert result.lines is not None and len(result.lines) == 1
+    line = result.lines[0]
+    assert (line.text, line.x, line.y, line.width, line.height) == ("METİN", 0, 0, 1, 1)
+    assert result.physical_action is False
+    assert calls[0][1] == (TEST_TESSERACT, "stdin", "stdout", "-l", "eng", "--psm", "6", "-c", "tessedit_create_tsv=1")
+    assert calls[1] == ("stdin", _PNG)
+    assert engine.audit_records()[-1].decision.decision is AuthorizationDecision.ALLOW
+
+
+def test_pending_policy_cannot_start_layout_read(monkeypatch):
+    reader, _, _, calls, *_ = _setup(monkeypatch, decision=AuthorizationDecision.REQUIRE_APPROVAL)
+    with pytest.raises(OCRDenied):
+        _read(reader, language="eng", line_boxes=True)
+    assert calls == []
+
+
+@pytest.mark.parametrize("records", [
+    (_WORD,),                                    # no containing line
+    (_LINE, _LINE, _WORD),                       # competing box for same line
+    (_LINE, _WORD, _WORD),                       # competing word
+    (_LINE.replace("0\t0\t1\t1", "0\t0\t9\t1"), _WORD),  # outside preview
+    (_LINE, _WORD + "\tEXTRA"),                 # injection of a nonprinting separator
+    (_LINE, _WORD.replace("METİN", "A\x00B")),
+])
+def test_malformed_layout_is_not_reported_as_reviewable_ocr(monkeypatch, records):
+    reader, _, _, _, *_ = _setup(
+        monkeypatch, decision=AuthorizationDecision.ALLOW, fake_result=_tsv_fixture(*records),
+    )
+    with pytest.raises(OCRUnavailable):
+        _read(reader, language="eng", line_boxes=True)
+
+
+def test_wrong_type_for_opt_in_does_not_dispatch(monkeypatch):
+    reader, _, _, calls, *_ = _setup(monkeypatch, decision=AuthorizationDecision.ALLOW)
+    with pytest.raises(ValueError):
+        _read(reader, language="eng", line_boxes="true")
+    assert calls == []

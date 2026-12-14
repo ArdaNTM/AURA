@@ -56,6 +56,7 @@ def test_transport_posts_json_and_returns_response() -> None:
         ENDPOINT,
         json=PAYLOAD,
         timeout=30.0,
+        trust_env=False,
     )
 
     assert result == expected
@@ -90,6 +91,7 @@ def test_transport_gets_json_and_returns_response() -> None:
     get.assert_called_once_with(
         "http://127.0.0.1:11434/api/tags",
         timeout=30.0,
+        trust_env=False,
     )
     assert result == expected
 
@@ -179,3 +181,12 @@ def test_transport_does_not_parse_json_after_http_error() -> None:
                 payload=PAYLOAD,
                 timeout=30.0,
             )
+
+
+def test_loopback_ignores_environment_but_other_configured_hosts_do_not():
+    from aura_core.runtime.transport import _trust_environment
+
+    assert not _trust_environment("http://127.0.0.1:11434/api/chat")
+    assert not _trust_environment("http://localhost:11434/api/chat")
+    assert not _trust_environment("http://[::1]:11434/api/chat")
+    assert _trust_environment("https://model.example.test/api/chat")
