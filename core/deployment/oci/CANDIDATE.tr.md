@@ -935,9 +935,12 @@ ve çalışma zamanı değişikliği kendiliğinden yapılmaz:
 {"version":3,"model_path":"/guvenli/object_detection_yolox_2022nov.onnx","model_sha256":"c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"}
 ```
 
-Bu kip de yalnız sabit Türkçe kategorilerden birini döndürür; güçlü
-ama desteklenmeyen bir sınıf veya birbirine yakın iki sınıf varsa
-sonuç vermekten kaçınır. Hız veya doğruluk garantisi değildir.
+YOLOX yalnız sabit Türkçe ürün etiketlerini kullanır. Seçilen bölgede
+birbirinden ayrı ve güveni yeterli farklı ürün türleri bulunursa, en fazla
+altı türün yaklaşık konumunu seçilen bölgeye göre bildirir. Aynı tür bir kez
+listelenir; sayı, tam koordinat ve desteklenmeyen sınıflar açıklanmaz.
+Birden fazla güvenilir sonuç yoksa önceki tek etiket/sonuç yok davranışı
+korunur. Bu bir hız, sayım veya doğruluk garantisi değildir.
 NanoDet (`version: 2`) ve YOLOX (`version: 3`) arasında otomatik geçiş yoktur.
 
 CPU kipi serbest metin üretmez, görseli Ollama'ya göndermez ve desteklenmeyen

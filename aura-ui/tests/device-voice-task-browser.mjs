@@ -82,13 +82,44 @@ try {
   await other.getByText(final, { exact: false }).waitFor();
   assert.equal(await page.getByLabel("Mesajın").inputValue(), "");
   assert.equal(await transcript.inputValue(), first + "\n" + second);
-  await transcript.evaluate((el, start) => { el.focus(); el.setSelectionRange(start, el.value.length); }, first.length + 1);
-  await btn(page, stage).click();
+  const planStage = "Seçimden görev planı hazırla";
+  const planReview = "Ses planını incele";
+  const planApply = "İncelenen ses planını listeye ekle";
+  const planInput = page.getByLabel("Ses kaydından plan başlıkları");
+  const plan = ["Görüşme notlarını hazırla.", "Tren seferlerini karşılaştır."];
+  await transcript.evaluate(el => { el.focus(); el.setSelectionRange(0, 0); });
+  await btn(page, planStage).click();
+  assert.equal(await planInput.count(), 0, "selection is mandatory");
+  await transcript.evaluate(el => { el.focus(); el.select(); });
+  await btn(page, planStage).click();
+  assert.equal(await planInput.inputValue(), first + "\n" + second);
+  await btn(page, planReview).click();
+  await btn(page, planApply).waitFor();
+  await planInput.fill(plan.join("\n"));
+  assert.equal(await btn(page, planApply).count(), 0, "editing invalidates preview");
+  await btn(page, planReview).click();
+  await page.getByRole("region", { name: "İncelenen ses planı" }).getByText(plan[1], { exact: true }).waitFor();
+  assert.equal(observed.filter(x => x[0] === "/chat/tasks/create-list").length, 0);
+  await btn(page, planApply).click();
+  await page.getByText("İncelenen görevlerin tamamı eklendi.", { exact: true }).waitFor();
+  assert.deepEqual(observed.filter(x => x[0] === "/chat/tasks/create-list"),
+    [["/chat/tasks/create-list", JSON.stringify({ titles: plan })]]);
+  await btn(other, "Görev listesini yenile").click();
+  await other.getByText(plan[1], { exact: false }).waitFor();
+  const savedTitles = await other.getByRole("list").locator("li > p").allTextContents();
+  assert.ok(savedTitles.findIndex(x => x.startsWith(plan[0])) < savedTitles.findIndex(x => x.startsWith(plan[1])));
+  await transcript.evaluate(el => { el.focus(); el.select(); });
+  await btn(page, planStage).click();
+  await btn(page, planReview).click();
+  await btn(page, planApply).waitFor();
   await key(page).fill(tabletKey);
+  assert.equal(await planInput.count(), 0);
+  assert.equal(await btn(page, planApply).count(), 0);
+  assert.equal(observed.filter(x => x[0] === "/chat/tasks/create-list").length, 1);
   assert.equal(await input.count(), 0);
   assert.equal(observed.filter(x => x[0] === "/chat/tasks/create").length, 1);
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
-  console.log("PASS: explicit selection and editable task draft; only confirmed title posted, shared second device sees it, no chat or storage.");
+  console.log("PASS: selected single title and edited multi-task plan persisted separately only on confirmation; same-account second device sees ordered tasks; rekey clears draft, no chat or browser storage.");
 } finally {
   await browser.close();
 }

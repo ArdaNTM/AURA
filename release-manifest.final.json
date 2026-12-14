@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T00:10:53.772229+00:00",
-  "git_commit": "b63ff84b422cbde706120093b351730e9abaa3bf",
+  "generated_at": "2026-12-14T00:40:58.735077+00:00",
+  "git_commit": "c0b1e42adf8f797296824a55a0e1fbbbf9a21f21",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:55cbfac7eba33c4f59e15b7debcf28d8bb7f0a48378a0dec4c7fe02892290a6a",
+  "release_digest": "sha256:047096b6e8268c998ae6d819006a062f1dd9f512dd36a240419c3c5c63f10a50",
   "file_count": 724,
   "files": [
     {
@@ -406,7 +406,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "2c9fa8241e0a5db0a2891cf2e4787bd6394beda7a4f692a3114596a88fcb88ac"
+      "sha256": "b8922d4c97c6bb5d78fe0a1a8a8a5a826cbcca8c40a750fedc3a095999e95f77"
     },
     {
       "path": "aura-ui/src/DeviceDataExport.tsx",
@@ -722,7 +722,7 @@
     },
     {
       "path": "aura-ui/src/voice/voiceTaskTitle.ts",
-      "sha256": "98b6f53c5422431856a2b7aa3682af5035faa941d8c6b54bd3beee0d6d6da9ff"
+      "sha256": "5070b37ff42c72cc53d83fab83a4caed2fefdde34509c96f4d3aa0b630cdce17"
     },
     {
       "path": "aura-ui/src/voice/wakeCaptureMode.ts",
@@ -826,7 +826,7 @@
     },
     {
       "path": "core/deployment/oci/CANDIDATE.tr.md",
-      "sha256": "b1be382c10d1d30ef00e5d9cf62cfff0e72fede24ac9d34f22627ca7d4b8d302"
+      "sha256": "5f62c5e245505a1d84849c1fc9b1b192a396e9564ef770c8d72256f9c9e01fe1"
     },
     {
       "path": "core/deployment/oci/core-a1.env.example",
@@ -1174,7 +1174,7 @@
     },
     {
       "path": "core/src/aura_core/application/device_product_detector.py",
-      "sha256": "22b517b5f3c3833d17a7880dcf004d0f75643c0ac7d066332c4b4480bd170e1f"
+      "sha256": "7aed491f65025d57e1d3e6221cba75dd7ba75c3b3c12632c2d33aa7b9b65a917"
     },
     {
       "path": "core/src/aura_core/application/device_sessions.py",
@@ -2722,7 +2722,7 @@
     },
     {
       "path": "core/tests/test_oci_a1_source_bundle.py",
-      "sha256": "78dcbd78fd7fdd4b1f3b50ef1d50f709964d9b674e409aa2e5c4776544a8db8d"
+      "sha256": "0f8db9ebfdba45c71b58c30c78bca826563fd94ff5287019d87ebfa7aab5f5de"
     },
     {
       "path": "core/tests/test_oci_a1_state.py",
@@ -2862,7 +2862,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "26ae9166cb49038b9d32a72124c6b9345bc10b0448c41c1872917584f0df5007"
+      "sha256": "450a4a999bc419ca1166b136bc72e0aa029cb9ad54fe974dc2d201b9a45cdeb6"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

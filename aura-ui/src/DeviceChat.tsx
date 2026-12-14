@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { deviceReplyCanBeSpoken, useDeviceReplyAudio } from "./voice/useDeviceReplyAudio";
 import { DeviceTranscriptRetry } from "./voice/DeviceTranscriptRetry";
 import { useDeviceFileTranscription } from "./voice/useDeviceFileTranscription";
-import { selectedVoiceTaskTitle, validVoiceTaskTitle } from "./voice/voiceTaskTitle";
+import { selectedVoiceTaskPlan, selectedVoiceTaskTitle, validVoiceTaskTitle, voicePlanTitles } from "./voice/voiceTaskTitle";
 import DeviceVision from "./DeviceVision";
 import DeviceDataExport from "./DeviceDataExport";
 
@@ -32,14 +32,17 @@ const keyPattern = /^aura-web-[A-Za-z0-9_-]{43}$/;
 
 type PersonalTask = { id: string; title: string; completed: boolean };
 
-function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voiceDraft, onVoiceDraft }: {
+function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voiceDraft, onVoiceDraft, voicePlan, onVoicePlan }: {
   getKey: () => string; available: boolean; onInvalidKey: () => void;
   onAsk: (title: string) => void; allowAsk: boolean;
   voiceDraft: string | null; onVoiceDraft: (title: string | null) => void;
+  voicePlan: string | null; onVoicePlan: (text: string | null) => void;
 }) {
   const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
   const [title, setTitle] = useState("");
   const [listText, setListText] = useState("");
+  const [voicePlanUncertain, setVoicePlanUncertain] = useState(false);
+  const [reviewedVoicePlan, setReviewedVoicePlan] = useState<string[] | null>(null);
   const [reviewedList, setReviewedList] = useState<string[] | null>(null);
   const [edit, setEdit] = useState<{ id: string; previousTitle: string; title: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,16 +50,26 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
   const active = useRef<AbortController | null>(null);
   const voiceInput = useRef<HTMLInputElement>(null);
   const voiceDraftReady = voiceDraft !== null;
+  const voicePlanInput = useRef<HTMLTextAreaElement>(null);
+  const voicePlanReady = voicePlan !== null;
+  useEffect(() => {
+    if (voicePlanReady) voicePlanInput.current?.focus();
+    else setReviewedVoicePlan(null);
+  }, [voicePlanReady]);
   useEffect(() => {
     if (voiceDraftReady) voiceInput.current?.focus();
   }, [voiceDraftReady]);
   useEffect(() => () => { const request = active.current; active.current = null; request?.abort(); }, []);
 
-  async function update(operation: "list" | "create" | "create-list" | "complete" | "reopen" | "rename" | "delete", payload: Record<string, string | string[]>, fromVoice = false) {
+  async function update(operation: "list" | "create" | "create-list" | "complete" | "reopen" | "rename" | "delete", payload: Record<string, string | string[]>, source: "text" | "voice-single" | "voice-plan" = "text") {
     if (!available || active.current) return;
     const key = getKey();
     if (!keyPattern.test(key)) { setNotice("Önce geçerli cihaz anahtarını gir."); return; }
-    if (fromVoice && (operation !== "create" || (typeof payload.title !== "string" || !validVoiceTaskTitle(payload.title, key)))) return;
+    if (source === "voice-single" && (operation !== "create" ||
+        typeof payload.title !== "string" || !validVoiceTaskTitle(payload.title, key))) return;
+    if (source === "voice-plan" && (operation !== "create-list" || voicePlan === null || voicePlanUncertain ||
+        payload.titles !== reviewedVoicePlan || !reviewedVoicePlan ||
+        JSON.stringify(reviewedVoicePlan) !== JSON.stringify(voicePlanTitles(voicePlan, key)))) return;
     const controller = new AbortController();
     active.current = controller;
     setBusy(true);
@@ -69,6 +82,12 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
       });
       if (active.current !== controller || getKey() !== key) return;
       if (!result.ok) {
+        if (source === "voice-plan" && result.status >= 500) {
+          setVoicePlanUncertain(true);
+          setReviewedVoicePlan(null);
+          setNotice("Kayıt doğrulanamadı. Yeniden denemeden önce görev listesini yenile.");
+          return;
+        }
         if (result.status === 401) onInvalidKey();
         if (result.status === 401 || result.status === 404 || (result.status === 409 && operation === "rename")) {
           setTasks(null);
@@ -89,18 +108,26 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
         !row || !/^[0-9a-f]{32}$/.test(row.id) || typeof row.title !== "string" ||
         row.title.length > 320 || typeof row.completed !== "boolean")) throw new Error();
       setTasks(body.tasks);
+      if (operation === "list") setVoicePlanUncertain(false);
       if (operation === "create") {
-        if (fromVoice) onVoiceDraft(null);
+        if (source === "voice-single") onVoiceDraft(null);
         else setTitle("");
       }
-      if (operation === "create-list") { setListText(""); setReviewedList(null); }
+      if (operation === "create-list") {
+        if (source === "voice-plan") { onVoicePlan(null); setReviewedVoicePlan(null); }
+        else { setListText(""); setReviewedList(null); }
+      }
       if (operation === "rename" || operation === "list") setEdit(null);
       setNotice({ list: "Görev listesi açıldı.", create: "Görev eklendi.", "create-list": "İncelenen görevlerin tamamı eklendi.", complete: "Görev tamamlandı.", reopen: "Görev yeniden açıldı.", rename: "Görev başlığı güncellendi.", delete: "Görev silindi." }[operation]);
     } catch {
       if (active.current === controller) {
         setTasks(null);
         setEdit(null);
-        if (operation === "create-list") setReviewedList(null);
+        if (source === "voice-plan") setVoicePlanUncertain(true);
+        if (operation === "create-list") {
+          setReviewedList(null);
+          setReviewedVoicePlan(null);
+        }
         setNotice("Görev işlemi doğrulanamadı. Yeniden göndermeden önce görev listesini aç.");
       }
     } finally {
@@ -123,9 +150,34 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
           onChange={event => onVoiceDraft(event.target.value)} className="rounded border border-cyan-900 bg-slate-950 p-2" />
       </label>
       <button type="button" className="astral-pill" disabled={!available || busy || !validVoiceTaskTitle(voiceDraft.trim(), getKey())}
-        onClick={() => void update("create", { title: voiceDraft.trim() }, true)}>İncelenen görevi listeye ekle</button>{" "}
+        onClick={() => void update("create", { title: voiceDraft.trim() }, "voice-single")}>İncelenen görevi listeye ekle</button>{" "}
       <button type="button" className="astral-pill" disabled={busy}
         onClick={() => onVoiceDraft(null)}>Görev taslağından vazgeç</button>
+    </section>}
+    {voicePlan !== null && <section className="space-y-2 rounded-lg border border-cyan-900/70 p-3"
+      aria-label="Ses kaydından görev planı">
+      <p className="text-sm text-cyan-200/80">Seçtiğin metin yalnız bu sayfada. Düzenle ve her görevi ayrı
+        satıra yaz. Liste ancak önizlemeyi ayrıca onaylarsan güncellenir.</p>
+      <label className="grid gap-1">Ses kaydından plan başlıkları
+        <textarea ref={voicePlanInput} value={voicePlan} rows={4} maxLength={1940} disabled={busy}
+          onChange={event => { onVoicePlan(event.target.value); setReviewedVoicePlan(null); }}
+          className="rounded border border-cyan-900 bg-slate-950 p-2" />
+      </label>
+      <button type="button" className="astral-pill" disabled={busy || !available || voicePlanUncertain}
+        onClick={() => {
+          const titles = voicePlanTitles(voicePlan, getKey());
+          setReviewedVoicePlan(titles);
+          setNotice(titles ? "" : "2–12 farklı başlığı, her biri ayrı satırda ve gizli anahtar olmadan yaz.");
+        }}>Ses planını incele</button>{" "}
+      <button type="button" className="astral-pill" disabled={busy}
+        onClick={() => { onVoicePlan(null); setReviewedVoicePlan(null); }}>Ses planından vazgeç</button>
+      {reviewedVoicePlan && <section aria-label="İncelenen ses planı">
+        <p>Bu başlıklar tek işlemde aynı hesabın listesine eklenir. Sohbet veya görev çalıştırılmaz.</p>
+        <ol className="list-decimal pl-5">{reviewedVoicePlan.map(line => <li key={line}>{line}</li>)}</ol>
+        <button type="button" className="astral-pill" disabled={busy || !available}
+          onClick={() => void update("create-list", { titles: reviewedVoicePlan }, "voice-plan")}>
+          İncelenen ses planını listeye ekle</button>
+      </section>}
     </section>}
     {tasks !== null && <>
       <form className="flex flex-wrap items-end gap-2" onSubmit={event => {
@@ -335,6 +387,7 @@ export default function DeviceChat() {
   const [selectedClips, setSelectedClips] = useState<Snippet[]>([]);
   const [taskSession, setTaskSession] = useState(0);
   const [voiceTaskDraft, setVoiceTaskDraft] = useState<string | null>(null);
+  const [voiceTaskPlan, setVoiceTaskPlan] = useState<string | null>(null);
   const [voiceTaskNotice, setVoiceTaskNotice] = useState("");
   const transcriptInput = useRef<HTMLTextAreaElement>(null);
   const [visionSession, setVisionSession] = useState(0);
@@ -400,6 +453,7 @@ export default function DeviceChat() {
 
   function revokeVoiceAccess() {
     setVoiceTaskDraft(null);
+    setVoiceTaskPlan(null);
     setVoiceTaskNotice("");
     forgetDirectConsent();
     clearRestoredDraft();
@@ -417,6 +471,7 @@ export default function DeviceChat() {
     finishVoiceTurn();
     if (clear) {
       setVoiceTaskDraft(null);
+      setVoiceTaskPlan(null);
       setVoiceTaskNotice("");
       directConsent.current = false;
       setDirectOptIn(false);
@@ -456,6 +511,7 @@ export default function DeviceChat() {
 
   function changeCredential() {
     setVoiceTaskDraft(null);
+    setVoiceTaskPlan(null);
     setVoiceTaskNotice("");
     forgetDirectConsent();
     clearRestoredDraft();
@@ -872,6 +928,21 @@ export default function DeviceChat() {
                 setVoiceTaskDraft(title);
                 setVoiceTaskNotice("");
               }}>Görev taslağı hazırla</button>
+            <button type="button" className="astral-pill"
+              disabled={busy || transcription.working || voiceTaskPlan !== null || !transcription.review.trim()}
+              onMouseDown={event => event.preventDefault()}
+              onClick={() => {
+                const input = transcriptInput.current;
+                const currentKey = credential.current?.value ?? "";
+                if (!input || input.value !== transcription.review || !keyPattern.test(currentKey)) return;
+                const plan = selectedVoiceTaskPlan(input.value, input.selectionStart, input.selectionEnd, currentKey);
+                if (plan === null) {
+                  setVoiceTaskNotice("Görev planı için metnin bir bölümünü seç. Gizli anahtarları çıkar.");
+                  return;
+                }
+                setVoiceTaskPlan(plan);
+                setVoiceTaskNotice("");
+              }}>Seçimden görev planı hazırla</button>
             <button type="button" className="astral-pill" onClick={transcription.clearReview}>Dönüştürülen metni sil</button>
           </div>
           {voiceTaskNotice && <p role="status" className="text-sm text-cyan-200">{voiceTaskNotice}</p>}
@@ -921,6 +992,7 @@ export default function DeviceChat() {
       <DeviceVision key={"vision-" + visionSession} available={available} getKey={() => credential.current?.value ?? ""} />
       <PersonalTasks key={taskSession} available={available} getKey={() => credential.current?.value ?? ""}
         onInvalidKey={revokeVoiceAccess} onAsk={draftTaskHelp} voiceDraft={voiceTaskDraft} onVoiceDraft={setVoiceTaskDraft}
+        voicePlan={voiceTaskPlan} onVoicePlan={setVoiceTaskPlan}
         allowAsk={!busy && !saving && !voiceTurnBusy && !message.trim() && selectedClips.length === 0} />
       <DeviceDataExport key={exportSession + "-export"} available={available}
         getKey={() => credential.current?.value ?? ""} onInvalidKey={() => {

@@ -631,3 +631,31 @@ yerel plan dizinini kapsar, başka kopyaları veya uzak işçileri durdurmaz.
 çalışan eski `pull-batch` süreci, bu arada `resume` verilmiş olsa bile sonraki
 işe geçmez. Hazır olduğunda yeni ve açık `pull-batch` komutunu ver. Mevcut
 TLS ve GPU kabul kontrolleri değişmez.
+
+### Başlamamış bir işçi bölümünü başka özel dizine taşı
+
+Yeni yerel işçi için aynı dosya sisteminde ayrı bir `0700` bölüm dizini
+hazırla ve ona yalnızca değiştirilmemiş, aynı özeti taşıyan `partition.json`
+dosyasını `0600` olarak yerleştir. Kaynak işçi planını önce
+`batch-maintenance --mode pause` ile duraklat.
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py relocate-untouched-shard \
+  --controller-plan /ozel/koordinator/approved.json --plan-sha256 "$PLAN_SHA" \
+  --partition /ozel/onceki-bolum/partition.json --partition-sha256 "$BOLUM_SHA" \
+  --worker worker-0 --destination /ozel/yeni-bolum --replacement-capacity-vram-mib 8192
+```
+
+Komut işçi dizinini aynı dosya sistemi içinde **üzerine yazmadan atomik olarak
+taşır**, kopyalamaz. Koordinatör teklifi açıkken, iş ayrılmış veya sonuçlanmışsa,
+işçi dosyaları boş değilse ve bölümde anahtar, TLS güven dosyası ya da başka
+veri varsa durur. Koordinatör istemi okunmaz, hiçbir ağ isteği yapılmaz.
+İşçi etiketi, plan özeti, onaylı model ve TLS sınırları değişmez. Yeni kapasite
+operatör beyanıdır; donanım ölçümü veya ağ yetkisi değildir. Bu işlem uzak
+kopyaları iptal etmez ve dosya sistemleri arası taşıma yapmaz.
+
+Yeni dizinde güven dosyalarını ve tek kullanımlık anahtarları ayrı onayla
+hazırla. Plan taşındığında hâlâ duraklatılmıştır; yeniden açmak ve çekmek
+için iki ayrı açık komut gerekir. Eski yol artık işi alamaz. Birden fazla
+bölüm ağacı varsa uzlaştırma yalnız belirttiğin ağaçta görünen kayıtları
+gösterir.

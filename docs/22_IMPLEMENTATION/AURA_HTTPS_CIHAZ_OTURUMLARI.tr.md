@@ -97,3 +97,14 @@ bir ses yoksa kayıt gönderilmez; üst sınır 15 saniyedir. Yazı düzenlenebi
 inceleme alanında kalır; ses dosyası tekrar kullanmak için tutulmaz, sohbet
 gönderilmez ve mikrofon yeniden açılmaz. Kayıt iptal edilebilir. Sadece cihazda
 kayıt bırakmak için ayrı **Bir kez dinle** düğmesini kullan.
+
+### Ses metninden birden fazla ortak görev
+
+Yazıya çevrilen metinde yalnız kullanmak istediğin bölümü seç ve **Seçimden
+görev planı hazırla** düğmesine bas. Düzenleyicide her görevi ayrı satıra yaz:
+AURA konuşmayı kendiliğinden bölmez ve noktalama işaretini görev sınırı saymaz.
+**Ses planını incele** ile sırayı ve 2–12 başlığı kontrol et; düzenleme yaparsan
+önceki önizleme geçersiz olur. **İncelenen ses planını listeye ekle** onayından
+önce hiçbir başlık kaydedilmez. Onaydan sonra hepsi bir işlemde kaydedilir ve
+aynı hesabın diğer cihazında liste yenilenince aynı sırayla görünür.
+Cihaz anahtarı değiştiğinde yerel taslak temizlenir. Sohbet veya görev çalışmaz.

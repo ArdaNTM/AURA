@@ -4,8 +4,8 @@ Model, BGR normalization, and 416 px centered letterbox follow the pinned
 Apache-2.0 OpenCV Zoo NanoDet reference:
 https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/object_detection_nanodet
 
-This implementation intentionally returns one fixed category, not generated
-text, bounding boxes, personal information, or image metadata.
+This implementation returns only fixed categories and coarse crop-relative
+zones, not generated text, bounding boxes, personal information, or metadata.
 """
 from __future__ import annotations
 
@@ -190,6 +190,58 @@ def _yolox_label(output, np):
     return f"Fotoğrafta {_LABELS[winner]} görünüyor."
 
 
+_ZONES = (("sol üstte", "üst ortada", "sağ üstte"),
+          ("sol ortada", "merkezde", "sağ ortada"),
+          ("sol altta", "alt ortada", "sağ altta"))
+
+
+def _yolox_spatial_summary(output, np, width: int, height: int) -> str:
+    single_label = _yolox_label(output, np)  # Existing strict shape/range validation.
+    rows = output[0]
+    scores = rows[:, 4:5] * rows[:, 5:]
+    winners = scores.argmax(axis=1)
+    best = scores[np.arange(len(rows)), winners]
+    second = np.partition(scores, -2, axis=1)[:, -2]
+    selected = np.flatnonzero((best >= _SCORE_FLOOR) & (best - second >= _CLASS_MARGIN))
+    # Consider unsupported classes while suppressing colliding predictions.
+    # This never discloses an unsupported class, a count, or raw coordinates.
+    ordered = sorted(selected, key=lambda row: (-float(best[row]), int(row)))[:128]
+    boxes = []
+    observed = {}
+    for index in ordered:
+        stride = 8 if index < 6400 else 16 if index < 8000 else 32
+        offset = 0 if stride == 8 else 6400 if stride == 16 else 8000
+        y_grid, x_grid = divmod(int(index) - offset, 640 // stride)
+        x, y = (float(rows[index, 0]) + x_grid) * stride, (float(rows[index, 1]) + y_grid) * stride
+        if not (0 <= x < width and 0 <= y < height and
+                -8 <= rows[index, 2] <= 6 and -8 <= rows[index, 3] <= 6):
+            continue
+        w, h = float(np.exp(rows[index, 2])) * stride, float(np.exp(rows[index, 3])) * stride
+        candidate = (max(0., x - w / 2), max(0., y - h / 2), min(width, x + w / 2), min(height, y + h / 2))
+        area = (candidate[2] - candidate[0]) * (candidate[3] - candidate[1])
+        if area < 64 or area < 0.6 * w * h:
+            continue  # Letterbox, heavily clipped or implausibly tiny candidate.
+        conflict = False
+        for other, other_area in boxes:
+            intersect = max(0., min(candidate[2], other[2]) - max(candidate[0], other[0])) * (
+                max(0., min(candidate[3], other[3]) - max(candidate[1], other[1])))
+            if intersect / (area + other_area - intersect) >= 0.35:
+                conflict = True
+                break
+        if conflict:
+            continue
+        boxes.append((candidate, area))
+        label = int(winners[index])
+        if label in _LABELS and label not in observed:
+            observed[label] = _ZONES[int(y * 3 / height)][int(x * 3 / width)]
+        if len(observed) == 6:
+            break
+    if len(observed) < 2:
+        return single_label
+    return "Seçilen bölgede yaklaşık konumlar: " + "; ".join(
+        f"{zone} {_LABELS[label]}" for label, zone in observed.items()) + "."
+
+
 class DeviceProductDetectorYoloX(DeviceProductDetector):
     """Explicit v3 local model; inherits the same bounded single PNG path."""
 
@@ -222,4 +274,4 @@ class DeviceProductDetectorYoloX(DeviceProductDetector):
         padded = np.full((640, 640, 3), 114, dtype=np.float32)
         padded[:dst_h, :dst_w] = resized[:, :, ::-1]
         self._net.setInput(np.ascontiguousarray(padded.transpose(2, 0, 1)[None]))
-        return _yolox_label(self._net.forward(), np)
+        return _yolox_spatial_summary(self._net.forward(), np, dst_w, dst_h)

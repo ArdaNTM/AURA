@@ -316,6 +316,68 @@ class LocalHttpsWorker(unittest.TestCase):
             first_plan.write_bytes(saved_plan)
             self.assertEqual(requests, [], "Reconciliation must never run inference")
 
+            relocation_destination = root / "replacement"
+            relocation_destination.mkdir(mode=0o700)
+            new_index = relocation_destination / "partition.json"
+            new_index.write_bytes(index.read_bytes())
+            new_index.chmod(0o600)
+            def relocate(label, *, capacity=1600, code=0):
+                return run("relocate-untouched-shard", "--controller-plan", controller / plan.name,
+                           "--plan-sha256", data["plan_sha256"], "--partition", index,
+                           "--partition-sha256", placed["partition_sha256"], "--destination",
+                           relocation_destination, "--worker", label, "--replacement-capacity-vram-mib",
+                           str(capacity), code=code)
+            moved_markers = {}
+            def maintenance(path, mode):
+                shard_pin = hashlib.sha256(path.read_bytes()).hexdigest()
+                result = run("batch-maintenance", "--plan", path, "--plan-sha256", shard_pin,
+                             "--mode", mode)
+                return json.loads(result.stdout)
+            relocate("worker-0", code=2)  # No durable pause yet.
+            marker_state = maintenance(first_plan, "pause")
+            self.assertTrue(marker_state["paused"])
+            relocate("worker-0", capacity=1599, code=2)
+            busy_dir = os.open(first / "task-0", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(busy_dir, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                relocate("worker-0", code=2)
+            finally:
+                os.close(busy_dir)
+            credential = first / "key-0"
+            credential.write_text("not copied")
+            credential.chmod(0o600)
+            relocate("worker-0", code=2)
+            credential.unlink()
+            claimed = controller / "task-0" / "claim.json"
+            claimed.touch()
+            relocate("worker-0", code=2)
+            claimed.unlink()
+            (relocation_destination / "worker-0").mkdir(mode=0o700)
+            relocate("worker-0", code=2)
+            (relocation_destination / "worker-0").rmdir()
+            inode = first.stat().st_ino
+            for i in range(2):
+                label = f"worker-{i}"
+                old_path = shards / label / "approved.json"
+                if i == 1:
+                    maintenance(old_path, "pause")
+                approved_before = old_path.read_bytes()
+                report = json.loads(relocate(label).stdout)
+                self.assertEqual(report["status"], "untouched_shard_relocated_paused")
+                self.assertEqual(report["plan_sha256"], hashlib.sha256(approved_before).hexdigest())
+                self.assertFalse(old_path.exists(), "Relocation must remove the old usable path")
+                new_path = relocation_destination / label / "approved.json"
+                self.assertEqual(new_path.read_bytes(), approved_before)
+                self.assertTrue(maintenance(new_path, "status")["paused"])
+                self.assertFalse(maintenance(new_path, "resume")["paused"])
+                moved_markers[label] = "aura-maintenance-" + report["plan_sha256"] + ".json"
+            self.assertEqual((relocation_destination / "worker-0").stat().st_ino, inode)
+            self.assertEqual(requests, [], "Relocation, status and resume do not run jobs")
+            # Execute only through the newly located root and unchanged pins.
+            shards, index = relocation_destination, new_index
+            first = shards / "worker-0"
+            self.assertEqual(reconcile()["counts"], {"not_started": 2})
+
             collect = ["collect-batch", "--plan", controller / plan.name, "--plan-sha256", data["plan_sha256"]]
             waiting = controller / "waiting.json"
             run(*collect, "--output", waiting)
@@ -332,7 +394,8 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual(list((worker / job_name).iterdir()), [])
                 self.assertFalse((controller / f"key-{i}").exists())
                 assigned = shards / f"worker-{i}"
-                self.assertEqual(set(x.name for x in assigned.iterdir()), {"approved.json", job_name})
+                self.assertEqual(set(x.name for x in assigned.iterdir()),
+                                 {"approved.json", job_name, moved_markers[f"worker-{i}"]})
                 self.assertFalse(list((assigned / job_name).iterdir()))
                 self.assertEqual([x["request_sha256"] for x in json.loads(
                     (assigned / "approved.json").read_bytes())["jobs"]], [row["request_sha256"]])

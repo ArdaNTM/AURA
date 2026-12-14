@@ -715,6 +715,79 @@ def reconcile_partition(args):
             "partition_sha256": args.partition_sha256, "counts": counts, "jobs": results}
 
 
+def relocate_untouched_shard(args):
+    """Atomically move one untouched paused shard; never copy credentials or start jobs."""
+    # The existing reconciler reconstructs each shard from the independently
+    # pinned controller plan and validates its exact approved.json bytes.
+    _, shards = read_partition(args)
+    name = batch_name(args.worker)
+    matches = [row for row in shards if row[0] == name]
+    require(len(matches) == 1 and matches[0][2] == "verified",
+            "Taşınacak işçi bölümü doğrulanamadı.")
+    _, shard_sha, _, rows = matches[0]
+    source_parent = args.partition.absolute().parent
+    destination = args.destination.absolute()
+    controller = args.controller_plan.absolute().parent
+    roots = (source_parent, destination, controller)
+    require(not any(a.is_relative_to(b) or b.is_relative_to(a)
+                    for i, a in enumerate(roots) for b in roots[i + 1:]),
+            "Kaynak bölüm, hedef bölüm ve koordinatör dizini ayrı olmalı.")
+    limit = rows[0][1].max_vram_mib
+    require(limit != UNBOUNDED_VRAM_MIB and limit <= args.replacement_capacity_vram_mib,
+            "Onaylı VRAM üst sınırı yeni işçinin beyan ettiği kapasiteye sığmalı.")
+    worker = source_parent / name
+    with ExitStack() as stack:
+        src_fd = stack.enter_context(directory(source_parent))
+        dst_fd = stack.enter_context(directory(destination))
+        ctl_fd = stack.enter_context(directory(controller))
+        worker_fd = stack.enter_context(directory(worker))
+        nodes = [os.fstat(fd) for fd in (src_fd, dst_fd, ctl_fd, worker_fd)]
+        require(len({(node.st_dev, node.st_ino) for node in nodes}) == len(nodes),
+                "Bölüm/koordinatör dizinleri farklı yerel kimliklere sahip olmalı.")
+        stack.enter_context(maintenance_lock(worker_fd, fcntl.LOCK_EX))
+        require_batch_root(worker_fd, worker)
+        index = read_at(src_fd, "partition.json", BATCH_LIMIT)
+        require(hmac.compare_digest(digest(index), args.partition_sha256)
+                and index == read_at(dst_fd, "partition.json", BATCH_LIMIT),
+                "Her iki özel bölüm dizinindeki onaylı dizin kaydı aynı olmalı.")
+        require(not present(dst_fd, name), "Hedef işçi dizini zaten var.")
+        require(os.fstat(src_fd).st_dev == os.fstat(dst_fd).st_dev == os.fstat(worker_fd).st_dev,
+                "Güvenli taşıma aynı dosya sistemi içinde yapılmalı.")
+        plan = read_at(worker_fd, "approved.json", BATCH_LIMIT)
+        marker = maintenance_name(shard_sha)
+        require(hmac.compare_digest(digest(plan), shard_sha) and maintenance_state(worker_fd, shard_sha)["paused"],
+                "Onaylı işçi planı aynı ve bakım duraklatması açık olmalı.")
+        allowed = {"approved.json", marker}
+        for control, row in rows:
+            controller_fd = stack.enter_context(directory(control.directory))
+            stack.enter_context(maintenance_lock(controller_fd, fcntl.LOCK_SH))
+            require(not (present(controller_fd, CLAIM) or present(controller_fd, RESULT)),
+                    "Koordinatörde ayrılmış veya sonuçlanmış iş taşınamaz.")
+            allowed.add(row.directory.name)
+            job_fd = stack.enter_context(directory(row.directory))
+            stack.enter_context(maintenance_lock(job_fd, fcntl.LOCK_EX))
+            require(not os.listdir(job_fd), "Yalnız hiç başlamamış, boş işler taşınabilir.")
+        require(set(os.listdir(worker_fd)) == allowed,
+                "Taşıma anahtar, TLS güven dosyası ya da başka özel veri içeremez.")
+        # Require the no-overwrite Linux primitive; a plain rename can replace
+        # an empty destination directory in a race. No copy fallback.
+        import ctypes
+        library = ctypes.CDLL(None, use_errno=True)
+        rename = getattr(library, "renameat2", None)
+        require(rename is not None, "Üzerine yazmayan atomik taşıma bu Linux ortamında yok.")
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        rename.restype = ctypes.c_int
+        entry = os.fsencode(name)
+        if rename(src_fd, entry, dst_fd, entry, 1) != 0:
+            failure = ctypes.get_errno()
+            raise OSError(failure, os.strerror(failure))
+        os.fsync(dst_fd)
+        os.fsync(src_fd)
+    return {"status": "untouched_shard_relocated_paused", "worker": name,
+            "plan_sha256": shard_sha, "partition_sha256": args.partition_sha256,
+            "declared_capacity_vram_mib": args.replacement_capacity_vram_mib}
+
+
 def read_reconciliation_job(stack, path, read):
     try:
         fd = stack.enter_context(directory(path))
@@ -1252,10 +1325,23 @@ def maintenance_state(fd, plan_sha):
     return state
 
 
+def require_batch_root(fd, path):
+    # Moving a paused shard may leave its previous process holding open file
+    # descriptors. Only the exact still-named local tree may use this handle.
+    try:
+        with directory(path) as current:
+            valid = os.path.samestat(os.fstat(fd), os.fstat(current))
+    except (OSError, WorkerError):
+        valid = False
+    if not valid:
+        raise MaintenanceChanged("Plan dizini taşındı veya değişti; yeni iş alınmadı.")
+
+
 def change_batch_maintenance(args):
     parent, _jobs = decode_batch(args.plan, args.plan_sha256)
     mode = args.mode
     with directory(parent) as fd, maintenance_lock(fd, fcntl.LOCK_SH if mode == "status" else fcntl.LOCK_EX):
+        require_batch_root(fd, parent)
         state = maintenance_state(fd, args.plan_sha256)
         if mode != "status" and state["paused"] != (mode == "pause"):
             require(state["revision"] < 2**31 - 1, "Bakım sayacı sınırına ulaştı.")
@@ -1272,6 +1358,7 @@ def change_batch_maintenance(args):
 
 
 def require_maintenance_epoch(fd, args, epoch):
+    require_batch_root(fd, args.plan.absolute().parent)
     state = maintenance_state(fd, args.plan_sha256)
     if state["paused"]:
         raise MaintenanceChanged("Bakım duraklatması açık; yeni iş alınmadı.")
@@ -1308,6 +1395,7 @@ def process_batch(args):
             if not active:
                 return {"plan_sha256": args.plan_sha256, "jobs": states}, batch_exit(states)
             with maintenance_lock(root, fcntl.LOCK_SH):
+                require_batch_root(root, parent)
                 state = maintenance_state(root, args.plan_sha256)
             if state["paused"]:
                 return {"plan_sha256": args.plan_sha256, "jobs": states, "maintenance": "paused"}, 3
@@ -1408,6 +1496,14 @@ def main():
     reconcile.add_argument("--plan-sha256", type=pin, required=True)
     reconcile.add_argument("--partition", type=Path, required=True)
     reconcile.add_argument("--partition-sha256", type=pin, required=True)
+    relocate = sub.add_parser("relocate-untouched-shard", help="Duraklatılmış ve başlamamış bölümü başka özel dizine taşı.")
+    relocate.add_argument("--controller-plan", type=Path, required=True)
+    relocate.add_argument("--plan-sha256", type=pin, required=True)
+    relocate.add_argument("--partition", type=Path, required=True)
+    relocate.add_argument("--partition-sha256", type=pin, required=True)
+    relocate.add_argument("--worker", required=True)
+    relocate.add_argument("--destination", type=Path, required=True)
+    relocate.add_argument("--replacement-capacity-vram-mib", type=number(MIN_VRAM_MIB, UNBOUNDED_VRAM_MIB), required=True)
     preflight = sub.add_parser("preflight-batch-worker",
                                help="Onaylı plan için yerel GPU hazırlığını iş almadan denetle.")
     preflight.add_argument("--plan", type=Path, required=True)
@@ -1504,6 +1600,9 @@ def main():
         return 0
     if args.action == "reconcile-partition":
         sys.stdout.write(encode(reconcile_partition(args)).decode("utf-8"))
+        return 0
+    if args.action == "relocate-untouched-shard":
+        sys.stdout.write(encode(relocate_untouched_shard(args)).decode("utf-8"))
         return 0
     if args.action == "preflight-batch-worker":
         report, status = preflight_batch_worker(args)

@@ -75,6 +75,31 @@ class ProductDetectorTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             detector._yolox_label(logits(1.2, 16, .25), np)
 
+    @unittest.skipUnless(find_spec("numpy"), "optional local detector dependency")
+    def test_yolox_reports_only_distinct_safe_crop_relative_zones(self):
+        import numpy as np
+        model_output = np.zeros((1, 8400, 85), dtype=np.float32)
+
+        def put(index, cx, cy, label, score, second=0):
+            row = model_output[0, index]
+            grid_y, grid_x = divmod(index, 80)
+            row[:] = 0
+            row[:5] = [cx / 8 - grid_x, cy / 8 - grid_y, np.log(10), np.log(10), 1]
+            row[5 + label] = score
+            row[5 + 15] = second
+
+        put(400, 100, 145, 41, .96)
+        put(401, 102, 144, 41, .90)  # Nearby duplicate, never count it.
+        put(402, 520, 145, 39, .87)
+        put(403, 320, 520, 74, .93)  # Padding is not in the approved pixels.
+        put(404, 320, 145, 66, .90, .85)  # Ambiguous class.
+        self.assertEqual(detector._yolox_spatial_summary(model_output, np, 640, 320),
+                         "Seçilen bölgede yaklaşık konumlar: sol ortada fincan veya bardak; sağ ortada şişe.")
+        put(405, 520, 144, 0, .99)  # More confident unsupported object overlaps the bottle.
+        self.assertNotIn("yaklaşık konumlar", detector._yolox_spatial_summary(model_output, np, 640, 320))
+        with self.assertRaises(RuntimeError):
+            detector._yolox_spatial_summary(model_output[:, :1], np, 640, 320)
+
     @unittest.skipUnless(os.environ.get("AURA_NATIVE_YOLOX_ONNX"), "operator supplies pinned model")
     def test_native_yolox_comparison_set(self):
         service = detector.DeviceProductDetectorYoloX(
