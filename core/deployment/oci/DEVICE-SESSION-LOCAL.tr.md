@@ -81,3 +81,11 @@ başlangıçtaki tam ifadeyi tanıyamadı. Beş benzer/uyandırma olmayan cümle
 eşleşmedi. Bu tek sentetik sesle yapılan çevrimdışı döküm karşılaştırmasıdır;
 mikrofon, akustik uyandırma, gürültü, gerçek zamanlı gecikme veya üretim kabulü
 değildir. Varsayılan model ve uyandırma eşikleri bu nedenle değiştirilmedi.
+
+### Kayıt incelemesini kapat
+
+**Kayıt görünümünü kapat** ile ekrandaki kayıtları, yerel arama metnini ve
+sonraki mesaja eklenmeyi bekleyen alıntıları temizleyebilirsin. Bir kayıttan
+geri getirilen taslak da temizlenir; bağımsız olarak yazdığın taslak kalır.
+Bu işlem sunucuya istek göndermez, hesaptaki kayıtları silmez ve başlamış
+bir işlemi iptal etmez.

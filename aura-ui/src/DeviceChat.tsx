@@ -536,6 +536,14 @@ export default function DeviceChat() {
     setSelectedClips([]);
   }
 
+  function closeSavedReview() {
+    // Do not suggest cancellation of an already authorized server request.
+    if (pending.current || savedRequest.current || voiceTurn.current) return;
+    resetSaved();
+    clearRestoredDraft();
+    setStatus("Kayıt görünümü ve seçili alıntılar temizlendi. Hesaptaki kayıtlar silinmedi.");
+  }
+
   function changeCredential() {
     setVoiceTaskDraft(null);
     setVoiceTaskPlan(null);
@@ -1177,6 +1185,11 @@ export default function DeviceChat() {
         <p className="text-sm text-cyan-200/80">Sohbet otomatik kaydedilmez. Aynı hesabın cihazlarında kayıtları açabilir, düzeltebilir, silebilir veya sonraki mesaja en çok üç kısa kayıt ekleyebilirsin.</p>
         <button type="button" disabled={!available || busy || saving} className="astral-pill"
           onClick={() => void saved("list", {})}>Kayıtlı konuşma parçalarını aç</button>
+        {(snippets !== null || selectedClips.length > 0) &&
+          <button type="button" className="astral-pill" disabled={busy || saving || voiceTurnBusy}
+            onClick={event => {
+              if (event.nativeEvent.isTrusted) closeSavedReview();
+            }}>Kayıt görünümünü kapat</button>}
         {snippets?.length === 0 && <p>Henüz kayıt yok.</p>}
         {snippets && snippets.length > 0 && <div>
           <label htmlFor="device-clip-query">Kayıtlarda ara</label>
