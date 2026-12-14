@@ -48,19 +48,24 @@ def _tag(raw: object) -> str | None:
     return clean if ":" in clean else clean + ":latest"
 
 
-async def _tags(endpoint: str) -> set[str]:
+async def _bounded_json(client, method: str, endpoint: str, *, payload=None):
     data = bytearray()
+    headers = {"Accept": "application/json", "Accept-Encoding": "identity"}
+    async with client.stream(method, endpoint, headers=headers, json=payload) as response:
+        response.raise_for_status()
+        if response.headers.get("content-encoding", "identity").lower() != "identity":
+            raise ValueError("unexpected content encoding")
+        async for part in response.aiter_bytes():
+            if len(data) + len(part) > _MAX_BYTES:
+                raise ValueError("local model response too large")
+            data.extend(part)
+    return json.loads(data)
+
+
+async def _tags(endpoint: str) -> set[str]:
     async with asyncio.timeout(3):
         async with httpx.AsyncClient(timeout=2, trust_env=False, follow_redirects=False) as client:
-            async with client.stream("GET", endpoint, headers={"Accept": "application/json", "Accept-Encoding": "identity"}) as response:
-                response.raise_for_status()
-                if response.headers.get("content-encoding", "identity").lower() != "identity":
-                    raise ValueError("unexpected content encoding")
-                async for part in response.aiter_raw():
-                    if len(data) + len(part) > _MAX_BYTES:
-                        raise ValueError("inventory too large")
-                    data.extend(part)
-        payload = json.loads(data)
+            payload = await _bounded_json(client, "GET", endpoint)
     if not isinstance(payload, dict) or not isinstance(payload.get("models"), list) or len(payload["models"]) > _MAX_MODELS:
         raise ValueError("invalid inventory")
     names = set()
