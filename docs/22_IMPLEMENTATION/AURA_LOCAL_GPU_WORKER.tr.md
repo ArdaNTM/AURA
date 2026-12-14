@@ -770,3 +770,20 @@ VRAM/bağlam anlık ölçümlerini gösterir. SHA yalnız içerik bütünlüğü
 kimlik tasdiki, gerçek kart kapasitesi veya iş kabulü değildir.
 Koordinatör ağ açmaz ve iş başlatmaz; normal kabul ve güncel kaynak
 denetimleri değişmez.
+
+### Hazır işçilerden bir yerleşim taslağı oluştur
+
+`plan-inventoried-placement` için aynı envanter seçeneklerini ve ayrıca
+`--worker-plan <boş kaynak işçi planı>`, en az iki ayrı
+`--worker-slots <işçi>:<azami iş adedi>`, `--output <yeni özel dosya>`
+ver. Yalnız taze ve eşleşen gözlemleri kullanır; iş sayısını operatör
+sınırlar, Ollama VRAM örneğinden kapasite çıkarılmaz. Açıklanmış iş,
+kilitli dizin, dolu kaynak veya önceki işçi dizini işlemi durdurur.
+Tüm işler, eş bütçeli işçiler arasında sırayla dengelenir. Komut bir
+yerleşim dosyası yazar, iş başlatmaz veya taşımayı uygulamaz.
+
+Dosyayı incele, özetini bağımsız olarak doğrula ve istersen mevcut
+`partition-batch` ile yeni özel dizinde hazırla. Bu aşama önceki
+kopyaları iptal etmez. Gözlemin tazeliği taslak anına aittir; ayrı onay,
+önceki kopyaları devreden çıkarma, normal kaynak kabulü ve tek seferlik
+açıklama kuralları değişmez.

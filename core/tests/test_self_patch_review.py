@@ -174,6 +174,40 @@ def test_stage_operator_applies_only_to_separate_clean_branch(review, tmp_path):
         assert subprocess.check_output(["git", "-C", str(made), "write-tree"], text=True).strip() == proof["staged_tree"]
         assert subprocess.check_output(["git", "-C", str(made), "rev-parse", "HEAD"], text=True).strip() == sha
         assert not subprocess.check_output(["git", "-C", str(made), "remote"], text=True)
+        rollback = dict(expected_base=sha, expected_id=item["draft_id"], expected_tree=proof["staged_tree"])
+        with pytest.raises(PatchRejected, match="receipt"):
+            module.rollback_workspace(isolated, made, draft, **{**rollback, "expected_tree": "0" * 40})
+        unrelated = made / "untracked.txt"
+        unrelated.write_text("Irreplaceable operator work")
+        with pytest.raises(PatchRejected, match="outside"):
+            module.rollback_workspace(isolated, made, draft, **rollback)
+        assert unrelated.read_text() == "Irreplaceable operator work"
+        unrelated.unlink()
+        ordinary_config = (made / ".git" / "config").read_bytes()
+        git_calls = []
+        original_git = module._git
+
+        def observe_git(directory, *args, **kwargs):
+            git_calls.append((directory, args))
+            return original_git(directory, *args, **kwargs)
+
+        with (made / ".git" / "config").open("a") as stream:
+            stream.write('\n[filter "probe"]\nclean = inert-placeholder\n')
+        module._git = observe_git
+        try:
+            with pytest.raises(PatchRejected, match="Unexpected Git config"):
+                module.rollback_workspace(isolated, made, draft, **rollback)
+        finally:
+            module._git = original_git
+        assert git_calls == [(made.parent, ("config", "--file", str(made / ".git" / "config"),
+                                            "--no-includes", "--null", "--list"))]
+        (made / ".git" / "config").write_bytes(ordinary_config)
+        result = module.rollback_workspace(isolated, made, draft, **rollback)
+        assert result["status"] == "rolled_back_review_only"
+        assert (made / REL).read_text() == SOURCE
+        assert (isolated / REL).read_text() == SOURCE
+        assert result["restored_tree"] == git("rev-parse", "HEAD^{tree}")
+        assert not subprocess.check_output(["git", "-C", str(made), "status", "--porcelain"], text=True)
     assert module.stage_patch(isolated, draft, **kwargs) == REL
     assert git("diff", "--cached", "--name-only") == REL
     assert (isolated / REL).read_text() == SOURCE.replace(RESPONSE["old"], RESPONSE["new"])

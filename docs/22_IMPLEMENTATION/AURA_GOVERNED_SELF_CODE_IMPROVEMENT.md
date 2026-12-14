@@ -286,3 +286,20 @@ staged Git tree kimliğini içerir. Kaynak checkout değişmez. Yeni çalışma 
 çekme yapmaz, Git kancası çalıştırmaz, bağımsız nesneler kullanır ve uzak bağlantısı
 çıkarılır. Yanlış özet veya başarısız hazırlık yeni kopyayı temizler. Çıktı bir Owner
 onayı değildir; aday kod çalıştırılmaz, commit/PR veya dağıtım yapılmaz.
+
+### Hazırlanan değişikliği özel kopyada geri al
+
+Hazırlık çıktısındaki çalışma yolu, temel commit, taslak özeti ve staged tree kimliğini
+bağımsız sakla. Yalnız bu onaylı değişikliği geri almak istediğinde:
+
+```bash
+PYTHONPATH=core/src python -B core/scripts/stage_self_patch.py \
+  --rollback-checkout <hazirlanan-ozel-checkout> --draft /guvenli/taslak.patch-review.json \
+  --expected-base <tam-commit-hex> --approve-draft-id <tam-taslak-sha256> \
+  --expected-staged-tree <hazirlik-ciktisindaki-staged-tree>
+```
+
+Araç güvenilir kaynaktan taslağı yeniden doğrular ve geçerli kopyanın yalnız bu değişikliği
+taşıdığını denetler. Başka düzenleme veya uyuşmayan kimlik varsa hiçbir değişikliği geri almaz.
+Başarıda özel kopya temiz temel commit içeriğine döner; kopya silinmez. Canlı kaynak, Git ref'leri
+ve uzak depo değiştirilmez; aday kod çalıştırılmaz.

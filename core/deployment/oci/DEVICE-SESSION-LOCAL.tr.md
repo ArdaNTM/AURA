@@ -63,3 +63,21 @@ yolunda kalır. İptal, gizleme veya anahtar değişiminde mevcut ses ve sıra
 iptal edilir. Geçit yalnız aynı etkin cihaz için yayımladığı metin özetlerini
 seslendirebilir. Akış kesilirse daha önce duyulan cümle geri alınamaz;
 kalan kısım okunmaz. Bu seçenek ortam dinlemesi veya bir saniye garantisi değildir.
+
+**Yeni bas-konuşta önceki sesli yanıtı kes** seçeneğini ayrıca açarsan yeni
+bir basış, önceki bas-konuş yanıtını ve sesini durdurup aynı hareketle yeni
+kayıt başlatır. Düğmenin dışına bırakmak veya Esc yeni kaydı göndermez.
+Bu seçenek ortamı dinlemez ve yazılı taslakları silmez. Önceki model isteği
+henüz sunucuda kapanmadıysa yeni metin taslakta kalır; kendiliğinden yeniden
+gönderilmez.
+
+### Türkçe konuşma modeli seçimi
+
+Aynı sekiz sentetik Türkçe cümle ve aynı iki CPU iş parçacığıyla yapılan yerel
+karşılaştırmada, varsayılan Tiny 40 referans sözcükte 13 düzenleme ve 604 ms
+ortanca döküm süresi verdi; [sabitlenmiş Base sürümü](https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66)
+14 düzenleme ve 878 ms verdi. Her iki model de iki sentetik uyandırma örneğinde
+başlangıçtaki tam ifadeyi tanıyamadı. Beş benzer/uyandırma olmayan cümle de
+eşleşmedi. Bu tek sentetik sesle yapılan çevrimdışı döküm karşılaştırmasıdır;
+mikrofon, akustik uyandırma, gürültü, gerçek zamanlı gecikme veya üretim kabulü
+değildir. Varsayılan model ve uyandırma eşikleri bu nedenle değiştirilmedi.

@@ -782,6 +782,67 @@ def inventory_partition(args):
             "scope": "operator_review_only_not_attestation_or_admission", "workers": workers}
 
 
+def plan_inventoried_placement(args):
+    """Write an inert, reviewed-later assignment, not a worker command."""
+    source_parent, source, jobs = read_batch(args.worker_plan, args.plan_sha256)
+    _, shards = read_partition(args)
+    require(args.worker_plan.absolute() != args.controller_plan.absolute(), "Ayrı işçi ve koordinatör planları gerekli.")
+    inventory = {row["worker"]: row for row in inventory_partition(args)["workers"]}
+    selected = {}
+    for value in args.worker_slots:
+        name, sep, raw_slots = value.partition(":")
+        require(sep and name in inventory and name not in selected
+                and inventory[name]["eligible_for_review"] and raw_slots in "12345678"
+                and len(raw_slots) == 1, "Yerleşim için yalnız farklı, güncel hazır işçiler ve 1–8 iş sınırı seç.")
+        selected[name] = int(raw_slots)
+    size = len(jobs)
+    require(2 <= len(selected) <= size and sum(selected.values()) >= size,
+            "En az iki hazır işçi seç; toplam iş kapasitesi planı karşılamalı.")
+    capacity = source["budget"]["max_vram_mib"]
+    require(capacity != UNBOUNDED_VRAM_MIB, "Sabit VRAM üst sınırı gerekli.")
+    # Equal fixed model/budget, fair sequential allocation. Resident VRAM is
+    # not hardware capacity and must not amplify a worker's admitted resources.
+    assigned = {name: [] for name in sorted(selected)}
+    for job in jobs:
+        name = min((name for name in assigned if len(assigned[name]) < selected[name]),
+                   key=lambda name: (len(assigned[name]), name))
+        assigned[name].append(job.request_sha256)
+    assignment = {"version": 1, "plan_sha256": args.plan_sha256, "workers": [
+        {"name": name, "capacity_vram_mib": capacity, "max_jobs": selected[name], "requests": requests}
+        for name, requests in assigned.items()
+    ]}
+    out = args.output.absolute()
+    batch_name(out.name)
+    require(not out.is_relative_to(source_parent) and not out.is_relative_to(args.partition.absolute().parent),
+            "Atama taslağı işçi ağaçlarının dışındaki özel bir dizinde olmalı.")
+    with ExitStack() as stack, directory(out.parent) as output:
+        # Both the new source and old verified shards must still be empty.
+        # Coordinator receipts are checked under the same advisory read locks;
+        # no prompts, result bytes, peer credentials or certificates are opened.
+        verified = [(controller, worker) for _, _, status, pairs in shards
+                    if status == "verified" for controller, worker in pairs]
+        require(len(verified) == len(jobs), "Önceki bölümlerin tümü doğrulanmış olmalı.")
+        checks = [(job.directory, False) for job in jobs]
+        checks += [(worker.directory, False) for _, worker in verified]
+        checks += [(controller.directory, True) for controller, _ in verified]
+        require(len({path for path, _ in checks}) == len(checks), "Koordinatör ve işçi dizinleri ayrı olmalı.")
+        for path, coordinator in checks:
+            fd = stack.enter_context(directory(path))
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise WorkerError("İş dizini kullanımda; yerleşim taslağı yazılmadı.") from None
+            if coordinator:
+                require(not present(fd, CLAIM) and not present(fd, RESULT),
+                        "Açıklanmış iş için yerleşim taslağı yazılmadı.")
+            else:
+                require(not os.listdir(fd), "Yalnız başlamamış, boş işçi dizinleri önerilebilir.")
+        receipt = write_once(output, out.name, assignment)
+    return {"status": "private_assignment_ready_for_operator_review", "assignment_sha256": receipt,
+            "plan_sha256": args.plan_sha256, "partition_sha256": args.partition_sha256,
+            "workers": [{"worker": name, "planned_jobs": len(requests)} for name, requests in assigned.items()]}
+
+
 def reconcile_partition(args):
     """Observe explicitly supplied local controller and worker trees, without dispatch."""
     _, partitions = read_partition(args)
@@ -1759,14 +1820,22 @@ def main():
     reconcile.add_argument("--plan-sha256", type=pin, required=True)
     reconcile.add_argument("--partition", type=Path, required=True)
     reconcile.add_argument("--partition-sha256", type=pin, required=True)
-    inventory = sub.add_parser("inventory-partition", help="SHA onaylı işçi gözlemlerini çevrimdışı eşleştir.")
-    inventory.add_argument("--controller-plan", type=Path, required=True)
-    inventory.add_argument("--plan-sha256", type=pin, required=True)
-    inventory.add_argument("--partition", type=Path, required=True)
-    inventory.add_argument("--partition-sha256", type=pin, required=True)
-    inventory.add_argument("--observations", type=Path, required=True)
-    inventory.add_argument("--observation", action="append", required=True, metavar="WORKER:SHA")
-    inventory.add_argument("--max-age-seconds", type=number(1, 600), default=120)
+    for action, description in (
+        ("inventory-partition", "SHA onaylı işçi gözlemlerini çevrimdışı eşleştir."),
+        ("plan-inventoried-placement", "Seçilen hazır işçiler için özel atama taslağı oluştur."),
+    ):
+        inventory = sub.add_parser(action, help=description)
+        inventory.add_argument("--controller-plan", type=Path, required=True)
+        inventory.add_argument("--plan-sha256", type=pin, required=True)
+        inventory.add_argument("--partition", type=Path, required=True)
+        inventory.add_argument("--partition-sha256", type=pin, required=True)
+        inventory.add_argument("--observations", type=Path, required=True)
+        inventory.add_argument("--observation", action="append", required=True, metavar="WORKER:SHA")
+        inventory.add_argument("--max-age-seconds", type=number(1, 600), default=120)
+        if action == "plan-inventoried-placement":
+            inventory.add_argument("--worker-plan", type=Path, required=True)
+            inventory.add_argument("--worker-slots", action="append", required=True, metavar="WORKER:N")
+            inventory.add_argument("--output", type=Path, required=True)
     relocate = sub.add_parser("relocate-untouched-shard", help="Duraklatılmış ve başlamamış bölümü başka özel dizine taşı.")
     relocate.add_argument("--controller-plan", type=Path, required=True)
     relocate.add_argument("--plan-sha256", type=pin, required=True)
@@ -1881,6 +1950,9 @@ def main():
         return 0
     if args.action == "partition-batch":
         sys.stdout.write(encode(partition_batch(args)).decode("utf-8"))
+        return 0
+    if args.action == "plan-inventoried-placement":
+        sys.stdout.write(encode(plan_inventoried_placement(args)).decode("utf-8"))
         return 0
     if args.action == "inventory-partition":
         sys.stdout.write(encode(inventory_partition(args)).decode("utf-8"))

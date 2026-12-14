@@ -9,6 +9,7 @@ import LocalOcrDocumentReview from "./LocalOcrDocumentReview";
 import { MAX_OCR_DOCUMENT_SECTIONS, reviewOcrSection, type LocalOcrDocumentSection } from "../vision/localOcrDocument";
 import { initialOcrImageRegion, MAX_LOCAL_OCR_CROP_SIDE, readLocalOcrImage, selectLocalOcrPages } from "../vision/localOcrImage";
 import { cropMasks, MAX_VISION_REDACTIONS } from "../vision/visionRedaction";
+import { projectOcrReview } from "../vision/projectOcrReview";
 import { captureWindowPreview } from "../vision/localWindowPreview";
 
 const REGION_LABELS = {
@@ -44,6 +45,8 @@ export default function LocalWindowPreview() {
   const [language, setLanguage] = useState<"eng" | "tur" | "eng+tur">("tur");
   const canvas = useRef<HTMLCanvasElement>(null);
   const [frame, setFrame] = useState<ImageData | null>(null);
+  const surfaceLine = frame && crop && crop.frame === frame && evidenceSource && highlighted
+    ? projectOcrReview(frame, crop.region, highlighted) : null;
   const [working, setWorking] = useState<"window" | "file" | null>(null);
   const [fileSource, setFileSource] = useState(false);
   const [pages, setPages] = useState<File[]>([]);
@@ -455,7 +458,19 @@ export default function LocalWindowPreview() {
           preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full">
           {masks.map((mask, index) => <rect key={index} {...mask} fill="black" />)}
         </svg>}
+        {surfaceLine && crop && <svg aria-hidden="true" data-testid="source-ocr-overlay"
+          viewBox={`0 0 ${frame.width} ${frame.height}`} preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-0 h-full w-full">
+          <rect {...crop.region} fill="none" stroke="#38bdf8" strokeWidth={2}
+            strokeDasharray="5 3" vectorEffect="non-scaling-stroke" />
+          <rect {...surfaceLine} fill="#fbbf24" fillOpacity={0.28} stroke="#f59e0b"
+            strokeWidth={2} vectorEffect="non-scaling-stroke" />
+        </svg>}
       </div>
+      {surfaceLine && <p role="status" className="text-xs text-cyan-100">
+        Kaynak karede satır {(selectedLine ?? 0) + 1} / {lines.length}: soldan {surfaceLine.x},
+        üstten {surfaceLine.y}; {surfaceLine.width} × {surfaceLine.height} px. Yalnız görsel konumdur; işlem yapmaz.
+      </p>}
       {canReadLocal && region && <>
         <fieldset className="space-y-2" disabled={!!maskDraft}>
           <legend className="text-sm">Okunacak alanı seç</legend>
@@ -558,6 +573,16 @@ export default function LocalWindowPreview() {
         </button>
       </>}
       {result && <div><p role="status" className="text-xs">Yerel OCR sonucu. Metin komut olarak çalıştırılmaz.</p>
+        {lines.length > 0 && <div role="group" aria-label="Kaynak karede satır inceleme" className="flex flex-wrap gap-2">
+          <button type="button" className="astral-pill" disabled={selectedLine === null || selectedLine === 0}
+            onClick={() => { if (selectedLine !== null) setSelectedLine(selectedLine - 1); setResultAdded(false); }}>Önceki satır</button>
+          <button type="button" className="astral-pill" disabled={selectedLine === lines.length - 1}
+            onClick={() => { setSelectedLine((selectedLine ?? -1) + 1); setResultAdded(false); }}>Sonraki satır</button>
+          <button type="button" className="astral-pill" disabled={!surfaceLine}
+            onClick={() => canvas.current?.scrollIntoView({ block: "nearest", behavior: "instant" })}>Kaynak kareye git</button>
+          <button type="button" className="astral-pill" disabled={selectedLine === null}
+            onClick={() => { setSelectedLine(null); setResultAdded(false); }}>Kaynak vurgusunu temizle</button>
+        </div>}
         {lines.length > 0 ? <LocalOcrEvidenceExport key={evidenceSource?.sha256 ?? "no-export"}
           source={evidenceSource} lines={lines} highlighted={selectedLine} onHighlight={index => { setSelectedLine(index); setResultAdded(false); }} />
           : <p className="whitespace-pre-wrap break-words">{result}</p>}

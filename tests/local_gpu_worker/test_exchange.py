@@ -390,7 +390,8 @@ class LocalHttpsWorker(unittest.TestCase):
                              [("ready_snapshot", True), ("vram_below_floor", False)])
             self.assertEqual(json.loads(run(*inventory, *pins[:2]).stdout)["workers"][1]["status"], "not_observed")
             ready_file = reports / "worker-0.readiness.json"
-            stale = json.loads(ready_file.read_bytes())
+            ready_bytes = ready_file.read_bytes()
+            stale = json.loads(ready_bytes)
             stale["observed_at_unix"] -= 601
             raw = json.dumps(stale).encode()
             ready_file.write_bytes(raw)
@@ -400,6 +401,48 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(stale_view["workers"][0]["status"], "stale_observation")
             self.assertFalse(stale_view["workers"][0]["eligible_for_review"])
             run(*inventory, *pins[2:], *pins[2:], code=2)
+
+            proposal = root / "proposed.json"
+            planner = ["plan-inventoried-placement", *inventory[1:], "--worker-plan", plan,
+                       "--worker-slots", "worker-1:1", "--worker-slots", "worker-0:1", "--output", proposal]
+            run(*planner, "--observation", refreshed, *pins[2:], code=2)
+            ready_file.write_bytes(ready_bytes)
+            run(*planner, *pins, code=2)  # worker-1 presently has no resident VRAM.
+            self.assertFalse(proposal.exists())
+            shard = shards / "worker-1" / plan.name
+            with endpoint("warm") as (port, calls):
+                live = run("preflight-batch-worker", "--plan", shard, "--plan-sha256",
+                           hashlib.sha256(shard.read_bytes()).hexdigest(),
+                           "--gpu-lease-dir", lease, "--port", str(port), "--timestamp")
+                self.assertEqual(calls, [("/api/tags", None), ("/api/ps", None)])
+            raw = live.stdout.encode()
+            (reports / "worker-1.readiness.json").write_bytes(raw)
+            healthy = [*pins[:2], "--observation", "worker-1:" + hashlib.sha256(raw).hexdigest()]
+            marker = controller / "task-1" / "claim.json"
+            marker.touch()
+            run(*planner, *healthy, code=2)
+            marker.unlink()
+            self.assertFalse(proposal.exists())
+            receipt = json.loads(run(*planner, *healthy).stdout)
+            stable = proposal.read_bytes()
+            run(*planner, *healthy, code=2)
+            self.assertEqual(proposal.read_bytes(), stable)
+            self.assertEqual(receipt["assignment_sha256"], hashlib.sha256(stable).hexdigest())
+            self.assertEqual([row["name"] for row in json.loads(stable)["workers"]], ["worker-0", "worker-1"])
+            reconsidered = root / "reconsidered"
+            run("partition-batch", "--plan", plan, "--plan-sha256", data["plan_sha256"],
+                "--assignment", proposal, "--assignment-sha256", "d" * 64, "--output", reconsidered, code=2)
+            self.assertFalse(reconsidered.exists())
+            result = json.loads(run("partition-batch", "--plan", plan, "--plan-sha256", data["plan_sha256"],
+                                    "--assignment", proposal, "--assignment-sha256", receipt["assignment_sha256"],
+                                    "--output", reconsidered).stdout)
+            self.assertEqual(result["status"], "private_partition_prepared_not_started")
+            self.assertEqual(requests, [], "Placement and staging must not run inference")
+            # Retire the unused fixture tree before executing the independently
+            # approved new plan through the rest of the real TLS integration.
+            shutil.rmtree(shards)
+            shards, placed = reconsidered, result
+            index = shards / "partition.json"
 
             def reconcile(*, pin=None, code=0):
                 result = run("reconcile-partition", "--controller-plan", controller / plan.name,
