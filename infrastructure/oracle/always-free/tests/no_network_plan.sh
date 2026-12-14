@@ -29,3 +29,8 @@ fp=$(ssh-keygen -lf "$tmp/test-ssh.pub" -E sha256 | awk 'NR == 1 {print $2}')
 "$tf" show -json "$tmp/offline.tfplan" > "$tmp/offline.json"
 python3 "$2/review_plan.py" "$tmp/offline.json" --compartment-ocid "$TF_VAR_compartment_ocid" \
   --availability-domain "$TF_VAR_availability_domain" --ssh-key-fingerprint "$fp"
+export TF_VAR_ssh_source_cidr=203.0.113.42/32
+"$tf" plan -refresh=false -input=false -no-color -out="$tmp/offline-ssh.tfplan" >/dev/null
+"$tf" show -json "$tmp/offline-ssh.tfplan" > "$tmp/offline-ssh.json"
+python3 "$2/review_plan.py" "$tmp/offline-ssh.json" --compartment-ocid "$TF_VAR_compartment_ocid" \
+  --availability-domain "$TF_VAR_availability_domain" --ssh-key-fingerprint "$fp" --ssh-source "$TF_VAR_ssh_source_cidr"

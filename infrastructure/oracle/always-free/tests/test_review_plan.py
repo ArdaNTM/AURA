@@ -167,6 +167,22 @@ class PlanReview(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     review.check(value, **KW)
 
+    def test_provider_computed_only_extensions(self):
+        value = plan()
+        inst = row(value, "oci_core_instance.aura")
+        inst["after_unknown"]["extended_metadata"] = True
+        inst["after_unknown"]["create_vnic_details"][0]["nsg_ids"] = True
+        review.check(value, **KW)
+        cfg = next(x["expressions"] for x in value["configuration"]["root_module"]["resources"]
+                   if x["address"] == "oci_core_instance.aura")
+        cfg["extended_metadata"] = {"references": ["var.unreviewed"]}
+        with self.assertRaises(ValueError):
+            review.check(value, **KW)
+        del cfg["extended_metadata"]
+        cfg["create_vnic_details"][0]["nsg_ids"] = {"references": ["var.unreviewed"]}
+        with self.assertRaises(ValueError):
+            review.check(value, **KW)
+
     def test_wrong_owner_fingerprint_rejected(self):
         with self.assertRaises(ValueError):
             review.check(plan(), **(KW | {"ssh_key_fingerprint": "SHA256:" + "A" * 43}))

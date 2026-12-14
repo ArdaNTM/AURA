@@ -81,7 +81,10 @@ def harden(plan, expected_compartment, expected_ad, expected_fingerprint, ssh_so
     metadata = known(instance, "metadata")
     check(isinstance(metadata, dict) and set(metadata) == {"ssh_authorized_keys"}, "instance.metadata")
     check(fingerprint(metadata["ssh_authorized_keys"]) == expected_fingerprint, "instance SSH key fingerprint")
-    check(known(instance, "extended_metadata") in (None, {}), "instance.extended_metadata")
+    # OCI marks absent computed metadata unknown in a first-create plan.
+    # Require the key to be unconfigured, and reject any actual populated value.
+    check("extended_metadata" not in configs[instance] and
+          values[instance].get("extended_metadata") in (None, {}), "instance.extended_metadata")
     for field in ("agent_config", "instance_configuration_id", "launch_volume_attachments"):
         check(field not in configs[instance], "instance config " + field)
 
@@ -115,8 +118,8 @@ def harden(plan, expected_compartment, expected_ad, expected_fingerprint, ssh_so
     reference(route, "network_entity_id", igw, nested="route_rules")
     reference(attachment, "instance_id", instance)
     reference(attachment, "volume_id", volume)
-    check(not values[instance]["create_vnic_details"][0].get("nsg_ids") and
-          no_unknown(unknowns[instance].get("create_vnic_details", [{}])[0].get("nsg_ids", False)),
+    check("nsg_ids" not in configs[instance]["create_vnic_details"][0] and
+          values[instance]["create_vnic_details"][0].get("nsg_ids") in (None, []),
           "unexpected network security groups")
     check(values[route]["route_rules"][0].get("destination") == "0.0.0.0/0" and
           values[route]["route_rules"][0].get("destination_type") == "CIDR_BLOCK", "route destination")
