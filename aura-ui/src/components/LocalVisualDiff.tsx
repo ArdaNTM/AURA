@@ -216,6 +216,16 @@ export default function LocalVisualDiff() {
           {" "}En büyük kanal farkı: {result.peak} / 255. Ortalama: {number.format(result.mean)} / 255.</p>
         {result.bounds && <p>İşaretli alanın sınırı: X {result.bounds.x}, Y {result.bounds.y},
           {" "}{result.bounds.width} × {result.bounds.height} piksel.</p>}
+        {result.bounds && (result.bounds.width < rect.width || result.bounds.height < rect.height) &&
+          <button type="button" className="astral-pill" onClick={event => {
+            const region = result.bounds;
+            if (!event.nativeEvent.isTrusted || document.visibilityState !== "visible"
+              || !valid || !region || Object.keys(pending.current).length) return;
+            setRect(region);
+            setLayer(null);
+            setShowWipe(false);
+            setResult(compareAlignedPixels(before, after, region, threshold));
+          }}>Farklı alanı tek başına karşılaştır</button>}
         <button type="button" className="astral-pill" aria-expanded={showWipe}
           onClick={event => {
             if (event.nativeEvent.isTrusted && document.visibilityState === "visible")
