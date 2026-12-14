@@ -12,7 +12,8 @@ test("recovery HTML stands on its own with no script, remote asset, or permissio
   assert.doesNotMatch(page, /<script|<iframe|<form|https?:|\bon\w+\s*=/i);
   assert.match(page, /Verify-AURA\.bat/);
   assert.deepEqual([...page.matchAll(/href="([^"]+)"/g)].map(m => m[1]), ["./aura-recovery.css"]);
-  assert.match(read("../src/App.tsx"), /href="\.\/recovery\.html"/);
+  assert.match(read("../src/App.tsx"), /<HomeActions /);
+  assert.match(read("../src/components/HomeActions.tsx"), /href="\.\/recovery\.html"/);
 });
 
 function launch(overrides, inspect) {

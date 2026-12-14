@@ -54,6 +54,8 @@ test("sampling errors still release the stream and frame size is bounded", async
   assert.deepEqual(fitWindowFrame(1920, 1080), { width: 1280, height: 720 });
   assert.deepEqual(fitWindowFrame(400, 800), { width: 400, height: 800 });
   assert.throws(() => fitWindowFrame(0, 10), /boyut/);
+  assert.deepEqual(fitWindowFrame(1920, 1080, true), { width: 1920, height: 1080 });
+  assert.throws(() => fitWindowFrame(4096, 2160, true), /boyut/);
 });
 
 test("preview UI keeps explicit opt-in capture and no direct external or file sinks", () => {
@@ -79,4 +81,63 @@ test("preview analysis requires a separate click and drops any cleared result", 
   assert.match(src, /drawn.current !== frame/);
   assert.match(src, /reading.current === job && !job.signal.aborted/);
   assert.match(src, /window.top === window/);
+});
+
+test("owner OCR crop copies only exact selected rows, without adjacent pixels", async () => {
+  const { copyWindowOcrRegion } = await import("../src/vision/encodeWindowOcr.ts");
+  const frame = {
+    width: 4, height: 3,
+    data: new Uint8ClampedArray(Array.from({ length: 48 }, (_, index) => index)),
+  };
+  const selection = { x: 1, y: 1, width: 2, height: 2 };
+  const crop = copyWindowOcrRegion(frame, selection);
+  assert.deepEqual([...crop], [20, 21, 22, 23, 24, 25, 26, 27, 36, 37, 38, 39, 40, 41, 42, 43]);
+  crop.fill(0);
+  assert.equal(frame.data[20], 20);
+  for (const invalid of [{ x: -1 }, { y: 1.2 }, { width: 0 }, { width: 4 }, { height: Infinity }]) {
+    assert.throws(() => copyWindowOcrRegion(frame, { ...selection, ...invalid }), /geçerli bir bölge/);
+  }
+  assert.throws(() => copyWindowOcrRegion({ ...frame, width: 5 }, selection), /geçerli bir bölge/);
+});
+
+test("only the encoded preview tied to the current frame and region is sent", () => {
+  const src = readFileSync(new URL("../src/components/LocalWindowPreview.tsx", import.meta.url), "utf8");
+  assert.match(src, /selection\.crop\.frame !== frame \|\| selection\.crop !== approved\.current \|\| selection\.crop\.region !== region/);
+  assert.match(src, /context\.putImageData\(crop\.pixels, 0, 0\)[\s\S]*png: encodeWindowOcr\(target\)/);
+  assert.match(src, /image_base64: selection\.png/);
+  assert.doesNotMatch(src, /encodeWindowOcr\(source\)/);
+});
+
+test("OCR locations remain pixel-bounded and tied to the exact selected text", async () => {
+  const { parseOcrPreviewLines } = await import("../src/vision/localOcrLines.ts");
+  const frame = { width: 40, height: 20 };
+  const voice = { text: "Başlık", x: 2, y: 1, width: 33, height: 8 };
+  assert.deepEqual(parseOcrPreviewLines([voice], frame, "Başlık"), [voice]);
+  assert.deepEqual(parseOcrPreviewLines([], frame, ""), []);
+  assert.throws(() => parseOcrPreviewLines([voice], frame, "Different text"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, x: -1 }], frame, "Başlık"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, width: 41 }], frame, "Başlık"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, y: 0.5 }], frame, "Başlık"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, text: "A\u202EB" }], frame, "A\u202EB"));
+  assert.throws(() => parseOcrPreviewLines([{ ...voice, extra: true }], frame, "Başlık"));
+  assert.throws(() => parseOcrPreviewLines(Array(257).fill(voice), frame, ""));
+});
+
+test("owner OCR replaces even transparent secret bytes before PNG, clipped to the approved read area", async () => {
+  const { copyWindowOcrRegion } = await import("../src/vision/encodeWindowOcr.ts");
+  const frame = {
+    width: 4, height: 3,
+    data: new Uint8ClampedArray(Array.from({ length: 48 }, (_, index) => index)),
+  };
+  const selection = { x: 1, y: 1, width: 2, height: 2 };
+  const masks = [
+    { x: 0, y: 0, width: 2, height: 2 },
+    { x: 2, y: 2, width: 2, height: 1 },
+    { x: 0, y: 2, width: 1, height: 1 },
+  ];
+  assert.deepEqual([...copyWindowOcrRegion(frame, selection, masks)],
+    [0, 0, 0, 255, 24, 25, 26, 27, 36, 37, 38, 39, 0, 0, 0, 255]);
+  assert.equal(frame.data[20], 20);
+  assert.throws(() => copyWindowOcrRegion(frame, selection, [{ x: 3, y: 2, width: 2, height: 1 }]), /dışında/);
+  assert.throws(() => copyWindowOcrRegion(frame, selection, Array(9).fill(masks[0])), /geçersiz/);
 });
