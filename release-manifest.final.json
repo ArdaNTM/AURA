@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T19:29:42.785693+00:00",
-  "git_commit": "2262dc742f1b32cd83826c747f6fea43a24c77df",
+  "generated_at": "2026-12-14T19:38:39.949163+00:00",
+  "git_commit": "0971b5ab49d0fa7a298cc8de95a8aadbb0940ecd",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:059347d2d4349d0e4619fee4edb91d94d71243d8bb9049c7cea7b6b9cbe7e01e",
+  "release_digest": "sha256:09732cd84963e39cc646461c1a80c4853e9ab9a0e52d457bb347b6c7f797f89c",
   "file_count": 749,
   "files": [
     {
@@ -366,7 +366,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalVisualDiff.tsx",
-      "sha256": "b8bf057cd8d94608d75fca74ac6ca5f1f394d69c717be8adecde0f328e8cc3f1"
+      "sha256": "d687556c85c15fcaa10d59915d43e7865eaf24c39884f562df43044f0f77d5b7"
     },
     {
       "path": "aura-ui/src/components/LocalWindowPreview.tsx",

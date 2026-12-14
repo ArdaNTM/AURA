@@ -63,3 +63,19 @@ test("exports an inert review report with ranked and clipped hotspots in source 
     ],
   });
 });
+
+test("focusing the changed bounds uses absolute source coordinates and excludes unchanged margins", async () => {
+  const { compareAlignedPixels } = await import("../src/vision/localVisualDiff.ts");
+  const width = 8, height = 6;
+  const before = { width, height, data: new Uint8ClampedArray(width * height * 4) };
+  const after = { ...before, data: before.data.slice() };
+  after.data[(3 * width + 4) * 4] = 50;
+  after.data[(4 * width + 5) * 4 + 1] = 45;
+  const wide = compareAlignedPixels(before, after, { x: 2, y: 1, width: 6, height: 5 }, 12);
+  assert.deepEqual(wide.bounds, { x: 4, y: 3, width: 2, height: 2 });
+  const focused = compareAlignedPixels(before, after, wide.bounds, 12);
+  assert.deepEqual(focused.bounds, wide.bounds);
+  assert.equal(focused.count, wide.count);
+  assert.equal(focused.total, 4);
+  assert.equal(focused.heat.length, 16);
+});
