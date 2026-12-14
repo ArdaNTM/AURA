@@ -65,7 +65,7 @@ if [[ $cmd == mount ]]; then
 fi
 mounted || die 'Beklenen kalıcı aygıt doğru UUID ile bağlı değil.'
 case "$cmd" in
-  preflight) [[ $# == 0 ]] || die 'Fazladan argüman.'; private_pg; printf '%s\n' 'ARM64, kalıcı disk ve localhost PostgreSQL hazır.' ;;
+  preflight) [[ $# == 0 ]] || die 'Fazladan argüman.'; private_pg || die 'Yerel PostgreSQL hazır değil veya loopback dışında dinliyor.'; printf '%s\n' 'ARM64, kalıcı disk ve localhost PostgreSQL hazır.' ;;
   postgres-start)
     [[ $# == 2 && $1 == --owner-approve-postgres-start && $2 =~ ^[a-f0-9]{64}$ ]] && (( EUID == 0 )) ||
       die 'Kullanım: postgres-start UUID --owner-approve-postgres-start GUVENILIR_UNIT_SHA256'
@@ -79,6 +79,10 @@ case "$cmd" in
     [[ $(systemctl show -p FragmentPath --value "$pgunit") == "$cfg" && -z $(systemctl show -p DropInPaths --value "$pgunit") ]] ||
       die 'PostgreSQL biriminde doğrulanmamış override.'
     [[ $(systemctl show -p User --value "$pgunit") == aura-postgres ]] || die 'PostgreSQL ayrı aura-postgres hesabıyla çalışmalı.'
+    if systemctl is-active --quiet "$pgunit"; then
+      private_pg || die 'Çalışan PostgreSQL birimi loopback sınamasını geçmedi.'
+      exit
+    fi
     systemctl start "$pgunit"
     if ! private_pg; then
       systemctl stop "$pgunit"
@@ -91,12 +95,14 @@ case "$cmd" in
     pair install --prefix "$AURA_RELEASE_PREFIX" --directory "$2" --commit "$3" --index-sha256 "$4"
     ;;
   start)
-    runtime; private_pg
+    runtime; private_pg || die 'Yerel PostgreSQL hazır değil veya loopback dışında dinliyor.'
     [[ $# == 2 && $1 == --owner-approve-start && $2 =~ ^[a-f0-9]{64}$ ]] || die 'Kullanım: start UUID --owner-approve-start GUVENILIR_UNIT_SHA256'
     unit="$user_units/$service"
     [[ -f $unit && ! -L $unit && $(stat -c '%u:%a' -- "$unit") == "$EUID:600" ]] || die 'Mevcut stage-unit çıktısını resmi hedefe yerleştir.'
     proof=$(sha256sum -- "$unit")
     [[ ${proof%% *} == "$2" ]] || die 'Unit özeti eşleşmedi.'
+    grep -Fxq -- "ExecStartPre=/usr/bin/findmnt --noheadings --mountpoint /var/lib/aura --source UUID=$uuid" "$unit" ||
+      die 'Birim her başlatmada disk UUID değerini denetleyen ExecStartPre satırını içermeli.'
     systemctl --user daemon-reload
     [[ $(systemctl --user show -p FragmentPath --value "$service") == "$unit" && -z $(systemctl --user show -p DropInPaths --value "$service") ]] ||
       die 'Yüklenen birim veya override güvenilir dosyayla eşleşmiyor.'
@@ -104,7 +110,7 @@ case "$cmd" in
     systemctl --user is-active --quiet "$service"
     ;;
   health)
-    runtime; private_pg
+    runtime; private_pg || die 'Yerel PostgreSQL hazır değil veya loopback dışında dinliyor.'
     [[ $# == 0 ]] || die 'Fazladan argüman.'
     systemctl --user is-active --quiet "$service"
     pair status --prefix "$AURA_RELEASE_PREFIX"
@@ -113,7 +119,7 @@ case "$cmd" in
     printf '%s\n' 'Servis ve Core loopback sağlık uçları hazır; cihaz/model kalite kabulü ayrı.'
     ;;
   rollback)
-    runtime; private_pg
+    runtime; private_pg || die 'Yerel PostgreSQL hazır değil veya loopback dışında dinliyor.'
     [[ $# == 3 && $1 == --owner-approve-rollback ]] || die 'Kullanım: rollback UUID --owner-approve-rollback AKTIF_INDEX_SHA ONCEKI_INDEX_SHA'
     [[ $2 =~ ^[a-f0-9]{64}$ && $3 =~ ^[a-f0-9]{64}$ ]] || die 'Sürüm özetleri geçersiz.'
     pair rollback --prefix "$AURA_RELEASE_PREFIX" --expect-active "$2" --expect-previous "$3"

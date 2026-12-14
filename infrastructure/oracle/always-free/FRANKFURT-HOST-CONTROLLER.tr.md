@@ -4,7 +4,7 @@ Bu araç Oracle'da çalıştırılmadı. Terraform Apply yapmaz; yalnız ayrı o
 sonra Owner'ın bizzat yöneteceği mevcut Ubuntu 24.04 ARM64 sunucusunda kullanılır.
 `UUID`, konsolda doğru OCID'ye bağlanan ve `/dev/oracleoci/oraclevdb` olarak
 görünen **mevcut dosya sisteminin** UUID'sidir. Boş, bölümlenmiş,
-başka yere bağlı veya kimliği belirsiz aygıtta durur. Boş diski hazırlamak
+başka yere bağlı veya kimliği belirsiz aygıtta durur. Aracı bağımsız doğruladığınız `/opt/aura/JAS/core/deployment/oci/oci_a1_install_pair.py` yanına yerleştirin. Boş diski hazırlamak
 ayrı bir Owner işlemi; bu araç hiçbir durumda formatlamaz.
 
 1. Yönetici olarak boş, bağlantısız `/var/lib/aura` dizinini oluşturun.
@@ -13,7 +13,8 @@ ayrı bir Owner işlemi; bu araç hiçbir durumda formatlamaz.
    korunur. Başarısızlıkta veriyi silmez ve mevcut aygıtı sökmez.
 2. Ayrı login olmayan `aura-postgres` hizmet hesabı ve ayrı AURA uygulama
    hesabı kullanın. PostgreSQL kümesini yalnız ayrı boş veri dizinine hazırlayın.
-   Standart sistem kümesini değiştirmeyin. Şablonda
+   Betik PostgreSQL paketini kurmaz, küme oluşturmaz veya şema yüklemez.
+   Standart sistem kümesini değiştirmeyin. Onaylı ayrı hizmet biriminde
    `listen_addresses=127.0.0.1`, özel veri dizini, boot öncesi mount bağımlılığı
    ve Unix soketi kullanın. Owner doğrulaması ve bağımsız SHA sonrasında
    `sudo bash aura-a1-host-controller.sh postgres-start "$UUID" --owner-approve-postgres-start "$PG_UNIT_SHA"`.
@@ -27,7 +28,15 @@ ayrı bir Owner işlemi; bu araç hiçbir durumda formatlamaz.
    Sürüm arşivini doğrular; başlatmaz.
 4. Mevcut `oci_a1_install_pair.py stage-unit` ile 0700 birim dizininde
    `aura-paired.service` üretin. Ortamı, varsayılan 8000/8443/11434 portlarını
-   ve cihaz/TLS/PG ayarlarını inceleyin. Sürümle beraber SHA-256'yı ayrı
+   ve cihaz/TLS/PG ayarlarını inceleyin. `[Service]` bölümünde aşağıdaki
+   satırı ekleyin; `UUID_DEGERI` yerine doğrulanmış UUID'yi yazın. Bu komut
+   her yeniden başlatmada yanlış/eksik diskte hizmeti durdurur:
+
+   ```ini
+   ExecStartPre=/usr/bin/findmnt --noheadings --mountpoint /var/lib/aura --source UUID=UUID_DEGERI
+   ```
+
+   Sürümle beraber SHA-256'yı ayrı
    güvenilen kayıtta tutun. Başlatmak için
    `bash aura-a1-host-controller.sh start "$UUID" --owner-approve-start "$UNIT_SHA"`.
    Bu seçenek henüz açılışta kullanıcı servisini kalıcı etkinleştirmez.

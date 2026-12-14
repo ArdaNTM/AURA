@@ -22,7 +22,7 @@ def fingerprint(public_key):
     if not isinstance(public_key, str):
         raise ValueError("one Ed25519 public key required")
     parts = public_key.split()
-    if not isinstance(public_key, str) or len(parts) < 2 or parts[0] != "ssh-ed25519" or len(public_key.splitlines()) != 1:
+    if len(parts) < 2 or parts[0] != "ssh-ed25519" or len(public_key.splitlines()) != 1:
         raise ValueError("one Ed25519 public key required")
     blob = base64.b64decode(parts[1], validate=True)
     if len(blob) != 51 or blob[:19] != b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20":
@@ -36,10 +36,11 @@ def harden(plan, expected_compartment, expected_ad, expected_fingerprint, ssh_so
         raise ValueError("invalid Owner fingerprint")
     if not isinstance(expected_compartment, str) or not re.fullmatch(r"ocid1\.(compartment|tenancy)\.oc1\.\.[a-z0-9]+", expected_compartment):
         raise ValueError("invalid Owner compartment OCID")
-    if not expected_ad or not isinstance(expected_ad, str):
+    if not isinstance(expected_ad, str) or not re.fullmatch(r"[A-Za-z0-9]+:EU-FRANKFURT-1-AD-[1-3]", expected_ad):
         raise ValueError("missing Owner availability domain")
     if ssh_source is not None and (ipaddress.ip_network(ssh_source).version != 4 or
-                                   ipaddress.ip_network(ssh_source).prefixlen != 32):
+                                   ipaddress.ip_network(ssh_source).prefixlen != 32 or
+                                   ipaddress.ip_network(ssh_source).network_address.is_unspecified):
         raise ValueError("SSH must be a single IPv4 /32")
 
     cfg_root = plan["configuration"]["root_module"]
@@ -190,7 +191,7 @@ def check(plan, *, compartment, ad, ssh_key_fingerprint, ssh=None, https=False):
         "50 GB veri diski + Lower Cost": int(rows["oci_core_volume.data"]["size_in_gbs"]) == 50 and int(rows["oci_core_volume.data"]["vpus_per_gb"]) == 0,
         "Veri diski aktarım şifrelemesi": rows["oci_core_volume_attachment.data"]["is_pv_encryption_in_transit_enabled"] is True,
         "Paravirtualized veri diski": rows["oci_core_volume_attachment.data"]["attachment_type"].lower() == "paravirtualized",
-        "Tek VNIC, beklenen public IP": [v["assign_public_ip"] for v in inst["create_vnic_details"]] == [True],
+        "Tek VNIC, beklenen public IP": len(inst["create_vnic_details"]) == 1 and (inst["create_vnic_details"][0]["assign_public_ip"] is True or inst["create_vnic_details"][0]["assign_public_ip"] == "true"),
     }
     for label, ok in checked.items():
         if not ok:
@@ -213,7 +214,7 @@ def main():
               ssh_key_fingerprint=args.ssh_key_fingerprint, ssh=args.ssh_source, https=args.https)
     except (OSError, KeyError, TypeError, ValueError, AttributeError, IndexError) as exc:
         # Only known validation messages; never print raw plan input or bad values.
-        if isinstance(exc, ValueError) and str(exc).startswith(("Tanınmayan", "Başarısız", "Veri kaynağında", "Tekrarlanan", "Beklenmeyen", "Plan tam", "Sınır", "SSH kaynağı", "Geniş", "Ingress")):
+        if isinstance(exc, ValueError) and str(exc).startswith(("security check failed: ", "Tanınmayan", "Başarısız", "Veri kaynağında", "Tekrarlanan", "Beklenmeyen", "Plan tam", "Sınır", "SSH kaynağı", "Geniş", "Ingress")):
             msg = str(exc).split(":")[0] if str(exc).startswith(("Tekrarlanan", "Beklenmeyen yönetilen")) else str(exc)
         else:
             msg = "Dosya okunamadı veya beklenen alan eksik/geçersiz."
