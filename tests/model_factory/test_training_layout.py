@@ -10,6 +10,7 @@ from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"scripts/model_factory"))
 import training_layout as layout
 import train_local as train
+import steady_metrics as steady
 import prepare_dataset as prep
 sys.path.pop(0)
 
@@ -34,6 +35,19 @@ class LayoutContract(unittest.TestCase):
         self.assertFalse(layout.valid_identity({**identity,"precision":"fp16"}))
         self.assertFalse(layout.valid_identity({**identity,"execution":{**ex,"micro_batch_size":2}}))
         self.assertFalse(layout.valid_identity({**identity,"execution":{**ex,"pack_sha256":"wrong"}}))
+
+    def test_liger_opt_in_pin_is_bound_to_resume(self):
+        args=Namespace(max_length=512,batch_layout="bucketed",training_precision="fp16",
+            training_loss_backend="liger-ce",liger_wheel=Path("/fixture.whl"))
+        execution=layout.requested(args)
+        identity=dict(execution={**execution,"pack_sha256":None},precision="fp16",profile=layout.STOCK)
+        self.assertTrue(layout.valid_identity(identity))
+        self.assertEqual(layout.resume_options(identity)[-2:],["--training-loss-backend","liger-ce"])
+        identity["execution"]["liger_wheel_sha256"]="0"*64
+        self.assertFalse(layout.valid_identity(identity))
+        args.liger_wheel=None
+        with self.assertRaises(train.gate.ValidationError):
+            layout.requested(args)
 
     def test_shifted_sum_uses_accumulation_denominator(self):
         try:
@@ -93,6 +107,11 @@ class LayoutContract(unittest.TestCase):
             for obj,name,value in ((AutoTokenizer,"from_pretrained",tokenizer),(train,"base_ready",None),(train,"verify_production_weights",None),
                     (train,"require_cuda",True),(layout,"runtime_check",None),(layout,"check_headroom",None)):
                 stack.enter_context(patch.object(obj,name,return_value=value))
+            class FixtureEvent:
+                def record(self): pass
+                def query(self): return True
+                def elapsed_time(self, end): return 50.
+            stack.enter_context(patch.object(train,"cuda_meter",side_effect=lambda _:steady.SteadySteps(FixtureEvent)))
             stack.enter_context(patch.object(train,"experimental_base",side_effect=cpu_model))
             stack.enter_context(patch.object(train,"trainer_options",side_effect=cpu_opts))
             common=dict(base=base,dataset=path,dataset_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
@@ -113,6 +132,11 @@ class LayoutContract(unittest.TestCase):
             self.assertIn("pack512-fa2",pin["train_arguments"])
             resumed=train.train(Namespace(**{**common,"resume_step":2},run_dir=p1,checkpoint_sha256=pin["checkpoint_sha256"]))
             self.assertEqual(baseline["steps"],resumed["steps"])
+            measured = json.loads((p0/"experiment-step-3.json").read_text())["steady_state"]
+            self.assertEqual((measured["measured_optimizer_steps"], measured["warmup_optimizer_steps"]), (1,2))
+            self.assertEqual(measured["non_padding_tokens_per_second"], measured["non_padding_tokens"] / 0.05)
+            resumed_measure = json.loads((p1/"experiment-step-3.json").read_text())["steady_state"]
+            self.assertIsNone(resumed_measure["non_padding_tokens_per_second"])
             for rel in ("adapter/adapter_model.safetensors","checkpoints/checkpoint-3/adapter_model.safetensors"):
                 self.assertEqual((p0/rel).read_bytes(),(p1/rel).read_bytes(),rel)
             self.assertEqual(json.loads((p0/train.RUN).read_text()),json.loads(receipt.read_text()))

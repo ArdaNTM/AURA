@@ -432,7 +432,8 @@ def write_calibration(args, path: Path) -> int:
                 raise Invalid("Kalibrasyon metni boyut sınırını aştı.")
             f.write(data)
             rows += 1
-        verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe)
+        verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe,
+               languages=getattr(args, "allow_language", None))
     if rows < 8:
         raise Invalid("Importance Matrix için en az sekiz onaylı calibration kaydı gerekli.")
     return rows
@@ -699,6 +700,7 @@ def from_run(args) -> dict:
         revision = base_revision(base)
         digest, licenses = identity.get("dataset_sha256"), identity.get("licenses")
         precision, steps = identity.get("precision"), identity.get("max_steps")
+        languages = gate.receipt_languages(identity)
         if (any(identity.get(k) != v for k, v in training.source(revision).items())
                 or not training.layout.valid_identity(identity) or precision not in ("fp16", "bf16")
                 or type(steps) is not int or not 1 <= steps <= 100000
@@ -725,6 +727,7 @@ def from_run(args) -> dict:
             # Reject unusable calibration before allocating BF16 model weights.
             calibrated = write_calibration(argparse.Namespace(
                 merged=base, dataset=args.dataset, dataset_sha256=digest, allow_license=licenses,
+                allow_language=languages,
             ), corpus)
             # End the model-owning process before starting conversion/imatrix.
             # Unloading a Python object alone does not guarantee that Torch's
@@ -738,7 +741,7 @@ def from_run(args) -> dict:
             transform = prepare if getattr(args, "prepare_only", False) else quantize
             result = transform(argparse.Namespace(**{
                 **vars(args), "llama_src": source, "merged": merged, "output": output,
-                "dataset_sha256": digest, "allow_license": licenses,
+                "dataset_sha256": digest, "allow_license": licenses, "allow_language": languages,
                 "_calibration": (corpus, calibrated),
             }))
     return {**result, "source_optimizer_steps": steps, "adapter_sha256": trained["sha256"]}
@@ -806,6 +809,7 @@ def parser() -> argparse.ArgumentParser:
             item.add_argument("--" + flag, required=True, type=Path)
         item.add_argument("--dataset-sha256", required=True)
         item.add_argument("--allow-license", required=True, action="append")
+        gate.add_language_option(item)
         item.add_argument("--context", type=bounded_int(256, 4096), default=512)
         item.add_argument("--chunks", type=bounded_int(4, 256), default=32)
         item.add_argument("--threads", type=bounded_int(1, 32), default=4)

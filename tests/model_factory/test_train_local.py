@@ -89,6 +89,27 @@ class TrainingContract(unittest.TestCase):
             with self.assertRaises(train.gate.ValidationError):
                 train.plan_resume(args)
             (checkpoints / "checkpoint-10").rmdir()
+            self.assertNotIn("--allow-language", plan["train_arguments"])
+            legacy_receipt = receipt.read_bytes()
+            legacy_sha = args.run_identity_sha256
+            multilingual = {**json.loads(legacy_receipt), **train.gate.language_receipt(["tr","en"])}
+            receipt.write_text(json.dumps(multilingual))
+            args.run_identity_sha256 = hashlib.sha256(receipt.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(train.gate.ValidationError, "Checkpoint baytları"):
+                train.plan_resume(args)
+            args.checkpoint_sha256 = None
+            multi_plan = train.plan_resume(args)
+            self.assertEqual(multi_plan["train_arguments"][-4:],
+                             ["--allow-language", "en", "--allow-language", "tr"])
+            self.assertNotEqual(multi_plan["checkpoint_sha256"], plan["checkpoint_sha256"])
+            multilingual["languages"] = ["en", "en", "tr"]
+            receipt.write_text(json.dumps(multilingual))
+            args.run_identity_sha256 = hashlib.sha256(receipt.read_bytes()).hexdigest()
+            with self.assertRaisesRegex(train.gate.ValidationError, "kanonik"):
+                train.plan_resume(args)
+            receipt.write_bytes(legacy_receipt)
+            args.run_identity_sha256 = legacy_sha
+            args.checkpoint_sha256 = plan["checkpoint_sha256"]
             receipt.write_bytes(receipt.read_bytes() + b" ")
             with self.assertRaises(train.gate.ValidationError):
                 train.plan_resume(args)
