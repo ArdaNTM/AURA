@@ -14,6 +14,7 @@ import sys
 import time
 
 import gpu_guard as g
+from liger_ce import LIGER_SHA256, verify_liger_wheel
 
 HERE=Path(__file__).resolve().parent
 REV=g.REVISION
@@ -23,7 +24,17 @@ STEPS=6
 PAUSE=2
 CONTEXT=512
 HASH=re.compile(r"[a-f0-9]{64}\Z",re.ASCII)
-BINARY_STATE=("adapter_model.safetensors","optimizer.pt","scheduler.pt","rng_state.pth","scaler.pt")
+BASE_STATE=("adapter_model.safetensors","optimizer.pt","scheduler.pt","rng_state.pth")
+REFERENCE="nf4-fp16-reference"
+PROFILES={
+    REFERENCE: ("bucketed","fp16","nf4",1,2,"paged-adamw-8bit"),
+    "nf4-fp16-liger-ce": ("bucketed","fp16","nf4",1,2,"paged-adamw-8bit"),
+    "bf16-lora": ("bucketed","bf16","bf16",1,2,"adamw-torch"),
+    "nf4-fp16-fa2-pack": ("pack512-fa2","fp16","nf4",1,2,"paged-adamw-8bit"),
+    "nf4-fp16-micro2": ("bucketed","fp16","nf4",2,1,"paged-adamw-8bit"),
+    "nf4-bf16-fused-micro2": ("bucketed","bf16","nf4",2,1,"adamw-torch-fused"),
+}
+BINARY_STATE=(*BASE_STATE,"scaler.pt")  # default compatibility
 APPROVAL="approved-isolated-oracle-a10-512-repro"
 MAX_FILE=512*1024**2
 BUDGET_REF=re.compile(r"[A-Za-z0-9_.:-]{8,100}\Z",re.ASCII)
@@ -82,18 +93,40 @@ def pins():
             "environment_sha256":digest_json(dict(python=sys.version,executable=sha(Path(sys.executable).resolve(),system=True),dist=dists))}
 
 
-def checkpoint(run,step,deadline=None):
+def checkpoint(run,step,deadline=None,precision="fp16"):
     p=run/"checkpoints"/f"checkpoint-{step}"
     need(p.resolve()==p and p.is_dir(),"Checkpoint dizini eksik veya yönlendirilmiş.")
     state=js(p/"trainer_state.json")
     need(js(p/".aura-checkpoint-complete")=={"step":step} and state.get("global_step")==step
          and type(state.get("num_input_tokens_seen")) is int
          and state["num_input_tokens_seen"]==step*2*CONTEXT,"Checkpoint adımı veya token sayısı eşleşmedi.")
+    need(precision in ("fp16","bf16"),"Checkpoint precision invalid")
+    if precision=="bf16":
+        need(not (p/"scaler.pt").exists() and not (p/"scaler.pt").is_symlink(),"Unexpected BF16 scaler file")
+    files=BINARY_STATE if precision=="fp16" else BASE_STATE
     return {"tokens":state["num_input_tokens_seen"],
-            "state_sha256":digest_json({name:sha(p/name,deadline=deadline) for name in BINARY_STATE})}
+            "state_sha256":digest_json({name:sha(p/name,deadline=deadline) for name in files})}
 
 
-def metrics(run,step,expected_tokens):
+def verified_steady(obj,expected_tokens):
+    need(type(obj) is dict and set(obj)=={"measured_optimizer_steps","non_padding_tokens",
+          "cuda_step_window_seconds","non_padding_tokens_per_second","warmup_optimizer_steps"},
+         "CUDA steady-state receipt schema invalid")
+    n,t,seconds,tps,w=(obj[x] for x in ("measured_optimizer_steps","non_padding_tokens",
+          "cuda_step_window_seconds","non_padding_tokens_per_second","warmup_optimizer_steps"))
+    need(type(n) is int and type(t) is int and type(w) is int and w==2 and
+         n==max(0,expected_tokens//(CONTEXT*2)-w) and t==n*2*CONTEXT,
+         "CUDA steady-state update or token budget differs")
+    if n==0:
+        need((seconds is None or type(seconds) in (int,float) and seconds==0) and tps is None,"Empty CUDA window has a rate")
+    else:
+        need(type(seconds) in (int,float) and math.isfinite(seconds) and seconds>0 and
+             type(tps) in (int,float) and math.isfinite(tps) and tps>0 and
+             math.isclose(tps,t/seconds,rel_tol=1e-6),"CUDA steady-state rate differs")
+    return obj
+
+
+def metrics(run,step,expected_tokens,model_profile="qlora-nf4-r8-v1"):
     report=js(run/f"experiment-step-{step}.json")
     tokens=report.get("non_padding_tokens_since_resume")
     wall=report.get("wall_seconds_including_eval_checkpoint")
@@ -101,7 +134,7 @@ def metrics(run,step,expected_tokens):
     count=report.get("checkpoint_save_count")
     alloc=report.get("peak_cuda_allocated_bytes")
     reserve=report.get("peak_cuda_reserved_bytes")
-    need(report.get("schema")==1 and report.get("profile")=="qlora-nf4-r8-v1"
+    need(report.get("schema")==1 and report.get("profile")==model_profile
          and report.get("physical_acceptance") is False
          and type(tokens) is int and tokens==expected_tokens and type(count) is int and count>0
          and type(wall) in (float,int) and math.isfinite(wall) and wall>0
@@ -109,7 +142,8 @@ def metrics(run,step,expected_tokens):
          and type(alloc) is int and type(reserve) is int and 0<alloc<=reserve<=24576*2**20,
          "Eğitim kaydı, token veya VRAM doğrulaması başarısız.")
     return dict(nonpadding=tokens,trainer_wall_seconds=wall,checkpoint_seconds=checkpoint_wall,
-                checkpoint_count=count,torch_peak_allocated_bytes=alloc,torch_peak_reserved_bytes=reserve)
+                checkpoint_count=count,torch_peak_allocated_bytes=alloc,torch_peak_reserved_bytes=reserve,
+                steady_state=verified_steady(report["steady_state"],expected_tokens) if "steady_state" in report else None)
 
 
 def execute_once(argv, *, root, name, deadline, uuid, clock=time.monotonic, guardian=g.guard):
@@ -130,12 +164,23 @@ def execute_once(argv, *, root, name, deadline, uuid, clock=time.monotonic, guar
 
 def suite(args, deadline, run=execute_once, clock=time.monotonic):
     root=args.run_root
+    requested=getattr(args,"profile",REFERENCE)
+    need(requested in PROFILES,"Bilinmeyen A10 profili.")
+    layout,precision,weights,micro,accum,optimizer=PROFILES[requested]
+    need(micro*accum==2,"Unequal input rows per optimizer update")
+    model_profile="lora-bf16-r8-v1" if weights=="bf16" else "qlora-nf4-r8-v1"
     common=[sys.executable,"-B",str(HERE/"train_local.py")]
     train=common+["train","--base",str(args.base),"--revision",REV,"--dataset",str(args.dataset),
        "--dataset-sha256",args.dataset_sha256,"--allow-license",DATA,"--max-length",str(CONTEXT),
-       "--steps",str(STEPS),"--save-steps","2","--accumulate","2","--seed","42","--batch-layout","bucketed",
-       "--training-precision","fp16","--training-weights","nf4","--micro-batch-size","1",
-       "--training-optimizer","paged-adamw-8bit","--gpu-lease-dir",str(args.gpu_lease_dir)]
+       "--steps",str(STEPS),"--save-steps","2","--accumulate",str(accum),"--seed","42","--batch-layout",layout,
+       "--training-precision",precision,"--training-weights",weights,"--micro-batch-size",str(micro),
+       "--training-optimizer",optimizer,"--gpu-lease-dir",str(args.gpu_lease_dir)]
+    wheel=getattr(args,"liger_wheel",None)
+    liger=requested=="nf4-fp16-liger-ce"
+    need(liger==(wheel is not None),"Liger CE profili ayrı sabit wheel gerektirir.")
+    if liger:
+        verify_liger_wheel(wheel)
+        train+=["--training-loss-backend","liger-ce","--liger-wheel",str(wheel)]
     telemetry={}
     def invoke(name,arguments,expect):
         result,guard=run(arguments,root=root,name=name,deadline=deadline,uuid=args.gpu_uuid)
@@ -143,40 +188,74 @@ def suite(args, deadline, run=execute_once, clock=time.monotonic):
         telemetry[name]=guard
         return result
 
+    def verify_profile(folder):
+        identity_path=folder/"aura-run.json"
+        identity=js(identity_path)
+        expected_execution={"layout":layout,"weight_dtype":weights,"micro_batch_size":micro,"optimizer":optimizer}
+        if liger:
+            expected_execution.update(loss_backend="liger-ce",liger_wheel_sha256=LIGER_SHA256)
+        elif "loss_backend" in (identity.get("execution") or {}):
+            raise ValueError("Seçilen profil Liger CE sonucunu kabul etmez.")
+        expected_identity={"precision":precision,"accumulate":accum,"dataset_sha256":args.dataset_sha256,
+            "revision":REV,"profile":model_profile,"max_length":CONTEXT,"max_steps":STEPS,"save_steps":2,"seed":42}
+        need(all(identity.get(k)==v for k,v in expected_identity.items()) and isinstance(identity.get("execution"),dict)
+             and all(identity["execution"].get(k)==v for k,v in expected_execution.items()),
+             "Run identity is not bound to approved profile")
+        return sha(identity_path,2**20)
+
     # Later stages cannot fire after an earlier failure.
     rows={}
     checkpoints={}
+    source_identities={}
     for name in ("full-a","full-b"):
         folder=root/name;out=invoke(name,train+["--run-dir",str(folder)],"local_adapter_saved")
-        need(out.get("steps")==STEPS and out.get("precision")=="fp16","Full run optimizer count/profile failed")
-        rows[name]=metrics(folder,STEPS,STEPS*2*CONTEXT)
-        checkpoints[name]=[checkpoint(folder,k,deadline) for k in (PAUSE,4,STEPS)]
+        need(out.get("steps")==STEPS and out.get("precision")==precision,"Full run optimizer count/profile failed")
+        source_identities[name]=verify_profile(folder)
+        rows[name]=metrics(folder,STEPS,STEPS*2*CONTEXT,model_profile)
+        checkpoints[name]=[checkpoint(folder,k,deadline,precision) for k in (PAUSE,4,STEPS)]
     need(checkpoints["full-a"]==checkpoints["full-b"],"Kesintisiz koşuların checkpoint durumları eşleşmedi.")
+    need(source_identities["full-a"]==source_identities["full-b"],"Continuous run identities differ")
     folder=root/"restarted"
     cmd=train+["--run-dir",str(folder)]
     paused=invoke("pause",cmd+["--pause-after-checkpoint",str(PAUSE)],"checkpoint_paused")
     need(paused.get("resume_step")==PAUSE,"Pause step differs")
-    rows["pause"]=metrics(folder,PAUSE,PAUSE*2*CONTEXT)
-    pause_state=checkpoint(folder,PAUSE,deadline)
+    rows["pause"]=metrics(folder,PAUSE,PAUSE*2*CONTEXT,model_profile)
+    pause_state=checkpoint(folder,PAUSE,deadline,precision)
     need(pause_state==checkpoints["full-a"][0],"Duraklatılan checkpoint kesintisiz koşularla eşleşmedi.")
-    identity=sha(folder/"aura-run.json",2**20)
+    identity=verify_profile(folder)
+    need(identity==source_identities["full-a"],"Paused run identity differs")
     prep=invoke("plan-resume",common+["plan-resume","--run-dir",str(folder),"--revision",REV,
           "--run-identity-sha256",identity,"--dataset-sha256",args.dataset_sha256,
           "--resume-step",str(PAUSE)],"checkpoint_resume_plan_only")
     cp=prep.get("checkpoint_sha256")
-    need(prep.get("run_identity_sha256")==identity and prep.get("precision")=="fp16"
+    need(prep.get("run_identity_sha256")==identity and prep.get("precision")==precision
          and prep.get("revision")==REV and isinstance(cp,str) and HASH.fullmatch(cp),"Resume acceptance pin mismatch")
     done=invoke("resume",cmd+["--resume-step",str(PAUSE),"--checkpoint-sha256",cp],"local_adapter_saved")
-    need(done.get("steps")==STEPS and done.get("precision")=="fp16","Resumed optimizer count/profile failed")
-    rows["resume"]=metrics(folder,STEPS,(STEPS-PAUSE)*2*CONTEXT)
-    checkpoints["restarted"]=[checkpoint(folder,k,deadline) for k in (PAUSE,4,STEPS)]
+    need(done.get("steps")==STEPS and done.get("precision")==precision,"Resumed optimizer count/profile failed")
+    need(verify_profile(folder)==identity,"Run identity changed after resume")
+    rows["resume"]=metrics(folder,STEPS,(STEPS-PAUSE)*2*CONTEXT,model_profile)
+    checkpoints["restarted"]=[checkpoint(folder,k,deadline,precision) for k in (PAUSE,4,STEPS)]
     need(checkpoints["restarted"]==checkpoints["full-a"],"Devam koşusunun checkpoint durumları eşleşmedi.")
     adapters=[sha(root/n/"adapter"/"adapter_model.safetensors",deadline=deadline) for n in ("full-a","full-b","restarted")]
     need(len(set(adapters))==1,"Son adapter dosyaları eşleşmedi.")
     need(clock()<deadline,"Post-run evidence exceeded approval time")
     total=sum(r["nonpadding"] for r in rows.values())
     need(total==3*STEPS*2*CONTEXT,"Restart accounting must count resumed tokens once")
+    windows=[v["steady_state"] for v in rows.values()]
+    measured=[v for v in windows if v and v["measured_optimizer_steps"]>0]
+    steady=None
+    if all(v is not None for v in windows):
+        running=sum(v["cuda_step_window_seconds"] for v in measured)
+        timed_tokens=sum(v["non_padding_tokens"] for v in measured)
+        steady=dict(measured_segments=len(measured),
+            measured_optimizer_steps=sum(v["measured_optimizer_steps"] for v in measured),
+            non_padding_tokens=timed_tokens,cuda_step_window_seconds=running if measured else None,
+            non_padding_tokens_per_second=timed_tokens/running if measured else None)
     return dict(status="bounded_512_reproducibility_passed",context=CONTEXT,steps_per_path=STEPS,
+        profile=requested,profile_parameters=dict(precision=precision,weights=weights,batch_layout=layout,
+            micro_batch_size=micro,accumulate=accum,optimizer=optimizer),
+        uniform_context_probe=True,packing_uplift_measured=False,steady_state=steady,
+        run_identity_sha256=source_identities["full-a"],
         checkpoint_state_sha256=checkpoints["full-a"],adapter_sha256=adapters[0],telemetry=telemetry,
         training_segments=rows,non_padding_tokens=total,
         checkpoint_seconds=sum(v["checkpoint_seconds"] for v in rows.values()),
@@ -217,6 +296,8 @@ def main():
     for k in ("hourly-cost-cents","max-cost-cents","max-seconds"):
         a.add_argument("--"+k,required=True,type=int)
     a.add_argument("--approval",required=True,choices=(APPROVAL,))
+    a.add_argument("--profile",choices=tuple(PROFILES),default=REFERENCE)
+    a.add_argument("--liger-wheel",type=Path)
     x=p.parse_args()
     if x.action=="pins":
         try:
@@ -248,7 +329,7 @@ def main():
         elapsed=time.monotonic()-started
         if result["status"].endswith("_passed"):
             result["suite_wall_non_padding_tokens_per_second"]=result["non_padding_tokens"]/elapsed
-        result.update(current,elapsed_seconds_including_setup_and_evidence=elapsed,
+        result.update(current,profile=x.profile,elapsed_seconds_including_setup_and_evidence=elapsed,
                       approval_reference=x.approval_reference,dataset_sha256=x.dataset_sha256,
                       provider_claim="operator supplied; no cloud API attestation")
         with (x.run_root/"a10-repro-receipt.json").open("x",encoding="utf-8") as f:

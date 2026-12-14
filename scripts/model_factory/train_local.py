@@ -24,6 +24,7 @@ import verify_dataset as data
 import verify_tokenizer as tok
 import training_layout as layout
 from packed_collator import collate_group
+from steady_metrics import cuda_meter
 
 SOURCE = ".aura-source.json"
 RUN = "aura-run.json"
@@ -364,7 +365,8 @@ def plan_resume(args):
         numeric = {"max_length": (128, col.MAX_CONTEXT), "max_steps": (1, 100000),
                    "save_steps": (1, 100000), "accumulate": (1, 64), "seed": (0, 2**32-1)}
         licenses = identity.get("licenses")
-        require(set(identity) - {"execution"} == set(expected) | set(numeric) |
+        languages = gate.receipt_languages(identity)
+        require(set(identity) - {"execution", "languages"} == set(expected) | set(numeric) |
                 {"precision", "profile", "licenses", "dataset_sha256"} and
                 all(identity.get(k) == v for k, v in expected.items()) and
                 layout.valid_identity(identity) and
@@ -386,6 +388,8 @@ def plan_resume(args):
             recipe.extend(["--" + flag, str(identity[field])])
         for license_id in licenses:
             recipe.extend(["--allow-license", license_id])
+        for lang in languages or ():
+            recipe.extend(["--allow-language", lang])
         recipe.extend(layout.resume_options(identity))
         return {"status": "checkpoint_resume_plan_only", "run_identity_sha256": digest,
                 "precision": identity["precision"], "revision": args.revision,
@@ -784,7 +788,8 @@ def prepare_rows(args, tokenizer, pa, pq, *, create_cache=None):
                         max_sequence_tokens=args.max_length, align=8)
             split_rows[split].append({"input_ids": ids, "labels": labels})
 
-    counts = data.verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe)
+    counts = data.verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe,
+                         languages=getattr(args, "allow_language", None))
     require(all(split_rows.values()), "Eğitim ve doğrulama verisi gerekli.")
     require(cached is None or next(cached, end_cache) is end_cache, "Ön token dosyasında fazla satır var.")
     if create_cache is not None:
@@ -840,6 +845,8 @@ def train(args):
     bf16 = native_bf16 if execution is None else args.training_precision == "bf16"
     if execution is not None:
         layout.runtime_check(torch, execution, native_bf16, bf16)
+        wheel = getattr(args, "liger_wheel", None)
+        experimental_loss = layout.loss_for_execution(execution, local(wheel) if wheel is not None else None)
         verify_production_weights(base, args.revision)
     tokenizer = AutoTokenizer.from_pretrained(base, use_fast=True, local_files_only=True, trust_remote_code=False)
     require(tokenizer.is_fast and tokenizer.pad_token == col.PAD_TOKEN
@@ -848,6 +855,7 @@ def train(args):
     split_rows, counts = prepare_rows(args, tokenizer, pa, pq)
     identity = {**source(args.revision), "dataset_sha256": args.dataset_sha256,
                 "licenses": sorted(set(args.allow_license)), "max_length": args.max_length,
+                **gate.language_receipt(getattr(args, "allow_language", None)),
                 "max_steps": args.steps, "save_steps": args.save_steps, "accumulate": args.accumulate,
                 "seed": args.seed, "precision": "bf16" if bf16 else "fp16", "profile": "qlora-nf4-r8-v1"}
     if execution is not None:
@@ -902,7 +910,7 @@ def train(args):
                     eval_data = Dataset.from_list(split_rows["validation"])
                 else:
                     from transformers import Trainer
-                    trainer_type = layout.make_trainer_class(Trainer)
+                    trainer_type = layout.make_trainer_class(Trainer, experimental_loss)
                     collator, train_data, eval_data = build_experimental_datasets(
                         execution, torch, tokenizer, args.max_length, split_rows, Dataset)
                     options = layout.experimental_trainer_options(options, execution)
@@ -910,12 +918,18 @@ def train(args):
                     data_collator=collator, args=SFTConfig(**options),
                     train_dataset=train_data, eval_dataset=eval_data, callbacks=callbacks)
                 if execution is not None:
+                    meter = cuda_meter(torch)
                     class CheckAcceptedStep(TrainerCallback):
+                        def on_train_begin(self, args, state, control, **kwargs):
+                            meter.begin(state.global_step, state.num_input_tokens_seen)
+                        def on_step_begin(self, args, state, control, **kwargs):
+                            meter.before_step()
                         def on_substep_end(self, args, state, control, **kwargs):
                             layout.check_headroom(torch.cuda)
                         def on_step_end(self, args, state, control, **kwargs):
                             require(not trainer.accelerator.optimizer_step_was_skipped,
                                     "Atlanan optimizer adımı: deneysel eğitim durdu.")
+                            meter.after_step(state.global_step, state.num_input_tokens_seen)
                             layout.check_headroom(torch.cuda)
                     trainer.add_callback(CheckAcceptedStep())
                     if not bf16:
@@ -940,6 +954,7 @@ def train(args):
                         "non_padding_tokens_since_resume": tokens,
                         "wall_seconds_including_eval_checkpoint": elapsed,
                         "wall_non_padding_tokens_per_second": tokens / elapsed,
+                        "steady_state": meter.finish(),
                         "checkpoint_save_count": trainer.checkpoint_count,
                         "checkpoint_save_wall_seconds": trainer.checkpoint_seconds,
                         "peak_cuda_allocated_bytes": progress._memory("max_memory_allocated"),
@@ -977,6 +992,7 @@ def main():
     build.add_argument("--revision", required=True, type=pinned_revision)
     build.add_argument("--dataset-sha256", required=True)
     build.add_argument("--allow-license", required=True, action="append")
+    gate.add_language_option(build)
     build.add_argument("--max-length", type=int, default=512)
     build.add_argument("--steps", type=int, default=20)
     build.add_argument("--save-steps", type=int, default=5)
@@ -991,6 +1007,7 @@ def main():
     prep.add_argument("--revision", required=True, type=pinned_revision)
     prep.add_argument("--dataset-sha256", required=True)
     prep.add_argument("--allow-license", required=True, action="append")
+    gate.add_language_option(prep)
     prep.add_argument("--max-length", type=int, default=512)
     build.add_argument("--resume-step", type=int)
     build.add_argument("--checkpoint-sha256")
@@ -1002,6 +1019,8 @@ def main():
     build.add_argument("--micro-batch-size", type=int, default=1)
     build.add_argument("--training-optimizer", choices=("paged-adamw-8bit","adamw-torch","adamw-torch-fused"),
                        default="paged-adamw-8bit")
+    build.add_argument("--training-loss-backend", choices=("torch-ce","liger-ce"), default="torch-ce")
+    build.add_argument("--liger-wheel", type=Path)
     continuation = commands.add_parser("plan-resume", allow_abbrev=False,
                                        help="Eğitim başlatmadan onaylı devam noktasını doğrula")
     continuation.add_argument("--run-dir", required=True, type=Path)

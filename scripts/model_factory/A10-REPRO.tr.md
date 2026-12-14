@@ -24,3 +24,35 @@ reddeder. Ayrı onay alınmadan gerçek A10 üzerinde çalıştırılmaz.
 Kapalı referans koşusu yalnız standart NF4/FP16 içindir. Sonuç diğer hız
 profillerine veya model kalitesine aktarılmaz. Ayrı FA2, BF16, Unsloth ve
 Liger kabulü aynı özellikleri bağımsız olarak göstermelidir.
+
+## Karşılaştırma profilleri
+Her çağrı **tek** `--profile` kabul eder; önceki varsayılan `nf4-fp16-reference` değişmedi. Aynı 512-token, 12 satırlık kapalı tanı paketi, aynı seed, iki giriş satırı/güncelleme ve altı güncelleme geçerlidir; her profil kendi içinde üç koşuda doğrulanır. Farklı profil veya precision arasında checkpoint eşitliği aranmaz ve fiyat/kalite eşdeğerliği iddia edilmez.
+
+- `nf4-fp16-reference`: NF4 QLoRA, FP16, 1×2 mikro parti/birikim, paged AdamW 8-bit.
+- `bf16-lora`: BF16 ağırlıkla LoRA, BF16, 1×2, Torch AdamW; scaler yokluğu doğrulanır.
+- `nf4-fp16-fa2-pack`: sabit FA2 paketleme yolu, 1×2. Bu **tek uzunluklu 512 profilde her paket bir örnek** içerdiğinden çoklu örnek paketleme kazancı ölçülmez. FA2 paketlerinin/sürücünün gerçek uyumluluğu ayrı fiziksel kabul gerektirir.
+- `nf4-fp16-micro2`: NF4 QLoRA, FP16, 2×1, paged AdamW 8-bit.
+- `nf4-bf16-fused-micro2`: NF4 ağırlık, BF16 hesap, 2×1, Torch fused AdamW; aynı anda birden çok değişken değişir, tek optimizasyonun etkisi sayılmaz.
+
+Her işlemde mevcut sabit kaynak, çevre ve tanı veri pinlerinin yanı sıra resume kimliği seçilen profile ve optimizer/parti düzenine doğrulanır. Trainer sağlarsa CUDA olay penceresi, her prosesin ilk iki güncellemesini ve doğrulama/checkpoint sürelerini dışarıda bırakarak ayrıca raporlanır; boş pencere için hız `null`, eski trainer kaydında yoksa sonuç `null`. Bu pencere, başlatma/duraklama/tekrarlı kabul içeren suite duvar süresinin veya ücretli sürenin yerine geçmez.
+
+- `nf4-fp16-liger-ce`: yalnız fused çapraz entropi, referansla aynı model/precision/parti.
+  Doğrulanmış Liger 0.6.4 wheel'i `--liger-wheel /private/liger_kernel-0.6.4-py3-none-any.whl`
+  ile verilir. SHA-256 `77b041f97cca2afaaef3b71f2e4d2978bf12b75c75f1de64ca557acfc4e3dc55`.
+  Ayrı ortamda hash doğrulandıktan sonra bağımlılıkları değiştirmeden kurulur.
+  Liger, Torch 2.8.0+cu128 ve Triton 3.4.0 eşleşmeli. LM head birleşmez.
+  Mevcut trainer devamı yeniden planladığında aynı wheel yolu ayrıca verilir;
+  dosya yolu kaydedilmez, wheel SHA kimliğe bağlıdır. CUDA sonucu henüz yok.
+  Pozitif CPU testi kayıp ve gradyanı doğrular, hız/VRAM iddiası vermez.
+
+`experiment-step-*.json` iki farklı süre verir: validation/checkpoint dahil
+Trainer duvar süresi ve ilk iki başarılı optimizer adımı atlanarak hesaplanan
+CUDA adım penceresi. İkinci ölçüm yalnız ölçülen adımların gerçek padding dışı
+tokenlarını böler; doğrulama, model yükleme ve checkpoint araları dahil değildir.
+Bağımsız bir süreçte devam edince ısınma sayacı sıfırlanır; yeterli adım yoksa
+steady-state hız alanı boştur. Faturada cihazın tüm açık kalma süresi ayrıca sayılır.
+
+Unsloth 2025.11.6 metadata temel sürümlerle kesişiyor, ancak import sırasında
+Transformers Trainer davranışını değiştiriyor ve yükleyici istenen attention
+yöntemini kendi seçimiyle değiştirebiliyor. Bu PR, onu mevcut deterministik kabul
+yolunda açmaz. Ayrı işlemde çevrimdışı, loss/mask ve resume eşdeğerliği gereklidir.

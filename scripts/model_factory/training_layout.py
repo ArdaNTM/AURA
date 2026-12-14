@@ -9,6 +9,7 @@ import time
 
 import dataset_manifest as gate
 from packed_collator import ordered_groups
+from liger_ce import LIGER_SHA256
 
 STOCK = "qlora-nf4-r8-v1"
 BF16_LORA = "lora-bf16-r8-v1"
@@ -28,7 +29,12 @@ def requested(args):
     weights = getattr(args, "training_weights", "nf4")
     micro = getattr(args, "micro_batch_size", 1)
     optimizer = getattr(args, "training_optimizer", "paged-adamw-8bit")
+    loss_backend = getattr(args, "training_loss_backend", "torch-ce")
+    wheel = getattr(args, "liger_wheel", None)
+    need(loss_backend in ("torch-ce","liger-ce") and (wheel is not None)==(loss_backend=="liger-ce"),
+         "Liger CE ve sabit wheel yolu birlikte seçilmeli.")
     if (layout, precision, weights, micro, optimizer) == ("legacy", "auto", "nf4", 1, "paged-adamw-8bit"):
+        need(loss_backend=="torch-ce","Liger CE için ayrı deneysel eğitim düzeni gerekli.")
         return None
     need(layout in ("bucketed", PACK512) and precision in ("fp16", "bf16") and
          weights in ("nf4", "bf16") and (weights != "bf16" or precision == "bf16") and
@@ -36,8 +42,12 @@ def requested(args):
          optimizer in ("paged-adamw-8bit", "adamw-torch", "adamw-torch-fused"),
          "Deneysel profil: açık FP16/BF16, geçerli düzen ve mikro parti gerekli.")
     need(layout != PACK512 or args.max_length == 512, "Paketli FA2 yolu yalnız 512 token profili içindir.")
-    return {"layout": layout, "weight_dtype": weights, "micro_batch_size": micro,
-            "optimizer": optimizer, "flash_attn_version": FA2_PIN if layout == PACK512 else None}
+    execution = {"layout": layout, "weight_dtype": weights, "micro_batch_size": micro,
+                 "optimizer": optimizer, "flash_attn_version": FA2_PIN if layout == PACK512 else None}
+    if loss_backend=="liger-ce":
+        execution["loss_backend"] = loss_backend
+        execution["liger_wheel_sha256"] = LIGER_SHA256
+    return execution
 
 def plan_packs(rows, max_length):
     return ordered_groups([len(row["input_ids"]) for row in rows], max_length)
@@ -55,9 +65,12 @@ def valid_identity(identity):
     execution = identity.get("execution")
     if "execution" not in identity:
         return identity.get("profile") == STOCK and identity.get("precision") in ("fp16", "bf16")
-    if type(execution) is not dict or set(execution) != {
+    if type(execution) is not dict or set(execution) - {"loss_backend","liger_wheel_sha256"} != {
         "layout", "weight_dtype", "micro_batch_size", "optimizer", "flash_attn_version", "pack_sha256"
     }:
+        return False
+    if ("loss_backend" in execution or "liger_wheel_sha256" in execution) and not (
+            execution.get("loss_backend")=="liger-ce" and execution.get("liger_wheel_sha256")==LIGER_SHA256):
         return False
     layout, weights, size = (execution[k] for k in ("layout","weight_dtype","micro_batch_size"))
     precision = identity.get("precision")
@@ -120,11 +133,21 @@ def token_loss(outputs, labels, num_items_in_batch=None):
     return F.cross_entropy(logits.float().reshape(-1,logits.shape[-1]), shifted.reshape(-1),
                            ignore_index=-100, reduction="sum") / denominator
 
-def make_trainer_class(Trainer):
+def loss_for_execution(execution, wheel):
+    if execution.get("loss_backend") != "liger-ce":
+        return token_loss
+    from liger_ce import causal_token_loss, load_liger_cross_entropy
+    fused_sum = load_liger_cross_entropy(wheel)
+    def loss(outputs, labels, num_items_in_batch=None):
+        return causal_token_loss(outputs.logits, labels, num_items_in_batch=num_items_in_batch,
+                                 cross_entropy_sum=fused_sum)
+    return loss
+
+def make_trainer_class(Trainer, loss_fn=token_loss):
     class FixedTokenTrainer(Trainer):
         """Close the default per-batch scaling loophole with exact shifted targets."""
         def __init__(self, *args, **kwargs):
-            super().__init__(*args, compute_loss_func=token_loss, **kwargs)
+            super().__init__(*args, compute_loss_func=loss_fn, **kwargs)
             self.model_accepts_loss_kwargs = False
             self.checkpoint_seconds = 0.
             self.checkpoint_count = 0
@@ -147,6 +170,9 @@ def resume_options(identity):
     x=identity.get("execution")
     if not x:
         return []
-    return ["--batch-layout",x["layout"],"--training-precision",identity["precision"],
+    opts = ["--batch-layout",x["layout"],"--training-precision",identity["precision"],
             "--training-weights",x["weight_dtype"],"--micro-batch-size",str(x["micro_batch_size"]),
             "--training-optimizer",x["optimizer"]]
+    if x.get("loss_backend")=="liger-ce":
+        opts.extend(["--training-loss-backend","liger-ce"])
+    return opts
