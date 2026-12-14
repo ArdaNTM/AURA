@@ -1,3 +1,4 @@
+import { filterDeviceTasks, turkishAccountSearchText as clipSearchText, type TaskView } from "./deviceTaskFilter";
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import { DeviceTaskStatusGroup, type TaskStatusPayload } from "./DeviceTaskStatusGroup";
 import { DeviceSavedClipEditor } from "./DeviceSavedClipEditor";
@@ -14,7 +15,6 @@ type DirectVoiceTurn = { sending: boolean; input?: string; reviewed?: true };
 type Turn = { interrupted?: boolean; voice?: boolean; message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
 const emptyDraft = { text: "", accountDerived: false };
-const clipSearchText = (text: string) => text.normalize("NFC").toLocaleLowerCase("tr-TR").replace(/\s+/gu, " ").trim();
 const clipBound = (clips: Snippet[]) => {
   const values = clips.map(({ message, answer }) => ({ message, answer }));
   return clips.length <= 3 && new TextEncoder()
@@ -45,6 +45,10 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
 }) {
   const [tasks, setTasks] = useState<PersonalTask[] | null>(null);
   const [taskSnapshot, setTaskSnapshot] = useState(0);
+  const [taskQuery, setTaskQuery] = useState("");
+  const [taskView, setTaskView] = useState<TaskView>("all");
+  const visibleTasks = tasks === null ? [] : filterDeviceTasks(tasks, taskQuery, taskView);
+
   const [title, setTitle] = useState("");
   const [listText, setListText] = useState("");
   const [voicePlanUncertain, setVoicePlanUncertain] = useState(false);
@@ -226,10 +230,30 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
             onClick={() => setReviewedList(null)}>Plan onayından vazgeç</button>
         </section>}
       </details>
-      <DeviceTaskStatusGroup key={taskSnapshot} tasks={tasks} disabled={busy || !available}
-        submit={review => void update("set-list-status", review)} />
-      {tasks.length === 0 && <p>Henüz görev yok.</p>}
-      <ul className="space-y-2">{tasks.map(task => <li key={task.id}
+      {tasks.length > 0 && <div className="flex flex-wrap gap-2">
+        <label className="grid grow gap-1">Görevlerde ara
+          <input type="search" value={taskQuery} maxLength={160} disabled={busy}
+            onChange={event => {
+              setTaskQuery(event.target.value); setEdit(null); setTaskSnapshot(previous => previous + 1);
+            }} className="rounded border border-cyan-900 bg-slate-950 p-2" />
+        </label>
+        <label className="grid gap-1">Görev durumu
+          <select value={taskView} disabled={busy} onChange={event => {
+            const view = event.target.value;
+            if (view !== "all" && view !== "open" && view !== "complete") return;
+            setTaskView(view); setEdit(null); setTaskSnapshot(previous => previous + 1);
+          }} className="rounded border border-cyan-900 bg-slate-950 p-2">
+            <option value="all">Tümü</option>
+            <option value="open">Açık</option>
+            <option value="complete">Tamamlandı</option>
+          </select>
+        </label>
+      </div>}
+      {visibleTasks.length > 0 && <DeviceTaskStatusGroup key={taskSnapshot} tasks={visibleTasks} disabled={busy || !available}
+        submit={review => void update("set-list-status", review)} />}
+      <p role="status">{tasks.length === 0 ? "Henüz görev yok." : visibleTasks.length === 0
+        ? "Filtreye uyan görev yok." : `${visibleTasks.length} / ${tasks.length} görev gösteriliyor.`}</p>
+      <ul className="space-y-2">{visibleTasks.map(task => <li key={task.id}
         className="break-words rounded-lg border border-cyan-900/70 p-3">
         <p>{task.title} <span className="text-sm text-cyan-200/80">({task.completed ? "Tamamlandı" : "Açık"})</span></p>
         {edit?.id === task.id ? <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={event => {

@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T19:40:20.593885+00:00",
-  "git_commit": "78ba74d0cdfbae1855e0f0a19c0b740a3be64e84",
+  "generated_at": "2026-12-14T20:08:41.749664+00:00",
+  "git_commit": "ec7084bf08d1517c65c3bba407f00de4d4f5b901",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:597819d3854ad477ef0262755b266e2984f8eeb45ed81825e8c4a235e9f6e136",
-  "file_count": 749,
+  "release_digest": "sha256:90de6cc8b578b4c75aa9e3b4257b7dbddc21e8375e6479a0bb3b78a5b9f40cdf",
+  "file_count": 750,
   "files": [
     {
       "path": ".gitattributes",
@@ -442,7 +442,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "fff14e460eee894619cfda03c2311a1fc59cd0b5cfb09866272889ffae6b9f0d"
+      "sha256": "74009efc298b4387ea67c4b88e76724a4c93470b1be6fe1c37dca49b30962def"
     },
     {
       "path": "aura-ui/src/DeviceDataExport.tsx",
@@ -463,6 +463,10 @@
     {
       "path": "aura-ui/src/DeviceSavedClipEditor.tsx",
       "sha256": "2319895a00c07d3ccd9d6f49f95d2be53cf9a585575972f8e6b6e1d5cc310035"
+    },
+    {
+      "path": "aura-ui/src/deviceTaskFilter.ts",
+      "sha256": "847ab9d3aebc9280497193dd884776d53cd3cf564565cb7ec8608e20b32e8db4"
     },
     {
       "path": "aura-ui/src/DeviceTaskStatusGroup.tsx",
