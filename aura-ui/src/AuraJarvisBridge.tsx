@@ -57,6 +57,7 @@ type AuraJarvisBridgeProps = {
   sessionActive?: boolean;
   enableSpeech?: boolean;
   shortReviewed?: boolean;
+  preparedReviewedOutput?: { replyId: string; playback: OrderedAudioPlayback } | null;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
   onDelta?: (delta: string, replyId: string | null) => void;
   onTurnEnd?: (replyId: string, outcome: ModelTurnOutcome) => void;
@@ -73,13 +74,14 @@ export default function AuraJarvisBridge({
   enableSpeech = false,
   history = [],
   shortReviewed = false,
+  preparedReviewedOutput,
   onDelta,
   onTurnEnd,
 }: AuraJarvisBridgeProps) {
-  const latest = useRef({ directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, history, onDelta, replyId, onTurnEnd });
-  latest.current = { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, history, onDelta, replyId, onTurnEnd };
+  const latest = useRef({ directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, preparedReviewedOutput, history, onDelta, replyId, onTurnEnd });
+  latest.current = { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, preparedReviewedOutput, history, onDelta, replyId, onTurnEnd };
   useEffect(() => {
-    const { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, history, onDelta, replyId, onTurnEnd } = latest.current;
+    const { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, preparedReviewedOutput, history, onDelta, replyId, onTurnEnd } = latest.current;
     if (requestId <= 0 || !directive?.trim()) return;
 
     const abort = new AbortController();
@@ -91,7 +93,8 @@ export default function AuraJarvisBridge({
       playback.cancel();
     };
     let cancelled = false;
-    const playback = new OrderedAudioPlayback();
+    const playback = shortReviewed && preparedReviewedOutput && preparedReviewedOutput.replyId === replyId
+      ? preparedReviewedOutput.playback : new OrderedAudioPlayback();
     let settled = false;
     const settle = (outcome: ModelTurnOutcome) => {
       if (settled) return;

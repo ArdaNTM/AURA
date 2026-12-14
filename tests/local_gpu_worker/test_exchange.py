@@ -1013,6 +1013,41 @@ class LocalHttpsWorker(unittest.TestCase):
                     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     sock.bind(("127.0.0.1", channel))
 
+    def test_selected_batches_dispatch_two_independent_waves_without_disclosing_other_jobs(self):
+        with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
+            prepared, ports, controller, worker, offer, pull, _ = self.batch_coordinator_fixture(Path(name), port)
+            pins = [row["request_sha256"] for row in prepared["jobs"]]
+            for command in (offer, pull):
+                for invalid in (["--include-request", "f" * 64],
+                                ["--include-request", pins[0], "--include-request", pins[0]]):
+                    rejected = subprocess.run([*command, *invalid], capture_output=True, timeout=5)
+                    self.assertEqual(rejected.returncode, 2, rejected.stderr)
+                    self.assertEqual(rejected.stdout, b"")
+            self.assertEqual(calls, [])
+            for i in (1, 0):
+                selection = ["--include-request", pins[i]]
+                daemon = self.start_coordinator_batch([*offer, *selection], [ports[i]], prepared["plan_sha256"])
+                if i == 1:
+                    with self.assertRaises(ConnectionRefusedError):
+                        socket.create_connection(("127.0.0.1", ports[0]), timeout=2).close()
+                run = subprocess.run([*pull, *selection], text=True, capture_output=True, timeout=15, check=True)
+                out, err = daemon.communicate(timeout=5)
+                self.assertEqual(daemon.returncode, 0, err)
+                got = json.loads(out)["jobs"]
+                taken = json.loads(run.stdout)["jobs"]
+                self.assertEqual([row["request_sha256"] for row in got], [pins[i]])
+                self.assertEqual([row["request_sha256"] for row in taken], [pins[i]])
+                self.assertEqual(got[0]["result_sha256"], taken[0]["result_sha256"])
+                self.assertEqual((controller / f"job-{i}" / "result.json").read_bytes(),
+                                 (worker / f"job-{i}" / "result.json").read_bytes())
+                if i == 1:
+                    self.assertEqual({p.name for p in (controller / "job-0").iterdir()}, {"request.json"})
+                    self.assertFalse(any((worker / "job-0").iterdir()))
+                    self.assertEqual([route for route, _ in calls].count("/api/chat"), 1)
+            self.assertEqual([route for route, _ in calls].count("/api/chat"), 2)
+            subprocess.run([*offer, "--include-request", pins[1]], capture_output=True, timeout=5, check=True)
+            self.assertEqual([route for route, _ in calls].count("/api/chat"), 2)
+
     def test_coordinator_drain_closes_unused_port_while_real_tls_result_still_returns(self):
         release = threading.Event()
         self.addCleanup(release.set)

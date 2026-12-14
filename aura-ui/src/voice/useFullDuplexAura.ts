@@ -129,6 +129,13 @@ export function useFullDuplexAura(
     onSpeechStateRef.current?.("listening");
   }, []);
 
+  const prepareReviewedOutput = useCallback(() => {
+    // Requires an already active speech session and an explicit caller gesture.
+    if (!sessionIdRef.current) return;
+    const player = orderedPlaybackRef.current ??= new OrderedAudioPlayback();
+    void player.prepare().catch(() => undefined);
+  }, []);
+
   const speakInOrder = useCallback(async (
     segments: AsyncIterable<string>,
     parentSignal?: AbortSignal,
@@ -747,7 +754,7 @@ export function useFullDuplexAura(
 
   return {
     active, busy, eventConnected, message, notices, sessionId, speaking, amplitudeRef, wakeDetected, acousticWakeActive, operationalNotice,
-    transcript, partialTranscript, singleCaptureFinished, vision, start, stop, speak, speakInOrder, speakNotice, describeScreen, interrupt,
+    transcript, partialTranscript, singleCaptureFinished, vision, start, stop, speak, speakInOrder, prepareReviewedOutput, speakNotice, describeScreen, interrupt,
     autonomyState, autonomyResult, runGovernedGoal,
   };
 }

@@ -460,6 +460,16 @@ etmesi engellenmez. Çoklu sonuç kanıtı gerçek HTTPS, test Ollama'sı ile
 alınmıştır; fiziksel GPU veya Oracle dağıtımı kanıtı değildir.
 
 
+Farklı işçi bölümleri farklı saatlerde hazırsa, planı değiştirmeden yalnız
+hazır dalgayı aç. Yukarıdaki `offer-batch` ve işçideki `pull-batch`
+komutlarının ikisine de aynı `--include-request "$ONAYLI_ISTEK_SHA256"`
+seçeneğini ekle. Birden çok farklı istek için seçeneği tekrarla. Seçim,
+programa yalnız SHA-256 olarak girilir, planın sırası ve güvenlik denetimleri
+korunur. Seçilmeyen işler için koordinatör port açmaz; işçi istek göndermez.
+Başarı kodu ve iş listesi bu dalgaya aittir, tüm plana değil. Daha sonraki
+dalgada farklı bir seçim kullan; önceki dalgada alınmış iş aynı istekle
+yeniden sunulmaz. Seçenek verilmezse önceki tüm plan davranışı korunur.
+
 Her onaylı plan için ayrı bir **gözden geçirilmiş** SHA-256 değeri kullan.
 Aşağıdaki ilk komut ağ veya GPU kullanmadan yalnız yerel üst veriyi gösterir.
 İkincisi hazır işleri belirtilen süre ve adet sınırları içinde yürütür:

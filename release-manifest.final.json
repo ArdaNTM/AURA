@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T07:42:29.835122+00:00",
-  "git_commit": "44b72212ba80da08a3364f2b91cd163cc9d262fb",
+  "generated_at": "2026-12-14T08:10:51.002118+00:00",
+  "git_commit": "6c4890b29f9ae340d9f01d214fc5a4bf19e35b0b",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:0717a36e22b1bfeedf3fde10ab352ea91facf8c5b401fa9bccaaa3dca9346543",
+  "release_digest": "sha256:d836361d1cd913814656ff380825fc205ff7362f636537fb85ff04e99d85062b",
   "file_count": 744,
   "files": [
     {
@@ -138,7 +138,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "1d76a28d9befeb406714e12f31427f1023dcffdf910bd59f4de7b6b24bb6a767"
+      "sha256": "5a6b995fb5685129e95ef89cfad97885eaa2686132fdd85ed6d945c27642d4eb"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -158,7 +158,7 @@
     },
     {
       "path": "aura-ui/src/AuraJarvisBridge.tsx",
-      "sha256": "b0b602b8e691d21a98d2a341f995e43207fe03404331ebd1118c27d4c7757780"
+      "sha256": "0d1c7451fa25b6759531f7795a894782abf6099ab26c51d663f0d40bcb818ee0"
     },
     {
       "path": "aura-ui/src/automation/diskWarning.ts",
@@ -354,7 +354,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalVisualDiff.tsx",
-      "sha256": "2a7b261443f7072996ccd899a62080f8149a9b44e6bc54b611c036a6025a6dc3"
+      "sha256": "b8bf057cd8d94608d75fca74ac6ca5f1f394d69c717be8adecde0f328e8cc3f1"
     },
     {
       "path": "aura-ui/src/components/LocalWindowPreview.tsx",
@@ -778,7 +778,7 @@
     },
     {
       "path": "aura-ui/src/voice/useFullDuplexAura.ts",
-      "sha256": "8c1fde5e1a85ef837e0e3fbc43782155445edadcf63547865c709716efe10195"
+      "sha256": "ac221d056f76caa4e81c3e6c131cb3244f2b58980773740ae71754ddde5d2152"
     },
     {
       "path": "aura-ui/src/voice/useSpeechReplay.ts",
@@ -854,7 +854,7 @@
     },
     {
       "path": "aura-ui/tests/voice-model-text-timing.test.mjs",
-      "sha256": "138dcd3ec17eb88bccd0b0c8baea4e455b755f785cebd09d2a2a1c1b8edd136e"
+      "sha256": "8b6a9b74ee519f98b724fbe0a2672a7ce616e325ca75f7ade038b3c306b60123"
     },
     {
       "path": "aura-ui/tests/voice-output-browser-smoke.mjs",
@@ -2942,7 +2942,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "2887344162e377fd297f6451bb31505ec5b373ccb409bdf8aa7427e7a275d9cb"
+      "sha256": "762a734707bdbc6bc1d16b273a3413b0076ecc2c9f75588e91bf10f48d059a55"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

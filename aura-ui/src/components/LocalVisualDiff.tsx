@@ -49,6 +49,45 @@ function PixelCanvas({ pixels, width, height, label, alpha = false }: {
   </figure>;
 }
 
+// The parent unmounts this viewer whenever the reviewed image or region changes.
+function VisualReviewWipe({ result, rect }: {
+  result: ReturnType<typeof compareAlignedPixels>; rect: DiffRect;
+}) {
+  const [cut, setCut] = useState(50);
+  const split = Math.round(rect.width * cut / 100);
+  const before = useRef<HTMLCanvasElement>(null);
+  const after = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    before.current?.getContext("2d", { alpha: false })
+      ?.putImageData(new ImageData(new Uint8ClampedArray(result.beforeCrop), rect.width, rect.height), 0, 0);
+    after.current?.getContext("2d", { alpha: false })
+      ?.putImageData(new ImageData(new Uint8ClampedArray(result.afterCrop), rect.width, rect.height), 0, 0);
+  }, [result, rect.width, rect.height]);
+
+  const edge = (split / rect.width * 100) + "%";
+  return <figure className="space-y-2">
+    <figcaption>Hizalı geçiş: solda önceki, sağda sonraki bölge</figcaption>
+    <div role="img" aria-label="Önce ve sonra aynı konumda" className="relative inline-block max-w-full">
+      <canvas aria-hidden="true" ref={after} width={rect.width} height={rect.height} className="block h-auto max-w-full" />
+      <canvas aria-hidden="true" ref={before} width={rect.width} height={rect.height}
+        className="absolute inset-0 block h-full w-full" style={{ clipPath: "inset(0 calc(100% - " + edge + ") 0 0)" }} />
+      {split > 0 && split < rect.width && <div aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 border-l-2 border-cyan-300" style={{ left: edge }} />}
+    </div>
+    <label className="grid gap-1">
+      Görsel geçişi
+      <input type="range" min={0} max={100} step={1} value={cut}
+        aria-valuetext={"Önceki bölgenin yüzde " + number.format(split / rect.width * 100) + " kadarı görünür"}
+        onChange={event => setCut(event.currentTarget.valueAsNumber)} />
+    </label>
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="astral-pill" onClick={() => setCut(100)}>Yalnız önceki</button>
+      <button type="button" className="astral-pill" onClick={() => setCut(50)}>Ortadan böl</button>
+      <button type="button" className="astral-pill" onClick={() => setCut(0)}>Yalnız sonraki</button>
+    </div>
+  </figure>;
+}
+
 export default function LocalVisualDiff() {
   const pending = useRef<Partial<Record<Side, AbortController>>>({});
   const inputs = useRef<Partial<Record<Side, HTMLInputElement | null>>>({});
@@ -60,6 +99,7 @@ export default function LocalVisualDiff() {
   const [result, setResult] = useState<ReturnType<typeof compareAlignedPixels> | null>(null);
   const [layer, setLayer] = useState<Uint8ClampedArray | null>(null);
   const [open, setOpen] = useState(false);
+  const [showWipe, setShowWipe] = useState(false);
 
   function cancelReads() {
     Object.values(pending.current).forEach(item => item.abort());
@@ -69,7 +109,7 @@ export default function LocalVisualDiff() {
   function clear() {
     cancelReads();
     Object.values(inputs.current).forEach(input => { if (input) input.value = ""; });
-    setPictures({}); setLoading({}); setResult(null); setLayer(null); setProblems({});
+    setPictures({}); setLoading({}); setResult(null); setLayer(null); setShowWipe(false); setProblems({});
   }
 
   useEffect(() => {
@@ -95,7 +135,7 @@ export default function LocalVisualDiff() {
     setPictures(previous => ({ ...previous, [side]: undefined }));
     setProblems(previous => ({ ...previous, [side]: undefined }));
     setLoading(previous => ({ ...previous, [side]: false }));
-    setResult(null); setLayer(null);
+    setResult(null); setLayer(null); setShowWipe(false);
     if (!file || document.visibilityState !== "visible") return;
     const job = new AbortController();
     pending.current[side] = job;
@@ -154,18 +194,18 @@ export default function LocalVisualDiff() {
               value={Number.isNaN(rect[key]) ? "" : rect[key]}
               onChange={event => {
                 const value = event.currentTarget.valueAsNumber;
-                setResult(null); setLayer(null); setRect(current => ({ ...current, [key]: value }));
+                setResult(null); setLayer(null); setShowWipe(false); setRect(current => ({ ...current, [key]: value }));
               }} />
           </label>)}
           <label className="grid gap-1">Piksel fark eşiği (1–255)
             <input type="number" min={1} max={255} step={1} value={Number.isNaN(threshold) ? "" : threshold}
-              onChange={event => { setResult(null); setLayer(null); setThreshold(event.currentTarget.valueAsNumber); }} />
+              onChange={event => { setResult(null); setLayer(null); setShowWipe(false); setThreshold(event.currentTarget.valueAsNumber); }} />
           </label>
         </div>
         <p>Bir piksel, en az bir RGB kanalı eşik kadar değiştiyse kırmızı işaretlenir.</p>
         <button type="button" className="astral-pill" disabled={!valid} onClick={() => {
           if (valid && document.visibilityState === "visible" && !Object.keys(pending.current).length)
-          { setLayer(null); setResult(compareAlignedPixels(before, after, rect, threshold)); }
+          { setLayer(null); setShowWipe(false); setResult(compareAlignedPixels(before, after, rect, threshold)); }
         }}>Bu bölgeyi karşılaştır</button>
         {!valid && <p role="alert">Bölge görsellere sığmalı; kenar başına en fazla {DIFF_SIDE_LIMIT} piksel.</p>}
       </>}
@@ -176,6 +216,12 @@ export default function LocalVisualDiff() {
           {" "}En büyük kanal farkı: {result.peak} / 255. Ortalama: {number.format(result.mean)} / 255.</p>
         {result.bounds && <p>İşaretli alanın sınırı: X {result.bounds.x}, Y {result.bounds.y},
           {" "}{result.bounds.width} × {result.bounds.height} piksel.</p>}
+        <button type="button" className="astral-pill" aria-expanded={showWipe}
+          onClick={event => {
+            if (event.nativeEvent.isTrusted && document.visibilityState === "visible")
+              setShowWipe(value => !value);
+          }}>{showWipe ? "Hizalı geçişi kapat" : "Hizalı geçişi aç"}</button>
+        {showWipe && <VisualReviewWipe result={result} rect={rect} />}
         {result.count > 0 && <button className="astral-pill" type="button" onClick={event => {
           if (event.nativeEvent.isTrusted && document.visibilityState === "visible")
             setLayer(makeChangedPixelLayer(result));

@@ -66,6 +66,7 @@ import {
   type ModelTextTiming, type ModelTurnOutcome,
 } from "./voice/modelTextTiming";
 import { useSpeechReplay } from "./voice/useSpeechReplay";
+import { OrderedAudioPlayback } from "./voice/orderedAudioPlayback";
 import { useAuraVoice } from "./voice/useAuraVoice";
 import { useFullDuplexAura } from "./voice/useFullDuplexAura";
 import FullDuplexPanel from "./FullDuplexPanel";
@@ -245,6 +246,11 @@ export default function App() {
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
   const [assistantHistory, setAssistantHistory] = useState<Array<{role: "user" | "assistant"; content: string}>>([]);
   const activeReplyId = useRef<string | null>(null);
+  const reviewedOutput = useRef<{ replyId: string; playback: OrderedAudioPlayback } | null>(null);
+  useEffect(() => () => {
+    void reviewedOutput.current?.playback.close().catch(() => undefined);
+    reviewedOutput.current = null;
+  }, []);
   const modelTextTiming = useRef<ModelTextTiming>();
   const [lastModelTextMs, setLastModelTextMs] = useState<number>();
   const handleAssistantDelta = useCallback((delta: string, replyId: string | null) => {
@@ -257,6 +263,7 @@ export default function App() {
   }, []);
   const handleAssistantTurnEnd = useCallback((replyId: string, outcome: ModelTurnOutcome) => {
     const matchesActive = replyId === activeReplyId.current;
+    if (reviewedOutput.current?.replyId === replyId) reviewedOutput.current = null;
     const result = completeModelTextTiming(modelTextTiming.current, replyId, matchesActive ? outcome : "cancelled");
     modelTextTiming.current = result.pending;
     if (result.sampleMs !== undefined) setLastModelTextMs(result.sampleMs);
@@ -836,6 +843,16 @@ export default function App() {
     setResearchOutput(null);
     setAssistantHistory([]);
     shortReviewedReplyId.current = replyId;
+    // Open Web Audio inside the trusted review click, not after model/TTS
+    // returns. Browsers can restrict starting audio without user activation.
+    if (fullDuplex.active) {
+      fullDuplex.prepareReviewedOutput();
+    } else {
+      void reviewedOutput.current?.playback.close().catch(() => undefined);
+      const playback = new OrderedAudioPlayback();
+      reviewedOutput.current = { replyId, playback };
+      void playback.prepare().catch(() => undefined);
+    }
     setChatHistory(current => [...current,
       { id: makeId(), role: "user" as const, content: text },
       { id: replyId, role: "assistant" as const, content: "", source: "Ollama · kısa sesli yanıt" },
@@ -1072,6 +1089,6 @@ export default function App() {
         </section><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
       }} />
     </div>
-    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speakInOrder} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} shortReviewed={activeReplyId.current !== null && activeReplyId.current === shortReviewedReplyId.current} history={assistantHistory} replyId={activeReplyId.current} onDelta={handleAssistantDelta} onTurnEnd={handleAssistantTurnEnd} />
+    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speakInOrder} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} preparedReviewedOutput={reviewedOutput.current} shortReviewed={activeReplyId.current !== null && activeReplyId.current === shortReviewedReplyId.current} history={assistantHistory} replyId={activeReplyId.current} onDelta={handleAssistantDelta} onTurnEnd={handleAssistantTurnEnd} />
   </>;
 }

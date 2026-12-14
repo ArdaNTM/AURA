@@ -1027,9 +1027,21 @@ class BatchOfferServer(OfferServer):
             raise
 
 
+def select_batch_requests(jobs, requested):
+    """Match operator selection to the intact pinned plan, preserving plan order."""
+    if not requested:
+        return jobs
+    selected = set(requested)
+    approved = {row.request_sha256 for row in jobs}
+    require(len(selected) == len(requested) and selected <= approved,
+            "Her çalışma dalgasına plandaki farklı bir istek özeti seçilmeli.")
+    return [row for row in jobs if row.request_sha256 in selected]
+
+
 def offer_batch(args):
     """Expose one explicit, pinned batch over the existing one-shot protocol."""
     parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    selected_jobs = select_batch_requests(jobs, args.include_request)
     # These are controller-side ports, not worker-local forwarding ports.
     ports = [int(row.channel_host.split(":")[1]) for row in jobs]
     require(len(set(ports)) == len(ports), "Her teklif ayrı koordinatör portu gerektirir.")
@@ -1045,7 +1057,8 @@ def offer_batch(args):
 
         # Lock and validate all rows before opening any selected listener.
         # Existing results/claims are never opened as offers on restart.
-        for row, port in zip(jobs, ports, strict=True):
+        for row in selected_jobs:
+            port = int(row.channel_host.split(":")[1])
             fd = stack.enter_context(directory(row.directory))
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1785,6 +1798,7 @@ def process_batch(args):
         return st.st_dev, st.st_ino
 
     running = args.action == "pull-batch"
+    selected_jobs = select_batch_requests(jobs, args.include_request) if running else jobs
     previous = None
     alternate = None
     if running:
@@ -1816,15 +1830,18 @@ def process_batch(args):
             states = [batch_state(args.plan_sha256, row, fd) for row, fd in opened]
             if not running:
                 return {"plan_sha256": args.plan_sha256, "jobs": states}, 0
+            selected_pins = {row.request_sha256 for row in selected_jobs}
             active = [((row, fd), current) for (row, fd), current in zip(opened, states, strict=True)
-                      if current["status"] == "ready"]
+                      if current["status"] == "ready" and row.request_sha256 in selected_pins]
+            def wave_states(current_states):
+                return [state for state in current_states if state["request_sha256"] in selected_pins]
             if not active:
-                return {"plan_sha256": args.plan_sha256, "jobs": states}, batch_exit(states)
+                return {"plan_sha256": args.plan_sha256, "jobs": wave_states(states)}, batch_exit(wave_states(states))
             with maintenance_lock(root, fcntl.LOCK_SH):
                 require_batch_root(root, parent)
                 state = maintenance_state(root, args.plan_sha256)
             if state["paused"]:
-                return {"plan_sha256": args.plan_sha256, "jobs": states, "maintenance": "paused"}, 3
+                return {"plan_sha256": args.plan_sha256, "jobs": wave_states(states), "maintenance": "paused"}, 3
             epoch = state["revision"]
             interrupted = False
             # Validate every remaining job locally before any HEAD/GET. A key
@@ -1899,10 +1916,10 @@ def process_batch(args):
                 updated = batch_state(args.plan_sha256, row, fd)
                 if updated["status"] != "ready":
                     current.update(updated)
-            report = {"plan_sha256": args.plan_sha256, "jobs": states}
+            report = {"plan_sha256": args.plan_sha256, "jobs": wave_states(states)}
             if interrupted:
                 return {**report, "maintenance": "interrupted_new_pull_required"}, 3
-            return report, batch_exit(states)
+            return report, batch_exit(report["jobs"])
     finally:
         if previous is not None:
             signal.setitimer(signal.ITIMER_REAL, 0)
@@ -1991,6 +2008,8 @@ def main():
         batch.add_argument("--plan", type=Path, required=True)
         batch.add_argument("--plan-sha256", type=pin, required=True)
         if name == "pull-batch":
+            batch.add_argument("--include-request", action="append", type=pin, metavar="REQUEST_SHA",
+                               help="Yalnız seçilen onaylı istekleri bu dalgada al.")
             batch.add_argument("--gpu-lease-dir", type=Path, required=True)
             batch.add_argument("--alternate-worker", nargs=2, metavar=("PORT", "GPU_LEASE_DIR"),
                                help="Yalnız açıklama öncesi kullanılabilen ayrı yerel GPU profili.")
@@ -2010,6 +2029,8 @@ def main():
     offer_many = sub.add_parser("offer-batch", help="Onaylı işleri tek seferde ayrı loopback TLS kanallarıyla sun.")
     offer_many.add_argument("--plan", type=Path, required=True)
     offer_many.add_argument("--plan-sha256", type=pin, required=True)
+    offer_many.add_argument("--include-request", action="append", type=pin, metavar="REQUEST_SHA",
+                            help="Yalnız seçilen onaylı istekler için teklif aç.")
     offer_many.add_argument("--cert", type=Path, required=True)
     offer_many.add_argument("--tls-key", type=Path, required=True)
     offer_many.add_argument("--offer-seconds", type=number(10, 300), default=180)
