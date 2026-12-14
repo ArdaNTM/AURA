@@ -35,11 +35,33 @@ ARM64 donanım ve hizmet kabulü yoktur.
    bir kopyayı ayrı yerde sakla. Ocak 12 promosyon bitişi ücretsiz kotayla aynı
    şey değil; bu planı doğrulamak için promosyona güvenme.
 
+### Salt okunur tenancy ön kontrolü (Owner)
+
+Önceden yapılandırılmış, kapsamı salt okuma olan OCI CLI profiliyle:
+
+```bash
+python3 tenancy_preflight.py --profile "$READ_ONLY_PROFILE" \
+  --tenancy-ocid "$TENANCY_OCID" --compartment-ocid "$COMPARTMENT_OCID" \
+  --availability-domain "$AVAILABILITY_DOMAIN"
+```
+
+Araç Frankfurt ana bölgesini, tenancy kökü ve alt compartment'larındaki A1
+ve boot/block diskleri, seçili AD'de servis kotasını ve tenant genelinde
+tamamlanmış UTC günlerinin toplu maliyetini okur. OCI Usage API sorgusunun
+salt okunur sonucu fatura veya rezervasyon değildir. Özel kullanıcı verisi,
+anahtarlar, kaynak kimlikleri ve ham billing kayıtları çıktıya yazılmaz.
+Çıkış 2 eksik/başarısız okuma, 3 disk/A1 kotası/kanıt incelemesi gerektiği
+anlamına gelir. Çıkış 0 bile geçmiş ay içi A1 kullanımı, eksik IAM görüşü,
+bölgesel fiziksel kapasite, ağ/yedekleme ücretleri veya promosyon tüketimi
+için garanti değildir. Kimlik yetkilendirmesi eksikse Apply yapma.
+[OCI kota dokümanı](https://docs.oracle.com/en-us/iaas/Content/General/service-limits/overview.htm)
+ve [Cost Analysis](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm).
+
 ## 2. Oracle Resource Manager: Plan, sonra dur
 
 1. Önceden oluşturduğun AURA compartment'ını seç. Frankfurt Console →
    **Developer Services → Resource Manager → Stacks → Create stack**.
-   **My configuration / ZIP file** seç; Terraform sürümü **1.5.x**, çalışma
+   **My configuration / ZIP file** seç; Terraform sürümü **1.5.x** ve pakette kilitli Oracle OCI sağlayıcısı **6.35.0**, çalışma
    klasörü ZIP kökü. ZIP içinde kullanıcı sırrı, özel anahtar veya tfstate yok.
 2. `compartment_ocid`, Frankfurt `availability_domain` (tenancy önekli tam
    dize) ve kendi Ed25519 **açık** anahtarını `ssh_authorized_key` olarak
@@ -61,13 +83,19 @@ ARM64 donanım ve hizmet kabulü yoktur.
    umask 077
    oci resource-manager job get-job-tf-plan --region eu-frankfurt-1 \
      --job-id "$PLAN_JOB_OCID" --file tfplan.json --tf-plan-format JSON
-   python3 review_plan.py tfplan.json
+   # Beklenen değerler Plan'dan okunmaz; bağımsız Owner kayıtlarından gelir.
+   SSH_FP="$(ssh-keygen -lf "$OWNER_PUBKEY" -E sha256 | awk 'NR==1 {print $2}')"
+   python3 review_plan.py tfplan.json --compartment-ocid "$COMPARTMENT_OCID" \
+     --availability-domain "$AVAILABILITY_DOMAIN" --ssh-key-fingerprint "$SSH_FP"
    # Plan SSH açık olarak oluşturulduysa aynı komuta şunu ekle:
    # --ssh-source 203.0.113.42/32  (örnek; kendi onayladığın adresi gir)
    ```
 
    Bu kontrol ilk kurulum içindir, sonraki değişiklik planlarını onaylamaz.
-   JSON, aynı başarıyla bitmiş Plan işinden gelmeli. SSH/443 ile ilgili
+   JSON, aynı başarıyla bitmiş Plan işinden gelmeli. Checker, bekleyen yeni
+   kaynak referanslarında Terraform'un JSON'da yayımladığı bağımlılıkları
+   doğrular. Bu, değiştirilmiş bir stack'in kimlik doğrulaması değildir;
+   yüklenen ZIP'in doğrulanmış SHA-256 ile eşleşmesini de kontrol et. SSH/443 ile ilgili
    değişiklikler için yeni bir Plan ve Owner incelemesi gerekir.
 
 ## 3. Apply sonrası ayrı kabul
@@ -100,3 +128,7 @@ ve onayla geç.
 Uygulama adımları: [FRANKFURT-APP.tr.md](FRANKFURT-APP.tr.md). Paketteki
 `aura-a1-pg-vault.sh` yalnız bağlı kalıcı diskte çalışır ve şifreli yedekten
 ayrı bir prova DB'sine geri yükleme yapar; veri tabanı veya servis kurmaz.
+
+İlk ve geri alınabilir SSH: [ssh/README.tr.md](ssh/README.tr.md).
+Owner onaylı ARM64 host denetleyicisi: [FRANKFURT-HOST-CONTROLLER.tr.md](FRANKFURT-HOST-CONTROLLER.tr.md).
+Şifreli, sunucudan ayrı yedek adımları: [OFF-INSTANCE-BACKUP.tr.md](OFF-INSTANCE-BACKUP.tr.md).

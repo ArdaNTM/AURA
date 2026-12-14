@@ -1,0 +1,25 @@
+#!/usr/bin/python3 -I
+"""Fixed OpenSSH remote command for the dedicated AURA observer account."""
+import os
+import subprocess
+import sys
+
+def main():
+    if os.geteuid() == 0 or len(sys.argv) != 1 or os.environ.get("SSH_ORIGINAL_COMMAND") != "health":
+        print("Erişim reddedildi. İzin verilen komut: health.", file=sys.stderr)
+        return 2
+    try:
+        # Never pass remote arguments, user environment, or journal data through.
+        status = subprocess.run(
+            ["/usr/bin/systemctl", "--system", "--quiet", "is-active", "aura-core-a1.service"],
+            env={"PATH": "/usr/bin:/bin", "LANG": "C", "SYSTEMD_PAGER": "cat"},
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=3, check=False,
+        ).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        status = -1
+    print("AURA etkin." if status == 0 else "AURA etkinliği doğrulanamadı.")
+    return 0 if status == 0 else 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())

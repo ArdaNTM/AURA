@@ -1,0 +1,36 @@
+name: AURA Oracle PostgreSQL vault integration
+on:
+  pull_request:
+    paths:
+      - infrastructure/oracle/always-free/aura-a1-pg-vault*.sh
+      - infrastructure/oracle/always-free/aura-a1-pg-export.sh
+      - .github/workflows/aura-oci-pg-vault-integration.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pg-vault:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare disposable PostgreSQL image
+        run: |
+          docker build --pull --tag aura-pg-vault-ci - <<'DOCKER'
+          FROM postgres:16-bookworm
+          RUN apt-get update && apt-get install -y --no-install-recommends age util-linux && rm -rf /var/lib/apt/lists/*
+          USER postgres
+          DOCKER
+      - name: Test real encrypted backup and isolated restore
+        run: |
+          uid=$(docker run --rm --network none --entrypoint id aura-pg-vault-ci -u)
+          gid=$(docker run --rm --network none --entrypoint id aura-pg-vault-ci -g)
+          docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges \
+            --tmpfs "/tmp:rw,noexec,nosuid,nodev,mode=0700,uid=$uid,gid=$gid,size=128m" \
+            --tmpfs "/var/lib/aura:rw,noexec,nosuid,nodev,mode=0700,uid=$uid,gid=$gid,size=32m" \
+            --tmpfs "/var/run/postgresql:rw,noexec,nosuid,nodev,mode=0700,uid=$uid,gid=$gid,size=1m" \
+            --mount "type=bind,source=$PWD/infrastructure/oracle/always-free,target=/test,readonly" \
+            --entrypoint /bin/bash aura-pg-vault-ci /test/aura-a1-pg-vault-integration.sh
