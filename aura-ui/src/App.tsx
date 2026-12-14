@@ -266,6 +266,7 @@ export default function App() {
 
   const [assistantDirective, setAssistantDirective] =
     useState("");
+  const shortReviewedReplyId = useRef<string | null>(null);
 
   const [assistantRequestId, setAssistantRequestId] =
     useState(0);
@@ -818,6 +819,33 @@ export default function App() {
     setVoiceReview(null);
   }
 
+  function sendShortVoiceReview(reviewed: ReviewedTranscript) {
+    const text = reviewed.text.trim();
+    if (voiceReview !== reviewed || command.trim() || blocked || executionRef.current ||
+        !speechEnabled || !text || text.length > 500) return;
+    const explicitlySentAt = performance.now();
+    const replyId = makeId();
+    activeReplyId.current = replyId;
+    modelTextTiming.current = beginModelTextTiming(replyId, explicitlySentAt);
+    setLastModelTextMs(undefined);
+    replay.stop();
+    setError(null);
+    setPlan([]);
+    setTaskId(null);
+    setResearchOutput(null);
+    setAssistantHistory([]);
+    shortReviewedReplyId.current = replyId;
+    setChatHistory(current => [...current,
+      { id: makeId(), role: "user" as const, content: text },
+      { id: replyId, role: "assistant" as const, content: "", source: "Ollama · kısa sesli yanıt" },
+    ].slice(-40));
+    setSessionState("processing");
+    setAssistantDirective(text);
+    setAssistantRequestId(current => current + 1);
+    setLastVoiceTiming(finishReview(reviewed.timing, explicitlySentAt));
+    setVoiceReview(null);
+  }
+
   function correctVoiceReview(reviewed: ReviewedTranscript, corrected: ReviewedTranscript) {
     if (blocked) return;
     setVoiceReview(current => current === reviewed ? corrected : current);
@@ -913,7 +941,7 @@ export default function App() {
           {replay.kind === "response" && replay.message && <span role={replay.state === "error" ? "alert" : "status"} className="text-xs">{replay.message}</span>}
         </div></details>}
         {voiceReview && <VoiceTranscriptReview pending={voiceReview} hasDraft={Boolean(command.trim())} blocked={blocked}
-          onSend={sendVoiceReview} onEdit={correctVoiceReview} onInsert={insertVoiceReview} onDiscard={discardVoiceReview} onShortcut={applyVoiceHudShortcut}
+          onSend={sendVoiceReview} onSendShort={speechEnabled ? sendShortVoiceReview : undefined} onEdit={correctVoiceReview} onInsert={insertVoiceReview} onDiscard={discardVoiceReview} onShortcut={applyVoiceHudShortcut}
           playback={{ allowed: canReplay && !announcements.playing, active: replay.active,
             transcriptActive: replay.active && replay.kind === "transcript",
             message: replay.kind === "transcript" ? replay.message : "", error: replay.state === "error",
@@ -1043,6 +1071,6 @@ export default function App() {
         </section><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
       }} />
     </div>
-    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speakInOrder} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} replyId={activeReplyId.current} onDelta={handleAssistantDelta} onTurnEnd={handleAssistantTurnEnd} />
+    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speakInOrder} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} shortReviewed={activeReplyId.current !== null && activeReplyId.current === shortReviewedReplyId.current} history={assistantHistory} replyId={activeReplyId.current} onDelta={handleAssistantDelta} onTurnEnd={handleAssistantTurnEnd} />
   </>;
 }

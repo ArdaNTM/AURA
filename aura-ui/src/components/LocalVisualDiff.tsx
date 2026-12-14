@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { readLocalOcrImage } from "../vision/localOcrImage";
-import { compareAlignedPixels, makeChangedPixelLayer, DIFF_SIDE_LIMIT, validateDiffRegion, type DiffRect } from "../vision/localVisualDiff";
+import { compareAlignedPixels, makeChangedPixelLayer, makeVisualReviewReport, DIFF_SIDE_LIMIT, validateDiffRegion, type DiffRect } from "../vision/localVisualDiff";
 
 type Side = "before" | "after";
 const labels = { before: "Önceki görsel", after: "Sonraki görsel" };
@@ -180,6 +180,18 @@ export default function LocalVisualDiff() {
           if (event.nativeEvent.isTrusted && document.visibilityState === "visible")
             setLayer(makeChangedPixelLayer(result));
         }}>Değişen pikselleri ayır</button>}
+        <button className="astral-pill" type="button" onClick={event => {
+          if (!event.nativeEvent.isTrusted || document.visibilityState !== "visible") return;
+          const report = makeVisualReviewReport(result, rect, threshold);
+          const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2) + "\n"], {
+            type: "application/json",
+          }));
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "aura-gorsel-inceleme.json";
+          try { link.click(); } finally { window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+        }}>Yerel inceleme raporunu indir (JSON)</button>
+        <p>Rapor, en çok değişen 64 piksel boyutlu alanları sıraya dizer; görselleri veya dosya adlarını içermez.</p>
         {layer && <PixelCanvas label="Yalnız değişen pikseller (saydam katman)" pixels={layer} width={rect.width} height={rect.height} alpha />}
         <div className="grid gap-2 md:grid-cols-3">
           <PixelCanvas label="Önceki bölge" pixels={result.beforeCrop} width={rect.width} height={rect.height} />

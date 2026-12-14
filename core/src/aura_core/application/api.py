@@ -77,7 +77,7 @@ from aura_core.application.system_telemetry import SystemTelemetry
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
-from aura_core.contracts.messages import InferenceRequest, InferenceResponse
+from aura_core.contracts.messages import InferenceRequest, InferenceResponse, Message
 from aura_core.contracts.ui import UIContractResponse
 from aura_core.kernel.permissions import AuthorizationDecision, AuthorizationLevel, AuthorizationRequest, RiskLevel
 from aura_core.kernel.events import KernelEvent
@@ -332,6 +332,10 @@ class AssistantRespondRequest(BaseModel):
 
     research_output: object | None = None
     history: list[AssistantHistoryMessage] = Field(default_factory=list, max_length=8)
+
+
+class AssistantStreamRequest(AssistantRespondRequest):
+    reply_style: Literal["reviewed_short"] | None = None
 
 
 class CapabilityEvidencePayload(BaseModel):
@@ -2022,14 +2026,21 @@ def create_api(
 
     @app.post("/api/assistant/respond/stream")
     async def assistant_respond_stream(
-        request: AssistantRespondRequest,
+        request: AssistantStreamRequest,
         http_request: Request,
         principal_id: str = Depends(authenticated_principal),
     ) -> StreamingResponse:
         """Authenticated incremental NDJSON; never exposes thought traces or tools."""
-        control = await _continuous_control_reply(request, http_request, principal_id)
+        short = request.reply_style == "reviewed_short"
+        if short:
+            require_local_client(http_request)
+            if principal_id != "local_owner":
+                raise HTTPException(status_code=403, detail="Local Owner preview required")
+            if request.history or request.research_output is not None or not 1 <= len(request.message.strip()) <= 500:
+                raise HTTPException(status_code=422, detail="Kısa yanıt yalnızca tek bir kısa metin kabul eder.")
+        control = None if short else await _continuous_control_reply(request, http_request, principal_id)
         model = config.model
-        if control is None:
+        if control is None and not short:
             control = _local_clock_reply(request, http_request, principal_id)
             if control is not None:
                 model = "aura-local-clock"
@@ -2043,9 +2054,25 @@ def create_api(
                 control_stream(), media_type="application/x-ndjson",
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
-        prepared, memory_enabled, request_id = await _prepare_assistant_inference(
-            request, http_request, principal_id
-        )
+        if short:
+            from aura_core.application.device_conversation import _STATIC_PROMPT, _VOICE_INSTRUCTION, _VOICE_TOKENS
+
+            app.state.last_user_activity = time.monotonic()
+            prepared = InferenceRequest(
+                model=model, temperature=0.3,
+                max_tokens=min(config.max_tokens or _VOICE_TOKENS, _VOICE_TOKENS),
+                short_spoken_reply=True,
+                messages=[
+                    Message(role="system", content=_STATIC_PROMPT + _VOICE_INSTRUCTION),
+                    Message(role="user", content=request.message.strip()),
+                ],
+            )
+            memory_enabled = False
+            request_id = getattr(http_request.state, "request_id", "local-request")
+        else:
+            prepared, memory_enabled, request_id = await _prepare_assistant_inference(
+                request, http_request, principal_id
+            )
         gate = getattr(app.state, "assistant_stream_gate", None)
         if gate is None:
             gate = asyncio.Semaphore(2)

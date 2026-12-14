@@ -241,6 +241,25 @@ def export_workspace(source: Path, workspace: Path, draft: Path, *,
             "patch_sha256": hashlib.sha256(patch.encode("utf-8")).hexdigest(), "patch": patch}
 
 
+def export_source_pair(source: Path, workspace: Path, draft: Path, *,
+                       expected_base: str, expected_id: str, expected_tree: str) -> dict:
+    """Emit the two exact versions of the reviewed target for an offline comparison."""
+    _, target, patch, before, after = _verified_staged_patch(
+        source, workspace, draft, expected_base=expected_base, expected_id=expected_id,
+        expected_tree=expected_tree,
+    )
+
+    def snapshot(content: str) -> dict[str, str | int]:
+        raw = content.encode("utf-8")
+        return {"utf8_bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                "text": content}
+
+    return {"version": 1, "status": "source_pair_review_only", "target": target,
+            "base_commit": expected_base, "draft_id": expected_id, "staged_tree": expected_tree,
+            "patch_sha256": hashlib.sha256(patch.encode("utf-8")).hexdigest(),
+            "before": snapshot(before), "after": snapshot(after)}
+
+
 def inspect_workspace(source: Path, workspace: Path, draft: Path, *,
                       expected_base: str, expected_id: str, expected_tree: str) -> dict:
     """Compare top-level Python definitions without importing either revision."""
@@ -403,6 +422,8 @@ def main() -> int:
     mode.add_argument("--rollback-checkout", type=Path, help="Reverse the exact approved stage in a disposable clone")
     mode.add_argument("--export-checkout", type=Path,
                       help="Print portable review-only JSON from the exact staged clone")
+    mode.add_argument("--export-source-pair", type=Path,
+                      help="Print both exact versions of the one reviewed target as local JSON")
     mode.add_argument("--inspect-checkout", type=Path, help="Compare verified Python syntax without importing code")
     mode.add_argument("--check-checkout", type=Path, help="Run fixed static checks without executing candidate code")
     opinion = parser.add_mutually_exclusive_group()
@@ -420,6 +441,14 @@ def main() -> int:
     args = parser.parse_args()
     if (args.record_review_disposition or args.compare_review_disposition or args.compare_review_handoff) and args.export_checkout is None:
         parser.error("Review comparison or disposition requires --export-checkout")
+    if args.export_source_pair is not None:
+        if not args.expected_staged_tree:
+            parser.error("--export-source-pair requires --expected-staged-tree")
+        pair = export_source_pair(Path(__file__).resolve().parents[2], args.export_source_pair, args.draft,
+                                  expected_base=args.expected_base, expected_id=args.approve_draft_id,
+                                  expected_tree=args.expected_staged_tree)
+        print(json.dumps(pair, ensure_ascii=True, sort_keys=True))
+        return 0
     if args.check_checkout is not None:
         if not args.expected_staged_tree:
             parser.error("--check-checkout requires --expected-staged-tree")

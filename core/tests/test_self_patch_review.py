@@ -199,6 +199,20 @@ def test_stage_operator_applies_only_to_separate_clean_branch(review, tmp_path):
                          json.dumps({**handoff, "patch": handoff["patch"].replace("+", "-", 1)}).encode("ascii")):
             with pytest.raises(PatchRejected, match="Handoff"):
                 module.compare_handoff(handoff, rejected)
+        pair = module.export_source_pair(isolated, made, draft, **rollback)
+        assert pair["status"] == "source_pair_review_only"
+        assert pair["staged_tree"] == proof["staged_tree"]
+        assert pair["patch_sha256"] == handoff["patch_sha256"]
+        assert pair["target"] == REL
+        assert pair["before"]["text"] == SOURCE
+        assert pair["after"]["text"] == SOURCE.replace(RESPONSE["old"], RESPONSE["new"])
+        for side in ("before", "after"):
+            data = pair[side]["text"].encode("utf-8")
+            assert pair[side]["utf8_bytes"] == len(data)
+            assert pair[side]["sha256"] == __import__("hashlib").sha256(data).hexdigest()
+        assert str(made) not in str(pair)
+        with pytest.raises(PatchRejected, match="receipt"):
+            module.export_source_pair(isolated, made, draft, **{**rollback, "expected_tree": "0" * 40})
         checks = module.check_workspace(isolated, made, draft, **rollback)
         assert checks["status"] == "static_checks_only"
         assert checks["compiles_without_execution"] is True

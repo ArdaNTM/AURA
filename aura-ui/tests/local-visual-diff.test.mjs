@@ -44,3 +44,22 @@ test("isolates changed pixels into an exact, transparent overlay without changin
   assert.deepEqual([...makeChangedPixelLayer(diff)], [0, 0, 0, 0, 42, 180, 42, 255, 0, 0, 0, 0]);
   assert.deepEqual([...b.data], [255, 10, 0, 255, 42, 180, 42, 255, 1, 2, 3, 255]);
 });
+
+test("exports an inert review report with ranked and clipped hotspots in source coordinates", async () => {
+  const { makeVisualReviewReport } = await import("../src/vision/localVisualDiff.ts");
+  const width = 70, height = 68;
+  const image = () => ({width, height, data: new Uint8ClampedArray(width * height * 4)});
+  const before = image(), after = image();
+  const region = { x: 2, y: 1, width: 66, height: 66 };
+  for (const [x, y, d] of [[2, 1, 200], [66, 65, 50], [67, 66, 50], [65, 66, 3], [0, 0, 255]])
+    after.data[(y * width + x) * 4] = d;
+  const report = makeVisualReviewReport(compareAlignedPixels(before, after, region, 10), region, 10);
+  assert.deepEqual(JSON.parse(JSON.stringify(report)), {
+    format: "aura.visual-review.v1", region, threshold: 10, changedPixels: 3, totalPixels: 4356,
+    peakRgbDelta: 200, meanMaxRgbDelta: 303 / 4356, changeBounds: region, hotspotTileSize: 64,
+    hotspots: [
+      { x: 66, y: 65, width: 2, height: 2, changedPixels: 2 },
+      { x: 2, y: 1, width: 64, height: 64, changedPixels: 1 },
+    ],
+  });
+});

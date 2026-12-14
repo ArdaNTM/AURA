@@ -19,6 +19,7 @@ class InferenceRequest(BaseModel):
     messages: list[Message] = Field(min_length=1)
     model: str = Field(min_length=1)
     temperature: float = Field(default=0.7, ge=0.0, le=2.0)
+    short_spoken_reply: bool = Field(default=False, exclude=True)
     max_tokens: int | None = Field(default=None, ge=1)
 
 

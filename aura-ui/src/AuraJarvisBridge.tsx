@@ -56,6 +56,7 @@ type AuraJarvisBridgeProps = {
   speakThroughSession?: (segments: AsyncIterable<string>, signal: AbortSignal) => Promise<boolean>;
   sessionActive?: boolean;
   enableSpeech?: boolean;
+  shortReviewed?: boolean;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
   onDelta?: (delta: string, replyId: string | null) => void;
   onTurnEnd?: (replyId: string, outcome: ModelTurnOutcome) => void;
@@ -71,13 +72,14 @@ export default function AuraJarvisBridge({
   sessionActive = false,
   enableSpeech = false,
   history = [],
+  shortReviewed = false,
   onDelta,
   onTurnEnd,
 }: AuraJarvisBridgeProps) {
-  const latest = useRef({ directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta, replyId, onTurnEnd });
-  latest.current = { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta, replyId, onTurnEnd };
+  const latest = useRef({ directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, history, onDelta, replyId, onTurnEnd });
+  latest.current = { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, history, onDelta, replyId, onTurnEnd };
   useEffect(() => {
-    const { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta, replyId, onTurnEnd } = latest.current;
+    const { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, shortReviewed, history, onDelta, replyId, onTurnEnd } = latest.current;
     if (requestId <= 0 || !directive?.trim()) return;
 
     const abort = new AbortController();
@@ -135,22 +137,24 @@ export default function AuraJarvisBridge({
               stopSpeech();
             })
           : undefined;
+        let shortSpeech = "";
         const accept = (delta: string) => {
           if (cancelled || !delta) return;
           if (delta.trim()) inferred = true;
           onDelta?.(delta, replyId);
-          if (speaking) queue.push(delta);
+          if (speaking && shortReviewed) shortSpeech += delta;
+          else if (speaking) queue.push(delta);
         };
-        let legacy = !enableSpeech;
+        let legacy = !enableSpeech && !shortReviewed;
         let truncated = false;
         if (!legacy) {
           try {
-            const terminal = await streamAssistantResponse(directive.trim(), researchOutput, accept, abort.signal, history);
-            truncated = terminal.finish_reason === "length";
+            const terminal = await streamAssistantResponse(directive.trim(), researchOutput, accept, abort.signal, history, shortReviewed);
+            truncated = shortReviewed ? terminal.finish_reason !== "stop" : terminal.finish_reason === "length";
           } catch (error) {
             // Old Core can lack the streaming route. Never retry a rejected
             // model request or replay a turn after receiving any content.
-            if (!cancelled && !inferred && error instanceof AuraApiError && [404, 405].includes(error.status)) {
+            if (!shortReviewed && !cancelled && !inferred && error instanceof AuraApiError && [404, 405].includes(error.status)) {
               legacy = true;
             } else {
               throw error;
@@ -167,8 +171,9 @@ export default function AuraJarvisBridge({
           accept(result.assistant_reply ?? "");
         }
         if (cancelled) return;
-        const limitMessage = "Model yanıtı token sınırında kesildi. AURA_MAX_TOKENS değerini artırın.";
+        const limitMessage = shortReviewed ? "Kısa yanıt yarıda kaldı. İstersen metni normal yanıt için yeniden gönder." : "Model yanıtı token sınırında kesildi. AURA_MAX_TOKENS değerini artırın.";
         if (!inferred) throw new Error(truncated ? limitMessage : "Yerel model boş yanıt üretti.");
+        if (!truncated && shortSpeech) queue.push(shortSpeech);
         queue.finish({ truncated });
         await speaking;
         if (truncated) throw new Error(limitMessage);

@@ -15,11 +15,12 @@ const SHORTCUT_LABELS = {
   hud: "Ana ekrana dön",
 };
 
-export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSend, onEdit, onInsert, onDiscard, onShortcut, playback }: {
+export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSend, onSendShort, onEdit, onInsert, onDiscard, onShortcut, playback }: {
   pending: ReviewedTranscript;
   hasDraft: boolean;
   blocked: boolean;
   onSend: (reviewed: ReviewedTranscript) => void;
+  onSendShort?: (reviewed: ReviewedTranscript) => void;
   onEdit: (reviewed: ReviewedTranscript, corrected: ReviewedTranscript) => void;
   onInsert: () => void;
   onDiscard: () => void;
@@ -74,6 +75,10 @@ export default function VoiceTranscriptReview({ pending, hasDraft, blocked, onSe
         <div className="astral-chips">
           {!hasDraft && <button type="button" className="astral-pill" disabled={blocked}
             onClick={() => onSend(pending)}>Bu metni gönder</button>}
+          {!hasDraft && onSendShort && pending.text.trim().length <= 500 && <button type="button"
+            className="astral-pill" disabled={blocked}
+            title="Yalnız bu metne kısa cevap verir; görev başlatmaz ve hafıza kullanmaz."
+            onClick={event => { if (event.nativeEvent.isTrusted) onSendShort(pending); }}>Kısa sesli yanıt iste</button>}
           <button ref={editButton} type="button" className="astral-pill" disabled={blocked}
             onClick={() => setEdit(pending.text)}>Ses metnini düzelt</button>
           {wasCorrected && <button type="button" className="astral-pill" disabled={blocked}

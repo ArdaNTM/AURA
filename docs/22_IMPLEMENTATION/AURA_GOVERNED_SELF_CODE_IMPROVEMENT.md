@@ -365,3 +365,12 @@ Use `--plan-rollback-checkout` with the same exact base, draft, and staged-tree
 pins to check reverse applicability before deciding whether to roll back.
 This runs only a Git check, returns the current and would-be restored file
 digests, and does not change staged or working bytes, or authorize rollback.
+
+For a local full-context side-by-side review, replace `--export-checkout` with
+`--export-source-pair` and provide the same workspace path and exact reviewed
+identities. The command prints only the verified target's base and staged text
+as JSON, with separate UTF-8 byte lengths and SHA-256 digests. This is useful
+when three lines of diff context do not show enough of the surrounding code.
+Keep this output private by default: it contains the whole reviewed source
+file, not just the changed lines. The command does not create a file, run the
+candidate, issue an approval, or change the staged contents.

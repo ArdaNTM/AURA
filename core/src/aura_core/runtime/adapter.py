@@ -66,6 +66,9 @@ class AdapterBackend(InferenceBackend):
             payload["think"] = False
             payload["keep_alive"] = "10m"
 
+        if request.short_spoken_reply:
+            payload["think"] = False
+
         payload["options"] = options
 
         return payload

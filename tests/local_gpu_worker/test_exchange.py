@@ -774,6 +774,53 @@ class LocalHttpsWorker(unittest.TestCase):
             linked_review = json.loads((linked_output / "follow-up.json").read_bytes())
             self.assertEqual(linked_review["completion_receipt_sha256"], completed["receipt_sha256"])
             self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
+            delivery = controller / "selected-worker-results.json"
+            collect_partition = ["collect-partition-results", "--controller-plan", controller / plan.name,
+                                 "--plan-sha256", data["plan_sha256"], "--partition", index,
+                                 "--partition-sha256", placed["partition_sha256"],
+                                 "--output", delivery, "--include-result", approvals[1]]
+            run(*collect_partition, "--include-result", approvals[1], code=2)
+            wrong_pin = approvals[0].split(":")[0] + ":" + "f" * 64
+            run(*collect_partition, "--include-result", wrong_pin, code=2)
+            misdirected = collect_partition.copy()
+            misdirected[misdirected.index(delivery)] = root / delivery.name
+            run(*misdirected, code=2)
+            self.assertFalse((root / delivery.name).exists())
+            receipt.unlink()
+            run(*collect_partition, "--include-result", approvals[0], code=2)
+            receipt.write_bytes(saved_receipt)
+            receipt.chmod(0o600)
+            moved = controller / "task-0"
+            fd = os.open(moved, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                run(*collect_partition, "--include-result", approvals[0], code=2)
+            finally:
+                os.close(fd)
+            self.assertFalse(delivery.exists())
+
+            partial = controller / "only-selected-worker.json"
+            subset = collect_partition.copy()
+            subset[subset.index(delivery)] = partial
+            run(*subset)
+            self.assertEqual(len(json.loads(partial.read_bytes())["results"]), 1)
+
+            collection = run(*collect_partition, "--include-result", approvals[0])
+            self.assertNotIn(ANSWER, collection.stdout + collection.stderr)
+            manifest = json.loads(collection.stdout)
+            self.assertEqual(manifest["authorization"], "none")
+            self.assertEqual(manifest["result_count"], 2)
+            self.assertEqual(delivery.stat().st_mode & 0o777, 0o600)
+            value = delivery.read_bytes()
+            self.assertEqual(hashlib.sha256(value).hexdigest(), manifest["report_sha256"])
+            records = json.loads(value)["results"]
+            self.assertEqual([x["worker"] for x in records], ["worker-1", "worker-0"])
+            self.assertEqual([x["reply"]["text"] for x in records], [ANSWER, ANSWER])
+            self.assertEqual([x["result_sha256"] for x in records],
+                             [x.split(":")[1] for x in reversed(approvals)])
+            run(*collect_partition, "--include-result", approvals[0], code=2)
+            self.assertEqual(delivery.read_bytes(), value)
+            self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
             output = partition_output  # The separately authorized TLS follow-up uses this exact request.
 
             # Only a new explicit offer and pull with the NEW request digest

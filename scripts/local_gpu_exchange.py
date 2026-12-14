@@ -1320,10 +1320,44 @@ def prepare_partition_follow_up(args):
         require(receipt_sha is None, "Tamamlanma özeti yalnız istek seçimiyle kullanılır.")
     require(2 <= len(selected) <= 3,
             "Bölümlü takip 2–3 ayrı işçiden birer sonuç gerektirir.")
+    def publish(replies, sources):
+        return write_follow_up(parent, output, args.operation, [reply["text"] for reply in replies], {
+            "schema": "aura.local-gpu-partition-follow-up.v1", "operation": args.operation,
+            "source_plan_sha256": args.plan_sha256, "partition_sha256": args.partition_sha256,
+            "sources": sources,
+            **({"completion_receipt_sha256": receipt_sha} if receipt_sha else {}),
+        })
+
+    return with_partition_results(partitions, selected, publish, distinct_workers=True)
+
+
+def collect_partition_results(args):
+    """Produce a private human-readable delivery of an approved cross-worker subset."""
+    parent, partitions = read_partition(args)
+    output = args.output.absolute()
+    require(output.parent == parent and output.suffix == ".json" and BATCH_NAME.fullmatch(output.name),
+            "Teslim raporu koordinatör planıyla aynı özel dizinde yeni bir JSON dosyası olmalı.")
+    require(1 <= len(args.include_result) <= 8, "Teslim için 1–8 sonuç özeti seç.")
+
+    def publish(replies, sources):
+        report = {"schema": "aura.local-gpu-partition-collected-results.v1",
+                  "plan_sha256": args.plan_sha256, "partition_sha256": args.partition_sha256,
+                  "authorization": "none",
+                  "results": [{**source, "reply": reply} for source, reply in zip(sources, replies, strict=True)]}
+        with directory(parent) as fd:
+            receipt = write_once(fd, output.name, report)
+        return {"status": "private_partition_report_written", "report_sha256": receipt,
+                "result_count": len(sources), "authorization": "none"}
+
+    return with_partition_results(partitions, args.include_result, publish)
+
+
+def with_partition_results(partitions, selected, publish, *, distinct_workers=False):
+    """Keep acknowledged, exact-result evidence locked until private publication."""
     by_pin = {worker.request_sha256: (name, shard, status, controller, worker)
               for name, shard, status, rows in partitions for controller, worker in rows}
-    seen, directories = set(), set()
-    texts, sources = [], []
+    seen_requests, seen_workers, directories = set(), set(), set()
+    replies, sources = [], []
     with ExitStack() as locks:
         def locked(path):
             fd = locks.enter_context(directory(path))
@@ -1334,17 +1368,19 @@ def prepare_partition_follow_up(args):
             try:
                 fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
             except BlockingIOError:
-                raise WorkerError("Seçilen iş kullanımda; takip işi hazırlanmadı.") from None
+                raise WorkerError("Seçilen iş kullanımda; çıktı yazılmadı.") from None
             return fd
 
         for item in selected:
             request, sep, result = item.partition(":")
-            require(sep and batch_pin(request) in by_pin, "Sonuç onaylı bölümde yer almalı.")
+            require(sep and batch_pin(request) in by_pin and request not in seen_requests,
+                    "Her sonuç onaylı bölümdeki ayrı bir istekten gelmeli.")
             result = batch_pin(result)
             name, shard, status, controller, worker = by_pin[request]
-            require(name not in seen and status == "verified",
-                    "Her seçili kaynak ayrı ve yerelde doğrulanmış bir işçiden gelmeli.")
-            seen.add(name)
+            require(status == "verified" and (not distinct_workers or name not in seen_workers),
+                    "Seçilen işçi yerelde doğrulanmalı; takip kaynakları ayrı işçilerden gelmeli.")
+            seen_requests.add(request)
+            seen_workers.add(name)
 
             cfd, wfd = locked(controller.directory), locked(worker.directory)
             ctl = controller_evidence(cfd, controller)
@@ -1356,16 +1392,11 @@ def prepare_partition_follow_up(args):
             raw = read_at(cfd, RESULT, LIMIT)
             require(hmac.compare_digest(digest(raw), result), "Seçilen sonuç değişti.")
             reply = check_result(raw, controller)["reply"]
-            require(reply["finish_reason"] == "stop", "Kesilmiş sonuç takip işinde kullanılamaz.")
-            texts.append(reply["text"])
+            require(reply["finish_reason"] == "stop", "Kesilmiş sonuç kullanılamaz.")
+            replies.append(reply)
             sources.append({"worker": name, "worker_plan_sha256": shard,
                             "request_sha256": request, "result_sha256": result})
-        return write_follow_up(parent, output, args.operation, texts, {
-            "schema": "aura.local-gpu-partition-follow-up.v1", "operation": args.operation,
-            "source_plan_sha256": args.plan_sha256, "partition_sha256": args.partition_sha256,
-            "sources": sources,
-            **({"completion_receipt_sha256": receipt_sha} if receipt_sha else {}),
-        })
+        return publish(replies, sources)
 
 
 def write_follow_up(parent, output, operation, texts, provenance):
@@ -1989,6 +2020,14 @@ def main():
     collect.add_argument("--require-all-selected", action="store_true",
                          help="Yalnız seçili ve kesilmemiş yanıtların tamamı hazırsa özel teslim raporu yaz.")
     collect.add_argument("--output", type=Path, required=True)
+    delivery = sub.add_parser("collect-partition-results",
+                              help="Seçilen farklı bölüm sonuçlarını özel bir teslim dosyasına yaz.")
+    delivery.add_argument("--controller-plan", type=Path, required=True)
+    delivery.add_argument("--plan-sha256", type=pin, required=True)
+    delivery.add_argument("--partition", type=Path, required=True)
+    delivery.add_argument("--partition-sha256", type=pin, required=True)
+    delivery.add_argument("--include-result", action="append", required=True, metavar="REQUEST_SHA:RESULT_SHA")
+    delivery.add_argument("--output", type=Path, required=True)
     follow = sub.add_parser("prepare-follow-up", help="Seçili sonuçlardan yeni, başlatılmamış yerel GPU işi hazırla.")
     follow.add_argument("--plan", type=Path, required=True)
     follow.add_argument("--plan-sha256", type=pin, required=True)
@@ -2094,6 +2133,9 @@ def main():
         return status
     if args.action == "collect-batch":
         sys.stdout.write(encode(collect_batch(args)).decode("utf-8"))
+        return 0
+    if args.action == "collect-partition-results":
+        sys.stdout.write(encode(collect_partition_results(args)).decode("utf-8"))
         return 0
     if args.action == "prepare-follow-up":
         sys.stdout.write(encode(prepare_follow_up(args)).decode("utf-8"))

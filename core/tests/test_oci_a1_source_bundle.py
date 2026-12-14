@@ -229,7 +229,7 @@ class A1SourceBundleTest(unittest.TestCase):
         self.assertEqual(help_run.returncode, 0, help_run.stderr)
         # Keep the exact packaged CLI contract as the supported batch commands
         # are added; older one-off commands must remain present.
-        self.assertIn(b"{prepare-batch,partition-batch,reconcile-partition,inventory-partition,plan-inventoried-placement,relocate-untouched-shard,preflight-batch-worker,batch-maintenance,pull-batch,inspect-batch,recover-batch-result,offer-batch,collect-batch,prepare-follow-up,prepare-partition-follow-up,offer,pull,inspect}", help_run.stdout)
+        self.assertIn(b"{prepare-batch,partition-batch,reconcile-partition,inventory-partition,plan-inventoried-placement,relocate-untouched-shard,preflight-batch-worker,batch-maintenance,pull-batch,inspect-batch,recover-batch-result,offer-batch,collect-batch,collect-partition-results,prepare-follow-up,prepare-partition-follow-up,offer,pull,inspect}", help_run.stdout)
 
     @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux/openssl")
     def test_trusted_launcher_verifies_and_starts_extracted_loopback_https_gateway(self):

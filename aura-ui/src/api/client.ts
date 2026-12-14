@@ -247,12 +247,14 @@ export async function streamAssistantResponse(
   onDelta: (text: string) => void,
   signal?: AbortSignal,
   history: Array<{ role: "user" | "assistant"; content: string }> = [],
+  shortReviewed = false,
 ): Promise<{ model: string; finish_reason: string }> {
   const response = await fetch(`${API_BASE}/api/assistant/respond/stream`, {
     method: "POST",
     credentials: "same-origin",
     headers: { Accept: "application/x-ndjson", "Content-Type": "application/json" },
-    body: JSON.stringify({ message, research_output: researchOutput ?? null, history }),
+    body: JSON.stringify(shortReviewed ? { message, reply_style: "reviewed_short" }
+      : { message, research_output: researchOutput ?? null, history }),
     signal,
   });
   if (!response.ok || !response.body) {

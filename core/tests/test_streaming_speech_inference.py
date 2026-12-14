@@ -240,3 +240,51 @@ def test_disconnecting_assistant_stream_closes_blocked_native_model_socket(monke
                 await asyncio.gather(task, return_exceptions=True)
 
     asyncio.run(scenario())
+
+
+def test_reviewed_short_is_explicit_owner_only_and_keeps_model(monkeypatch):
+    monkeypatch.delenv("AURA_OLLAMA_FAST_RESPONSE", raising=False)
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "0")
+    payloads = []
+
+    class Transport:
+        def post_stream_json(self, endpoint, payload, timeout):
+            payloads.append(payload)
+            yield {"message": {"content": "Elbette.", "thinking": "private"}, "done": False}
+            yield {"done": True, "done_reason": "stop"}
+
+    model = "qwen3:4b-instruct-2507-q4_K_M"
+    app = create_api(RuntimeConfig(runtime="ollama", model=model, max_tokens=256),
+                     backend_config=BackendConfig(), transport=Transport())
+    app.state.http_bearer_token = "t" * 40
+    app.state.http_principal_id = "local_owner"
+    path = "/api/assistant/respond/stream"
+    auth = {"Authorization": "Bearer " + "t" * 40}
+    body = {"message": "Merhaba", "reply_style": "reviewed_short"}
+    client = TestClient(app)
+    assert client.post(path, json=body).status_code == 401
+    app.state.http_principal_id = "local_default"
+    assert client.post(path, json=body, headers=auth).status_code == 403
+    app.state.http_principal_id = "local_owner"
+    for extra in ({"history": [{"role": "user", "content": "Geçmiş"}]},
+                  {"research_output": {"private": True}}, {"message": "x" * 501},
+                  {"message": "  "}, {"reply_style": "anything"}):
+        assert client.post(path, json=body | extra, headers=auth).status_code == 422
+    assert client.post("/api/assistant/respond", json=body, headers=auth).status_code == 422
+    assert not payloads
+    # A control-shaped string is passed only as conversation data. It cannot
+    # invoke deterministic control, tools, or an alternate model.
+    message = "AURA, dur."
+    result = client.post(path, json=body | {"message": message}, headers=auth)
+    assert result.status_code == 200 and "Elbette." in result.text
+    assert "private" not in result.text
+    assert payloads[0]["model"] == model
+    assert payloads[0]["think"] is False
+    assert payloads[0]["options"]["num_predict"] == 48
+    assert [turn["role"] for turn in payloads[0]["messages"]] == ["system", "user"]
+    assert payloads[0]["messages"][1]["content"] == message
+
+    assert client.post(path, json={"message": "Merhaba"}, headers=auth).status_code == 200
+    assert payloads[1]["model"] == model
+    assert "think" not in payloads[1]
+    assert payloads[1]["options"]["num_predict"] == 256

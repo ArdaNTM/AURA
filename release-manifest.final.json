@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T07:09:55.127687+00:00",
-  "git_commit": "a623b94bf595b31804aac4ac401e619c1235542b",
+  "generated_at": "2026-12-14T07:40:12.427282+00:00",
+  "git_commit": "5311c1f266a890d0690d911eca9986396cdaebbf",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:8acb5413b12d7fb9cdacb37dc499409529b199eefda71950591218f715f6d200",
+  "release_digest": "sha256:9ac04c10405d4f0ab5a6965c88cc91540c88fa715c523d60c75f508f42351659",
   "file_count": 744,
   "files": [
     {
@@ -126,7 +126,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "803c0b0e340d4069997752ab6e57bf606630ce92d8512d025177bd9f82456c19"
+      "sha256": "13a76a99098455ecce88188e6ca2d1d67ce87f8ec200f1de65eb05a4088bd7cd"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -138,7 +138,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "71d8dd4894aa5fd28d1a05146f432b6f327e408782ef239325789f61d35fc560"
+      "sha256": "c7c0123513a3bde1321e2c5b3191d52c58bfbf4fe17bf0e7972717aa1c3e2be1"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -158,7 +158,7 @@
     },
     {
       "path": "aura-ui/src/AuraJarvisBridge.tsx",
-      "sha256": "8f6c9a5e752904c9ddda2720196f8c7952cb748a20a1293f2f0041fb3aa9215b"
+      "sha256": "b0b602b8e691d21a98d2a341f995e43207fe03404331ebd1118c27d4c7757780"
     },
     {
       "path": "aura-ui/src/automation/diskWarning.ts",
@@ -354,7 +354,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalVisualDiff.tsx",
-      "sha256": "61a0a7a2a9df93ffe85fbaa4eeb4ad228c128b2112ca00b55103818e9d9fead7"
+      "sha256": "2a7b261443f7072996ccd899a62080f8149a9b44e6bc54b611c036a6025a6dc3"
     },
     {
       "path": "aura-ui/src/components/LocalWindowPreview.tsx",
@@ -410,7 +410,7 @@
     },
     {
       "path": "aura-ui/src/components/VoiceTranscriptReview.tsx",
-      "sha256": "6ff0a8a1274865c5ac9127d1d03b3037f3f678c6448100c1a65f95983b6788e3"
+      "sha256": "6fc129e4dc10598520f1d0b8e491c9d83f483e48bf5a566da7c4ce61272d79ed"
     },
     {
       "path": "aura-ui/src/developer/localPatchReview.ts",
@@ -658,7 +658,7 @@
     },
     {
       "path": "aura-ui/src/vision/localVisualDiff.ts",
-      "sha256": "6c7ef59b3757f6e0a521a6fee178c2a872bb3b8af9121f45312d37c1a76d701c"
+      "sha256": "9dc57075f6b36bed578df2361f0766b561b5b0e5a3d0a12fbe7435b33119bf33"
     },
     {
       "path": "aura-ui/src/vision/localWindowPreview.ts",
@@ -1086,7 +1086,7 @@
     },
     {
       "path": "core/scripts/stage_self_patch.py",
-      "sha256": "c2d4f5684f848b386b380516c1809bdd5cfe92b32993390d7d83e58f7a23c716"
+      "sha256": "0cbf336ca1c77335c74f6a0e2fb22cb3ae6cff31024df411fbe2a516f8422acb"
     },
     {
       "path": "core/scripts/start_owner_control_plane.py",
@@ -1170,7 +1170,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "ab6380d0088d6ab6638b5c34fe3e8f84a6dd46f1fc9487de0e7fc78c689f4561"
+      "sha256": "f02d1cb10f6c9c386228e49ca4cd0a4eddd7550b29e19c4108eea74f5995129f"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -1682,7 +1682,7 @@
     },
     {
       "path": "core/src/aura_core/contracts/messages.py",
-      "sha256": "26328eec6a37fa0d8f4e3728f219a6398e93a341a5f78f26b51fa350516da006"
+      "sha256": "a251ba02a7770e93da31162880853e909ed8ecd5e060a90a38b1f5b046265f59"
     },
     {
       "path": "core/src/aura_core/contracts/ui.py",
@@ -2538,7 +2538,7 @@
     },
     {
       "path": "core/src/aura_core/runtime/adapter.py",
-      "sha256": "1509e60d3572535728767fab6834e4b89001083429677cb62f0dc79a116e4011"
+      "sha256": "dc1a3ef2237770a2fde81fbf67da03060149b833227723dfc3a660538e99ec9e"
     },
     {
       "path": "core/src/aura_core/runtime/backend.py",
@@ -2802,7 +2802,7 @@
     },
     {
       "path": "core/tests/test_oci_a1_source_bundle.py",
-      "sha256": "1c9dc1990bc41f995f9f23e361bd1861c7a421b53c6a12729cbac1782429a096"
+      "sha256": "98358aa08382194dcbce87af5c4ee4ef0b5bf11236e05090911218e0fb1810ca"
     },
     {
       "path": "core/tests/test_oci_a1_state.py",
@@ -2838,7 +2838,7 @@
     },
     {
       "path": "core/tests/test_self_patch_review.py",
-      "sha256": "28f692a7cb3ce76cc9d1f0110dda4d9038585b7206c25f6c0030fdfbe00225e9"
+      "sha256": "a9dea43b23ebf1e3f326ed7889db50d717989ea75b72256748fa55b25f82332e"
     },
     {
       "path": "core/tests/test_startup_responsiveness.py",
@@ -2854,7 +2854,7 @@
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_GOVERNED_SELF_CODE_IMPROVEMENT.md",
-      "sha256": "e667fb3df55e255a92cb4cca14b3dd4e6e1902c72c05d9d018eb81833167ccd6"
+      "sha256": "bbde8705bb988f8ffb11d8a395f9e26357307cf34ad3606567a0d6d723caee05"
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_JARVIS_LOCAL_SUBSYSTEMS.md",
@@ -2942,7 +2942,7 @@
     },
     {
       "path": "scripts/local_gpu_exchange.py",
-      "sha256": "d60298cf9184454684cb8b7fdd0854a5f70756a33de679bc74cc5698b374ac7b"
+      "sha256": "2887344162e377fd297f6451bb31505ec5b373ccb409bdf8aa7427e7a275d9cb"
     },
     {
       "path": "scripts/local_gpu_handoff.py",

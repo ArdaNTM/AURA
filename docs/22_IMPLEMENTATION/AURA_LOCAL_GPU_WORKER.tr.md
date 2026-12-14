@@ -830,3 +830,25 @@ ve ayrı işçilerden 2–3 açık `--include-request REQUEST_SHA` seçimi kulla
 Araç tamamlanma özetini yeniden doğrular ve seçili sonuçların SHA değerlerini
 ondan alıp yazmadan önce iki tarafta tekrar kontrol eder. Yeni taslak eski
 istekleri yeniden çalıştırmaz; gönderim ayrıca onaylanır.
+
+### Birden çok işçiden seçili yanıtları teslim alma
+
+Yeni bir model çağrısı yapmadan, tamamlanan ve işçisi tarafından alındığı
+onaylanan belirli yanıtları tek bir özel JSON dosyasına al:
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py collect-partition-results \
+  --controller-plan "$CONTROLLER_PLAN" --plan-sha256 "$PLAN_SHA" \
+  --partition "$PARTITION_INDEX" --partition-sha256 "$PARTITION_SHA" \
+  --include-result "$REQUEST_A_SHA:$RESULT_A_SHA" \
+  --include-result "$REQUEST_B_SHA:$RESULT_B_SHA" \
+  --output "$(dirname "$CONTROLLER_PLAN")/selected-results.json"
+```
+
+Her seçimin sonuç özeti hem koordinatörde hem ilgili işçinin teslim
+makbuzunda eşleşmeli. Diğer isteklerin tamamlanmasını beklemek gerekmez;
+seçili sonuçlardan biri eksik, kilitli, değiştirilmiş, onaysız veya kesilmişse
+hiçbir rapor yazılmaz. Dosya özel plan dizininde yeni bir adla, 0600 kipinde
+oluşur; varsa üzerine yazılmaz. Terminale yanıt metni değil rapor özeti ve
+SHA-256 değeri çıkar. Komut iş başlatmaz, yeniden oynatmaz ve yanıtı ağa
+göndermez. JSON yanıt içeriği komut veya yetki değildir.

@@ -62,3 +62,34 @@ export function makeChangedPixelLayer(result: ReturnType<typeof compareAlignedPi
   }
   return layer;
 }
+
+// A fixed, data-only review artifact. No source names, image bytes, paths, or metadata.
+export function makeVisualReviewReport(
+  result: ReturnType<typeof compareAlignedPixels>, rect: DiffRect, threshold: number,
+) {
+  const size = 64;
+  const columns = Math.ceil(rect.width / size);
+  const rows = Math.ceil(rect.height / size);
+  const counts = new Uint32Array(columns * rows);
+  for (let y = 0; y < rect.height; y++) {
+    for (let x = 0; x < rect.width; x++) {
+      if (result.heat[(y * rect.width + x) * 4] === 255) {
+        counts[Math.floor(y / size) * columns + Math.floor(x / size)]++;
+      }
+    }
+  }
+  const hotspots = Array.from(counts, (changedPixels, i) => {
+    const x = (i % columns) * size, y = Math.floor(i / columns) * size;
+    const width = Math.min(size, rect.width - x), height = Math.min(size, rect.height - y);
+    return { x: rect.x + x, y: rect.y + y, width, height, changedPixels };
+  }).filter(tile => tile.changedPixels > 0)
+    .sort((a, b) => b.changedPixels - a.changedPixels || a.y - b.y || a.x - b.x);
+
+  return {
+    format: "aura.visual-review.v1",
+    region: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+    threshold, changedPixels: result.count, totalPixels: result.total,
+    peakRgbDelta: result.peak, meanMaxRgbDelta: result.mean,
+    changeBounds: result.bounds, hotspotTileSize: size, hotspots,
+  };
+}
