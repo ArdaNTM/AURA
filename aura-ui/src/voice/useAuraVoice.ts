@@ -2,29 +2,29 @@ import { createSpectrumPublisher } from "./audioSpectrum";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { transcribeLocalAudio } from "../api/client";
 
-type RecognitionResultEvent = Event & {
-  results: ArrayLike<ArrayLike<{ transcript: string }>>;
+type VoiceState = "unavailable" | "idle" | "requesting" | "recording" | "transcribing" | "error";
+type Capture = {
+  stream?: MediaStream;
+  recorder?: MediaRecorder;
+  request: AbortController;
+  explicitlyStopped?: boolean;
 };
-type Recognition = {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  start(): void;
-  stop(): void;
-  onstart: (() => void) | null;
-  onend: (() => void) | null;
-  onerror: ((event: { error: string }) => void) | null;
-  onresult: ((event: RecognitionResultEvent) => void) | null;
-};
-type RecognitionConstructor = new () => Recognition;
-type VoiceState = "unavailable" | "idle" | "recording" | "transcribing" | "listening" | "error";
 
-function getRecognitionConstructor(): RecognitionConstructor | null {
-  const candidate = window as typeof window & {
-    SpeechRecognition?: RecognitionConstructor;
-    webkitSpeechRecognition?: RecognitionConstructor;
-  };
-  return candidate.SpeechRecognition ?? candidate.webkitSpeechRecognition ?? null;
+function supportsLocalCapture(): boolean {
+  return typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia
+    && typeof MediaRecorder !== "undefined";
+}
+
+function dispose(capture: Capture) {
+  capture.request.abort();
+  const recorder = capture.recorder;
+  if (recorder) {
+    recorder.onstart = recorder.onstop = recorder.onerror = recorder.ondataavailable = null;
+    if (recorder.state !== "inactive") {
+      try { recorder.stop(); } catch { /* The local stream is released below. */ }
+    }
+  }
+  capture.stream?.getTracks().forEach(track => track.stop());
 }
 
 function normalizeDirective(transcript: string): string {
@@ -34,148 +34,89 @@ function normalizeDirective(transcript: string): string {
 }
 
 export function useAuraVoice(onDirective: (value: string) => void) {
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const streamRef = useRef<MediaStream | null>(null);
-  const recognitionRef = useRef<Recognition | null>(null);
-  const chunksRef = useRef<BlobPart[]>([]);
-  const [state, setState] = useState<VoiceState>(() =>
-    typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia
-      ? "idle"
-      : getRecognitionConstructor() ? "idle" : "unavailable",
-  );
-  const [message, setMessage] = useState("YEREL SES TANIMA HAZIR");
+  const captureRef = useRef<Capture | null>(null);
+  const [state, setState] = useState<VoiceState>(() => supportsLocalCapture() ? "idle" : "unavailable");
+  const [message, setMessage] = useState("Yerel ses tanıma hazır.");
   const [amplitude, setAmplitude] = useState(0);
 
-  const startBrowserFallback = useCallback(() => {
-    const RecognitionApi = getRecognitionConstructor();
-    if (!RecognitionApi) {
-      setState("error");
-      setMessage("SES TANIMA KULLANILAMIYOR — MİKROFON İZİNLERİNİ KONTROL EDİN");
-      return;
-    }
-    const recognition = new RecognitionApi();
-    recognitionRef.current = recognition;
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.lang = "tr-TR";
-    recognition.onstart = () => {
-      setState("listening");
-      setMessage("TARAYICI SES TANIMA YEDEĞİ — DİNLİYOR");
-    };
-    recognition.onerror = (event) => {
-      setState("error");
-      const browserErrors: Record<string, string> = {
-        "not-allowed": "Mikrofon izni verilmedi.",
-        "audio-capture": "Mikrofon bulunamadı veya kullanılamıyor.",
-        "network": "Tarayıcı ses tanıma hizmetine bağlanamadı.",
-        "no-speech": "Konuşma algılanmadı.",
-        "service-not-allowed": "Tarayıcı ses tanıma hizmetine izin vermiyor.",
-      };
-      setMessage(browserErrors[event.error] ?? "Ses tanıma sırasında hata oluştu.");
-    };
-    recognition.onend = () => {
-      recognitionRef.current = null;
-      setState((current) => current === "error" ? current : "idle");
-    };
-    recognition.onresult = (event) => {
-      const transcript = Array.from(event.results)
-        .map((result) => result[0]?.transcript ?? "")
-        .join(" ")
-        .trim();
-      if (transcript) {
-        onDirective(normalizeDirective(transcript));
-        setMessage("KONUŞMA METNİ İNCELEMEYE HAZIR");
-      } else {
-        setMessage("KONUŞMA ALGILANMADI");
-      }
-    };
-    recognition.start();
-  }, [onDirective]);
-
   const stop = useCallback(() => {
-    if (recorderRef.current?.state === "recording") {
-      recorderRef.current.stop();
+    const capture = captureRef.current;
+    if (!capture) return;
+    if (capture.recorder?.state === "recording") {
+      // Only this explicit stop asks to transcribe. Pending permission,
+      // subsequent stop and unmount instead cancel the whole turn.
+      capture.explicitlyStopped = true;
+      capture.recorder.stop();
       return;
     }
-    recognitionRef.current?.stop();
-    streamRef.current?.getTracks().forEach((track) => track.stop());
-    streamRef.current = null;
+    captureRef.current = null;
+    dispose(capture);
+    setState("idle");
+    setMessage("Ses işlemi iptal edildi.");
   }, []);
 
   const start = useCallback(() => {
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia ||
-        typeof MediaRecorder === "undefined") {
-      startBrowserFallback();
-      return;
-    }
-
-    void navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-      streamRef.current = stream;
-      chunksRef.current = [];
-      const preferredType = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg"]
-        .find((type) => MediaRecorder.isTypeSupported(type));
-      const recorder = preferredType
-        ? new MediaRecorder(stream, { mimeType: preferredType })
-        : new MediaRecorder(stream);
-      recorderRef.current = recorder;
-      recorder.ondataavailable = (event) => {
-        if (event.data.size > 0) chunksRef.current.push(event.data);
+    if (captureRef.current || !supportsLocalCapture()) return;
+    const capture: Capture = { request: new AbortController() };
+    captureRef.current = capture;
+    setState("requesting");
+    setMessage("Mikrofon izni bekleniyor.");
+    const current = () => captureRef.current === capture;
+    const fail = (message: string) => {
+      if (!current()) return;
+      captureRef.current = null;
+      dispose(capture);
+      setState("error");
+      setMessage(message);
+    };
+    void navigator.mediaDevices.getUserMedia({ audio: true }).then(stream => {
+      if (!current()) {
+        stream.getTracks().forEach(track => track.stop());
+        return;
+      }
+      capture.stream = stream;
+      const chunks: BlobPart[] = [];
+      const preferredType = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg", "audio/mp4"]
+        .find(type => MediaRecorder.isTypeSupported(type));
+      const recorder = preferredType ? new MediaRecorder(stream, { mimeType: preferredType }) : new MediaRecorder(stream);
+      capture.recorder = recorder;
+      recorder.ondataavailable = event => {
+        if (current() && event.data.size > 0) chunks.push(event.data);
       };
       recorder.onstart = () => {
+        if (!current()) return;
         setState("recording");
-        setMessage("YEREL KAYIT YAPILIYOR — BİTİNCE DURDUR'A BASIN");
+        setMessage("Yerel kayıt sürüyor. Bitince dinlemeyi durdur.");
       };
-      recorder.onerror = () => {
-        setState("error");
-        setMessage("MİKROFON KAYDI BAŞARISIZ");
-      };
+      recorder.onerror = () => fail("Mikrofon kaydı başarısız oldu.");
       recorder.onstop = () => {
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType || "audio/webm" });
-        stream.getTracks().forEach((track) => track.stop());
-        streamRef.current = null;
-        recorderRef.current = null;
-        if (!blob.size) {
-          setState("error");
-          setMessage("SES KAYDEDİLMEDİ");
-          return;
-        }
+        stream.getTracks().forEach(track => track.stop());
+        if (!current()) return;
+        if (!capture.explicitlyStopped) return fail("Mikrofon kaydı beklenmedik biçimde durdu.");
+        const blob = new Blob(chunks, { type: recorder.mimeType || "audio/webm" });
+        if (!blob.size) return fail("Ses kaydedilemedi.");
         setState("transcribing");
-        setMessage("YEREL FASTER-WHISPER SESİ METNE DÖNÜŞTÜRÜYOR…");
-        void transcribeLocalAudio(blob).then((result) => {
-          if (!result.text.trim()) {
-            setState("idle");
-            setMessage("KONUŞMA ALGILANMADI");
-            return;
-          }
-          onDirective(normalizeDirective(result.text));
+        setMessage("Ses yerelde metne dönüştürülüyor.");
+        void transcribeLocalAudio(blob, capture.request.signal).then(result => {
+          if (!current()) return;
+          captureRef.current = null;
           setState("idle");
-          setMessage(`YEREL SES TANIMA HAZIR (${result.language}) — METNİ İNCELE`);
-        }).catch((cause: unknown) => {
-          // Do not silently start a second capture session after STOP. That made
-          // the first STOP appear to be ignored when local STT was unavailable.
-          setState("error");
-          setMessage(
-            cause instanceof Error
-              ? `YEREL SES TANIMA BAŞARISIZ: ${cause.message} — YENİDEN DENEMEK İÇİN SES'E BASIN`
-              : "YEREL SES TANIMA KULLANILAMIYOR — YENİDEN DENEMEK İÇİN SES'E BASIN",
-          );
-        });
+          if (result.text.trim()) onDirective(normalizeDirective(result.text));
+          setMessage(result.text.trim() ? "Konuşma metni incelemeye hazır." : "Konuşma algılanmadı.");
+        }).catch(() => fail("Yerel ses tanıma başarısız oldu. Tekrar deneyebilir veya yazabilirsin."));
       };
       recorder.start();
-    }).catch((cause: unknown) => {
-      setState("error");
-      setMessage(cause instanceof Error ? `MİKROFON HATASI: ${cause.message}` : "MİKROFONA ERİŞİLEMEDİ");
-    });
-  }, [onDirective, startBrowserFallback]);
+    }).catch(() => fail("Mikrofona erişilemedi. İzni kontrol et veya yazarak devam et."));
+  }, [onDirective]);
 
   useEffect(() => {
-    if (state !== "recording" || !streamRef.current) {
+    if (state !== "recording" || !captureRef.current?.stream) {
       setAmplitude(0);
       return;
     }
     let context: AudioContext;
     try { context = new AudioContext(); } catch { setAmplitude(0); return; }
-    const source = context.createMediaStreamSource(streamRef.current);
+    const source = context.createMediaStreamSource(captureRef.current.stream);
     const analyser = context.createAnalyser();
     analyser.fftSize = 1024;
     source.connect(analyser);
@@ -203,13 +144,10 @@ export function useAuraVoice(onDirective: (value: string) => void) {
   }, [state]);
 
   useEffect(() => () => {
-    recorderRef.current?.stop();
-    recognitionRef.current?.stop();
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+    const capture = captureRef.current;
+    captureRef.current = null;
+    if (capture) dispose(capture);
   }, []);
 
-  const available = typeof navigator !== "undefined" &&
-    (!!navigator.mediaDevices?.getUserMedia || getRecognitionConstructor() !== null);
-
-  return { available, amplitude, message, start, state, stop };
+  return { available: supportsLocalCapture(), amplitude, message, start, state, stop };
 }

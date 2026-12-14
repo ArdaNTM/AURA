@@ -862,3 +862,18 @@ hiçbir rapor yazılmaz. Dosya özel plan dizininde yeni bir adla, 0600 kipinde
 oluşur; varsa üzerine yazılmaz. Terminale yanıt metni değil rapor özeti ve
 SHA-256 değeri çıkar. Komut iş başlatmaz, yeniden oynatmaz ve yanıtı ağa
 göndermez. JSON yanıt içeriği komut veya yetki değildir.
+
+### Bölümlenmiş planın sonraki dalgasını incele
+
+`reconcile-partition` için kullandığın iki sabit SHA-256 ve yerel plan
+yollarına `--wave-review --wave-limit 4 --wave-per-worker 1` ekle.
+Bu salt okunur öneri, koordinatörün `controller_requests` özetlerini
+ve her işçinin ayrı `plan_sha256` değeriyle seçili `requests` listesini
+gösterir. Çıktıda boş seçim varsa iş açma. Aksi halde operatör,
+özetleri ayrı inceleyip seçer; koordinatörde ve her işçide mevcut
+`--include-request` seçeneğiyle uygular. Bir işçide yerel kanıt eksik,
+çelişkili veya meşgulse o işçi bekler; sağlıklı diğer işçiler önerilebilir.
+Tamamlanan, iptal edilen veya daha önce açıklanmış iş yeniden önerilmez.
+Rapor anlık yerel kanıttır; fiziksel kapasite, takvim rezervasyonu veya
+yetki vermez. Karardan önce yeniden kontrol et. Mevcut bakım, izin,
+TLS, GPU kiralama ve tek seferlik açıklama denetimleri değişmez.

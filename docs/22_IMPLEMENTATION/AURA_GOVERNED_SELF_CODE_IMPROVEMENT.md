@@ -374,3 +374,14 @@ when three lines of diff context do not show enough of the surrounding code.
 Keep this output private by default: it contains the whole reviewed source
 file, not just the changed lines. The command does not create a file, run the
 candidate, issue an approval, or change the staged contents.
+
+Bu JSON'u yerelde yan yana açmak için standart çıktıyı sahibi olduğun özel
+bir dosyaya yönlendir ve o dosyanın tam SHA-256 değerini güvenilir kanaldan
+ayrı aktar (örneğin Linux'ta `sha256sum`, Windows'ta `Get-FileHash`).
+AURA'nın yerel **Yama incelemesi → Hazırlanan kaynağı yan yana incele**
+bölümünde dosya ile beklenen özeti seç. Araç dosya baytlarını ve içerideki
+iki kaynağın özetini tarayıcıda doğrular; baştaki ve sondaki ortak satırları
+ayırıp ortadaki değişiklik bölgesini gösterir. Gerekirse «Tüm dosyayı göster»i
+işaretle. Bu karşılaştırma paketin kaynağına güven veya Owner onayı vermez;
+yalnız önceden güvenilen özetle aynı baytları açar. Sekme gizlenince seçim
+ve okunan kaynak temizlenir. Dosya gönderilmez ve hiçbir kod çalıştırılmaz.

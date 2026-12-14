@@ -808,7 +808,8 @@ export default function App() {
 
   const latestReply = [...chatHistory].reverse().find(turn => turn.role === "assistant");
   const blocked = systemState !== "idle" || sessionBusy;
-  const micCapturing = voice.state === "recording" || voice.state === "listening";
+  const micCapturing = voice.state === "recording";
+  const classicMicPending = voice.state === "requesting" || voice.state === "transcribing";
   const canReplay = speechEnabled && !blocked && !micCapturing && !fullDuplex.active;
   const replay = useSpeechReplay(canReplay);
   const announcements = useEventAnnouncements(taskId, events, visibleSessionState === "awaiting_approval",
@@ -1005,12 +1006,12 @@ export default function App() {
         <div className="aura-home-controls">
           <button type="button" className="astral-pill aura-home-mic"
             aria-pressed={micCapturing || fullDuplex.active}
-            disabled={!fullDuplex.active && (!voice.available || blocked || fullDuplex.busy || replay.active)}
-            onClick={fullDuplex.active ? () => void fullDuplex.stop() : micCapturing ? voice.stop : voice.start}>
+            disabled={!fullDuplex.active && !micCapturing && !classicMicPending && (!voice.available || blocked || fullDuplex.busy || replay.active)}
+            onClick={fullDuplex.active ? () => void fullDuplex.stop() : micCapturing || classicMicPending ? voice.stop : voice.start}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
               {micCapturing || fullDuplex.active ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></>}
             </svg>
-            {fullDuplex.singleCaptureFinished ? "Ses oturumunu bitir" : micCapturing || fullDuplex.active ? "Dinlemeyi durdur" : "Konuş"}
+            {fullDuplex.singleCaptureFinished ? "Ses oturumunu bitir" : micCapturing || fullDuplex.active ? "Dinlemeyi durdur" : classicMicPending ? "Ses işlemini iptal et" : "Konuş"}
           </button>
           <details className="aura-home-text" open={composerOpen} onToggle={event => setComposerOpen(event.currentTarget.open)}>
             <summary>Yazarak devam et</summary>
@@ -1020,6 +1021,7 @@ export default function App() {
             </form>
           </details>
         </div>
+        {voice.state === "unavailable" && <p className="astral-status">Bu tarayıcıda yerel mikrofon kaydı kullanılamıyor. Yazarak devam edebilirsin.</p>}
         {voice.state !== "idle" && voice.state !== "unavailable" && <div role={voice.state === "error" ? "alert" : "status"} className="astral-status">{voice.message}</div>}
         {fullDuplex.acousticWakeActive && <p role="status" className="astral-status">{fullDuplex.message}</p>}
         {fullDuplex.acousticWakeActive && fullDuplex.partialTranscript &&

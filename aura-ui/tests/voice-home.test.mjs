@@ -42,6 +42,14 @@ test("home keeps document, HUD, permission and microphone handling on their exis
   assert.doesNotMatch(actions, /getUserMedia|showOpenFilePicker|fetch\(/);
   assert.match(app, /documents: <LocalDocumentPreview \/>/);
   assert.match(app, /visibleSessionState === "awaiting_approval"/);
-  assert.match(app, /fullDuplex\.active \? \(\) => void fullDuplex\.stop\(\) : micCapturing \? voice\.stop : voice\.start/);
+  assert.match(app, /fullDuplex\.active \? \(\) => void fullDuplex\.stop\(\) : micCapturing \|\| classicMicPending \? voice\.stop : voice\.start/);
   assert.match(app, /<DynamicHologram3D /);
+});
+
+test("classic microphone is local-only and stale permission or STT cannot stage text", () => {
+  const voice = readFileSync(new URL("../src/voice/useAuraVoice.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(voice, /SpeechRecognition|webkitSpeechRecognition/);
+  assert.match(voice, /if \(!current\(\)\) \{\s+stream\.getTracks\(\)\.forEach\(track => track\.stop\(\)\)/);
+  assert.match(voice, /if \(!capture\.explicitlyStopped\) return fail/);
+  assert.match(voice, /transcribeLocalAudio\(blob, capture\.request\.signal\)\.then\(result => \{\s+if \(!current\(\)\) return/);
 });

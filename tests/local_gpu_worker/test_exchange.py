@@ -444,12 +444,12 @@ class LocalHttpsWorker(unittest.TestCase):
             shards, placed = reconsidered, result
             index = shards / "partition.json"
 
-            def reconcile(*, pin=None, code=0, queue=False, completed=False):
+            def reconcile(*, pin=None, code=0, queue=False, completed=False, flags=()):
                 result = run("reconcile-partition", "--controller-plan", controller / plan.name,
                              "--plan-sha256", data["plan_sha256"], "--partition", index,
                              "--partition-sha256", pin or placed["partition_sha256"],
                              *(["--review-queue"] if queue else []),
-                             *(["--completed-results"] if completed else []), code=code)
+                             *(["--completed-results"] if completed else []), *flags, code=code)
                 for private in (ANSWER, "Kısa Türkçe", "aura-gpu-", str(root), "peer.crt"):
                     self.assertNotIn(private, result.stdout + result.stderr)
                 return json.loads(result.stdout) if code == 0 else None
@@ -457,9 +457,22 @@ class LocalHttpsWorker(unittest.TestCase):
             reconcile(pin="e" * 64, code=2)
             reconcile(completed=True, code=2)
             self.assertEqual(reconcile()["counts"], {"not_started": 2})
+            wave = reconcile(flags=("--wave-review",))
+            self.assertEqual(wave["authorization"], "none")
+            self.assertEqual(wave["controller_plan_sha256"], data["plan_sha256"])
+            self.assertEqual([x["plan_sha256"] for x in wave["workers"]],
+                             [x["plan_sha256"] for x in placed["workers"]])
+            capped = reconcile(flags=("--wave-review", "--wave-limit", "1"))
+            self.assertEqual(capped["controller_requests"], wave["controller_requests"][:1])
+            reconcile(flags=("--wave-limit", "1"), code=2)
+            reconcile(flags=("--wave-review", "--wave-per-worker", "0"), code=2)
             first = shards / "worker-0"
             first.rename(root / "removed-worker")
             self.assertEqual(reconcile()["counts"], {"incomplete_evidence": 1, "not_started": 1})
+            partial_wave = reconcile(flags=("--wave-review",))
+            self.assertEqual([x["worker"] for x in partial_wave["workers"]], ["worker-1"])
+            self.assertEqual(partial_wave["held_workers"],
+                             [{"worker": "worker-0", "states": ["incomplete_evidence"]}])
             (root / "removed-worker").rename(first)
             first_plan = first / plan.name
             saved_plan = first_plan.read_bytes()
@@ -568,13 +581,17 @@ class LocalHttpsWorker(unittest.TestCase):
                 self.assertEqual(json.loads(daemon.stdout.readline())["status"], "local_https_offer_ready")
                 daemons.append(daemon)
             self.assertEqual(reconcile()["counts"], {"busy": 2})
+            busy_wave = reconcile(flags=("--wave-review",))
+            self.assertEqual(busy_wave["controller_requests"], [])
+            self.assertEqual([x["states"] for x in busy_wave["held_workers"]], [["busy"], ["busy"]])
             for i, shard in enumerate(placed["workers"]):
                 assigned = shards / shard["worker"]
                 shutil.copyfile(cert, assigned / "peer.crt")
                 assigned_lease = root / f"lease-{i}"
                 assigned_lease.mkdir(mode=0o700)
                 pull = run("pull-batch", "--plan", assigned / "approved.json", "--plan-sha256", shard["plan_sha256"],
-                           "--gpu-lease-dir", assigned_lease, "--port", str(model_port), "--timeout", "8")
+                           "--gpu-lease-dir", assigned_lease, "--port", str(model_port), "--timeout", "8",
+                           "--include-request", wave["workers"][i]["requests"][0])
                 self.assertEqual([x["status"] for x in json.loads(pull.stdout)["jobs"]], ["delivered"])
             for i, daemon in enumerate(daemons):
                 _, err = daemon.communicate(timeout=5)
@@ -583,6 +600,7 @@ class LocalHttpsWorker(unittest.TestCase):
                                  (shards / f"worker-{i}" / f"task-{i}" / "result.json").read_bytes())
             settled = reconcile()
             self.assertEqual(settled["counts"], {"matching_result": 2})
+            self.assertEqual(reconcile(flags=("--wave-review",))["controller_requests"], [])
             for row in settled["jobs"]:
                 self.assertEqual(row["worker_result_sha256"], row["controller_result_sha256"])
                 self.assertEqual(row["operator_review"], "review_result_digest")

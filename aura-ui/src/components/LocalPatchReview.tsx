@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import LocalSourcePairReview from "./LocalSourcePairReview";
 import { canReviewPatch, reviewLocalPatch } from "../developer/localPatchReview";
 
 export default function LocalPatchReview() {
@@ -68,5 +69,6 @@ export default function LocalPatchReview() {
         <li>Değişiklik arayüzü veya API’yi etkiliyorsa ilgili akışı baştan sona doğrula.</li>
       </ul>
     </div>}
+    <LocalSourcePairReview />
   </section>;
 }

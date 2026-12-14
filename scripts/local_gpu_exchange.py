@@ -843,9 +843,10 @@ def plan_inventoried_placement(args):
             "workers": [{"worker": name, "planned_jobs": len(requests)} for name, requests in assigned.items()]}
 
 
-def reconcile_partition(args):
+def reconcile_partition(args, partitions=None):
     """Observe explicitly supplied local controller and worker trees, without dispatch."""
-    _, partitions = read_partition(args)
+    if partitions is None:
+        _, partitions = read_partition(args)
     results = []
     for name, shard_sha, shard_status, jobs in partitions:
         for controller, worker in jobs:
@@ -910,6 +911,40 @@ def partition_review_queue(args):
             "counts": report["counts"], "authorization": "none",
             "review": [{"operator_review": action, "jobs": groups[action]}
                        for action in order if groups[action]]}
+
+
+def partition_wave_review(args):
+    """Bound a next wave using locally reconciled evidence, without dispatch."""
+    _, partitions = read_partition(args)
+    report = reconcile_partition(args, partitions)
+    ordered = {}
+    for row in report["jobs"]:
+        ordered.setdefault(row["worker"], []).append(row)
+    remaining = args.wave_limit
+    groups, held = [], []
+    for name, shard_sha, verification, _ in partitions:
+        rows = ordered[name]
+        # An uncertain job on one worker should not stop unrelated eligible
+        # workers, but do not recommend another job for that same worker.
+        stable = {"not_started", "matching_result", "cancelled"}
+        states = sorted({row["status"] for row in rows if row["status"] not in stable})
+        if verification != "verified" or states:
+            held.append({"worker": name, "states": states or [verification]})
+            continue
+        pins = [row["request_sha256"] for row in rows if row["status"] == "not_started"]
+        chosen = pins[:min(remaining, args.wave_per_worker)]
+        if chosen:
+            groups.append({"worker": name, "plan_sha256": shard_sha, "requests": chosen})
+            remaining -= len(chosen)
+    return {
+        "schema": "aura.local-gpu-partition-wave-review.v1",
+        "authorization": "none",
+        "controller_plan_sha256": args.plan_sha256,
+        "partition_sha256": args.partition_sha256,
+        "controller_requests": [pin for group in groups for pin in group["requests"]],
+        "workers": groups,
+        "held_workers": held,
+    }
 
 
 def relocate_untouched_shard(args):
@@ -1965,6 +2000,10 @@ def main():
                                        help="Eşleşen tüm sonuçların yalnız SHA özetini göster.")
     reconciliation_output.add_argument("--review-queue", action="store_true",
                            help="Operatör inceleme sırasını özetle; çalıştırma yetkisi vermez.")
+    reconciliation_output.add_argument("--wave-review", action="store_true",
+                                       help="Sonraki dalga için yalnız başlatılmamış yerel işleri öner.")
+    reconcile.add_argument("--wave-limit", type=number(1, 8), default=None)
+    reconcile.add_argument("--wave-per-worker", type=number(1, 8), default=None)
     for action, description in (
         ("inventory-partition", "SHA onaylı işçi gözlemlerini çevrimdışı eşleştir."),
         ("plan-inventoried-placement", "Seçilen hazır işçiler için özel atama taslağı oluştur."),
@@ -2120,7 +2159,13 @@ def main():
         sys.stdout.write(encode(inventory_partition(args)).decode("utf-8"))
         return 0
     if args.action == "reconcile-partition":
-        if args.completed_results:
+        require(args.wave_review or (args.wave_limit is None and args.wave_per_worker is None),
+                "Dalga sınırları yalnız --wave-review ile kullanılabilir.")
+        if args.wave_review:
+            args.wave_limit = args.wave_limit or 8
+            args.wave_per_worker = args.wave_per_worker or 1
+            report = partition_wave_review(args)
+        elif args.completed_results:
             report = partition_completed_results(args)
         else:
             report = partition_review_queue(args) if args.review_queue else reconcile_partition(args)
