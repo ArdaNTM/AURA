@@ -71,3 +71,13 @@ test("comparison exports only the two reviewed image surfaces and requires a sep
   assert.doesNotMatch(download, /fetch\(|describeLocalProductFrame|element\.|fileInput/);
   assert.match(component, /if \(event.nativeEvent.isTrusted\) downloadComparison\(\)/);
 });
+
+test("returning to the pinned time explicitly seeks that exact timestamp and keeps the reference", () => {
+  const ui = readFileSync(new URL("../src/components/LocalVideoFrame.tsx", import.meta.url), "utf8");
+  const action = ui.slice(ui.indexOf('disabled={busy || frame?.second === reference.second}'),
+    ui.indexOf('Referans zamanını yeniden önizle'));
+  assert.match(action, /nativeEvent\.isTrusted/);
+  assert.match(action, /void preview\(reference\.second\)/);
+  assert.doesNotMatch(action, /clearReference|pinReference|fetch/);
+  assert.match(ui, /element\.currentTime = second/);
+});

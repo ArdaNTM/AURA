@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T18:33:22.751509+00:00",
-  "git_commit": "3c2283abcd5166466dfe62229e8b1e476a4247f4",
+  "generated_at": "2026-12-14T19:08:03.388970+00:00",
+  "git_commit": "65e791cb90cd73259ee42b48c478940546df6507",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:1cbf20504262c66e38e0cbb8123a384de889f4db56b795541d7537c3759bd729",
+  "release_digest": "sha256:8108f908cd3d85cf4afff1fd54e26ec82f85021738158153c20d467cd470f734",
   "file_count": 749,
   "files": [
     {
@@ -358,7 +358,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalVideoFrame.tsx",
-      "sha256": "73edb6deb4e77253415588fe3014d8e79b67d5de4d99c2dedae03619681a06ea"
+      "sha256": "27887753b2ea6fdb2f668b5e2e9ffbe1e603aad4f6b306e526427a172ef9e4ed"
     },
     {
       "path": "aura-ui/src/components/LocalVideoFrameProduct.tsx",

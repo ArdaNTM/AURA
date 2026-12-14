@@ -184,10 +184,10 @@ export default function LocalVideoFrame() {
   const valid = requested !== undefined && seconds !== undefined && requested < seconds;
   const timeInvalid = position.trim() !== "" && !valid;
 
-  async function preview() {
+  async function preview(second = requested) {
     const source = active.current;
     const target = canvas.current;
-    if (!source || !target || requested === undefined || !valid || busy || saving.current || document.visibilityState !== "visible") return;
+    if (!source || !target || second === undefined || seconds === undefined || second < 0 || second >= seconds || busy || saving.current || document.visibilityState !== "visible") return;
     saving.current = true;
     const current = generation.current;
     setBusy(true);
@@ -195,8 +195,8 @@ export default function LocalVideoFrame() {
     setError("");
     try {
       const { element } = source;
-      if (element.seeking || Math.abs(element.currentTime - requested) > 0.000001) {
-        await waitForVideo(source, "seeked", () => { element.currentTime = requested; });
+      if (element.seeking || Math.abs(element.currentTime - second) > 0.000001) {
+        await waitForVideo(source, "seeked", () => { element.currentTime = second; });
       }
       if (generation.current !== current) return;
       if (element.readyState < 2) throw new Error("Seçilen saniyedeki kare okunamadı. Yakın bir saniye seçip tekrar dene.");
@@ -271,9 +271,17 @@ export default function LocalVideoFrame() {
         </figure>
         {reference && !frame && <p role="status">Karşılaştırmak için başka bir zamanı önizle.</p>}
       </div>
-      {reference && <button className="astral-pill" type="button" onClick={event => {
-        if (event.nativeEvent.isTrusted) clearReference();
-      }}>Referansı temizle</button>}
+      {reference && <>
+        <button className="astral-pill" type="button" disabled={busy || frame?.second === reference.second}
+          onClick={event => {
+            if (!event.nativeEvent.isTrusted || busy || saving.current || document.visibilityState !== "visible") return;
+            setPosition(timeLabel.format(reference.second).replace(/\./g, ""));
+            void preview(reference.second);
+          }}>Referans zamanını yeniden önizle</button>
+        <button className="astral-pill" type="button" onClick={event => {
+          if (event.nativeEvent.isTrusted) clearReference();
+        }}>Referansı temizle</button>
+      </>}
       {frame && <>
         <button className="astral-pill" type="button" disabled={busy} onClick={event => {
           if (event.nativeEvent.isTrusted) pinReference();
