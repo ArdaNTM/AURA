@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T21:15:32.488786+00:00",
-  "git_commit": "ec79f9c4c55605472784989ce8a2524770ee1322",
+  "generated_at": "2026-12-14T21:33:31.069060+00:00",
+  "git_commit": "7ab6380311ffe420cae9985fba00281c21dc7e85",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:0d97584740a539ae878769ad3c785bb48437118cb23252c491415b3aea4da21c",
+  "release_digest": "sha256:7bb347d1b1e2467f7fee0b856c6a328bbfc2a226c10eef3c2b35228c4adb29d5",
   "file_count": 750,
   "files": [
     {
@@ -442,7 +442,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "e89b255d21effa7b4d1cd77e9304c3997675dc263484790ee3f6a934f364dd4b"
+      "sha256": "8e0944e1619e94cbf65419e72f7c2ed8d01fdaf381a817c8e41c27dde2cc8e5f"
     },
     {
       "path": "aura-ui/src/DeviceDataExport.tsx",

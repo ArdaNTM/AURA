@@ -38,3 +38,11 @@ test("rejects altered, unknown and oversized containers, weak/key-shaped passwor
   await assert.rejects(sealAccountArchive({ ...data, tasks: [{ title: "Task", id: "ignored", completed: false }] }, phrase));
   await assert.rejects(sealAccountArchive({ ...data, tasks: [{ title: "aura-chat-" + "S".repeat(43), completed: false }] }, phrase));
 });
+
+test("opening refreshed clips discards stale quote approvals and only clears an archive-derived draft", async () => {
+  const { readFileSync } = await import("node:fs");
+  const source = readFileSync(new URL("../src/DeviceChat.tsx", import.meta.url), "utf8");
+  const list = source.split('if (action === "list") {')[1].split('} else {')[0];
+  assert.match(list, /setSnippets\(result\.snippets\);[\s\S]*setSelectedClips\(\[\]\);[\s\S]*clearRestoredDraft\(\)/);
+  assert.match(source, /setDraft\(previous => previous\.accountDerived \? emptyDraft : previous\)/);
+});
