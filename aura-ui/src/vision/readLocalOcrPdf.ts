@@ -1,5 +1,5 @@
-import { AnnotationMode, getDocument, PDFWorker, type PDFDocumentProxy } from "pdfjs-dist";
-import pdfWorkerAsset from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { AnnotationMode, getDocument, PDFWorker, type PDFDocumentProxy } from "pdfjs-dist/legacy/build/pdf.mjs";
+import pdfWorkerAsset from "pdfjs-dist/legacy/build/pdf.worker.min.mjs?url";
 import { localPdfOptions, MAX_LOCAL_PDF_BYTES, validatePdfBytes } from "../documents/localPdfText";
 import { MAX_LOCAL_OCR_IMAGE_PIXELS } from "./localOcrImage";
 import { pdfOcrPageCount, pdfOcrRasterSize, pdfOcrScale } from "./localOcrPdfLimits";
@@ -81,7 +81,7 @@ export function readLocalOcrPdfPage(file: File, number: number, signal: AbortSig
     try {
       const canvasContext = canvas.getContext("2d", { alpha: false });
       if (!canvasContext) throw new Error("Yerel önizleme tuvali açılamadı.");
-      const job = page.render({ canvas, canvasContext, viewport, annotationMode: AnnotationMode.DISABLE,
+      const job = page.render({ canvas, viewport, annotationMode: AnnotationMode.DISABLE,
         background: "#ffffff" });
       const cancel = () => job.cancel();
       operationSignal.addEventListener("abort", cancel, { once: true });

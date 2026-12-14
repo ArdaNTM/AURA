@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T00:08:55.175940+00:00",
-  "git_commit": "b4b524394e3d29b8c670676d80c20509a2d01377",
+  "generated_at": "2026-12-14T00:10:53.772229+00:00",
+  "git_commit": "b63ff84b422cbde706120093b351730e9abaa3bf",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:748f2851cabb308fca10a3680d5ab5d348e46efafcb1f96def1cbe26b8be5923",
+  "release_digest": "sha256:55cbfac7eba33c4f59e15b7debcf28d8bb7f0a48378a0dec4c7fe02892290a6a",
   "file_count": 724,
   "files": [
     {
@@ -618,7 +618,7 @@
     },
     {
       "path": "aura-ui/src/vision/readLocalOcrPdf.ts",
-      "sha256": "f95f28052e56b4f62196b92e012cfff2d33f106dd7fbb957611cf7de8ae83d58"
+      "sha256": "6db0f4ed62a39ec72b4a49e38711ccdb65c9b2a1d2c89e448e167e542886d067"
     },
     {
       "path": "aura-ui/src/voice-home.css",
