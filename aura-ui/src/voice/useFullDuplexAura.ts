@@ -419,13 +419,13 @@ export function useFullDuplexAura(
               session_id: id, pcm_base64: encoded, end: false,
             }, pcmAbort.signal);
             if (!isCurrentPcm()) return;
-            if (!pcmFinalizing) {
-              setPartialTranscript(result.listening && !result.wake_detected
-                ? (result.partial_transcript ?? "") : "");
-            }
             if (result.wake_detected) {
               setWakeDetected(true);
               setMessage("UYANDIRMA ALGILANDI — SES METNİ GÖNDERİLMEDİ");
+            }
+            if (!pcmFinalizing) {
+              setPartialTranscript(result.listening && !result.wake_detected
+                ? (result.partial_transcript ?? "") : "");
             }
           }).catch(() => {
             if (isCurrentPcm()) void stop("Mikrofon akışı kesildi; oturum kapatıldı. Yeniden başlatabilirsin.");
