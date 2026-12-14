@@ -5,6 +5,7 @@ import json
 import re
 import subprocess
 import sys
+from urllib.parse import urlencode
 
 from review_plan import IMAGE
 from tenancy_preflight import AD, OCID, cli, ensure
@@ -12,6 +13,23 @@ from tenancy_preflight import AD, OCID, cli, ensure
 DEVICE = "/dev/oracleoci/oraclevdb"
 SHAPE = "VM.Standard.A1.Flex"
 PV = "PARAVIRTUALIZED"
+ATTACHMENTS_URI = "https://iaas.eu-frankfurt-1.oraclecloud.com/20160918/volumeAttachments"
+
+
+def list_attachment_rows(get, compartment, volume_id):
+    # Signed OCI SDK raw GET. No AD or instance filter can hide an attachment.
+    uri = ATTACHMENTS_URI + "?" + urlencode({"compartmentId": compartment, "volumeId": volume_id})
+    result = get("raw-request", "--http-method", "GET", "--target-uri", uri, envelope=True)
+    ensure(isinstance(result, dict) and result.get("status") == "200 OK", "Attachment REST response not HTTP 200")
+    headers = result.get("headers")
+    ensure(isinstance(headers, dict) and all(isinstance(k, str) for k in headers)
+           and not any(k.lower() in {"opc-next-page", "next-page", "link"} for k in headers),
+           "Attachment REST response headers missing or paginated")
+    rows = result.get("data")
+    ensure(isinstance(rows, list) and all(isinstance(r, dict)
+           and r.get("volumeId") == volume_id and isinstance(r.get("lifecycleState"), str) for r in rows),
+           "Attachment REST payload is not the expected array")
+    return rows
 
 
 def resource_id(value, kind):
@@ -28,7 +46,7 @@ def inspect(get, instance_id, volume_id, compartment, ad):
     compat = get("compute", "image-shape-compatibility-entry", "get", "--image-id", IMAGE, "--shape-name", SHAPE)
     scope = ["--compartment-id", compartment, "--availability-domain", ad]
     boot = get("compute", "boot-volume-attachment", "list", *scope, "--instance-id", instance_id, "--all")
-    links = get("compute", "volume-attachment", "list", *scope, "--volume-id", volume_id, "--all")
+    links = list_attachment_rows(get, compartment, volume_id)
     devices = get("compute", "device", "list-instance", "--instance-id", instance_id,
                   "--is-available", "true", "--all")
     for result in (boot, links, devices):
@@ -67,7 +85,7 @@ def inspect(get, instance_id, volume_id, compartment, ad):
             and disk.get("availability-domain") == ad and disk.get("lifecycle-state") == "AVAILABLE"
             and str(disk.get("size-in-gbs")) == "50" and str(disk.get("vpus-per-gb")) == "0"),
         "exact_50gb_boot_present": valid_boot,
-        "no_existing_data_attachment": all(row.get("lifecycle-state") == "DETACHED" for row in links),
+        "no_existing_data_attachment": all(row.get("lifecycleState") == "DETACHED" for row in links),
         "device_path_available": sum(row.get("name") == DEVICE and row.get("is-available") is True
                                      for row in devices) == 1,
     }

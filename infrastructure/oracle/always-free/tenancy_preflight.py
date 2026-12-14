@@ -36,7 +36,7 @@ def cli(profile):
     ensure(executable, "Owner tarafından kurulmuş OCI CLI bulunamadı.")
     ensure(re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", profile), "Geçersiz OCI profil adı.")
 
-    def get(*args):
+    def get(*args, envelope=False):
         invocation = subprocess.run(
             [executable, *args, "--profile", profile, "--region", REGION, "--output", "json",
              "--connection-timeout", "6", "--read-timeout", "16", "--no-retry"],
@@ -45,7 +45,7 @@ def cli(profile):
         ensure(invocation.returncode == 0, "OCI okuması başarısız: " + " ".join(args[:3]))
         doc = json.loads(invocation.stdout, parse_float=Decimal)
         ensure(not any(doc.get(x) for x in ("opc-next-page", "next-page")), "Sayfalanmış kanıt eksik; duruldu.")
-        return doc["data"]
+        return doc if envelope else doc["data"]
 
     return get
 
