@@ -175,6 +175,13 @@ def test_stage_operator_applies_only_to_separate_clean_branch(review, tmp_path):
         assert subprocess.check_output(["git", "-C", str(made), "rev-parse", "HEAD"], text=True).strip() == sha
         assert not subprocess.check_output(["git", "-C", str(made), "remote"], text=True)
         rollback = dict(expected_base=sha, expected_id=item["draft_id"], expected_tree=proof["staged_tree"])
+        rollback_plan = module.plan_rollback_workspace(isolated, made, draft, **rollback)
+        assert rollback_plan["status"] == "rollback_preflight_only"
+        assert rollback_plan["restored_content_sha256"] == __import__("hashlib").sha256(SOURCE.encode()).hexdigest()
+        assert rollback_plan["staged_content_sha256"] == __import__("hashlib").sha256((made / REL).read_bytes()).hexdigest()
+        assert (made / REL).read_text() == SOURCE.replace(RESPONSE["old"], RESPONSE["new"])
+        with pytest.raises(PatchRejected):
+            module.plan_rollback_workspace(isolated, made, draft, **{**rollback, "expected_tree": "0" * 40})
         handoff = module.export_workspace(isolated, made, draft, **rollback)
         assert handoff["status"] == "review_handoff_only"
         assert set(handoff) == {"version", "status", "target", "base_commit", "draft_id",

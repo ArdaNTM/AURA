@@ -1305,7 +1305,20 @@ def prepare_partition_follow_up(args):
     output = args.output.absolute()
     require(output.parent == parent and BATCH_NAME.fullmatch(output.name),
             "Takip işi koordinatör planıyla aynı özel dizinde yeni bir alt dizin gerektirir.")
-    require(2 <= len(args.include_result) <= 3,
+    selected = args.include_result
+    receipt_sha = args.completion_receipt_sha256
+    if args.include_request:
+        require(receipt_sha is not None, "İstek seçimi için incelenen tamamlanma özeti gerekli.")
+        completion = partition_completed_results(args)
+        require(hmac.compare_digest(completion["receipt_sha256"], receipt_sha),
+                "Tamamlanma özeti değişti; takip işi hazırlanmadı.")
+        candidates = {row["request_sha256"]: row["result_sha256"] for row in completion["results"]}
+        require(all(request in candidates for request in args.include_request),
+                "Seçilen istekler tamamlanma özetinde yer almalı.")
+        selected = [request + ":" + candidates[request] for request in args.include_request]
+    else:
+        require(receipt_sha is None, "Tamamlanma özeti yalnız istek seçimiyle kullanılır.")
+    require(2 <= len(selected) <= 3,
             "Bölümlü takip 2–3 ayrı işçiden birer sonuç gerektirir.")
     by_pin = {worker.request_sha256: (name, shard, status, controller, worker)
               for name, shard, status, rows in partitions for controller, worker in rows}
@@ -1324,7 +1337,7 @@ def prepare_partition_follow_up(args):
                 raise WorkerError("Seçilen iş kullanımda; takip işi hazırlanmadı.") from None
             return fd
 
-        for item in args.include_result:
+        for item in selected:
             request, sep, result = item.partition(":")
             require(sep and batch_pin(request) in by_pin, "Sonuç onaylı bölümde yer almalı.")
             result = batch_pin(result)
@@ -1351,6 +1364,7 @@ def prepare_partition_follow_up(args):
             "schema": "aura.local-gpu-partition-follow-up.v1", "operation": args.operation,
             "source_plan_sha256": args.plan_sha256, "partition_sha256": args.partition_sha256,
             "sources": sources,
+            **({"completion_receipt_sha256": receipt_sha} if receipt_sha else {}),
         })
 
 
@@ -1987,7 +2001,10 @@ def main():
     combine.add_argument("--plan-sha256", type=pin, required=True)
     combine.add_argument("--partition", type=Path, required=True)
     combine.add_argument("--partition-sha256", type=pin, required=True)
-    combine.add_argument("--include-result", action="append", required=True, metavar="REQUEST_SHA:RESULT_SHA")
+    selection = combine.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--include-result", action="append", metavar="REQUEST_SHA:RESULT_SHA")
+    selection.add_argument("--include-request", action="append", type=pin, metavar="REQUEST_SHA")
+    combine.add_argument("--completion-receipt-sha256", type=pin)
     combine.add_argument("--operation", choices=tuple(FOLLOW_UP), required=True)
     combine.add_argument("--output", type=Path, required=True)
     for name in ("offer", "pull", "inspect"):

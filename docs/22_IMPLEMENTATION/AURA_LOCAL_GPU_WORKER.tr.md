@@ -823,3 +823,10 @@ da doğrulanan sonuç özeti eşleşirse tek bir özet döner. Meşgul, eksik ve
 eşleşmeyen bir iş varsa kısmi özet dönmez. Çıktıda yalnız işçi adı ve SHA-256
 özetleri bulunur; yanıt metni, anahtar ve yerel dosya yolu yoktur. Bu özet
 imza, çalıştırma veya sonuç kurtarma yetkisi vermez.
+
+Tamamlanma özetinden yeni takip işi hazırlamak için
+`prepare-partition-follow-up` komutunda incelenen `--completion-receipt-sha256`
+ve ayrı işçilerden 2–3 açık `--include-request REQUEST_SHA` seçimi kullan.
+Araç tamamlanma özetini yeniden doğrular ve seçili sonuçların SHA değerlerini
+ondan alıp yazmadan önce iki tarafta tekrar kontrol eder. Yeni taslak eski
+istekleri yeniden çalıştırmaz; gönderim ayrıca onaylanır.

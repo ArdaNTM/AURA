@@ -34,3 +34,13 @@ test("rejects fractional, outside, oversized, mismatched data and missing thresh
   const result = compareAlignedPixels(frame(), frame(), rect, 1);
   assert.deepEqual([result.count, result.peak, result.mean, result.bounds], [0, 0, 0, null]);
 });
+
+test("isolates changed pixels into an exact, transparent overlay without changing input pixels", async () => {
+  const { compareAlignedPixels, makeChangedPixelLayer } = await import("../src/vision/localVisualDiff.ts");
+  const rgba = (...pixels) => ({ width: 3, height: 1, data: Uint8ClampedArray.from(pixels.flat()) });
+  const a = rgba([250, 10, 0, 255], [42, 42, 42, 255], [1, 2, 3, 255]);
+  const b = rgba([255, 10, 0, 255], [42, 180, 42, 255], [1, 2, 3, 255]);
+  const diff = compareAlignedPixels(a, b, { x: 0, y: 0, width: 3, height: 1 }, 10);
+  assert.deepEqual([...makeChangedPixelLayer(diff)], [0, 0, 0, 0, 42, 180, 42, 255, 0, 0, 0, 0]);
+  assert.deepEqual([...b.data], [255, 10, 0, 255, 42, 180, 42, 255, 1, 2, 3, 255]);
+});

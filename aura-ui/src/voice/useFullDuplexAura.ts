@@ -67,6 +67,7 @@ export function useFullDuplexAura(
   const [active, setActive] = useState(false);
   const [wakeDetected, setWakeDetected] = useState(false);
   const [acousticWakeActive, setAcousticWakeActive] = useState(false);
+  const [singleCaptureFinished, setSingleCaptureFinished] = useState(false);
   const [operationalNotice, setOperationalNotice] = useState<OperationalNotice | null>(null);
   const amplitudeRef = useRef(0);
   const [speaking, setSpeaking] = useState(false);
@@ -288,6 +289,7 @@ export function useFullDuplexAura(
     setWakeDetected(false);
     setPartialTranscript("");
     setAcousticWakeActive(false);
+    setSingleCaptureFinished(false);
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     frameRef.current = null;
     if (recorderRef.current?.state === "recording") {
@@ -334,7 +336,7 @@ export function useFullDuplexAura(
     }
   }, [stopPlayer]);
 
-  const start = useCallback(async (wakeIntent: WakeIntent = "manual") => {
+  const start = useCallback(async (wakeIntent: WakeIntent = "manual", singleReview = false) => {
     if (sessionIdRef.current || startingRef.current || stoppingRef.current || document.hidden) return;
     let createdSessionId: string | null = null;
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -358,6 +360,7 @@ export function useFullDuplexAura(
         throw new Error("Deneysel Türkçe ses profili hazır değil. Mikrofon açılmadı.");
       }
       const mode = captureMode(health.sherpa_onnx, wakeIntent);
+      if (singleReview && mode !== "acoustic") throw new Error("Tek komut için yerel uyandırma hazır değil.");
       if (document.hidden) throw new Error("Mikrofon için AURA açık sekmede olmalı.");
       if (mode === "manual" && typeof MediaRecorder === "undefined") {
         throw new Error("Bu tarayıcı tek oturumluk ses kaydını desteklemiyor.");
@@ -572,9 +575,36 @@ export function useFullDuplexAura(
               const text = result.transcript.trim();
               setWakeDetected(result.listening);
               if (text) {
+                if (singleReview) {
+                  // End capture before handing off the final text. Keep the existing
+                  // authenticated session alive for reviewed, explicitly sent replies.
+                  pcmAbort.abort();
+                  pcmAbortRef.current = null;
+                  pcmNodeRef.current?.port.close();
+                  pcmNodeRef.current?.disconnect();
+                  pcmGainRef.current?.disconnect();
+                  pcmNodeRef.current = null;
+                  pcmGainRef.current = null;
+                  pcmModeRef.current = false;
+                  streamRef.current?.getTracks().forEach(track => track.stop());
+                  streamRef.current = null;
+                  analyserRef.current = null;
+                  amplitudeRef.current = 0;
+                  if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
+                  frameRef.current = null;
+                  void audioContextRef.current?.close().catch(() => undefined);
+                  audioContextRef.current = null;
+                  processingRef.current = false;
+                  setBusy(false);
+                  setAcousticWakeActive(false);
+                  setSingleCaptureFinished(true);
+                  setWakeDetected(false);
+                }
                 setTranscript(text);
                 onTranscriptRef.current(text, finishCapture(boundary, performance.now()));
-                setMessage("METİN İNCELEMEYE HAZIR — HENÜZ GÖNDERİLMEDİ");
+                setMessage(singleReview
+                  ? "Mikrofon kapatıldı. Düzeltebilir veya gönderebilirsin."
+                  : "METİN İNCELEMEYE HAZIR — HENÜZ GÖNDERİLMEDİ");
               } else {
                 setMessage(result.listening ? "Uyandırma algılandı; komutunu söyle." : "Hey AURA bekleniyor.");
               }
@@ -717,7 +747,7 @@ export function useFullDuplexAura(
 
   return {
     active, busy, eventConnected, message, notices, sessionId, speaking, amplitudeRef, wakeDetected, acousticWakeActive, operationalNotice,
-    transcript, partialTranscript, vision, start, stop, speak, speakInOrder, speakNotice, describeScreen, interrupt,
+    transcript, partialTranscript, singleCaptureFinished, vision, start, stop, speak, speakInOrder, speakNotice, describeScreen, interrupt,
     autonomyState, autonomyResult, runGovernedGoal,
   };
 }

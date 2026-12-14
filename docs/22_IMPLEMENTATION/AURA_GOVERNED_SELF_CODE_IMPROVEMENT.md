@@ -360,3 +360,8 @@ staged-tree receipt for fixed static checks. It compiles the corresponding
 Python as data without importing or executing it and counts newly added
 trailing-whitespace lines. Status 1 reports a check finding, not a rejected
 identity. A passing result is not behavior verification or approval.
+
+Use `--plan-rollback-checkout` with the same exact base, draft, and staged-tree
+pins to check reverse applicability before deciding whether to roll back.
+This runs only a Git check, returns the current and would-be restored file
+digests, and does not change staged or working bytes, or authorize rollback.

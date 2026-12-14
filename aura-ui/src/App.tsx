@@ -964,7 +964,7 @@ export default function App() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
               {micCapturing || fullDuplex.active ? <rect x="7" y="7" width="10" height="10" rx="1"/> : <><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3m-3 0h6"/></>}
             </svg>
-            {micCapturing || fullDuplex.active ? "Dinlemeyi durdur" : "Konuş"}
+            {fullDuplex.singleCaptureFinished ? "Ses oturumunu bitir" : micCapturing || fullDuplex.active ? "Dinlemeyi durdur" : "Konuş"}
           </button>
           <details className="aura-home-text" open={composerOpen} onToggle={event => setComposerOpen(event.currentTarget.open)}>
             <summary>Yazarak devam et</summary>
@@ -1008,6 +1008,14 @@ export default function App() {
             onClick={() => fullDuplex.acousticWakeActive ? void fullDuplex.stop() : void fullDuplex.start("acoustic")}>
             {fullDuplex.acousticWakeActive ? "Dinlemeyi kapat" : "Hey AURA’yı dinle"}
           </button>
+          <button type="button" className="astral-pill"
+            disabled={blocked || fullDuplex.active || fullDuplex.busy || micCapturing || replay.active}
+            onClick={event => { if (event.nativeEvent.isTrusted) void fullDuplex.start("acoustic", true); }}>
+            Hey AURA: tek komut dinle
+          </button>
+          <p>Tek komutta mikrofon döküm hazır olunca kapanır. Yanıtı almak için metni inceleyip gönder.</p>
+          {fullDuplex.singleCaptureFinished && <button type="button" className="astral-pill"
+            onClick={() => void fullDuplex.stop()}>Ses oturumunu bitir</button>}
           {replay.active && <button type="button" className="astral-pill" onClick={replay.stop}>Okumayı durdur</button>}
         </section><SemanticIntentReview draft={command} blocked={blocked} sceneOpen={Boolean(hologramTarget)}
           onNavigate={(target) => {

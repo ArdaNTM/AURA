@@ -762,6 +762,18 @@ class LocalHttpsWorker(unittest.TestCase):
             run(*strict, "--include-result", approvals[0], code=2)
             self.assertEqual((partition_output / "follow-up.json").read_bytes(), review_bytes)
             self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
+            linked_output = controller / "receipt-comparison"
+            linked = [*strict[:-4], "--output", linked_output,
+                      "--include-request", approvals[1].split(":")[0],
+                      "--include-request", approvals[0].split(":")[0]]
+            run(*linked, code=2)
+            run(*linked, "--completion-receipt-sha256", "0" * 64, code=2)
+            self.assertFalse(linked_output.exists())
+            run(*linked, "--completion-receipt-sha256", completed["receipt_sha256"])
+            self.assertEqual((linked_output / "request.json").read_bytes(), prepared_request)
+            linked_review = json.loads((linked_output / "follow-up.json").read_bytes())
+            self.assertEqual(linked_review["completion_receipt_sha256"], completed["receipt_sha256"])
+            self.assertEqual([path for path, _ in requests].count("/api/chat"), 2)
             output = partition_output  # The separately authorized TLS follow-up uses this exact request.
 
             # Only a new explicit offer and pull with the NEW request digest

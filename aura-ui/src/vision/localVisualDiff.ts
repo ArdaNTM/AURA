@@ -52,3 +52,13 @@ export function compareAlignedPixels(before: RgbaImage, after: RgbaImage, rect: 
     bounds: count ? { x: rect.x + left, y: rect.y + top, width: right - left + 1, height: bottom - top + 1 } : null,
   };
 }
+
+// Build a standalone transparent layer containing only thresholded RGB changes.
+export function makeChangedPixelLayer(result: ReturnType<typeof compareAlignedPixels>) {
+  const layer = new Uint8ClampedArray(result.afterCrop.length);
+  for (let i = 0; i < layer.length; i += 4) {
+    if (result.heat[i] !== 255) continue;
+    layer.set(result.afterCrop.subarray(i, i + 4), i);
+  }
+  return layer;
+}

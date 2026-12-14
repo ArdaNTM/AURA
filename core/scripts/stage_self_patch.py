@@ -359,6 +359,20 @@ def compare_disposition(handoff: dict[str, str | int], raw: bytes) -> dict[str, 
         raise PatchRejected("Disposition is invalid or does not match this review snapshot") from None
     return {**expected, "status": "snapshot_matched_opinion_only"}
 
+def plan_rollback_workspace(source: Path, workspace: Path, draft: Path, *,
+                            expected_base: str, expected_id: str, expected_tree: str) -> dict[str, str]:
+    """Prove reverse applicability against the approved index; do not modify it."""
+    workspace, target, patch, before, after = _verified_staged_patch(
+        source, workspace, draft, expected_base=expected_base, expected_id=expected_id,
+        expected_tree=expected_tree,
+    )
+    _git(workspace, "apply", "--reverse", "--check", "--index", "-", data=patch.encode("utf-8"))
+    return {"status": "rollback_preflight_only", "target": target,
+            "base_commit": expected_base, "draft_id": expected_id, "staged_tree": expected_tree,
+            "staged_content_sha256": hashlib.sha256(after.encode("utf-8")).hexdigest(),
+            "restored_content_sha256": hashlib.sha256(before.encode("utf-8")).hexdigest()}
+
+
 def rollback_workspace(source: Path, workspace: Path, draft: Path, *,
                        expected_base: str, expected_id: str, expected_tree: str) -> dict[str, str]:
     """Reverse only the exact reviewed staged change in its disposable clone."""
@@ -385,6 +399,7 @@ def main() -> int:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--checkout", type=Path)
     mode.add_argument("--prepare-under", type=Path, help="Create a disposable staged clone under private 0700 scratch")
+    mode.add_argument("--plan-rollback-checkout", type=Path, help="Check exact rollback without changing the workspace")
     mode.add_argument("--rollback-checkout", type=Path, help="Reverse the exact approved stage in a disposable clone")
     mode.add_argument("--export-checkout", type=Path,
                       help="Print portable review-only JSON from the exact staged clone")
@@ -397,7 +412,7 @@ def main() -> int:
                          help="Compare one limited disposition from stdin, not an authorization check")
     opinion.add_argument("--compare-review-handoff", action="store_true",
                          help="Compare one portable handoff from stdin with the exact staged snapshot")
-    parser.add_argument("--expected-staged-tree", help="Exact preparation tree for inspect, export or rollback")
+    parser.add_argument("--expected-staged-tree", help="Exact preparation tree for reviewed inspection, export, checks or rollback")
     parser.add_argument("--draft", type=Path, required=True)
     parser.add_argument("--expected-base", required=True)
     parser.add_argument("--approve-draft-id", required=True,
@@ -435,6 +450,14 @@ def main() -> int:
             handoff = compare_handoff(handoff, sys.stdin.buffer.read(_handoff_wire_limit(handoff) + 1))
         print(json.dumps(handoff, ensure_ascii=True, sort_keys=True))
         return 0
+    if args.plan_rollback_checkout is not None:
+        if not args.expected_staged_tree:
+            parser.error("--plan-rollback-checkout requires --expected-staged-tree")
+        plan = plan_rollback_workspace(Path(__file__).resolve().parents[2], args.plan_rollback_checkout, args.draft,
+                                       expected_base=args.expected_base, expected_id=args.approve_draft_id,
+                                       expected_tree=args.expected_staged_tree)
+        print(json.dumps(plan, ensure_ascii=True, sort_keys=True))
+        return 0
     if args.rollback_checkout is not None:
         if not args.expected_staged_tree:
             parser.error("--rollback-checkout requires --expected-staged-tree")
@@ -444,7 +467,7 @@ def main() -> int:
         print(json.dumps(proof, ensure_ascii=True, sort_keys=True))
         return 0
     if args.expected_staged_tree is not None:
-        parser.error("--expected-staged-tree is only accepted for inspect, export or rollback")
+        parser.error("--expected-staged-tree is only accepted for reviewed inspection, export, checks or rollback")
     if args.prepare_under is not None:
         proof = prepare_workspace(Path(__file__).resolve().parents[2], args.prepare_under, args.draft,
                                   expected_base=args.expected_base, expected_id=args.approve_draft_id)

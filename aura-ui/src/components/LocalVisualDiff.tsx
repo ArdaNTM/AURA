@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { readLocalOcrImage } from "../vision/localOcrImage";
-import { compareAlignedPixels, DIFF_SIDE_LIMIT, validateDiffRegion, type DiffRect } from "../vision/localVisualDiff";
+import { compareAlignedPixels, makeChangedPixelLayer, DIFF_SIDE_LIMIT, validateDiffRegion, type DiffRect } from "../vision/localVisualDiff";
 
 type Side = "before" | "after";
 const labels = { before: "Önceki görsel", after: "Sonraki görsel" };
@@ -30,17 +30,18 @@ function SourceOverview({ image, rect, label }: { image: ImageData; rect: DiffRe
   </div>;
 }
 
-function PixelCanvas({ pixels, width, height, label }: {
+function PixelCanvas({ pixels, width, height, label, alpha = false }: {
   pixels: Uint8ClampedArray;
   width: number;
   height: number;
   label: string;
+  alpha?: boolean;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    ref.current?.getContext("2d", { alpha: false })
+    ref.current?.getContext("2d", { alpha })
       ?.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
-  }, [pixels, width, height]);
+  }, [pixels, width, height, alpha]);
   return <figure className="space-y-1">
     <figcaption>{label}</figcaption>
     <canvas ref={ref} width={width} height={height} role="img" aria-label={label}
@@ -57,6 +58,7 @@ export default function LocalVisualDiff() {
   const [loading, setLoading] = useState<Partial<Record<Side, boolean>>>({});
   const [problems, setProblems] = useState<Partial<Record<Side, string>>>({});
   const [result, setResult] = useState<ReturnType<typeof compareAlignedPixels> | null>(null);
+  const [layer, setLayer] = useState<Uint8ClampedArray | null>(null);
   const [open, setOpen] = useState(false);
 
   function cancelReads() {
@@ -67,7 +69,7 @@ export default function LocalVisualDiff() {
   function clear() {
     cancelReads();
     Object.values(inputs.current).forEach(input => { if (input) input.value = ""; });
-    setPictures({}); setLoading({}); setResult(null); setProblems({});
+    setPictures({}); setLoading({}); setResult(null); setLayer(null); setProblems({});
   }
 
   useEffect(() => {
@@ -93,7 +95,7 @@ export default function LocalVisualDiff() {
     setPictures(previous => ({ ...previous, [side]: undefined }));
     setProblems(previous => ({ ...previous, [side]: undefined }));
     setLoading(previous => ({ ...previous, [side]: false }));
-    setResult(null);
+    setResult(null); setLayer(null);
     if (!file || document.visibilityState !== "visible") return;
     const job = new AbortController();
     pending.current[side] = job;
@@ -152,18 +154,18 @@ export default function LocalVisualDiff() {
               value={Number.isNaN(rect[key]) ? "" : rect[key]}
               onChange={event => {
                 const value = event.currentTarget.valueAsNumber;
-                setResult(null); setRect(current => ({ ...current, [key]: value }));
+                setResult(null); setLayer(null); setRect(current => ({ ...current, [key]: value }));
               }} />
           </label>)}
           <label className="grid gap-1">Piksel fark eşiği (1–255)
             <input type="number" min={1} max={255} step={1} value={Number.isNaN(threshold) ? "" : threshold}
-              onChange={event => { setResult(null); setThreshold(event.currentTarget.valueAsNumber); }} />
+              onChange={event => { setResult(null); setLayer(null); setThreshold(event.currentTarget.valueAsNumber); }} />
           </label>
         </div>
         <p>Bir piksel, en az bir RGB kanalı eşik kadar değiştiyse kırmızı işaretlenir.</p>
         <button type="button" className="astral-pill" disabled={!valid} onClick={() => {
           if (valid && document.visibilityState === "visible" && !Object.keys(pending.current).length)
-            setResult(compareAlignedPixels(before, after, rect, threshold));
+          { setLayer(null); setResult(compareAlignedPixels(before, after, rect, threshold)); }
         }}>Bu bölgeyi karşılaştır</button>
         {!valid && <p role="alert">Bölge görsellere sığmalı; kenar başına en fazla {DIFF_SIDE_LIMIT} piksel.</p>}
       </>}
@@ -174,6 +176,11 @@ export default function LocalVisualDiff() {
           {" "}En büyük kanal farkı: {result.peak} / 255. Ortalama: {number.format(result.mean)} / 255.</p>
         {result.bounds && <p>İşaretli alanın sınırı: X {result.bounds.x}, Y {result.bounds.y},
           {" "}{result.bounds.width} × {result.bounds.height} piksel.</p>}
+        {result.count > 0 && <button className="astral-pill" type="button" onClick={event => {
+          if (event.nativeEvent.isTrusted && document.visibilityState === "visible")
+            setLayer(makeChangedPixelLayer(result));
+        }}>Değişen pikselleri ayır</button>}
+        {layer && <PixelCanvas label="Yalnız değişen pikseller (saydam katman)" pixels={layer} width={rect.width} height={rect.height} alpha />}
         <div className="grid gap-2 md:grid-cols-3">
           <PixelCanvas label="Önceki bölge" pixels={result.beforeCrop} width={rect.width} height={rect.height} />
           <PixelCanvas label="Sonraki bölge" pixels={result.afterCrop} width={rect.width} height={rect.height} />
