@@ -180,6 +180,7 @@ resource "oci_core_instance" "aura" {
   }
 
   launch_options {
+    network_type                        = "PARAVIRTUALIZED"
     is_pv_encryption_in_transit_enabled = true
   }
 

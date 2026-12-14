@@ -29,10 +29,11 @@ run "default_closed" {
   assert {
     condition = (
       one(oci_core_instance.aura.instance_options).are_legacy_imds_endpoints_disabled &&
+      one(oci_core_instance.aura.launch_options).network_type == "PARAVIRTUALIZED" &&
       one(oci_core_instance.aura.launch_options).is_pv_encryption_in_transit_enabled &&
       oci_core_volume_attachment.data.is_pv_encryption_in_transit_enabled
     )
-    error_message = "Encryption or IMDS hardening is missing."
+    error_message = "Network type, encryption or IMDS hardening is missing."
   }
 }
 
