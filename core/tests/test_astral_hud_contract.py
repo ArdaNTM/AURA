@@ -70,7 +70,10 @@ def test_hud_uses_real_task_and_read_only_review_contracts():
     assert "generated.resource_scope" in app
     assert "invokeCapabilityTool" not in app
     assert "respondAsAssistant(" in bridge
-    assert "speechChunks(result.assistant_reply" in bridge
+    assert "streamAssistantResponse(" in bridge and "queue.push(delta)" in bridge
+    assert "accept(result.assistant_reply" in bridge and "new IncrementalSpeechQueue(" in bridge
+    assert "!inferred && error instanceof AuraApiError && [404, 405]" in bridge
+    assert 'addEventListener("aura:voice-barge-in", bargeIn)' in bridge
     assert "LLM OFFLINE / DEGRADED" in bridge
     assert "getSelfPatches()" in drawer and "getPendingApprovals()" in drawer
     assert "/decision" not in drawer and "/resolve" not in drawer

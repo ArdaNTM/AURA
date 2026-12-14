@@ -170,3 +170,28 @@ reachable by an explicitly reviewed in-network policy. Do not relax the
 existing pinned public HTTPS proxy by allowing blanket private CIDRs.
 A signed isolation receipt never marks physical_hardware_verified=true;
 Nirvana Voice, HUD and emergency-stop physical evidence remains separate.
+
+## Yerel, yetkisiz referans paneli
+
+Resmî OSWorld ortamından ayrı bir prova için
+[`panel.html`](../core/scripts/osworld_reference/panel.html) dosyasını
+diske kaydedip yeni bir tarayıcı sekmesinde aç. Sayfa ağ kullanmaz, dosya
+yazmaz ve işletim sistemine işlem göndermez. **Genişletmeyi incele** ve
+**Onayla ve paneli genişlet** düğmeleri, yalnız bu sayfadaki sabit paneli
+bir kez değiştirir. **Vazgeç** ve sekmenin gizlenmesi bekleyen onayı siler.
+Panelin genişlemesini ve önce/sonra satırını karşılaştır. Yeniden prova
+için sayfayı yenile. Bu, referans uygulama provasıdır; MCP/Owner-WebAuthn
+kabulü, gerçek OSWorld koşusu veya masaüstü denetimi değildir.
+
+### Çevrimdışı form doldurma provası
+
+`core/scripts/osworld_reference/form.html` dosyasını yalıtılmış bir
+Chromium sekmesinde aç. Örnek kitap iade görevinin üç alanını önce
+incele, ardından ayrı bir onayla yalnız boş taslağa uygula. Bu yol
+kullanıcının mevcut düzenlemesini ezmez; incelemeden sonra düzenleme
+veya sekme gizleme onayı geçersiz kılar. Ağ, dosya, kayıt ve gerçek
+masaüstü yetkisi verilmez. Bu, canlı OSWorld kabulü değildir.
+
+`python core/scripts/osworld_reference/check_form.py --chromium /yol/chromium --screenshots /yeni/gecici-dizin`
+ile klavye, iptal, eski onay, tarayıcı tarafından üretilmeyen tıklama,
+ağsız çalışma ve önce/sonra görüntüleri doğrulanır.
