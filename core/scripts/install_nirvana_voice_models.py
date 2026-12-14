@@ -1,4 +1,4 @@
-"""Opt-in official-release provisioning for English KWS/ASR and Kokoro ONNX.
+"""Opt-in official-release provisioning for the local AURA voice profiles.
 
 Run explicitly as the local owner. Refuses unsafe archives, checks published
 file lengths, verifies pinned Kokoro SHA-256, and records first-use SHA-256 for
@@ -96,12 +96,73 @@ def unique(root: Path, pattern: str) -> Path:
 
 
 def write_env(env_path: Path, values: dict[str, str]) -> None:
-    original = env_path.read_text(encoding="utf-8") if env_path.exists() else ""
+    if env_path.is_symlink() or any(
+        any(ch in value for ch in ("\r", "\n", "\0")) for value in values.values()
+    ):
+        raise RuntimeError("Geçersiz yerel ses yapılandırma hedefi veya yol değeri.")
+    original = env_path.read_text(encoding="utf-8-sig") if env_path.exists() else ""
     lines = [line for line in original.splitlines()
              if not any(line.startswith(key + "=") for key in values)]
     lines.extend(key + "=" + value for key, value in values.items())
-    # Explicit owner-controlled configuration, never written to tracked source.
-    env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    # No partial environment file if the disk fills during publication.
+    with tempfile.NamedTemporaryFile(dir=env_path.parent, mode="w", encoding="utf-8",
+                                     delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write("\n".join(lines) + "\n")
+        except BaseException:
+            handle.close()
+            temp.unlink(missing_ok=True)
+            raise
+    try:
+        os.replace(temp, env_path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _local_turkish_config(args: argparse.Namespace) -> dict[str, str]:
+    if args.whisper_model is None or args.piper_model is None:
+        raise RuntimeError("Türkçe profil için --whisper-model ve --piper-model gerekli.")
+    whisper = args.whisper_model.expanduser().resolve()
+    piper = args.piper_model.expanduser().resolve()
+    config = (args.piper_config or Path(str(piper) + ".json")).expanduser().resolve()
+    if not all((whisper / name).is_file() for name in ("config.json", "model.bin", "tokenizer.json")):
+        raise RuntimeError("Çok dilli yerel Whisper model dosyaları eksik.")
+    if not piper.is_file() or piper.suffix.lower() != ".onnx" or not config.is_file():
+        raise RuntimeError("Yerel Piper ONNX ve yapılandırma dosyası gerekli.")
+    raw = json.loads(config.read_text(encoding="utf-8-sig"))
+    language = raw.get("language", {}) if isinstance(raw, dict) else {}
+    code = language.get("code") if isinstance(language, dict) else language
+    if code not in {"tr_TR", "tr-TR"}:
+        raise RuntimeError("Türkçe profil için tr_TR Piper sesi gerekli.")
+    settings = {
+        "AURA_NIRVANA_ASR": "whisper-tr",
+        "AURA_NIRVANA_WHISPER_MODEL_PATH": str(whisper),
+        "AURA_TTS_PROVIDER": "piper",
+        "AURA_PIPER_MODEL_PATH": str(piper),
+        "AURA_PIPER_CONFIG_PATH": str(config),
+        "AURA_KOKORO_ONNX_ENABLED": "0",
+    }
+    if args.stt_cpu_threads is not None:
+        settings["AURA_STT_CPU_THREADS"] = str(args.stt_cpu_threads)
+    return settings
+
+
+def _turkish_kws_runtime():
+    try:
+        # Importing (rather than finding the package) exposes ABI mismatches,
+        # e.g. a missing native companion wheel or incompatible ONNX library.
+        from sherpa_onnx import KeywordSpotter
+        from piper import PiperVoice, SynthesisConfig
+        from faster_whisper import WhisperModel
+
+        return KeywordSpotter
+    except (ImportError, OSError) as exc:
+        raise RuntimeError(
+            "Türkçe ses bağımlılıkları bu Python ortamında yüklenemedi. "
+            "Sherpa ve native çalışma zamanının aynı sürümde, Piper ve Faster Whisper'ın "
+            "aynı ortamda olduğunu kontrol edin."
+        ) from exc
 
 
 def main() -> None:
@@ -109,13 +170,30 @@ def main() -> None:
     parser.add_argument("--accept-model-licenses", action="store_true")
     parser.add_argument("--destination", type=Path, required=True)
     parser.add_argument("--env-file", type=Path, required=True)
+    parser.add_argument("--profile", choices=("english", "turkish"), default="english")
+    parser.add_argument("--whisper-model", type=Path)
+    parser.add_argument("--piper-model", type=Path)
+    parser.add_argument("--piper-config", type=Path)
+    parser.add_argument("--stt-cpu-threads", type=int, choices=range(1, 17), metavar="1..16",
+                        help="İsteğe bağlı: yerel Türkçe Whisper CPU iş parçacığı sayısı.")
     args = parser.parse_args()
     if not args.accept_model_licenses:
         parser.error("Review model licenses and pass --accept-model-licenses explicitly")
+    turkish = args.profile == "turkish"
+    if not turkish and any((args.whisper_model, args.piper_model, args.piper_config, args.stt_cpu_threads)):
+        parser.error("Local Whisper/Piper and CPU options require --profile turkish")
+    try:
+        import sentencepiece
+    except ImportError as exc:
+        raise RuntimeError("Install sentencepiece in the Core virtual environment") from exc
+    local = _local_turkish_config(args) if turkish else {}
+    spotter = _turkish_kws_runtime() if turkish else None
     root = args.destination.expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     receipts: dict[str, dict] = {}
     for name, url, length, expected in ASSETS:
+        if turkish and name != "kws":
+            continue
         folder = root / name
         folder.mkdir(parents=True, exist_ok=True)
         asset = folder / url.rsplit("/", 1)[-1]
@@ -139,18 +217,14 @@ def main() -> None:
             if not list(folder.glob("encoder*.onnx")):
                 unpack_safe(asset, folder)
     kws, asr = root / "kws", root / "asr"
-    try:
-        import sentencepiece
-    except ImportError as exc:
-        raise RuntimeError("Install sentencepiece in the Core virtual environment") from exc
     bpe = unique(kws, "*.model")
     sp = sentencepiece.SentencePieceProcessor(model_file=str(bpe))
-    pieces = sp.encode("AURA", out_type=str)
+    pieces = sp.encode("HEY AURA", out_type=str)
     known = {x.split()[0] for x in unique(kws, "tokens.txt").read_text(encoding="utf-8").splitlines() if x.strip()}
     if not pieces or not set(pieces).issubset(known):
-        raise RuntimeError("AURA wake phrase cannot be encoded by selected KWS BPE model")
+        raise RuntimeError("Hey AURA wake phrase cannot be encoded by selected KWS BPE model")
     keyword_file = kws / "keywords.txt"
-    keyword_file.write_text(" ".join(pieces) + " @AURA\n", encoding="utf-8")
+    keyword_file.write_text(" ".join(pieces) + " @HEY_AURA\n", encoding="utf-8")
     env = {
         "AURA_NIRVANA_VOICE_ENABLED": "1",
         "AURA_SHERPA_MODEL_LICENSE_ACCEPTED": "1",
@@ -159,18 +233,35 @@ def main() -> None:
         "AURA_SHERPA_KWS_DECODER_PATH": str(unique(kws, "decoder*.onnx")),
         "AURA_SHERPA_KWS_JOINER_PATH": str(unique(kws, "joiner*.onnx")),
         "AURA_SHERPA_KWS_KEYWORDS_PATH": str(keyword_file.resolve()),
-        "AURA_SHERPA_ASR_TOKENS_PATH": str(unique(asr, "tokens.txt")),
-        "AURA_SHERPA_ASR_ENCODER_PATH": str(unique(asr, "encoder*.onnx")),
-        "AURA_SHERPA_ASR_DECODER_PATH": str(unique(asr, "decoder*.onnx")),
-        "AURA_SHERPA_ASR_JOINER_PATH": str(unique(asr, "joiner*.onnx")),
-        "AURA_KOKORO_ONNX_ENABLED": "1",
-        "AURA_KOKORO_ONNX_MODEL": str((root / "kokoro" / "kokoro-v1.0.fp16.onnx").resolve()),
-        "AURA_KOKORO_ONNX_VOICES": str((root / "voices" / "voices-v1.0.bin").resolve()),
-        "AURA_TTS_PROVIDER": "kokoro",
     }
-    (root / "install-receipts.json").write_text(json.dumps(receipts, indent=2), encoding="utf-8")
+    if turkish:
+        # No microphone/audio is loaded. Construct the exact spotter that
+        # Core will use, against the owner-approved assets, before enabling.
+        assert spotter is not None
+        spotter(
+            tokens=env["AURA_SHERPA_KWS_TOKENS_PATH"], encoder=env["AURA_SHERPA_KWS_ENCODER_PATH"],
+            decoder=env["AURA_SHERPA_KWS_DECODER_PATH"], joiner=env["AURA_SHERPA_KWS_JOINER_PATH"],
+            keywords_file=env["AURA_SHERPA_KWS_KEYWORDS_PATH"], num_threads=1,
+            sample_rate=16000, feature_dim=80, provider="cpu",
+        )
+        env.update(local)
+    else:
+        env.update({
+            "AURA_NIRVANA_ASR": "sherpa-en",
+            "AURA_SHERPA_ASR_TOKENS_PATH": str(unique(asr, "tokens.txt")),
+            "AURA_SHERPA_ASR_ENCODER_PATH": str(unique(asr, "encoder*.onnx")),
+            "AURA_SHERPA_ASR_DECODER_PATH": str(unique(asr, "decoder*.onnx")),
+            "AURA_SHERPA_ASR_JOINER_PATH": str(unique(asr, "joiner*.onnx")),
+            "AURA_KOKORO_ONNX_ENABLED": "1",
+            "AURA_KOKORO_ONNX_MODEL": str((root / "kokoro" / "kokoro-v1.0.fp16.onnx").resolve()),
+            "AURA_KOKORO_ONNX_VOICES": str((root / "voices" / "voices-v1.0.bin").resolve()),
+            "AURA_TTS_PROVIDER": "kokoro",
+        })
+    receipt = "turkish-install-receipts.json" if turkish else "install-receipts.json"
+    (root / receipt).write_text(json.dumps(receipts, indent=2), encoding="utf-8")
     write_env(args.env_file, env)
-    print("English KWS, English ASR and en-US Kokoro ONNX files provisioned.")
+    print("Türkçe ses profili hazırlandı; gerçek mikrofon henüz denenmedi." if turkish else
+          "English KWS, English ASR and en-US Kokoro ONNX files provisioned.")
     print("Sherpa release assets have no upstream digest; SHA-256 receipts are TOFU, not pinned provenance.")
     print("Verify the printed SHA-256 receipts independently before production use.")
 
