@@ -121,6 +121,7 @@ try {
     await context.waitFor({state: "hidden"});
     assert.equal(followupBodies.length, 1);
     assert.deepEqual(followupBodies[0].voice_context, {message: said, answer: replyText});
+    await chat.getByText("Bu konuşma parçasını kaydet", {exact: true}).nth(1).waitFor();
     await hold();
     await recording.waitFor();
     await page.waitForTimeout(Number(process.env.AURA_TEST_MIC_MS ?? "5200"));
