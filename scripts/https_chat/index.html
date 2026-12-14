@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="tr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AURA HTTPS Sohbet</title>
+<script src="/chat.js" defer></script>
+<main>
+<h1>AURA ile sohbet</h1>
+<p>Bu sayfa ayrı cihaz anahtarıyla yalnızca AURA’nın metin kanalını kullanır.</p>
+<form id="chat">
+<label for="key">Bu cihazın sohbet anahtarı</label>
+<input id="key" type="password" maxlength="60" autocomplete="off" required>
+<label for="message">Mesajın</label>
+<textarea id="message" rows="3" maxlength="4000" required></textarea>
+<button id="send">Gönder</button>
+<button id="stop" type="button" disabled>Yanıtı durdur</button>
+<button id="clear" type="button">Anahtarı ve sohbeti temizle</button>
+</form>
+<p id="status" role="status"></p>
+<ul id="messages" role="log" aria-label="Sohbet"></ul>
+</main>
+</html>
