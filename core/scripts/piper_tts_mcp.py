@@ -10,12 +10,14 @@ import base64
 import io
 import json
 import os
+import sys
 import threading
 import wave
 from pathlib import Path
 from typing import Any
 
 from aura_core.tts.text import clean_for_speech
+from aura_core.tts.turkish_numbers import speak_turkish_quantities
 
 import mcp.server.stdio
 import mcp.types as types
@@ -24,6 +26,7 @@ from mcp.server import Server, ServerRequestContext
 _voice_lock = threading.Lock()
 _cached_voice: Any = None
 _cached_identity: tuple[str, str] | None = None
+_paired_low_latency = False
 
 
 def _voice_paths() -> tuple[Path, Path]:
@@ -46,39 +49,70 @@ def _voice_paths() -> tuple[Path, Path]:
     return model, config
 
 
-def synthesize(text: str) -> dict[str, Any]:
+def _new_voice(model: Path, config: Path):
+    if not _paired_low_latency:
+        from piper import PiperVoice
+
+        return PiperVoice.load(str(model), config_path=str(config))
+
+    # Paired-device inference shares this host with the text model. Keep a
+    # small, non-spinning CPU pool rather than letting each engine take all
+    # host cores. Use Piper's same model config and synthesis implementation.
+    import onnxruntime as ort
+    from piper_tts import PiperVoice
+    from piper_tts.config import PiperConfig
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    options.inter_op_num_threads = 1
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+    options.add_session_config_entry("session.inter_op.allow_spinning", "0")
+    return PiperVoice(
+        session=ort.InferenceSession(str(model), sess_options=options, providers=["CPUExecutionProvider"]),
+        config=PiperConfig.from_dict(json.loads(config.read_text(encoding="utf-8"))),
+        use_tashkeel=False,
+    )
+
+
+def _get_voice(model: Path, config: Path):
+    # Caller holds _voice_lock for both load and inference.
     global _cached_voice, _cached_identity
+    identity = (str(model.resolve()), str(config.resolve()))
+    if _cached_voice is None or _cached_identity != identity:
+        _cached_voice = _new_voice(model, config)
+        _cached_identity = identity
+    return _cached_voice
+
+
+def _synthesis_config():
+    from piper import SynthesisConfig
+
+    def bounded(name: str, default: str, low: float, high: float) -> float:
+        value = float(os.getenv(name, default))
+        if not low <= value <= high:
+            raise ValueError("Invalid local Piper voice synthesis setting")
+        return value
+
+    return SynthesisConfig(
+        length_scale=bounded("AURA_PIPER_LENGTH_SCALE", "0.96", 0.7, 1.6),
+        noise_scale=bounded("AURA_PIPER_NOISE_SCALE", "0.72", 0.2, 1.2),
+        noise_w_scale=bounded("AURA_PIPER_NOISE_W_SCALE", "0.85", 0.2, 1.2),
+    )
+
+
+def synthesize(text: str) -> dict[str, Any]:
     if not text.strip() or len(text) > 4000:
         raise ValueError("Speech text must have 1..4000 characters")
     text = clean_for_speech(text)
     if not text:
         raise ValueError("Speech text has no speakable content")
+    text = speak_turkish_quantities(text)
     model, config = _voice_paths()
-    identity = (str(model.resolve()), str(config.resolve()))
-    try:
-        from piper import PiperVoice, SynthesisConfig
-    except ImportError as exc:
-        raise RuntimeError("Piper selected but piper-tts is not installed in the Core Python environment.") from exc
     with _voice_lock:
-        if _cached_voice is None or _cached_identity != identity:
-            _cached_voice = PiperVoice.load(str(model), config_path=str(config))
-            _cached_identity = identity
+        voice = _get_voice(model, config)
         buffer = io.BytesIO()
-        def bounded(name: str, default: str, low: float, high: float) -> float:
-            value = float(os.getenv(name, default))
-            if not low <= value <= high:
-                raise ValueError("Invalid local Piper voice synthesis setting")
-            return value
-
-        # Pace and natural variation are configurable, with safe finite limits.
-        # Model/voice quality remains voice-dependent.
-        syn_config = SynthesisConfig(
-            length_scale=bounded("AURA_PIPER_LENGTH_SCALE", "0.96", 0.7, 1.6),
-            noise_scale=bounded("AURA_PIPER_NOISE_SCALE", "0.72", 0.2, 1.2),
-            noise_w_scale=bounded("AURA_PIPER_NOISE_W_SCALE", "0.85", 0.2, 1.2),
-        )
         with wave.open(buffer, "wb") as wav_file:
-            _cached_voice.synthesize_wav(text, wav_file, syn_config=syn_config)
+            voice.synthesize_wav(text, wav_file, syn_config=_synthesis_config())
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
     if len(encoded) > 16_000_000:
         raise RuntimeError("Piper synthesized audio exceeds delivery limit")
@@ -125,21 +159,20 @@ async def handle_call_tool(ctx: ServerRequestContext, params: types.CallToolRequ
 
 
 def validate_configuration() -> None:
-    """Load and cache the configured local ONNX voice before MCP readiness."""
-    global _cached_voice, _cached_identity
+    """Load the operator's Turkish voice before announcing MCP readiness."""
     model, config = _voice_paths()
-    try:
-        from piper import PiperVoice
-    except ImportError as exc:
-        raise RuntimeError("Piper selected but piper-tts is not installed in the Core Python environment.") from exc
-    identity = (str(model.resolve()), str(config.resolve()))
     with _voice_lock:
-        if _cached_voice is None or _cached_identity != identity:
-            _cached_voice = PiperVoice.load(str(model), config_path=str(config))
-            _cached_identity = identity
+        voice = _get_voice(model, config)
+        if _paired_low_latency:
+            # Exercise the local graph and phonemizer with constant public text.
+            # No request/Gateway call, user data, file, or audible output.
+            with wave.open(io.BytesIO(), "wb") as discarded:
+                voice.synthesize_wav("Merhaba.", discarded, syn_config=_synthesis_config())
 
 
 async def main() -> None:
+    global _paired_low_latency
+    _paired_low_latency = sys.argv[1:] == ["--paired-low-latency"]
     await asyncio.to_thread(validate_configuration)
     server = Server(
         "aura-piper-tts",
