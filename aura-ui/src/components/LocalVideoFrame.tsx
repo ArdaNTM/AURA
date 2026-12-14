@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fitWindowFrame } from "../vision/localWindowPreview";
 
+import LocalVideoFrameProduct from "./LocalVideoFrameProduct";
 import { acceptLocalVideoFile } from "../vision/localVideoFile";
 const MAX_SECONDS = 20 * 60;
 const WAIT_MS = 5000;
@@ -193,6 +194,7 @@ export default function LocalVideoFrame() {
           try { document.body.append(link); link.click(); }
           finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
         }}>Önizlenen kareyi PNG indir</button>
+        <LocalVideoFrameProduct blob={frame.blob} />
       </>}
       <button className="astral-pill" type="button" onClick={event => {
         if (event.nativeEvent.isTrusted) reset();

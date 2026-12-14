@@ -10,7 +10,7 @@ import type { VisualNoteSave } from "./vision/visualNote";
 import DeviceDataExport from "./DeviceDataExport";
 
 type VoiceContext = {message: string; answer: string};
-type DirectVoiceTurn = { sending: boolean; input?: string };
+type DirectVoiceTurn = { sending: boolean; input?: string; reviewed?: true };
 type Turn = { interrupted?: boolean; voice?: boolean; message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
 const emptyDraft = { text: "", accountDerived: false };
@@ -763,6 +763,23 @@ export default function DeviceChat() {
     }
   }
 
+  function sendReviewedVoiceShort(isTrusted: boolean) {
+    const key = credential.current?.value ?? "";
+    const input = transcriptInput.current;
+    const text = transcription.review?.trim() ?? "";
+    if (!isTrusted || !available || !transcription.microphoneAllowed || !input || input.value !== transcription.review ||
+        !text || text.length > 500 || !keyPattern.test(key) || text.includes(key) || document.hidden ||
+        transcription.working || transcription.microphone.phase !== "idle" || voiceTurn.current ||
+        pending.current || savedRequest.current || composer.current?.value.trim() || selectedClips.length) return;
+    const turn: DirectVoiceTurn = { sending: true, input: text, reviewed: true };
+    voiceTurn.current = turn;
+    setVoiceTurnBusy(true);
+    // Keep an editable private draft if the single explicit request fails.
+    setDraft({ text, accountDerived: true });
+    transcription.clearReview();
+    void submitChat(text, key, [], turn);
+  }
+
   async function submitChat(text: string, key: string, clipIds: string[], direct?: DirectVoiceTurn) {
     if (!keyPattern.test(key) || !text || text.includes(key)) {
       setStatus("Geçerli cihaz anahtarını ayrı alana, mesajını mesaj alanına gir.");
@@ -772,12 +789,12 @@ export default function DeviceChat() {
     const controller = new AbortController();
     pending.current = controller;
     const usedClip = clipIds.length > 0;
-    const speakEarly = Boolean(direct && earlySpeech && autoGeneration !== null);
+    const speakEarly = Boolean(direct && !direct.reviewed && earlySpeech && autoGeneration !== null);
     let spokenParts = 0;
     let terminal = false;
     const request = direct ? { message: text, reply_style: "voice_short",
       ...(speakEarly ? { speak_early: true } : {}),
-      ...(voiceContext ? { voice_context: voiceContext } : {}) }
+      ...(voiceContext && !direct.reviewed ? { voice_context: voiceContext } : {}) }
       : clipIds.length > 1 ? { message: text, saved_clip_ids: clipIds }
       : usedClip ? { message: text, saved_clip_id: clipIds[0] } : { message: text };
     setVoiceContext(null);
@@ -1116,6 +1133,10 @@ export default function DeviceChat() {
                 transcription.clearReview();
                 setStatus("Metin taslağa eklendi. Henüz gönderilmedi.");
               }}>{message ? "Mevcut taslağın sonuna ekle" : "Mesaj taslağına ekle"}</button>
+            {transcription.microphoneAllowed && <button type="button" className="astral-pill"
+              disabled={busy || saving || voiceTurnBusy || transcription.working || !!message.trim() ||
+                selectedClips.length > 0 || !transcription.review.trim() || transcription.review.trim().length > 500}
+              onClick={event => sendReviewedVoiceShort(event.nativeEvent.isTrusted)}>İncelenen metne kısa yanıt iste</button>}
             <button type="button" className="astral-pill"
               disabled={busy || transcription.working || voiceTaskDraft !== null || !transcription.review.trim()}
               onMouseDown={event => event.preventDefault()}

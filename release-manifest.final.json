@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T08:41:11.783627+00:00",
-  "git_commit": "faea396ddd39fefc015c5eef390bef52ae139800",
+  "generated_at": "2026-12-14T09:08:31.534829+00:00",
+  "git_commit": "0ac984121498226936ca49e2fdbaeb5e28cd3f22",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:1e6d113a7ccb99904c3b64f61fd5d9a6fb503660e78e436f4c6406a6afa07b3f",
-  "file_count": 748,
+  "release_digest": "sha256:a70e95583c3c52cfce5cccfbafe0fe83c0bd103fabac7991697f65ffbf73b952",
+  "file_count": 749,
   "files": [
     {
       "path": ".gitattributes",
@@ -358,7 +358,11 @@
     },
     {
       "path": "aura-ui/src/components/LocalVideoFrame.tsx",
-      "sha256": "8e2a4f11b03422e078f6dfc6c766596d2e226b4662425ad6134f67324acfd652"
+      "sha256": "a31f398b0c3fafb42e122abeb43ea0b0cd755ee73984055616bed023db22a139"
+    },
+    {
+      "path": "aura-ui/src/components/LocalVideoFrameProduct.tsx",
+      "sha256": "0306f90908981c4bdba00a85e536ddde5c1e7ee0480d5394930919f8df326dea"
     },
     {
       "path": "aura-ui/src/components/LocalVisualDiff.tsx",
@@ -438,7 +442,7 @@
     },
     {
       "path": "aura-ui/src/DeviceChat.tsx",
-      "sha256": "1b447a05217d33d51b7626666b4aecb8368c7b5eba2dc54e50cae032175b16d9"
+      "sha256": "0b50888560ece33feecbddff5b2293e709917624c20bbccca86d1ca2f93fddc4"
     },
     {
       "path": "aura-ui/src/DeviceDataExport.tsx",

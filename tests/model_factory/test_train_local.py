@@ -75,6 +75,14 @@ class TrainingContract(unittest.TestCase):
             plan = train.plan_resume(args)
             self.assertEqual(plan["status"], "checkpoint_resume_plan_only")
             self.assertIn("--resume-step", plan["train_arguments"])
+            self.assertRegex(plan["checkpoint_sha256"], r"^[a-f0-9]{64}$")
+            self.assertEqual(plan["train_arguments"][4:6], ["--checkpoint-sha256", plan["checkpoint_sha256"]])
+            args.checkpoint_sha256 = plan["checkpoint_sha256"]
+            self.assertEqual(train.plan_resume(args), plan)
+            (cp / "scaler.pt").write_bytes(b"tampered bytes")
+            with self.assertRaisesRegex(train.gate.ValidationError, "Checkpoint baytları"):
+                train.plan_resume(args)
+            (cp / "scaler.pt").write_bytes(b"never unpickled")
             self.assertNotIn(str(run), json.dumps(plan))
             self.assertEqual(existing, sorted(run.rglob("*")))
             (checkpoints / "checkpoint-10").mkdir()  # Incomplete later checkpoint.

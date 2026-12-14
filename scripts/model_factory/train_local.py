@@ -313,6 +313,30 @@ def resume_checkpoint(run, step, identity):
     return path
 
 
+def checkpoint_identity(point, step, identity, expected=None):
+    """Pin the bytes consumed by resume, without deserializing any artifact."""
+    records = []
+    for name in sorted((*checkpoint_files(identity["precision"] == "fp16"), DONE)):
+        path = point / name
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            before = os.fstat(stream.fileno())
+            require(stat.S_ISREG(before.st_mode) and before.st_size > 0 and before.st_nlink == 1
+                    and before.st_uid == os.getuid(), "Checkpoint dosyası özel normal dosya olmalı.")
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+            after = path.lstat()
+            require((before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                    == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns),
+                    "Checkpoint özeti alınırken dosya değişti.")
+            records.append([name, before.st_size, digest])
+    canonical = json.dumps({"schema": 1, "step": step, "run": identity, "files": records},
+                           sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    checksum = hashlib.sha256(canonical.encode("ascii")).hexdigest()
+    require(expected is None or checksum == expected,
+            "Checkpoint baytları onaylanan SHA-256 ile eşleşmiyor.")
+    return checksum
+
+
 def plan_resume(args):
     """Report exact continuation arguments without importing a model or loading a checkpoint."""
     require(sys.platform == "linux", "Bu işlem Linux veya WSL2 Ubuntu gerektirir.")
@@ -343,15 +367,18 @@ def plan_resume(args):
                 identity.get("dataset_sha256") == args.dataset_sha256 and
                 re.fullmatch(r"[a-f0-9]{64}", args.dataset_sha256),
                 "Çalışma modeli, Parquet veya devam parametreleri geçersiz.")
-        resume_checkpoint(run, args.resume_step, identity)
-        recipe = ["--dataset-sha256", args.dataset_sha256, "--resume-step", str(args.resume_step)]
+        point = resume_checkpoint(run, args.resume_step, identity)
+        checksum = checkpoint_identity(point, args.resume_step, identity, getattr(args, "checkpoint_sha256", None))
+        recipe = ["--dataset-sha256", args.dataset_sha256, "--resume-step", str(args.resume_step),
+                  "--checkpoint-sha256", checksum]
         for field in ("max_length", "max_steps", "save_steps", "accumulate", "seed"):
             flag = "steps" if field == "max_steps" else field.replace("_", "-")
             recipe.extend(["--" + flag, str(identity[field])])
         for license_id in licenses:
             recipe.extend(["--allow-license", license_id])
         return {"status": "checkpoint_resume_plan_only", "run_identity_sha256": digest,
-                "precision": identity["precision"], "revision": args.revision, "train_arguments": recipe}
+                "precision": identity["precision"], "revision": args.revision,
+                "checkpoint_sha256": checksum, "train_arguments": recipe}
 
 
 def make_collator(torch, tokenizer, max_length):
@@ -664,6 +691,9 @@ def train(args):
             and 1 <= args.steps <= 100000 and 1 <= args.save_steps <= args.steps
             and 1 <= args.accumulate <= 64 and 0 <= args.seed < 2**32, "Eğitim sınırları geçersiz.")
     validate_pause(args.pause_after_checkpoint, args.steps, args.save_steps, args.resume_step)
+    pin = getattr(args, "checkpoint_sha256", None)
+    require(pin is None or (args.resume_step is not None and re.fullmatch(r"[a-f0-9]{64}", pin)),
+            "Checkpoint SHA-256 yalnız devam adımıyla birlikte kullanılabilir.")
     os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
     import pyarrow as pa
     import pyarrow.parquet as pq
@@ -713,7 +743,10 @@ def train(args):
         else:
             require(0 < args.resume_step <= args.steps and read_json(run / RUN) == identity,
                     "Devam parametreleri özel çalışma kaydıyla eşleşmiyor.")
-            resume = str(resume_checkpoint(run, args.resume_step, identity))
+            point = resume_checkpoint(run, args.resume_step, identity)
+            if pin is not None:
+                checkpoint_identity(point, args.resume_step, identity, pin)
+            resume = str(point)
 
         progress = TrainingProgress(run, args.steps, args.resume_step or 0, torch.cuda)
         with progress.track():
@@ -777,6 +810,7 @@ def main():
     build.add_argument("--accumulate", type=int, default=4)
     build.add_argument("--seed", type=int, default=42)
     build.add_argument("--resume-step", type=int)
+    build.add_argument("--checkpoint-sha256")
     build.add_argument("--pause-after-checkpoint", type=int,
                        help="Toplam eğitim planını değiştirmeden seçilen ara checkpoint tamamlanınca dur")
     continuation = commands.add_parser("plan-resume", allow_abbrev=False,
@@ -786,6 +820,7 @@ def main():
     continuation.add_argument("--run-identity-sha256", required=True)
     continuation.add_argument("--dataset-sha256", required=True)
     continuation.add_argument("--resume-step", required=True, type=int)
+    continuation.add_argument("--checkpoint-sha256")
     info = commands.add_parser("progress", help="Yerel eğitim adımını ve ölçümlerini oku")
     info.add_argument("--run-dir", required=True, type=Path)
     probe = commands.add_parser("cuda-smoke", allow_abbrev=False, help="Veri indirmeden gerçek, küçük NF4 CUDA eğitimi dene")

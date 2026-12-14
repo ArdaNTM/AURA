@@ -545,3 +545,14 @@ eksikse plan verilmez. Başarılı JSON içindeki `train_arguments` gözden geç
 içindir; otomatik çalıştırılmaz. Devam etmek için mevcut `train` komutuna
 ayrıca çalışma dizini ve onaylı Parquet yolu verilir. Gerçek eğitim CUDA,
 veri ve çalışma kimliği kontrollerini yeniden yapar.
+
+Devam planı ayrıca adapter, optimizer, zamanlayıcı, rastgele sayı durumu,
+eğitmen durumu ve gerekiyorsa FP16 scaler dosyalarının baytlarını tek bir
+`checkpoint_sha256` değerine bağlar. Yeni makinedeki özel çalışma kopyasını
+doğrulamak için önceki, ayrı doğrulanmış özeti aynı `plan-resume` çağrısına
+`--checkpoint-sha256 "$ONAYLI_NOKTA_SHA256"` olarak ver. Planın ürettiği
+`train_arguments` içindeki bu pini değiştirme: `train` devam kilidini
+aldığında checkpoint'i açıp eğitim durumunu yüklemeden önce baytları yeniden
+doğrular. Özet bir kaynağın güvenilir olduğunu kanıtlamaz; yalnız kendi
+güvenilir eğitiminden gelen checkpoint'i kullan. Mevcut pinsiz devam
+komutları uyumluluk nedeniyle korunur.
