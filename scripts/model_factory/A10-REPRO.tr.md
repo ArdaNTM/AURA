@@ -56,3 +56,27 @@ Unsloth 2025.11.6 metadata temel sürümlerle kesişiyor, ancak import sırasın
 Transformers Trainer davranışını değiştiriyor ve yükleyici istenen attention
 yöntemini kendi seçimiyle değiştirebiliyor. Bu PR, onu mevcut deterministik kabul
 yolunda açmaz. Ayrı işlemde çevrimdışı, loss/mask ve resume eşdeğerliği gereklidir.
+
+### İki örnekli paket karşılaştırması
+
+Varsayılan sabit 512 işi değişmez. Ayrı onayla `--workload paired-192-320`
+işini seçin: `nf4-fp16-reference` (mikro 2, birikim 2; SDPA uzunluk kovası)
+veya `nf4-fp16-fa2-pack` (mikro 1, birikim 2; paket başına iki örnek).
+Her adım dört özgün örnek işler ve altı optimizer adımı iki tam eğitim turudur.
+Her tam yol 6.144 padding dışı token işler. Ara checkpoint token sayaçları
+kovalardaki kısa/uzun örnek oranına göre değişebilir. Koşucu bunları seçilen
+yük için denetler; ısınma sonrası örnekleri sabit 1.024 varsaymak yerine
+checkpoint farkından doğrular. Aynı profil içinde hash'ler eşleşmeli;
+profiller arasında aynı optimizer grubu veya kalite sonucu beklenmez.
+
+```bash
+python scripts/model_factory/generate_a10_mixed.py \
+  --tokenizer-dir /path/to/verified/snapshot \
+  --output /private/A10-Mixed-512-Probe.parquet
+```
+
+PyArrow 21.0.0 ile SHA-256:
+`cbcdcd8f126d309849a86c0ae23a6b880b2c4f20cd0c3344becbc4f572bdec23`.
+Bu tanı 12 eğitim, 2 doğrulama, 2 test satırıdır; ürün eğitimi veya kalite
+değerlendirmesinde kullanılmaz. Paketli ve kovalanmış yolları aynı token
+bütçesinde karşılaştırmaya yarar; tek başına hız veya fiyat sonucu vermez.
