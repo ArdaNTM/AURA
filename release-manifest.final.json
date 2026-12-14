@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-14T07:40:12.427282+00:00",
-  "git_commit": "5311c1f266a890d0690d911eca9986396cdaebbf",
+  "generated_at": "2026-12-14T07:42:29.835122+00:00",
+  "git_commit": "44b72212ba80da08a3364f2b91cd163cc9d262fb",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:9ac04c10405d4f0ab5a6965c88cc91540c88fa715c523d60c75f508f42351659",
+  "release_digest": "sha256:0717a36e22b1bfeedf3fde10ab352ea91facf8c5b401fa9bccaaa3dca9346543",
   "file_count": 744,
   "files": [
     {
@@ -138,7 +138,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "c7c0123513a3bde1321e2c5b3191d52c58bfbf4fe17bf0e7972717aa1c3e2be1"
+      "sha256": "1d76a28d9befeb406714e12f31427f1023dcffdf910bd59f4de7b6b24bb6a767"
     },
     {
       "path": "aura-ui/src/assets/hero.png",

@@ -826,7 +826,8 @@ export default function App() {
     const explicitlySentAt = performance.now();
     const replyId = makeId();
     activeReplyId.current = replyId;
-    modelTextTiming.current = beginModelTextTiming(replyId, explicitlySentAt);
+    // The normal-route timing series must not include the short route.
+    modelTextTiming.current = undefined;
     setLastModelTextMs(undefined);
     replay.stop();
     setError(null);
