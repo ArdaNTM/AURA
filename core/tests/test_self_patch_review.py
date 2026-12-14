@@ -158,6 +158,22 @@ def test_stage_operator_applies_only_to_separate_clean_branch(review, tmp_path):
     with pytest.raises(PatchRejected, match="clean"):
         module.stage_patch(isolated, draft, **kwargs)
     dirty.unlink()
+    if __import__("os").name == "posix":
+        private = tmp_path / "private"
+        private.mkdir(mode=0o700)
+        with pytest.raises(PatchRejected):
+            module.prepare_workspace(isolated, private, draft, expected_base=sha, expected_id="0" * 64)
+        assert not list(private.iterdir()), "failed review must leave no workspace"
+        proof = module.prepare_workspace(isolated, private, draft,
+                                         expected_base=sha, expected_id=item["draft_id"])
+        made = Path(proof["workspace"])
+        assert proof["base_commit"] == sha and proof["target"] == REL
+        assert (made / REL).read_text() == SOURCE.replace(RESPONSE["old"], RESPONSE["new"])
+        assert (isolated / REL).read_text() == SOURCE
+        assert git("status", "--porcelain") == ""
+        assert subprocess.check_output(["git", "-C", str(made), "write-tree"], text=True).strip() == proof["staged_tree"]
+        assert subprocess.check_output(["git", "-C", str(made), "rev-parse", "HEAD"], text=True).strip() == sha
+        assert not subprocess.check_output(["git", "-C", str(made), "remote"], text=True)
     assert module.stage_patch(isolated, draft, **kwargs) == REL
     assert git("diff", "--cached", "--name-only") == REL
     assert (isolated / REL).read_text() == SOURCE.replace(RESPONSE["old"], RESPONSE["new"])
