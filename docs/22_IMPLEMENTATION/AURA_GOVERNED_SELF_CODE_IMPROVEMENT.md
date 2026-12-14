@@ -22,6 +22,28 @@ metadata, never approval authority. No model tool can execute a patch, invoke
 Git, mint a receipt, update the release lock or promote a release. Existing
 external MCP activation/attestation remains unchanged.
 
+## İsteğe bağlı: yerel modelden tek inceleme taslağı
+
+Linux'ta boşta çalışan döngüyü açmadan, bir insan tek bir sabit araştırma
+yardımcısı için inceleme isteyebilir. Güvenilir kaynak sürümünün özeti,
+mevcut özel inceleme dizini ve operatörün zaten başlattığı loopback Ollama
+gerekir. Sadece sabit stok Qwen3 4B Q4 veya mevcut özet-adlı Model Factory
+etiketi kabul edilir; araç model indirmez veya bir süreç başlatmaz.
+
+~~~sh
+PYTHONPATH="$JAS/core/src" python -B -m aura_core.evolution.operator_patch_proposal \
+  --checkout "$JAS" --review-dir "$OZEL_INCELEME" \
+  --task kaynakca --port 11439 --expected-release "sha256:$KAYNAK_SHA" \
+  --model "$DOGRULANMIS_ETIKET" --expected-model "$OLLAMA_MANIFEST_SHA"
+~~~
+
+İkinci sabit görev `--task aralik`. Yalnız seçilen izinli kaynağın metni
+127.0.0.1 üzerindeki sabit modele gider. Model özeti istekten önce ve sonra
+doğrulanır. Çıktı ya `NO_PROPOSAL` ya da özel dizindeki inceleme dosyasının
+kimliğidir. Model metni komut olarak çalışmaz; aday kaynak, sürüm özeti,
+yetkilendirme ve onay durumu değişmez. Sonraki insan incelemesi ve ayrı PR
+kabulü aşağıdaki gibi devam eder. Taslak kabul edilmiş bir düzeltme değildir.
+
 ## Live Windows proposal verification
 
 From the trusted released JAS checkout, use a Core-account-owned independently
@@ -135,3 +157,200 @@ reviews, malformed model response, idle/opt-in behavior and real Git staging in
 a temporary standalone repository. Model transport is inert in tests, not a
 live Ollama benchmark. The model's proposed improvement is not certified.
 Human testing, PR review, merge and deployment are deliberately independent.
+
+## Optional private review packet and disposition
+
+An independent operator can inspect the exact proposed BEFORE/AFTER lines and
+suggested test plan before any staging. Select both the draft ID and the
+trusted base release digest from an independent release record, not from the
+draft. Use a preprovisioned private operator directory distinct from the
+checkout and the drafts directory. On Windows use the existing private ACL
+provisioning procedure; on POSIX use mode 0700.
+
+~~~powershell
+$Evidence = 'D:\AURA\Private\OperatorReview'
+$TrustedRelease = 'sha256:<independently verified release digest>'
+$ReviewArgs = @('--checkout', $Lab, '--drafts', $Review, '--records', $Evidence,
+                '--expected-draft', $Id, '--expected-release', $TrustedRelease)
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs prepare
+# Inspect <packet-id>.operator-review.json as plain text in the private folder.
+# The displayed test plan comes from the proposal, not the independent reviewer.
+$ReviewedPacket = '<digest of the exact packet inspected>'
+# Optional: render a private, inert HTML view of the exact reviewed packet.
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs render --expected-packet $ReviewedPacket
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs defer --expected-packet $ReviewedPacket --reason 'Independent regression case still required'
+~~~
+
+Open the generated `.operator-review.html` locally. It shows the exact changed
+lines, before/after, input digests, and untrusted proposed tests without scripts
+or external resources. It grants no approval and leaves the checkout unchanged.
+
+Use `reject` instead of `defer` when the selected proposal should not proceed.
+Record one disposition per packet; it will not overwrite a previous record,
+alter the model's draft, or notify Core. These records are local operator
+evidence, not signed Owner approvals and not a substitute for the independent
+release process. Keep both artifacts private; do not enter secrets in the
+reason, execute the suggested plan as a command, or treat a matching digest as
+proof that the proposal is safe or that tests passed.
+
+### Bağımsız, çevrimdışı incelemeye teslim
+
+Öneriyi hazırlayan kişi, önceki **prepare** ve **render** adımlarına ek olarak:
+
+```powershell
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs handoff --expected-packet $ReviewedPacket
+```
+
+Bu komut özel kayıt klasöründe, üzerine yazılmayan bir
+`<SHA-256>.operator-handoff.json` oluşturur. Dosyayı paylaşmak ayrı bir
+operatör işlemidir; AURA dosyayı yüklemez. İnceleyen kişi sürüm, taslak, paket
+ve teslim özetlerini **dosyanın içinden değil**, güvendiği bağımsız kaynaktan alır.
+Kendi doğrulanmış checkout'unu, özel gelen dosya klasörünü ve ayrı özel çıktı
+klasörünü kullanır; ilk operatörün taslak kuyruğuna ihtiyaç duymaz:
+
+```powershell
+uv run --frozen python -m aura_core.evolution.operator_patch_review `
+  --checkout $VerifiedCheckout --records $PrivateOutput `
+  --expected-release $PinnedRelease --expected-draft $ReviewedDraft `
+  inspect-handoff --incoming $PrivateIncomingFile `
+  --expected-digest $PinnedHandoffSha256 --expected-packet $ReviewedPacket
+```
+
+İnceleyen tarafın baz sürümünden aynı değişiklik ve paket yeniden hesaplanır.
+Kaynak, teklif veya beklenen özetlerden biri farklıysa HTML oluşturulmaz.
+Başarılı işlem yalnız yerel, çalıştırılamayan HTML üretir; onay, test çalıştırma,
+kod uygulama, gönderim veya dağıtım yapmaz. Teslim dosyası şifreli değildir.
+
+### Bir öneriyi yeni sürümde tekrar incele
+
+Başka bir değişiklik ana sürümü ilerlettiyse ancak önerinin hedef dosyası bayt
+bayt aynıysa, yeni model çağrısı yapmadan aynı öneriyi yeni sürümde yeniden
+incelemeye alabilirsin. İki checkout'u ve iki tam sürüm özetini bağımsız olarak
+doğrula; çıktı klasörünü checkout ve gelen dosya klasörlerinden ayrı tut.
+
+```powershell
+uv run --frozen python -m aura_core.evolution.operator_patch_review `
+  --checkout $VerifiedOldCheckout --records $PrivateNewOutput `
+  --expected-release $PinnedOldRelease --expected-draft $ReviewedDraft `
+  carry-handoff --incoming $PrivateIncomingFile `
+  --expected-digest $PinnedHandoffSha256 --expected-packet $ReviewedPacket `
+  --next-checkout $VerifiedNewCheckout --expected-next-release $PinnedNewRelease
+```
+
+Komut yeni SHA-256, taslak ve paket kimliklerini bildirir. Hedef dosyadaki
+tek bayt farkında bile durur; farklı bir konuma otomatik yama uygulamaz.
+Yeni dosyayı bu kimliklerle `inspect-handoff` üzerinden incele. Önceki sürümün
+kararları ve test sonuçları taşınmaz; yeni sürümde yeniden onay ve test gerekir.
+İki checkout'ta da kaynak yazılmaz, çalıştırılmaz veya dağıtılmaz.
+
+### İnceleme sırasında küçük bir düzeltmeyi öneriye geri ver
+
+Yalnızca seçili önerinin değiştirdiği satırların yerine yeni satırlar
+yazabilirsin. Özgün hedef dosyası, sürüm özeti ve değiştirilen eski satırlar
+sabit kalır. Yeni öneri için model çağrısı yapma veya JAS dosyalarını düzenleme
+gerekmez. Düzeltme dosyasını kaynak, taslak ve çıktı klasörlerinin dışında
+yalnız senin erişebildiğin bir klasöre kaydet. UTF-8 JSON, örneğin:
+
+```json
+{
+  "summary": "Alt çizgi kaçışını düzelt",
+  "replacement": "    return value.replace('_', r'\\_')",
+  "test_plan": "Metin içinde alt çizginin kaçışını ve normal metnin korunduğunu denetle."
+}
+```
+
+```powershell
+$RevisionSha = (Get-FileHash -LiteralPath $PrivateRevisionFile -Algorithm SHA256).Hash.ToLowerInvariant()
+uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs `
+  revise --expected-packet $ReviewedPacket --revision $PrivateRevisionFile --expected-revision $RevisionSha
+```
+
+Çıktı yeni teslim dosyasının SHA-256, taslak ve paket kimliklerini verir.
+Bağımsız inceleyen kişi bunları `inspect-handoff` ile doğrulayabilir. Önceki
+öneri ve karar aynı kalır. Yeni teslim dosyası onay veya test sonucu değildir;
+hiçbir kaynak dosyası değiştirilmez, kod çalıştırılmaz veya dosya gönderilmez.
+
+### Tek komutla özel hazırlık alanı (Linux)
+
+Güvenilir JAS kopyasının doğrulanmış commit'i ve insanın inceleyip seçtiği taslak özetiyle,
+sahibi olduğun 0700 bir geçici üst dizinde yeni inceleme kopyası oluşturabilirsin:
+
+```bash
+PYTHONPATH=core/src python -B core/scripts/stage_self_patch.py \
+  --prepare-under /guvenli/ozel-gecici-dizin --draft /guvenli/taslak.patch-review.json \
+  --expected-base <tam-commit-hex> --approve-draft-id <tam-taslak-sha256>
+```
+
+Aracın JSON çıktısı çalışma yolu, hedef dosya, temel commit, incelenen taslak özeti ve
+staged Git tree kimliğini içerir. Kaynak checkout değişmez. Yeni çalışma alanı ağdan
+çekme yapmaz, Git kancası çalıştırmaz, bağımsız nesneler kullanır ve uzak bağlantısı
+çıkarılır. Yanlış özet veya başarısız hazırlık yeni kopyayı temizler. Çıktı bir Owner
+onayı değildir; aday kod çalıştırılmaz, commit/PR veya dağıtım yapılmaz.
+
+### Hazırlanan değişikliği özel kopyada geri al
+
+Hazırlık çıktısındaki çalışma yolu, temel commit, taslak özeti ve staged tree kimliğini
+bağımsız sakla. Yalnız bu onaylı değişikliği geri almak istediğinde:
+
+```bash
+PYTHONPATH=core/src python -B core/scripts/stage_self_patch.py \
+  --rollback-checkout <hazirlanan-ozel-checkout> --draft /guvenli/taslak.patch-review.json \
+  --expected-base <tam-commit-hex> --approve-draft-id <tam-taslak-sha256> \
+  --expected-staged-tree <hazirlik-ciktisindaki-staged-tree>
+```
+
+Araç güvenilir kaynaktan taslağı yeniden doğrular ve geçerli kopyanın yalnız bu değişikliği
+taşıdığını denetler. Başka düzenleme veya uyuşmayan kimlik varsa hiçbir değişikliği geri almaz.
+Başarıda özel kopya temiz temel commit içeriğine döner; kopya silinmez. Canlı kaynak, Git ref'leri
+ve uzak depo değiştirilmez; aday kod çalıştırılmaz.
+
+### Hazırlanan değişikliği bağımsız inceleyiciye verme
+
+Operatör, özel çalışma kopyasındaki değişikliği uygulamadan veya yayımlamadan
+tek bir taşınabilir JSON kaydı olarak alabilir. Önce hazırlama makbuzundaki tam
+`base_commit`, `draft_id` ve `staged_tree` değerlerini seç. Komutu yalnızca
+güvenilen kaynak kopyadan çalıştır:
+
+```bash
+PYTHONPATH=core/src python -B core/scripts/stage_self_patch.py \
+  --export-checkout <hazirlanan-ozel-checkout> --draft /guvenli/taslak.patch-review.json \
+  --expected-base <base_commit> --approve-draft-id <draft_id> \
+  --expected-staged-tree <staged_tree>
+```
+
+Standart çıktıda `review_handoff_only` kaydı, tek hedefin bağımsız doğrulanmış
+diff'i ve diff'in UTF-8 SHA-256 özeti bulunur; yerel çalışma yolu, kullanıcı
+kimliği veya anahtar eklenmez. Ek dosya, değişmiş indeks ya da yanlış makbuz
+varsa çıktı üretilmez. Kayıt yalnızca inceleme verisidir: özeti bütünlük
+kontrolüdür, imza veya sahip onayı değildir. Diff kaynak kodu içerdiği için
+yalnız yetkili alıcıyla paylaşılmalıdır. Komut dosya değişikliğini uygulamaz,
+aday kodu/test çalıştırmaz veya ağa bağlantı kurmaz.
+
+Bağımsız bir inceleme sonucunu aynı değişiklikle eşleştirmek için iki taraf da
+hazırlama makbuzuyla yukarıdaki komutu kullanabilir. İnceleyen,
+`--record-review-disposition changes_requested` ekler; diğer değerler
+`no_findings` ve `deferred`. Çıkan JSON yalnızca varsa bulgu durumunu ve tam
+inceleme kaydının özetini içerir, yamayı tekrar içermez. Teslim alan, kendi
+doğrulanmış çalışma kopyasında aynı komuta `--compare-review-disposition`
+ekler ve dönen JSON'u standart girdiye verir. Başka taslağa veya ağaca ait
+kayıt reddedilir. Eşleşme, **aynı içeriğe ait görüş** demektir; inceleyicinin
+kimliğini doğrulamaz, değişiklik yetkisi vermez, testi veya Owner onayını
+atlamaz. Görüşü yalnızca güvenilir ve önceden yetkilendirilmiş kanaldan kabul et.
+
+For quick independent triage before reading the full diff, run
+`stage_self_patch.py --inspect-checkout <workspace> --expected-staged-tree <tree>`
+with the same draft, base and selected-digest options as the export. This
+revalidates the exact staged snapshot and prints added, removed and structurally
+changed top-level Python definitions, plus a separate flag for other module
+statements. The output is pinned to the same patch digest and contains neither
+source nor an absolute workspace path. This is a static syntax comparison:
+comments and formatting may not appear in these fields, and a clean summary is
+not proof of behavioral equivalence, safety or approval. No code is imported
+from the candidate; continue to inspect the full diff and use existing review gates.
+
+Use the normal `--export-checkout` invocation with `--compare-review-handoff`
+and redirect the received handoff JSON into stdin before relying on its contents.
+The command independently regenerates the exact staged snapshot and checks the
+entire artifact (including patch bytes); it prints only a match status and digest.
+It accepts the compact/default export wire format, not a larger pretty-printed
+document. A match proves neither sender identity nor authorization to apply.
