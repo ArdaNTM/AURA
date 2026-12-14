@@ -52,3 +52,14 @@ inceleyip **Düzeltilmiş kayıtla değiştir** dediğinde aynı hesabın payla�
 Önceki kayıt kimliği geçersiz olur; başka bir cihazın eski alıntı seçimi yeni metni sessizce
 kullanamaz ve eski düzenleme yeni kaydın üzerine yazamaz. Yeni metni görmek için kayıtları
 yeniden aç. Bu işlem sohbet geçmişini, cihaz anahtarını veya PostgreSQL rol izinlerini değiştirmez.
+
+### Bas-konuşta ilk cümleyi erken dinle
+
+**Yeni yanıtları sesli oku** ve **Bas-konuşta tamamlanan ilk cümleyi erken oku**
+seçeneklerini bu sayfada ayrı ayrı aç. Yalnız açıkça gönderilen bas-konuş
+yanıtında, geçit güvenle ayırabildiği ilk cümleyi yanıtın sonunu beklemeden
+yerel ses hizmetine hazırlar. Kararsız noktalama olağan tamamlanmış-yanıt
+yolunda kalır. İptal, gizleme veya anahtar değişiminde mevcut ses ve sıra
+iptal edilir. Geçit yalnız aynı etkin cihaz için yayımladığı metin özetlerini
+seslendirebilir. Akış kesilirse daha önce duyulan cümle geri alınamaz;
+kalan kısım okunmaz. Bu seçenek ortam dinlemesi veya bir saniye garantisi değildir.

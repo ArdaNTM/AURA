@@ -720,6 +720,68 @@ def read_partition(args):
     return parent, partitions
 
 
+READINESS_STATUSES = {
+    "ready_snapshot", "gpu_lease_busy", "local_model_unverified", "resident_profile_unverified",
+    "observation_timeout", "local_ollama_unavailable", "vram_below_floor", "vram_above_ceiling",
+    "resident_context_mismatch", "gpu_lease_changed",
+}
+
+
+def inventory_partition(args):
+    """Match only explicitly reviewed observations to the approved worker shards."""
+    _, shards = read_partition(args)
+    known = {name: (shard, status, jobs) for name, shard, status, jobs in shards}
+    pins = {}
+    for value in args.observation:
+        name, sep, sha = value.partition(":")
+        require(sep and name in known and name not in pins, "Bilinmeyen veya çift işçi gözlemi.")
+        pins[name] = batch_pin(sha)
+    require(pins, "En az bir bağımsız işçi gözlem özeti gerekli.")
+    now = int(time.time())
+    workers = []
+    with directory(args.observations) as fd:
+        for name, (shard, status, jobs) in known.items():
+            row = {"worker": name, "plan_sha256": shard, "eligible_for_review": False}
+            if status != "verified" or name not in pins:
+                workers.append({**row, "status": status if status != "verified" else "not_observed"})
+                continue
+            raw = read_at(fd, name + ".readiness.json", BATCH_LIMIT)
+            require(hmac.compare_digest(digest(raw), pins[name]), "İşçi gözlem özeti eşleşmedi.")
+            data = json.loads(raw, object_pairs_hook=unique_pairs)
+            profile = jobs[0][1]
+            expected = {
+                "schema": "aura.local-gpu-worker-preflight.v1",
+                "plan_sha256": shard, "model": profile.model, "model_sha256": profile.model_sha256,
+                "approved_job_count": len(jobs),
+                "resource_limits": {field: getattr(profile, field) for field in BUDGETS},
+                "job_claimed": False, "model_invoked": False,
+                "assessment_scope": "ollama_reported_readiness_snapshot_requires_normal_admission",
+            }
+            metrics = {"ollama_reported_vram_bytes", "ollama_reported_context"}
+            required = set(expected) | {"observed_at_unix", "status"}
+            require(isinstance(data, dict) and set(data) in (required, required | metrics)
+                    and all(type(data[k]) is type(v) and data[k] == v for k, v in expected.items())
+                    and isinstance(data["status"], str) and data["status"] in READINESS_STATUSES
+                    and type(data["observed_at_unix"]) is int,
+                    "İşçi gözlemi onaylı bölümle uyuşmadı.")
+            age = now - data["observed_at_unix"]
+            measured, context = (data.get(key) for key in ("ollama_reported_vram_bytes", "ollama_reported_context"))
+            if metrics <= data.keys():
+                require(type(measured) is int and 0 <= measured <= UNBOUNDED_VRAM_MIB * MIB
+                        and (context is None or (type(context) is int and 0 < context < 2**31)),
+                        "Gözlemde geçersiz kaynak değeri.")
+            eligible = data["status"] == "ready_snapshot"
+            if eligible:
+                require(type(measured) is int and profile.min_vram_mib * MIB <= measured <= profile.max_vram_mib * MIB
+                        and context == profile.context, "Hazır gözlemi kaynak sınırlarını karşılamıyor.")
+            fresh = 0 <= age <= args.max_age_seconds
+            workers.append({**row, "status": data["status"] if fresh else "stale_observation",
+                            "eligible_for_review": fresh and eligible,
+                            "ollama_reported_vram_bytes": measured, "ollama_reported_context": context})
+    return {"schema": "aura.local-gpu-worker-inventory.v1", "partition_sha256": args.partition_sha256,
+            "scope": "operator_review_only_not_attestation_or_admission", "workers": workers}
+
+
 def reconcile_partition(args):
     """Observe explicitly supplied local controller and worker trees, without dispatch."""
     _, partitions = read_partition(args)
@@ -1388,6 +1450,9 @@ def preflight_batch_worker(args):
         "assessment_scope": "ollama_reported_readiness_snapshot_requires_normal_admission",
     }
 
+    if args.timestamp:
+        report["observed_at_unix"] = int(time.time())
+
     def observe(status, **fields):
         return {**report, "status": status, **fields}, 0 if status == "ready_snapshot" else 3
 
@@ -1694,6 +1759,14 @@ def main():
     reconcile.add_argument("--plan-sha256", type=pin, required=True)
     reconcile.add_argument("--partition", type=Path, required=True)
     reconcile.add_argument("--partition-sha256", type=pin, required=True)
+    inventory = sub.add_parser("inventory-partition", help="SHA onaylı işçi gözlemlerini çevrimdışı eşleştir.")
+    inventory.add_argument("--controller-plan", type=Path, required=True)
+    inventory.add_argument("--plan-sha256", type=pin, required=True)
+    inventory.add_argument("--partition", type=Path, required=True)
+    inventory.add_argument("--partition-sha256", type=pin, required=True)
+    inventory.add_argument("--observations", type=Path, required=True)
+    inventory.add_argument("--observation", action="append", required=True, metavar="WORKER:SHA")
+    inventory.add_argument("--max-age-seconds", type=number(1, 600), default=120)
     relocate = sub.add_parser("relocate-untouched-shard", help="Duraklatılmış ve başlamamış bölümü başka özel dizine taşı.")
     relocate.add_argument("--controller-plan", type=Path, required=True)
     relocate.add_argument("--plan-sha256", type=pin, required=True)
@@ -1708,6 +1781,7 @@ def main():
     preflight.add_argument("--plan-sha256", type=pin, required=True)
     preflight.add_argument("--gpu-lease-dir", type=Path, required=True)
     preflight.add_argument("--port", type=number(1, 65535), default=11434)
+    preflight.add_argument("--timestamp", action="store_true", help="Çevrimdışı işçi envanteri için gözlem zamanını ekle.")
     preflight.add_argument("--timeout", type=number(1, 8), default=4)
     maintenance = sub.add_parser("batch-maintenance", help="Yeni GPU toplu işlerini yerelde duraklat veya yeniden aç.")
     maintenance.add_argument("--plan", type=Path, required=True)
@@ -1807,6 +1881,9 @@ def main():
         return 0
     if args.action == "partition-batch":
         sys.stdout.write(encode(partition_batch(args)).decode("utf-8"))
+        return 0
+    if args.action == "inventory-partition":
+        sys.stdout.write(encode(inventory_partition(args)).decode("utf-8"))
         return 0
     if args.action == "reconcile-partition":
         sys.stdout.write(encode(reconcile_partition(args)).decode("utf-8"))

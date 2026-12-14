@@ -367,6 +367,40 @@ class LocalHttpsWorker(unittest.TestCase):
             partition(caps, code=2)
             self.assertEqual(placed["partition_sha256"], hashlib.sha256(index.read_bytes()).hexdigest())
 
+            reports = root / "observations"
+            reports.mkdir(mode=0o700)
+            inventory = ["inventory-partition", "--controller-plan", controller / plan.name,
+                         "--plan-sha256", data["plan_sha256"], "--partition", index,
+                         "--partition-sha256", placed["partition_sha256"], "--observations", reports]
+            pins = []
+            for name, mode, exit_code in (("worker-0", "warm", 0), ("worker-1", "cpu", 3)):
+                shard = shards / name / plan.name
+                shard_sha = hashlib.sha256(shard.read_bytes()).hexdigest()
+                with endpoint(mode) as (port, calls):
+                    report = run("preflight-batch-worker", "--plan", shard, "--plan-sha256", shard_sha,
+                                 "--gpu-lease-dir", lease, "--port", str(port), "--timestamp", code=exit_code)
+                    self.assertEqual(calls, [("/api/tags", None), ("/api/ps", None)])
+                raw = report.stdout.encode()
+                record = reports / (name + ".readiness.json")
+                record.write_bytes(raw)
+                record.chmod(0o600)
+                pins += ["--observation", name + ":" + hashlib.sha256(raw).hexdigest()]
+            view = json.loads(run(*inventory, *pins).stdout)
+            self.assertEqual([(row["status"], row["eligible_for_review"]) for row in view["workers"]],
+                             [("ready_snapshot", True), ("vram_below_floor", False)])
+            self.assertEqual(json.loads(run(*inventory, *pins[:2]).stdout)["workers"][1]["status"], "not_observed")
+            ready_file = reports / "worker-0.readiness.json"
+            stale = json.loads(ready_file.read_bytes())
+            stale["observed_at_unix"] -= 601
+            raw = json.dumps(stale).encode()
+            ready_file.write_bytes(raw)
+            run(*inventory, *pins, code=2)  # Independent SHA must still match.
+            refreshed = "worker-0:" + hashlib.sha256(raw).hexdigest()
+            stale_view = json.loads(run(*inventory, "--observation", refreshed, *pins[2:]).stdout)
+            self.assertEqual(stale_view["workers"][0]["status"], "stale_observation")
+            self.assertFalse(stale_view["workers"][0]["eligible_for_review"])
+            run(*inventory, *pins[2:], *pins[2:], code=2)
+
             def reconcile(*, pin=None, code=0):
                 result = run("reconcile-partition", "--controller-plan", controller / plan.name,
                              "--plan-sha256", data["plan_sha256"], "--partition", index,

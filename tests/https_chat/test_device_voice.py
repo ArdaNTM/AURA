@@ -22,6 +22,7 @@ CORE_KEY = "aura-chat-" + "c" * 43
 ONE = "aura-web-" + "a" * 43
 TWO = "aura-web-" + "b" * 43
 REPLY = "Türkiye'nin başkenti Ankara'dır."
+EARLY = "İlk sınama için güvenli yerel yanıt."
 
 
 @unittest.skipUnless(sys.platform == "linux" and shutil.which("openssl"), "Needs Linux/openssl")
@@ -33,6 +34,7 @@ class VoiceTLS(unittest.TestCase):
             file.writeframes(b"\x01\x00" * 100)
         wav = buffer.getvalue()
         entered, release = threading.Event(), threading.Event()
+        early_release = threading.Event()
 
         class Core(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -59,10 +61,23 @@ class VoiceTLS(unittest.TestCase):
                 if not self.allowed():
                     return self.send_error(403)
                 if self.path == "/api/device/conversation":
+                    if body.get("reply_style") == "voice_short":
+                        first = EARLY
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/x-ndjson")
+                        self.end_headers()
+                        self.wfile.write(json.dumps({"delta": first + " İ"}).encode() + b"\n")
+                        self.wfile.flush()
+                        if early_release.wait(5):
+                            if body.get("message") == "Eksik söz":
+                                self.wfile.write(b'{"error":"response_truncated"}\n')
+                            else:
+                                self.wfile.write(b'{"delta":"kinci cumle."}\n{"done":true}\n')
+                        return
                     frames = b"".join(json.dumps(obj).encode() + b"\n" for obj in
                                       ({"delta": REPLY[:5]}, {"delta": REPLY[5:]}, {"done": True}))
                     return self.answer(frames, "application/x-ndjson")
-                if self.path == "/api/device/voice/synthesize" and body == {"text": REPLY}:
+                if self.path == "/api/device/voice/synthesize" and body.get("text") in {REPLY, EARLY}:
                     entered.set()
                     release.wait(5)
                     return self.answer(wav, "audio/wav")
@@ -98,6 +113,18 @@ class VoiceTLS(unittest.TestCase):
                        "--cert", cert, "--tls-key", key, "--devices", devices,
                        "--core-key-file", core_key, "--port", str(port),
                        "--core-port", str(core.server_port), "--device-voice"]
+            # This fixture has no Web assets to authorize, but runs the
+            # actual TLS Handler with the same paired voice transport flags.
+            fixture = (
+                "import importlib.util,sys;"
+                "s=importlib.util.spec_from_file_location('gateway',sys.argv[1]);"
+                "m=importlib.util.module_from_spec(s);s.loader.exec_module(m);"
+                "m.load_stock=lambda *a,**k:{};"
+                "sys.argv=sys.argv[1:];sys.exit(m.main())"
+            )
+            command = [sys.executable, "-IB", "-c", fixture, *command[2:],
+                       "--device-microphone", "--device-transcription", "--stock-web-bundle", cert,
+                       "--stock-web-commit", "a" * 40, "--stock-web-sha256", "a" * 64]
             with subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as gateway:
                 def post(path, body, token=ONE, dest=origin, accept="application/json"):
                     with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=7)) as conn:
@@ -122,6 +149,34 @@ class VoiceTLS(unittest.TestCase):
                     self.assertEqual(post("/chat/voice/status", {}, dest="https://invalid.invalid")[0], 403)
                     self.assertEqual(post("/chat/voice/synthesize", {"text": REPLY})[0], 409)
                     self.assertFalse(entered.is_set())
+                    # Hold the reply completion upstream and verify that
+                    # the exact early sentence synthesizes before terminal.
+                    with closing(http.client.HTTPSConnection("127.0.0.1", port, context=context, timeout=7)) as conn:
+                        conn.request("POST", "/chat/reply", json.dumps({
+                            "message": "Erken söz", "reply_style": "voice_short", "speak_early": True,
+                        }), {"Authorization": f"Bearer {ONE}", "Origin": origin,
+                            "Accept": "application/x-ndjson", "Content-Type": "application/json"})
+                        with conn.getresponse() as r:
+                            self.assertEqual(r.status, 200)
+                            self.assertIn("delta", json.loads(r.readline()))
+                            self.assertEqual(json.loads(r.readline()), {"speech": EARLY})
+                            self.assertFalse(early_release.is_set())
+                            self.assertEqual(post("/chat/voice/synthesize", {"text": EARLY}, token=TWO)[0], 409)
+                            self.assertEqual(post("/chat/voice/synthesize", {"text": "İkinci cumle."})[0], 409)
+                            release.set()
+                            self.assertEqual(post("/chat/voice/synthesize", {"text": EARLY}), (200, "audio/wav", wav))
+                            early_release.set()
+                            self.assertIn("delta", json.loads(r.readline()))
+                            self.assertEqual(json.loads(r.readline()), {"speech": "İkinci cumle."})
+                            self.assertEqual(json.loads(r.readline()), {"done": True})
+                    entered.clear()
+                    release.clear()
+                    status, _, incomplete = post("/chat/reply", {
+                        "message": "Eksik söz", "reply_style": "voice_short", "speak_early": True,
+                    }, accept="application/x-ndjson")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(json.loads(incomplete.splitlines()[-1]), {"error": "response_truncated"})
+                    self.assertEqual(post("/chat/voice/synthesize", {"text": EARLY})[0], 409)
                     status, _, text = post("/chat/reply", {"message": "Deneme"}, accept="application/x-ndjson")
                     self.assertEqual(status, 200)
                     self.assertIn(b'"done":true', text)

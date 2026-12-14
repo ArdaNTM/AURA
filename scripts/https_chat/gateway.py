@@ -985,6 +985,14 @@ class Gateway(ThreadingHTTPServer):
         pass
 
 
+# Require visible next-sentence context; ambiguous punctuation stays in
+# the normal completed-reply path. Only one early segment per voice turn.
+EARLY_SENTENCE = re.compile(
+    r"^([^\W_][^.!?\n]{17,174}?(?:[!?]|(?<=[^\W\d_]{4})\.))\s+(?=[A-ZÇĞİÖŞÜ])",
+    re.UNICODE,
+)
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
@@ -1025,15 +1033,18 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write((json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
         self.wfile.flush()
 
-    def stream(self, key, message, *, account=None, clips=None, voice_short=False, voice_context=None):
+    def stream(self, key, message, *, account=None, clips=None, voice_short=False, voice_context=None, speak_early=False):
         opened = False
         held = ""
         secrets_ = (key, self.server.core_key)
         total_bytes = total_chars = 0
         spoken = []
+        early = ""
+        completed = False
+        receipt = None
 
         def filtered(text, *, flush=False):
-            nonlocal held
+            nonlocal held, early, receipt
             held += text
             for secret in secrets_:
                 held = held.replace(secret, "[gizli anahtar]")
@@ -1049,6 +1060,17 @@ class Handler(BaseHTTPRequestHandler):
                 if self.server.voice_audio:
                     spoken.append(out)
                 self.send_event({"delta": out})
+                if speak_early and not early and not flush:
+                    prefix = "".join(spoken).lstrip()
+                    match = EARLY_SENTENCE.match(prefix)
+                    if match:
+                        candidate = match[1]
+                        if (not DEVICE_KEY.search(candidate) and not _SERVICE_KEY.search(candidate)
+                                and all(secret not in candidate for secret in secrets_)):
+                            early = candidate
+                            receipt = self.voice_reply(key, early)
+                            if receipt is not None:
+                                self.send_event({"speech": early})
 
         def authorized():
             return (self.device_allowed(key) if account is None
@@ -1113,8 +1135,15 @@ class Handler(BaseHTTPRequestHandler):
                         elif obj == {"done": True} and obj["done"] is True:
                             filtered("", flush=True)
                             if self.server.voice_audio:
-                                self.voice_reply(key, "".join(spoken))
+                                full = "".join(spoken).strip()
+                                if receipt is not None:
+                                    rest = full[len(early):].strip()
+                                    if self.extend_voice_receipt(key, receipt, full, rest) and rest:
+                                        self.send_event({"speech": rest})
+                                else:
+                                    self.voice_reply(key, full)
                             self.send_event({"done": True})
+                            completed = True
                             return
                         elif obj == {"error": "response_truncated"}:
                             # Never flush a possible credential prefix at an
@@ -1134,6 +1163,26 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 pass
 
+        finally:
+            if receipt is not None and not completed:
+                session = sha256(key.encode("ascii")).digest()
+                with self.server.voice_lock:
+                    if self.server.voice_replies.get(session) is receipt:
+                        self.server.voice_replies.pop(session, None)
+
+    def extend_voice_receipt(self, key, receipt, full, rest):
+        session = sha256(key.encode("ascii")).digest()
+        account = active_account(self.server.devices, key)
+        with self.server.voice_lock:
+            if (self.server.voice_replies.get(session) is not receipt
+                    or receipt[0] != account or receipt[1] <= time.monotonic()):
+                return False
+            for part in (full, rest):
+                encoded = part.encode("utf-8")
+                if 1 <= len(encoded) <= MAX_VOICE_TEXT:
+                    receipt[2].add(sha256(encoded).digest())
+            return 1 <= len(rest.encode("utf-8")) <= MAX_VOICE_TEXT
+
     def voice_reply(self, key, answer=None):
         """Retain only a bounded hash of this live device's completed answer."""
         session = sha256(key.encode("ascii")).digest()
@@ -1146,9 +1195,12 @@ class Handler(BaseHTTPRequestHandler):
             if account is not None and answer is not None:
                 text = answer.strip().encode("utf-8")
                 if 1 <= len(text) <= MAX_VOICE_TEXT:
-                    self.server.voice_replies[session] = (account, now + 300, sha256(text).digest())
+                    receipt = (account, now + 300, {sha256(text).digest()})
+                    self.server.voice_replies[session] = receipt
                     if len(self.server.voice_replies) > 32:
                         self.server.voice_replies.popitem(last=False)
+                    return receipt
+        return None
 
     def voice_request(self, key, raw):
         account = active_account(self.server.devices, key)
@@ -1199,8 +1251,9 @@ class Handler(BaseHTTPRequestHandler):
         session = sha256(key.encode("ascii")).digest()
         with self.server.voice_lock:
             completed = self.server.voice_replies.get(session)
+            match = completed is not None and any(hmac.compare_digest(d, sha256(encoded).digest()) for d in completed[2])
         if (completed is None or completed[0] != account or completed[1] <= time.monotonic()
-                or not hmac.compare_digest(completed[2], sha256(encoded).digest())):
+                or not match):
             self.fail(409)
             return
         if not self.server.voice_inference.acquire(blocking=False):
@@ -1734,7 +1787,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
                 if (len(raw) != int(length[0]) or not isinstance(data, dict)
-                        or set(data) not in ({"message"}, {"message", "saved_clip_id"}, {"message", "saved_clip_ids"}, {"message", "reply_style"}, {"message", "reply_style", "voice_context"})
+                        or set(data) not in ({"message"}, {"message", "saved_clip_id"}, {"message", "saved_clip_ids"}, {"message", "reply_style"}, {"message", "reply_style", "voice_context"}, {"message", "reply_style", "speak_early"}, {"message", "reply_style", "voice_context", "speak_early"})
                         or not isinstance(data["message"], str)
                         or not 1 <= len(data["message"].strip()) <= 4000):
                     raise ValueError("Invalid message")
@@ -1745,6 +1798,11 @@ class Handler(BaseHTTPRequestHandler):
                     or self.headers.get_all("Accept") != ["application/x-ndjson"]
                 ):
                     raise ValueError("Invalid voice reply profile")
+                speak_early = data.get("speak_early", False)
+                if "speak_early" in data and speak_early is not True:
+                    raise ValueError("Invalid early voice request")
+                # Optional synthesis must not make text conversation unavailable.
+                speak_early = speak_early and self.server.voice_audio
                 voice_context = data.get("voice_context")
                 if "voice_context" in data and (
                     not isinstance(voice_context, dict) or set(voice_context) != {"message", "answer"}
@@ -1788,7 +1846,7 @@ class Handler(BaseHTTPRequestHandler):
                     if status != 200:
                         self.fail(status)
                         return
-                self.stream(key, data["message"], account=account, clips=clips, voice_short=voice_short, voice_context=voice_context)
+                self.stream(key, data["message"], account=account, clips=clips, voice_short=voice_short, voice_context=voice_context, speak_early=speak_early)
                 return
             try:
                 reply = ask(self.server.core_port, self.server.core_key, data["message"])

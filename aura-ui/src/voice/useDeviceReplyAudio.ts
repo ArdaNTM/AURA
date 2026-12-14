@@ -65,6 +65,7 @@ export function useDeviceReplyAudio() {
   const request = useRef<AbortController | null>(null);
   const availability = useRef<AbortController | null>(null);
   const output = useRef<Output | null>(null);
+  const queued = useRef<{ key: string; text: string; generation: number } | null>(null);
 
   const release = useCallback(() => {
     const active = request.current;
@@ -90,6 +91,7 @@ export function useDeviceReplyAudio() {
 
   const stop = useCallback(() => {
     ++automatic.current.generation;
+    queued.current = null;
     release();
     setState("idle");
     setNotice("");
@@ -171,14 +173,13 @@ export function useDeviceReplyAudio() {
         setState("ready");
         setNotice("Sesi başlatmak için tekrar dokun.");
       } else {
-        release();
-        setState("idle");
+        stop();
         setNotice("Ses oynatılamadı. Yazılı yanıt açık.");
       }
     }
   }
 
-  async function synthesize(key: string, answer: string) {
+  async function synthesize(key: string, answer: string, generation?: number) {
     const text = answer.trim();
     if (request.current || output.current || document.hidden
         || !keyPattern.test(key) || !deviceReplyCanBeSpoken(text) || text.includes(key)) return;
@@ -203,7 +204,17 @@ export function useDeviceReplyAudio() {
       const url = URL.createObjectURL(wav);
       const media = { player, url };
       output.current = media;
-      player.onended = () => { if (output.current === media) stop(); };
+      player.onended = () => {
+        if (output.current !== media) return;
+        const next = queued.current;
+        queued.current = null;
+        if (generation === undefined || generation !== automatic.current.generation) { stop(); return; }
+        release();
+        setState("idle");
+        setNotice("");
+        if (next?.generation === generation && !document.hidden)
+          void synthesize(next.key, next.text, generation);
+      };
       player.onerror = () => {
         if (output.current !== media) return;
         stop();
@@ -215,8 +226,7 @@ export function useDeviceReplyAudio() {
       void play(media);
     } catch {
       if (request.current === controller) {
-        release();
-        setState("idle");
+        stop();
         setNotice("Ses hazırlanamadı. Yazılı yanıt açık.");
       }
     } finally {
@@ -225,12 +235,22 @@ export function useDeviceReplyAudio() {
     }
   }
 
+  function speakSegment(key: string, text: string, generation: number) {
+    if (!automatic.current.enabled || automatic.current.generation !== generation || document.hidden
+        || !keyPattern.test(key) || !deviceReplyCanBeSpoken(text) || text.includes(key)) return;
+    if (request.current || output.current) {
+      if (!queued.current) queued.current = { key, text, generation };
+    } else {
+      void synthesize(key, text, generation);
+    }
+  }
+
   function beginReply() {
     reset();
     return automatic.current.enabled ? automatic.current.generation : null;
   }
 
-  return { available, state, notice, check, stop, forget, beginReply, autoRead, setAutomatic,
+  return { available, state, notice, check, stop, forget, beginReply, autoRead, setAutomatic, speakSegment,
     listen: (key: string, answer: string) => available ? synthesize(key, answer) : undefined,
     playReady: () => {
       if (state === "ready" && !document.hidden && output.current) {

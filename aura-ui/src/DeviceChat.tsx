@@ -407,6 +407,7 @@ export default function DeviceChat() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const pending = useRef<AbortController | null>(null);
   const [voiceContext, setVoiceContext] = useState<VoiceContext | null>(null);
+  const [earlySpeech, setEarlySpeech] = useState(false);
   const [directOptIn, setDirectOptIn] = useState(false);
   const directConsent = useRef(false);
   const [voiceTurnBusy, setVoiceTurnBusy] = useState(false);
@@ -424,6 +425,7 @@ export default function DeviceChat() {
     const hide = () => {
       directConsent.current = false;
       setDirectOptIn(false);
+      setEarlySpeech(false);
       setVoiceContext(null);
       if (!voiceTurn.current) return;
       heldPointer.current = null;
@@ -456,6 +458,7 @@ export default function DeviceChat() {
   }
 
   function forgetDirectConsent() {
+    setEarlySpeech(false);
     directConsent.current = false;
     setDirectOptIn(false);
     finishVoiceTurn();
@@ -488,6 +491,7 @@ export default function DeviceChat() {
     const beforeVoiceSubmission = voiceTurn.current?.sending === false;
     finishVoiceTurn();
     if (clear) {
+      setEarlySpeech(false);
       setVoiceTaskDraft(null);
       setVoiceTaskPlan(null);
       setVoiceTaskNotice("");
@@ -739,7 +743,11 @@ export default function DeviceChat() {
     const controller = new AbortController();
     pending.current = controller;
     const usedClip = clipIds.length > 0;
+    const speakEarly = Boolean(direct && earlySpeech && autoGeneration !== null);
+    let spokenParts = 0;
+    let terminal = false;
     const request = direct ? { message: text, reply_style: "voice_short",
+      ...(speakEarly ? { speak_early: true } : {}),
       ...(voiceContext ? { voice_context: voiceContext } : {}) }
       : clipIds.length > 1 ? { message: text, saved_clip_ids: clipIds }
       : usedClip ? { message: text, saved_clip_id: clipIds[0] } : { message: text };
@@ -785,15 +793,20 @@ export default function DeviceChat() {
             if (answer.length > 16000) throw new Error();
             const current = answer;
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer: current, usedClip }]);
+          } else if (typeof part.speech === "string" && speakEarly && autoGeneration !== null
+                     && spokenParts < 2 && deviceReplyCanBeSpoken(part.speech) && answer.includes(part.speech)) {
+            ++spokenParts;
+            voice.speakSegment(key, part.speech, autoGeneration);
           } else if (part.done === true && answer.trim()) {
+            terminal = true;
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer, complete: true, usedClip, voice: !!direct }]);
             setDraft(previous => previous.text.trim() === text ? emptyDraft : previous);
             setStatus("");
-            void voice.check(key, autoGeneration === null ? undefined : { answer, generation: autoGeneration });
+            void voice.check(key, autoGeneration === null || spokenParts ? undefined : { answer, generation: autoGeneration });
             return;
           } else if (part.error === "response_truncated") {
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer, truncated: true, usedClip }]);
-            setStatus(direct ? "Kısa sesli yanıt tamamlanmadı ve seslendirilmedi." : "Yanıt modelin çıktı sınırında kesildi.");
+            setStatus(direct ? "Kısa yanıt tamamlanmadı. Ses durduruldu." : "Yanıt modelin çıktı sınırında kesildi.");
             return;
           } else if (part.error === "authorization_revoked") {
             revokeVoiceAccess();
@@ -805,10 +818,11 @@ export default function DeviceChat() {
       if (pending.current === controller) {
         const reason = error instanceof Error ? error.message : "";
         setStatus(reason.startsWith("Cihaz anahtarı") || reason.startsWith("Seçilen kayıtla") ? reason :
-          answer ? (direct ? "Kısa sesli yanıt tamamlanmadı ve seslendirilmedi." : "Yanıt tamamlanmadı.")
+          answer ? (direct ? "Kısa yanıt tamamlanmadı. Ses durduruldu." : "Yanıt tamamlanmadı.")
           : "Yanıt alınamadı. Cihaz anahtarını ve yerel Core’u kontrol et.");
       }
     } finally {
+      if (speakEarly && spokenParts && !terminal && pending.current === controller) voice.stop();
       clearTimeout(timer);
       if (reader) void reader.cancel().catch(() => {});
       if (pending.current === controller) { pending.current = null; setBusy(false); }
@@ -824,11 +838,21 @@ export default function DeviceChat() {
       {!available && <p role="alert">Bu sayfayı doğrulanmış HTTPS geçidinden aç.</p>}
       {available && <label className="mb-3 flex items-start gap-2 text-sm text-cyan-100">
         <input type="checkbox" className="mt-1" checked={voice.autoRead}
-          onChange={event => voice.setAutomatic(event.target.checked)} />
+          onChange={event => {
+            voice.setAutomatic(event.target.checked);
+            if (!event.target.checked) setEarlySpeech(false);
+          }} />
         <span>Yeni yanıtları sesli oku
           <span className="block text-cyan-200/80">Yalnız bu sayfada ve ses hizmeti açıksa, gönderdiğin yeni mesajların tamamlanan kısa yanıtları okunur.</span>
         </span>
       </label>}
+      {voice.autoRead && <label className="flex items-start gap-2 text-sm text-cyan-100">
+        <input type="checkbox" className="mt-1" checked={earlySpeech} disabled={voiceTurnBusy || busy}
+          onChange={event => { voice.stop(); setEarlySpeech(event.target.checked); }} />
+        Bas-konuşta tamamlanan ilk cümleyi erken oku
+      </label>}
+      {busy && voice.state === "ready" && <button type="button" className="astral-pill"
+        onClick={voice.playReady}>Oluşan sesi başlat</button>}
       <ol role="log" aria-label="Sohbet" className="my-4 space-y-3">
         {turns.map((turn, i) => <li key={i} className="whitespace-pre-wrap break-words rounded-lg border border-cyan-900/70 p-3">
           <p>Sen: {turn.message}</p>{turn.answer && <p className="mt-2 text-cyan-200">AURA: {turn.answer}</p>}
@@ -896,6 +920,7 @@ export default function DeviceChat() {
           <input type="checkbox" className="mt-1" checked={directOptIn} onChange={event => {
             const enabled = event.target.checked;
             if (!enabled) {
+              setEarlySpeech(false);
               setVoiceContext(null);
               if (voiceTurn.current) stop(false);
             }

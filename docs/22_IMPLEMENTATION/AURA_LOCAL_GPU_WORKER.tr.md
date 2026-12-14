@@ -752,3 +752,21 @@ hazırla. Plan taşındığında hâlâ duraklatılmıştır; yeniden açmak ve 
 için iki ayrı açık komut gerekir. Eski yol artık işi alamaz. Birden fazla
 bölüm ağacı varsa uzlaştırma yalnız belirttiğin ağaçta görünen kayıtları
 gösterir.
+
+### Bölüm işçilerini gözlemle ve karşılaştır
+
+Her işçi, kendi **onaylı** bölüm planı ve ayrılmış GPU kira diziniyle
+`preflight-batch-worker --timestamp` çalıştırabilir. JSON çıktısını
+özel, 0700 bir dizinde, işçi adıyla eşleşecek biçimde
+`<işçi>.readiness.json` (0600) olarak sakla. Hazır olmayan sonuç da bir
+gözlemdir (çıkış 3); gözlemin SHA-256 değerini bağımsız olarak doğrula.
+
+Koordinatörde onaylı ana planı ve bölümü belirterek
+`inventory-partition --controller-plan ... --plan-sha256 ... --partition ... --partition-sha256 ... --observations ... --observation worker-0:SHA`
+çalıştır. Her ek işçi için ayrı `--observation` ver. Varsayılan geçerlilik
+120 saniyedir (en çok 600); makinelerin saati eşzamanlı olmalıdır. Eksik/eski
+gözlem işçiyi önermez. Tek rapor, sabit model ve sınırlarla eşleşen Ollama
+VRAM/bağlam anlık ölçümlerini gösterir. SHA yalnız içerik bütünlüğüdür;
+kimlik tasdiki, gerçek kart kapasitesi veya iş kabulü değildir.
+Koordinatör ağ açmaz ve iş başlatmaz; normal kabul ve güncel kaynak
+denetimleri değişmez.

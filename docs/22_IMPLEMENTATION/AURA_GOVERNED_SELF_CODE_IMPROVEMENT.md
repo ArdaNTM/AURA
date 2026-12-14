@@ -269,3 +269,20 @@ uv run --frozen python -m aura_core.evolution.operator_patch_review @ReviewArgs 
 Bağımsız inceleyen kişi bunları `inspect-handoff` ile doğrulayabilir. Önceki
 öneri ve karar aynı kalır. Yeni teslim dosyası onay veya test sonucu değildir;
 hiçbir kaynak dosyası değiştirilmez, kod çalıştırılmaz veya dosya gönderilmez.
+
+### Tek komutla özel hazırlık alanı (Linux)
+
+Güvenilir JAS kopyasının doğrulanmış commit'i ve insanın inceleyip seçtiği taslak özetiyle,
+sahibi olduğun 0700 bir geçici üst dizinde yeni inceleme kopyası oluşturabilirsin:
+
+```bash
+PYTHONPATH=core/src python -B core/scripts/stage_self_patch.py \
+  --prepare-under /guvenli/ozel-gecici-dizin --draft /guvenli/taslak.patch-review.json \
+  --expected-base <tam-commit-hex> --approve-draft-id <tam-taslak-sha256>
+```
+
+Aracın JSON çıktısı çalışma yolu, hedef dosya, temel commit, incelenen taslak özeti ve
+staged Git tree kimliğini içerir. Kaynak checkout değişmez. Yeni çalışma alanı ağdan
+çekme yapmaz, Git kancası çalıştırmaz, bağımsız nesneler kullanır ve uzak bağlantısı
+çıkarılır. Yanlış özet veya başarısız hazırlık yeni kopyayı temizler. Çıktı bir Owner
+onayı değildir; aday kod çalıştırılmaz, commit/PR veya dağıtım yapılmaz.
