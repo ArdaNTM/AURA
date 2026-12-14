@@ -351,9 +351,15 @@ def admitted_worker(args, fd, check_offer):
 
     with directory(args.gpu_lease_dir) as primary, directory(alternate_dir) as alternate:
         primary_id, alternate_id = identity(primary), identity(alternate)
-        require(len({primary_id, alternate_id, identity(fd)}) == 3,
-                "İş ve iki GPU kira dizini birbirinden ayrı olmalı.")
+        expected = getattr(args, "batch_lease_identities", None)
+        same_gpu = expected is not None and expected[0] == expected[1]
+        require(identity(fd) not in (primary_id, alternate_id)
+                and (primary_id == alternate_id) == same_gpu,
+                "İş dizini ayrı olmalı; GPU kiraları operatör eşlemesiyle uyuşmalı.")
+        require(expected is None or expected == (primary_id, alternate_id),
+                "Toplu GPU kira dizinleri başlangıçtan bu yana değişti.")
     profiles = ((args.port, args.gpu_lease_dir, primary_id), (alternate_port, alternate_dir, alternate_id))
+    lease_acquired = False
     for port, lease_dir, expected_id in profiles:
         local_args = SimpleNamespace(**{**vars(args), "port": port, "gpu_lease_dir": lease_dir})
         with ExitStack() as stack:
@@ -361,6 +367,7 @@ def admitted_worker(args, fd, check_offer):
                 lease = stack.enter_context(worker_lease(lease_dir, fd))
             except LeaseBusy:
                 continue
+            lease_acquired = True
             require(identity(lease) == expected_id, "GPU kira dizini seçim sırasında değişti.")
             require(not present(fd, REQUEST) and not present(fd, RESULT),
                     "İş dizini artık boş değil; uzak istek alınmadı.")
@@ -373,8 +380,16 @@ def admitted_worker(args, fd, check_offer):
                 # not consume the approval. No prompt has reached this port.
                 continue
             check_offer()
+            if expected is not None:
+                # Check both resources after model/TLS admission and before
+                # the durable reservation. The chosen lock remains held.
+                with directory(args.gpu_lease_dir) as primary, directory(alternate_dir) as alternate:
+                    require((identity(primary), identity(alternate)) == expected,
+                            "Toplu GPU kira dizinleri iş açıklanmadan önce değişti.")
             yield local_args, lease
             return
+    if expected is not None and not lease_acquired:
+        raise LeaseBusy("Onaylı yerel GPU kiralarının tamamı meşgul; iş alınmadı.")
     raise WorkerError("Onaylı yerel GPU profillerinin hiçbiri hazır değil; iş alınmadı.")
 
 
@@ -400,6 +415,11 @@ def pull(args, fd, auth, *, reserve_disclosure=None):
         request = {"message": job(io.BytesIO(raw))}
         require(raw == encode(request), "Uzak iş standart biçimde değil.")
         require(write_once(fd, REQUEST, request) == args.request_sha256, "İş kayıt özeti uyuşmadı.")
+        if getattr(args, "batch_lease_identities", None) is not None:
+            with directory(local_args.gpu_lease_dir) as reachable:
+                chosen, current = os.fstat(lease), os.fstat(reachable)
+                require((chosen.st_dev, chosen.st_ino) == (current.st_dev, current.st_ino),
+                        "Yerel GPU kira dizini değişti; istek başka bir profile aktarılmadı.")
         # Never trust admission as proof at inference time; the pinned worker
         # repeats checks both before it sends the prompt and after it gets text.
         receipt = run(local_args, fd, lease_fd=lease)
@@ -1374,8 +1394,15 @@ def process_batch(args):
 
     running = args.action == "pull-batch"
     previous = None
+    alternate = None
     if running:
-        require(args.port not in {row.channel_port for row in jobs}, "Kanal ve yerel Ollama portları ayrı olmalı.")
+        channel_ports = {port for row in jobs
+                         for port in (row.channel_port, int(row.channel_host.split(":")[1]))}
+        require(args.port not in channel_ports, "Kanal ve yerel Ollama portları ayrı olmalı.")
+        distinct = getattr(args, "confirm_independent_alternate_gpu", False)
+        alternate = batch_alternate_worker(getattr(args, "alternate_worker", None), args.port,
+                                           channel_ports, jobs[0].max_vram_mib,
+                                           args.gpu_lease_dir, distinct)
         previous = signal.signal(signal.SIGALRM, exchange_timeout)
     try:
         with ExitStack() as stack:
@@ -1383,7 +1410,14 @@ def process_batch(args):
             if running:
                 lease = stack.enter_context(directory(args.gpu_lease_dir))
                 root = stack.enter_context(directory(parent))
-                require(len({identity(fd) for _, fd in opened} | {identity(lease), identity(root)}) == len(opened) + 2,
+                leases = (identity(lease),)
+                if alternate is not None:
+                    second = stack.enter_context(directory(alternate[1]))
+                    leases += (identity(second),)
+                    require((leases[0] != leases[1]) == distinct,
+                            "GPU kira dizinlerinin kimlikleri operatör eşlemesiyle uyuşmuyor.")
+                require(len({identity(fd) for _, fd in opened} | set(leases) | {identity(root)})
+                        == len(opened) + len(set(leases)) + 1,
                         "Plan, iş ve GPU kira dizinleri ayrı olmalı.")
             if not running and args.cancel_request_sha256 is not None:
                 cancel_batch_row(args, opened)
@@ -1432,6 +1466,9 @@ def process_batch(args):
                         current.update(updated)
                         continue
                     row.gpu_lease_dir = args.gpu_lease_dir
+                    row.alternate_worker = alternate
+                    if alternate is not None:
+                        row.batch_lease_identities = leases
                     row.port = args.port
                     row.timeout = args.timeout
                     available = deadline - time.monotonic()
@@ -1452,6 +1489,8 @@ def process_batch(args):
                     delivered = pull(row, fd, auth_by_request[row.request_sha256],
                                      reserve_disclosure=reserve)
                     record_batch_delivery(args.plan_sha256, row, fd, delivered["result_sha256"])
+                    if alternate is not None:
+                        current["local_worker_profile"] = delivered["local_worker_profile"]
                 except MaintenanceChanged:
                     interrupted = True
                     break
@@ -1476,6 +1515,22 @@ def process_batch(args):
         if previous is not None:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous)
+
+
+def batch_alternate_worker(raw, primary_port, channel_ports, max_vram, primary_lease, distinct):
+    if raw is None:
+        require(not distinct, "Bağımsız GPU onayı için ikinci profil gerekli.")
+        return None
+    try:
+        port = number(1, 65535)(raw[0])
+    except argparse.ArgumentTypeError:
+        raise WorkerError("İkinci yerel Ollama portu geçersiz.") from None
+    require(port != primary_port and port not in channel_ports and max_vram < UNBOUNDED_VRAM_MIB,
+            "İkinci toplu GPU profili ayrı Ollama portu ve sonlu onaylı VRAM tavanı gerektirir.")
+    alternate_lease = Path(raw[1])
+    require((primary_lease.absolute() != alternate_lease.absolute()) == distinct,
+            "Aynı GPU için ortak kira; ayrı fiziksel GPU için açık onay ve ayrı kira gerekli.")
+    return port, alternate_lease
 
 
 def main():
@@ -1521,6 +1576,10 @@ def main():
         batch.add_argument("--plan-sha256", type=pin, required=True)
         if name == "pull-batch":
             batch.add_argument("--gpu-lease-dir", type=Path, required=True)
+            batch.add_argument("--alternate-worker", nargs=2, metavar=("PORT", "GPU_LEASE_DIR"),
+                               help="Yalnız açıklama öncesi kullanılabilen ayrı yerel GPU profili.")
+            batch.add_argument("--confirm-independent-alternate-gpu", action="store_true",
+                               help="İkinci profili farklı fiziksel GPU ve operasyonel kiraya eşlediğini doğrula.")
             batch.add_argument("--port", type=number(1, 65535), default=11434)
             batch.add_argument("--timeout", type=number(1, 120), default=45)
             batch.add_argument("--batch-seconds", type=number(1, 600), default=180)

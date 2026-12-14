@@ -446,6 +446,29 @@ ve istek için HTTPS GET gönderilmeden hemen önce özel dizine kalıcı giriş
 kaydı yazılır. Bu kayıt varsa, bağlantı düşse veya süreç çökse bile aynı
 satır yeniden çekilmez.
 
+İlk yerel Ollama profili hazır değilse aynı onaylı işi yalnızca açıklama
+öncesinde ikinci profile yönlendirebilirsin. Model etiketi ve özeti,
+onaylı sonlu VRAM tavanı, bağlam, süre ve TLS kimliği iki profil için de
+aynıdır. İkisi aynı fiziksel GPU üzerindeyse **aynı ortak kira dizinini**
+göster; eşzamanlı işlem varsa o GPU'ya iki kere iş atanmaz:
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py pull-batch \
+  --plan "$GPU_PLAN" --plan-sha256 "$ONAYLI_PLAN_SHA256" \
+  --gpu-lease-dir "$AURA_GPU_KIRA" --port 11434 \
+  --alternate-worker 11435 "$AURA_GPU_KIRA"
+```
+
+Yalnız ikinci Ollama'nın gerçekten ayrı fiziksel GPU'ya bağlı olduğunu
+ve kendi kira dizinini bütün çıkarım/eğitim süreçleriyle paylaştığını
+doğruladıysan ikinci dizini ver ve `--confirm-independent-alternate-gpu`
+ekle. Ayrı port tek başına ayrı GPU kanıtı değildir. Alternatif profil
+kendiliğinden açılmaz veya modeli yüklemez. Bu komutta başarıyla teslim
+edilen yeni satırlarda `local_worker_profile` hangi profilin kullanıldığını
+gösterir; bu anlık bilgi sonraki ağsız durum çıktısına eklenmez.
+Kalıcı açıklama kaydı yazıldıktan sonra alternatif profil çalışmaz;
+kesintiye uğramış sonuç için mevcut kurtarma komutunu kullan.
+
 Henüz açıklanmamış, kilitsiz bir işi kendi istek özetiyle yerelde iptal et:
 
 ```bash

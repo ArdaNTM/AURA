@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from aura_core.tts.text import clean_for_speech
+from aura_core.tts.turkish_numbers import speak_turkish_quantities
 
 import mcp.server.stdio
 import mcp.types as types
@@ -105,6 +106,7 @@ def synthesize(text: str) -> dict[str, Any]:
     text = clean_for_speech(text)
     if not text:
         raise ValueError("Speech text has no speakable content")
+    text = speak_turkish_quantities(text)
     model, config = _voice_paths()
     with _voice_lock:
         voice = _get_voice(model, config)

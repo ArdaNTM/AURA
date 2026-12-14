@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import VisualNoteReview from "./vision/VisualNoteReview";
 import type { VisualNote, VisualNoteSave } from "./vision/visualNote";
+import { cropMasks, intersectPixels, MAX_VISION_REDACTIONS, type PixelRect as Region } from "./vision/visionRedaction";
 import { captureWindowPreview } from "./vision/localWindowPreview";
 
 const MAX_LOCAL_BYTES = 12 * 1024 * 1024;
@@ -9,7 +10,6 @@ const MAX_LOCAL_SIDE = 8192;
 const MAX_LOCAL_PIXELS = 24 * 1024 * 1024;
 const KEY = /^aura-web-[A-Za-z0-9_-]{43}$/;
 type ImageDraft = { png: Blob; width: number; height: number };
-type Region = { x: number; y: number; width: number; height: number };
 type Raster = ImageBitmap | HTMLCanvasElement;
 const fullRegion = ({ width, height }: Raster): Region => ({ x: 0, y: 0, width, height });
 const REGION_LABELS: Record<keyof Region, string> = {
@@ -64,7 +64,7 @@ async function openPhoto(file: File): Promise<ImageBitmap> {
   return bitmap;
 }
 
-async function encodeRegion(source: Raster, region: Region): Promise<ImageDraft> {
+async function encodeRegion(source: Raster, region: Region, masks: readonly Region[]): Promise<ImageDraft> {
   const { x, y, width, height } = region;
   if (![x, y, width, height].every(Number.isSafeInteger) || x < 0 || y < 0 || width < 1 || height < 1
       || x + width > source.width || y + height > source.height) {
@@ -84,6 +84,10 @@ async function encodeRegion(source: Raster, region: Region): Promise<ImageDraft>
     copy.fillStyle = "#fff";
     copy.fillRect(0, 0, width, height);
     copy.drawImage(source, x, y, width, height, 0, 0, width, height);
+    copy.fillStyle = "#000";
+    for (const mask of cropMasks(fullRegion(source), region, masks)) {
+      copy.fillRect(mask.x, mask.y, mask.width, mask.height);
+    }
     for (const limit of [1024, 800, 640, 512]) {
       const ratio = Math.min(1, limit / Math.max(width, height));
       canvas.width = Math.max(1, Math.round(width * ratio));
@@ -165,6 +169,11 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
   const [region, setRegion] = useState<Region | null>(null);
   const [bounds, setBounds] = useState<Region | null>(null);
   const [visibleDraft, setVisibleDraft] = useState<ImageDraft | null>(null);
+  const [marking, setMarking] = useState(false);
+  const [masks, setMasks] = useState<Region[]>([]);
+  const [maskInput, setMaskInput] = useState<Region>({ x: 0, y: 0, width: 1, height: 1 });
+  const maskSelection = useRef<Region[]>([]);
+  const markingRef = useRef(false);
   const [notice, setNotice] = useState("");
   const [description, setDescription] = useState("");
   const current = useRef<AbortController | null>(null);
@@ -188,6 +197,8 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
     disposeRaster(raster.current);
     raster.current = null;
     inputRegion.current = null;
+    maskSelection.current = [];
+    markingRef.current = false;
     sourceKey.current = "";
     drag.current = null;
   }, []);
@@ -202,6 +213,8 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
     setDescription("");
     setNotice("");
     setWindowConsent(false);
+    setMasks([]);
+    setMarking(false);
   }, [invalidate]);
 
   useEffect(() => {
@@ -258,17 +271,56 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
     setRegion(full);
   }
 
-  function chooseRegion(next: Region) {
-    if (!raster.current || working || current.current) return;
+  function discardPreparedRegion() {
     serial.current++;
     image.current = null;
-    inputRegion.current = next;
-    setRegion(next);
     setDraft(null);
     setVisibleDraft(null);
     setPreparing(false);
     setDescription("");
     setNotice("");
+  }
+
+  function chooseRegion(next: Region) {
+    if (!raster.current || working || current.current || markingRef.current) return;
+    discardPreparedRegion();
+    inputRegion.current = next;
+    setRegion(next);
+  }
+
+  function toggleMarking() {
+    if (!bounds || !region || working || current.current) return;
+    markingRef.current = !markingRef.current;
+    setMarking(markingRef.current);
+    drag.current = null;
+    if (markingRef.current) {
+      discardPreparedRegion();
+      setMaskInput({ x: region.x, y: region.y, width: 1, height: 1 });
+    }
+  }
+
+  function addMask(candidate: Region) {
+    const selected = inputRegion.current;
+    if (!selected || !markingRef.current || working || current.current
+        || ![candidate.x, candidate.y, candidate.width, candidate.height,
+          candidate.x + candidate.width, candidate.y + candidate.height].every(Number.isSafeInteger)) return;
+    const mask = intersectPixels(candidate, selected);
+    if (!mask) { setNotice("Karartma alanı seçilen bölgeyle kesişmeli."); return; }
+    if (maskSelection.current.length >= MAX_VISION_REDACTIONS) {
+      setNotice("En fazla sekiz karartma alanı eklenebilir.");
+      return;
+    }
+    discardPreparedRegion();
+    maskSelection.current = [...maskSelection.current, mask];
+    setMasks(maskSelection.current);
+  }
+
+  function removeMask(index: number) {
+    if (working || current.current) return;
+    discardPreparedRegion();
+    maskSelection.current = maskSelection.current.filter((_, position) => position !== index);
+    setMasks(maskSelection.current);
+    setNotice("Gizleme kaldırıldı. Değişikliği göndermeden önce önizlemeyi yeniden aç.");
   }
 
   function changeRegion(field: keyof Region, value: number) {
@@ -286,7 +338,7 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
     const source = raster.current;
     const region = inputRegion.current;
     const key = getKey();
-    if (!source || !region || !ready || current.current || !KEY.test(key)
+    if (!source || !region || !ready || current.current || markingRef.current || !KEY.test(key)
         || sourceKey.current !== key || document.hidden) return;
     const selection = ++serial.current;
     image.current = null;
@@ -295,7 +347,7 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
     setPreparing(true);
     setNotice("");
     try {
-      const prepared = await encodeRegion(source, region);
+      const prepared = await encodeRegion(source, region, maskSelection.current);
       if (serial.current !== selection || getKey() !== key || document.hidden) return;
       image.current = prepared;
       setDraft(prepared);
@@ -397,7 +449,7 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
   async function analyze() {
     const key = getKey();
     const picked = image.current;
-    if (!ready || !picked || visibleDraft !== picked || sourceKey.current !== key
+    if (!ready || !picked || visibleDraft !== picked || sourceKey.current !== key || markingRef.current
         || current.current || windowChoice.current || !KEY.test(key) || document.hidden) return;
     setDescription("");
     setNotice("");
@@ -440,7 +492,7 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
     <p className="text-sm text-cyan-200/80">
       Bir ürün fotoğrafı veya ekran görüntüsü dosyası seç, kamera ile çek ya da bir uygulama penceresinden tek kare al. Önizleme bu cihazda kalır.
       Yalnızca seçip gönderim önizlemesinde gördüğün pikseller Fotoğrafı incele düğmesine bastığında
-      yerel AURA’ya gönderilir; sohbete eklenmez.
+      yerel AURA’ya gönderilir; sohbete eklenmez. Göndermeden önce özel alanları geri döndürülemez biçimde karartabilirsin.
     </p>
     {!ready && !working && <button type="button" className="astral-pill" onClick={() => void check()}>Görsel hizmeti kontrol et</button>}
     {ready && <div className="grid gap-3">
@@ -468,7 +520,7 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
       </div> : <p className="text-sm text-cyan-200/80">Pencere seçimi desteklenmiyor. Kaydettiğin JPG veya PNG ekran görüntüsünü yukarıdan açabilirsin.</p>}
       {bounds && region && <fieldset className="space-y-2" disabled={working}>
         <legend className="font-semibold">İncelenecek bölgeyi seç</legend>
-        <p className="text-sm">Görselde sürükle veya piksel değerlerini gir. Dışarıda kalan kısım gönderilmez.</p>
+        <p className="text-sm">{marking ? "Karartılacak alanı görsel üzerinde sürükle veya aşağıdan piksel değerlerini gir." : "Görselde sürükle veya piksel değerlerini gir. Dışarıda kalan kısım gönderilmez."}</p>
         <div className="relative w-fit max-w-full overflow-hidden">
           <canvas ref={sourcePreview} width={Math.max(1, Math.round(bounds.width * scale))}
             height={Math.max(1, Math.round(bounds.height * scale))} role="img"
@@ -494,30 +546,61 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
               if (Math.abs(x2 - start.x) * box.width < 3 || Math.abs(y2 - start.y) * box.height < 3) return;
               const x = Math.max(0, Math.min(bounds.width - 1, Math.floor(Math.min(start.x, x2) * bounds.width)));
               const y = Math.max(0, Math.min(bounds.height - 1, Math.floor(Math.min(start.y, y2) * bounds.height)));
-              chooseRegion({
+              const picked = {
                 x, y,
                 width: Math.min(bounds.width, Math.ceil(Math.max(start.x, x2) * bounds.width)) - x,
                 height: Math.min(bounds.height, Math.ceil(Math.max(start.y, y2) * bounds.height)) - y,
-              });
+              };
+              if (markingRef.current) addMask(picked);
+              else chooseRegion(picked);
             }} />
           <div aria-hidden="true" className="pointer-events-none absolute box-border border-2 border-cyan-400 shadow-[0_0_0_1000px_rgba(0,0,0,0.46)]"
             style={{ left: `${100 * region.x / bounds.width}%`, top: `${100 * region.y / bounds.height}%`,
               width: `${100 * region.width / bounds.width}%`, height: `${100 * region.height / bounds.height}%` }} />
+          {masks.map(({ x, y, width, height }, index) => <div key={index} aria-hidden="true"
+            className="pointer-events-none absolute bg-black"
+            style={{ left: `${100 * x / bounds.width}%`, top: `${100 * y / bounds.height}%`,
+              width: `${100 * width / bounds.width}%`, height: `${100 * height / bounds.height}%` }} />)}
         </div>
         <div className="flex flex-wrap gap-2">
           {(Object.keys(REGION_LABELS) as (keyof Region)[]).map(field => <label key={field} className="grid gap-1 text-sm">
             {REGION_LABELS[field]} (px)
             <input type="number" inputMode="numeric" min={field === "x" || field === "y" ? 0 : 1}
               max={{ x: bounds.width - 1, y: bounds.height - 1, width: bounds.width - region.x, height: bounds.height - region.y }[field]}
-              className="w-24 rounded bg-slate-950 p-1" value={region[field]}
+              className="w-24 rounded bg-slate-950 p-1" value={region[field]} disabled={marking}
               onChange={event => changeRegion(field, event.currentTarget.valueAsNumber)} />
           </label>)}
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="astral-pill" onClick={() => chooseRegion(bounds)}>Tüm kareyi seç</button>
-          <button type="button" className="astral-pill" disabled={preparing}
+          <button type="button" className="astral-pill" disabled={marking} onClick={() => chooseRegion(bounds)}>Tüm kareyi seç</button>
+          <button type="button" className="astral-pill" disabled={preparing || marking}
             onClick={() => void prepareRegion()}>Bölgeyi önizle</button>
+          <button type="button" className="astral-pill" aria-pressed={marking}
+            onClick={toggleMarking}>{marking ? "Gizleme düzenlemesini bitir" : "Özel alanları karart"}</button>
         </div>
+        {marking && <section aria-label="Karartma alanı" className="space-y-2">
+          <p className="text-sm">En fazla sekiz alan ekle. Karartmalar yalnız gönderilecek kopyaya uygulanır.</p>
+          <div className="flex flex-wrap gap-2">
+            {(Object.keys(REGION_LABELS) as (keyof Region)[]).map(field => <label key={field} className="grid gap-1 text-sm">
+              Karartma: {REGION_LABELS[field]} (px)
+              <input type="number" inputMode="numeric" min={field === "x" || field === "y" ? 0 : 1}
+                className="w-24 rounded bg-slate-950 p-1" value={maskInput[field]}
+                onChange={event => {
+                  const value = event.currentTarget.valueAsNumber;
+                  if (Number.isSafeInteger(value)) setMaskInput(previous => ({ ...previous, [field]: value }));
+                }} />
+            </label>)}
+          </div>
+          <button type="button" className="astral-pill" disabled={masks.length >= MAX_VISION_REDACTIONS}
+            onClick={() => addMask(maskInput)}>Karartma alanı ekle</button>
+        </section>}
+        {masks.length > 0 && <ul aria-label="Karartılan alanlar" className="space-y-1">
+          {masks.map((mask, index) => <li key={index} className="text-sm">
+            {mask.x}, {mask.y} konumunda {mask.width} × {mask.height} piksel
+            <button type="button" className="astral-pill ml-2" onClick={() => removeMask(index)}>
+              {index + 1}. karartmayı kaldır</button>
+          </li>)}
+        </ul>}
       </fieldset>}
       {draft && <figure className="space-y-2">
         <canvas ref={preview} width={draft.width} height={draft.height} role="img"
@@ -528,7 +611,7 @@ export default function DeviceVision({ available, getKey, saveNote, noteSavingDi
       <div className="flex flex-wrap gap-2">
         {working
           ? <button type="button" className="astral-pill" onClick={clear}>İncelemeyi durdur</button>
-          : <button type="button" className="astral-pill" disabled={!draft || visibleDraft !== draft || preparing || choosingWindow}
+          : <button type="button" className="astral-pill" disabled={!draft || visibleDraft !== draft || preparing || choosingWindow || marking}
               onClick={() => void analyze()}>Fotoğrafı incele</button>}
         {(bounds || preparing || choosingWindow) && <button type="button" className="astral-pill" onClick={clear}>
           {choosingWindow ? "Pencere önizlemesini iptal et" : "Fotoğrafı kaldır"}</button>}

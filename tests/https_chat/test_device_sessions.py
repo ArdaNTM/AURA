@@ -203,6 +203,44 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(chat(revoked), 401)
                     self.assertEqual(request(revoked, logout_path, {})[0], 401)
                     self.assertEqual(chat(tablet), 200)
+                    # The Owner can recover access from a lost device without
+                    # interrupting the one held credential or adding an HTTP admin route.
+                    keep_key = output / "tablet.key"
+                    keep_key.write_text(tablet + "\n")
+                    keep_key.chmod(0o600)
+                    work = issue("work-pc", tty=True)
+                    phone = issue("phone", tty=True)
+                    retain = ("retain-session", "--registry", registry, "--keep-device", "tablet", "--keep-key-file")
+                    before_review = registry.read_bytes()
+                    self.assertEqual(self.command(*retain, pc_key).returncode, 2)
+                    self.assertEqual(self.command(*retain, link).returncode, 2)
+                    review = self.command(*retain, keep_key)
+                    self.assertEqual(review.returncode, 0, review.stderr)
+                    self.assertNotRegex(review.stdout + review.stderr, SESSION)
+                    plan = json.loads(review.stdout)
+                    self.assertEqual(plan["status"], "review_required")
+                    self.assertEqual(plan["revoke_devices"], ["phone", "work-pc"])
+                    self.assertEqual(registry.read_bytes(), before_review)
+                    self.assertEqual(chat(work), 200)
+                    self.assertEqual(chat(phone), 200)
+                    phone2 = issue("phone", tty=True)
+                    current_review = registry.read_bytes()
+                    self.assertEqual(self.command(*retain, keep_key, "--approve-sha256", plan["review_sha256"]).returncode, 2)
+                    self.assertEqual(registry.read_bytes(), current_review)
+                    self.assertEqual(chat(phone2), 200)
+                    fresh = json.loads(self.command(*retain, keep_key).stdout)
+                    with (d / "registry.json.lock").open("rb") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        self.assertEqual(self.command(*retain, keep_key, "--approve-sha256", fresh["review_sha256"]).returncode, 2)
+                    self.assertEqual(registry.read_bytes(), current_review)
+                    finished = self.command(*retain, keep_key, "--approve-sha256", fresh["review_sha256"])
+                    self.assertEqual(finished.returncode, 0, finished.stderr)
+                    self.assertEqual(json.loads(finished.stdout), {"status": "other_sessions_revoked",
+                                                                  "keep_device": "tablet", "revoke_count": 2})
+                    self.assertEqual(chat(work), 401)
+                    self.assertEqual(chat(phone2), 401)
+                    self.assertEqual(chat(tablet), 200)
+                    self.assertEqual(json.loads(self.command(*retain, keep_key).stdout)["status"], "no_other_sessions")
                     # Atomically simulate clock reaching this session's expiry.
                     expired = json.loads(registry.read_bytes())
                     expired["sessions"][0]["expires"] = int(time.time()) - 1
@@ -213,6 +251,7 @@ class Sessions(unittest.TestCase):
                     self.assertEqual(chat(tablet), 401)
                     self.assertEqual(request(tablet, session_path, {})[0], 401)
                     self.assertEqual(request(tablet, logout_path, {})[0], 401)
+                    self.assertEqual(self.command(*retain, keep_key).returncode, 2)
                 finally:
                     gateway.terminate()
                     gateway.wait(timeout=5)

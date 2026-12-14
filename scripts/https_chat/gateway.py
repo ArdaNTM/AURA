@@ -492,6 +492,49 @@ def revoke_current_session(path, key):
         return True
 
 
+def retain_device_session(args):
+    """Owner-local incident recovery: preview or atomically revoke every other credential."""
+    from tempfile import NamedTemporaryFile
+
+    path = args.registry.absolute()
+    key_path = args.keep_key_file.absolute()
+    if not SESSION_ID.fullmatch(args.keep_device) or key_path.parent.resolve(strict=True) != key_path.parent:
+        raise ValueError("Cihaz veya özel anahtar yolu geçersiz.")
+    with session_write_lock(path):
+        key = private_bytes(key_path).decode("ascii").strip()
+        if not DEVICE_KEY.fullmatch(key):
+            raise ValueError("Cihaz anahtarı geçersiz.")
+        digest = sha256(key.encode("ascii")).hexdigest()
+        registry = session_registry(path)
+        safe_until = time.time() + 60
+        keep = next((entry for entry in registry["sessions"] if entry["device"] == args.keep_device
+                     and entry["expires"] > safe_until and hmac.compare_digest(digest, entry["digest"])), None)
+        if keep is None:
+            raise ValueError("Saklanacak cihazın etkin anahtarı doğrulanamadı.")
+        remove = sorted(entry["device"] for entry in registry["sessions"] if entry is not keep)
+        if not remove:
+            return {"status": "no_other_sessions", "keep_device": keep["device"], "revoke_count": 0}
+        # Bind the reviewed list to the full record, including same-label
+        # rotations and changes to account or expiry. Never print digests of keys.
+        reviewed = json.dumps({"registry": registry, "keep_device": args.keep_device},
+                              separators=(",", ":"), sort_keys=True).encode("ascii")
+        proof = sha256(b"aura-device-retain-review-v1\0" + reviewed).hexdigest()
+        if args.approve_sha256 is None:
+            return {"status": "review_required", "keep_device": keep["device"], "revoke_devices": remove,
+                    "review_sha256": proof}
+        if not hmac.compare_digest(args.approve_sha256, proof):
+            raise ValueError("Cihaz listesi değişti; yeni önizleme gerekli.")
+        with NamedTemporaryFile(mode="wb", prefix=".aura-sessions-", dir=path.parent, delete=False) as out:
+            staged = Path(out.name)
+            try:
+                write_session_snapshot(out, {**registry, "sessions": [keep]})
+                os.replace(staged, path)
+                fsync_session_directory(path.parent)
+            finally:
+                staged.unlink(missing_ok=True)
+        return {"status": "other_sessions_revoked", "keep_device": keep["device"], "revoke_count": len(remove)}
+
+
 def session_command(args):
     """Update an owner-private registry without exposing an HTTP admin route."""
     from tempfile import NamedTemporaryFile
@@ -1683,6 +1726,11 @@ def main():
             command.add_argument("--seconds", type=int, default=3600)
             command.add_argument("--key-file", type=Path,
                                  help="Anahtarı terminal yerine yeni bir 0600 kipli özel dosyaya yaz")
+    retain = sub.add_parser("retain-session", help="İncele ve doğrulanan bir cihaz dışındaki oturumları iptal et")
+    retain.add_argument("--registry", type=Path, required=True)
+    retain.add_argument("--keep-device", required=True)
+    retain.add_argument("--keep-key-file", type=Path, required=True)
+    retain.add_argument("--approve-sha256")
     sub.add_parser("new-device", help="Yetkilendirilmemiş rastgele bir cihaz anahtarı üret")
     serve = sub.add_parser("serve")
     for flag in ("cert", "tls-key", "core-key-file", "devices"):
@@ -1705,6 +1753,14 @@ def main():
     serve.add_argument("--device-microphone", action="store_true")
     serve.add_argument("--private-network")
     args = parser.parse_args()
+    if args.command == "retain-session":
+        try:
+            if args.approve_sha256 is not None and not DIGEST.fullmatch(args.approve_sha256):
+                raise ValueError("Geçersiz SHA-256")
+            print(json.dumps(retain_device_session(args), sort_keys=True))
+            return 0
+        except (OSError, ValueError, RecursionError):
+            parser.exit(2, "Diğer oturumlar iptal edilemedi; özel anahtarı, kayıt kilidini ve güncel önizleme özetini kontrol et.\n")
     if args.command in {"init-sessions", "issue-session", "revoke-session"}:
         try:
             return session_command(args)

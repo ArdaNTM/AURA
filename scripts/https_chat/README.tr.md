@@ -154,8 +154,7 @@ görevlere ve kayıtlara dokunulmaz. **Anahtarı ve sohbeti temizle** ise
 yalnızca sayfayı temizler, anahtarı sunucuda iptal etmez.
 Buradan cihaz anahtarları, özetleri ve Owner bilgileri gösterilmez.
 Yeni anahtar vermek, anahtarı değiştirmek veya başka bir cihazı iptal
-etmek yalnız mevcut `issue-session` ve `revoke-session` operatör
-komutlarıyla yapılır. Sunucu aynı 0700 cihaz kayıt dizininde Owner
+etmek yalnız yerel operatör komutlarıyla yapılır. Sunucu aynı 0700 cihaz kayıt dizininde Owner
 komutuyla ortak özel kilidi kullanır; dizin yazılamıyorsa iptal
 doğrulanmaz ve mevcut erişim kontrolleri değişmez.
 
@@ -178,6 +177,26 @@ zorla yarıda kesilirse, yeni dosya bulunması tek başına etkin
 olduğunu kanıtlamaz. Geçidi değiştirmez veya bir cihazla bağlantı
 kurmaz. `--key-file` olmadan, anahtar yalnız etkileşimli terminalde
 gösterilir.
+
+### Kaybolan cihazlardan erişimi kaldır
+
+Bir cihazın güvenilir anahtarı hâlâ sendeyse, yerel operatör terminalinde
+`retain-session` ile kalan cihazları topluca iptal edebilirsin. Önce yalnızca
+önizleme al; çalıştırmak istediğin işlemin hedeflerini kontrol et:
+
+```sh
+python -IB scripts/https_chat/gateway.py retain-session \
+  --registry /guvenli/v1-cihazlar.json --keep-device tablet \
+  --keep-key-file /guvenli/ozel-anahtarlar/tablet.key
+```
+
+Sonuçtaki `revoke_devices` listesini gözden geçir. Onaylamak için aynı
+komuta `--approve-sha256` ve `review_sha256` değerini ekle. Arada bir anahtar
+yenilenmişse, aynı cihaz adı kullanılsa bile eski onay geçersizdir. Saklanacak
+anahtarın en az bir dakikası kalmış olmalı; gerekirse önce onu yenile.
+Diğer cihazların iptali tek seferde uygulanır. Görevler, kayıtlı notlar ve
+hesap kimliği değişmez. İptal edilen cihaz için gerekirse `issue-session`
+ile yeni anahtar üret. Bu işlem için bir tarayıcı yönetim yolu yoktur.
 
 ### Seçtiğin uygulama penceresinde görsel yardım
 

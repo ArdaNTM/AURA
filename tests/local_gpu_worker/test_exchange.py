@@ -98,7 +98,7 @@ class LocalHttpsWorker(unittest.TestCase):
         daemon = self.offer(root, key, cert, args, drop=drop)
         return key, wrong_key, cert, cert_sha, request_sha, args, daemon
 
-    def batch_fixture(self, root, port, jobs):
+    def batch_fixture(self, root, port, jobs, *, ceiling=1048576):
         workers = root / "batch"
         workers.mkdir(mode=0o700)
         lease = root / "batch-lease"
@@ -111,7 +111,7 @@ class LocalHttpsWorker(unittest.TestCase):
             used = f"aura-gpu-{index * 43}"
             key, _, cert, cert_sha, request_sha, values, peer = self.profile(
                 server, message=json.dumps({"message": f"Türkçe güvenli ürün özeti {index}."}),
-                token=used, drop=drop,
+                token=used, drop=drop, resource_limits=("--max-vram-mib", str(ceiling)),
             )
             (workers / f"worker-{index}").mkdir(mode=0o700)
             shutil.copyfile(key, workers / f"token-{index}")
@@ -124,7 +124,7 @@ class LocalHttpsWorker(unittest.TestCase):
             peers.append((server, peer))
         plan = workers / "approved.json"
         value = {"version":1, "model":TAG,"model_sha256":DIGEST, "budget": {
-            "context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": 1048576,
+            "context": 2048, "max_tokens": 256, "min_vram_mib": 256, "max_vram_mib": ceiling,
         }, "jobs": rows}
         raw = json.dumps(value).encode()
         plan.write_bytes(raw)
@@ -136,6 +136,78 @@ class LocalHttpsWorker(unittest.TestCase):
         inspect = [*prefix, "inspect-batch", *args]
 
         return workers, lease, rows, peers, run, inspect
+
+    def test_batch_secondary_profiles_preserve_resource_mapping_and_real_tls_results(self):
+        for distinct in (False, True):
+            with (self.subTest(distinct=distinct), tempfile.TemporaryDirectory() as name,
+                  endpoint("warm" if distinct else "cpu") as (primary, primary_calls),
+                  endpoint("warm") as (secondary, secondary_calls)):
+                root = Path(name)
+                workers, lease, rows, peers, run, _ = self.batch_fixture(
+                    root, primary, (("a", None), ("b", None)), ceiling=1600,
+                )
+                for _, peer in peers:
+                    self.addCleanup(self.close_server, peer)
+                second_lease = root / "second-lease"
+                second_lease.mkdir(mode=0o700)
+
+                def invoke(*options):
+                    return subprocess.run([*run, *options], capture_output=True, text=True, timeout=16)
+
+                alt = ["--alternate-worker", str(secondary)]
+                flag = "--confirm-independent-alternate-gpu"
+                for rejected in ([*alt, second_lease], [*alt, lease, flag],
+                                 ["--alternate-worker", str(rows[0]["channel_port"]), lease]):
+                    self.assertEqual(invoke(*rejected).returncode, 2)
+                self.assertEqual(primary_calls + secondary_calls, [])
+                for server, _ in peers:
+                    self.assertFalse((server / "controller/claim.json").exists())
+                opt = [*alt, second_lease, flag] if distinct else [*alt, lease]
+                held = os.open(lease, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    result = invoke(*opt)
+                    if not distinct:
+                        self.assertEqual(result.returncode, 3, result.stderr)
+                        self.assertEqual([row["status"] for row in json.loads(result.stdout)["jobs"]],
+                                         ["waiting_for_gpu"] * 2)
+                        self.assertEqual(primary_calls + secondary_calls, [])
+                        self.assertTrue(all(not (server / "controller/claim.json").exists()
+                                            for server, _ in peers))
+                finally:
+                    os.close(held)
+                if not distinct:
+                    result = invoke(*opt)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                report = json.loads(result.stdout)
+                self.assertEqual([row.get("local_worker_profile") for row in report["jobs"]],
+                                 ["alternate", "alternate"])
+                self.assertEqual(sum(route == "/api/chat" for route, _ in primary_calls), 0)
+                self.assertEqual(sum(route == "/api/chat" for route, _ in secondary_calls), 2)
+                for i, (server, peer) in zip("ab", peers, strict=True):
+                    _, err = peer.communicate(timeout=5)
+                    self.assertEqual(peer.returncode, 0, err)
+                    self.assertEqual((server / "controller/result.json").read_bytes(),
+                                     (workers / f"worker-{i}/result.json").read_bytes())
+
+    def test_batch_secondary_does_not_retry_after_disclosure(self):
+        with (tempfile.TemporaryDirectory() as name, endpoint("tools") as (primary, primary_calls),
+              endpoint("warm") as (secondary, secondary_calls)):
+            workers, lease, _, peers, run, _ = self.batch_fixture(
+                Path(name), primary, (("a", None),), ceiling=1600,
+            )
+            server, peer = peers[0]
+            self.addCleanup(self.close_server, peer)
+            for _ in range(2):
+                result = subprocess.run([*run, "--alternate-worker", str(secondary), lease],
+                                        capture_output=True, text=True, timeout=16)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["jobs"][0]["status"], "attempted_no_result")
+                self.assertEqual(sum(route == "/api/chat" for route, _ in primary_calls), 1)
+                self.assertEqual(secondary_calls, [])
+            self.assertTrue((server / "controller/claim.json").exists())
+            self.assertTrue((workers / "worker-a/request.json").exists())
+            self.assertFalse((workers / "worker-a/result.json").exists())
 
     def test_preflight_observes_only_fixed_inventory_without_credentials_or_offers(self):
         def probe(root, port, *, pin_offset=0, lease_path=None, expected_code=0, **limits):
