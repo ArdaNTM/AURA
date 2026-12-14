@@ -59,6 +59,7 @@ export default function LocalVideoFrame() {
   const canvas = useRef<HTMLCanvasElement>(null);
   const saving = useRef(false);
   const referenceUrl = useRef<string | null>(null);
+  const referenceImage = useRef<HTMLImageElement>(null);
   const [open, setOpen] = useState(false);
   const [seconds, setSeconds] = useState<number>();
   const [position, setPosition] = useState("0");
@@ -83,6 +84,45 @@ export default function LocalVideoFrame() {
     releaseReferenceUrl();
     referenceUrl.current = url;
     setReference({ url, second: frame.second, width: frame.width, height: frame.height });
+  }
+
+  function downloadComparison() {
+    const left = referenceImage.current;
+    const right = canvas.current;
+    if (!reference || !frame || !left || !right || busy || document.visibilityState !== "visible") return;
+    if (!left.complete || !left.naturalWidth || left.src !== reference.url
+      || right.width !== frame.width || right.height !== frame.height) {
+      setError("Karşılaştırma henüz hazır değil. Kareleri tekrar önizle.");
+      return;
+    }
+    const sheet = document.createElement("canvas");
+    const scale = Math.min(1, 960 / Math.max(reference.width, reference.height, frame.width, frame.height));
+    const fit = (value: number) => Math.max(1, Math.round(value * scale));
+    const leftWidth = fit(reference.width), rightWidth = fit(frame.width);
+    const gap = 8, caption = 28, leftPanel = Math.max(leftWidth, 170), rightPanel = Math.max(rightWidth, 170);
+    sheet.width = leftPanel + gap + rightPanel;
+    sheet.height = caption + Math.max(fit(reference.height), fit(frame.height));
+    const link = document.createElement("a");
+    try {
+      const ctx = sheet.getContext("2d", { alpha: false });
+      if (!ctx) throw new Error();
+      ctx.fillStyle = "#182033";
+      ctx.fillRect(0, 0, sheet.width, sheet.height);
+      ctx.drawImage(left, 0, caption, leftWidth, fit(reference.height));
+      ctx.drawImage(right, leftPanel + gap, caption, rightWidth, fit(frame.height));
+      ctx.fillStyle = "#fff";
+      ctx.font = "14px sans-serif";
+      ctx.fillText(`Referans · ${timeLabel.format(reference.second)} sn`, 6, 19, leftPanel - 12);
+      ctx.fillText(`Seçilen · ${timeLabel.format(frame.second)} sn`, leftPanel + gap + 6, 19, rightPanel - 12);
+      const data = sheet.toDataURL("image/png");
+      if (!data.startsWith("data:image/png;base64,")) throw new Error();
+      link.href = data;
+      link.download = "aura-video-kare-karsilastirmasi.png";
+      document.body.append(link);
+      link.click();
+      setError("");
+    } catch { setError("Karşılaştırma PNG olarak indirilemedi."); }
+    finally { link.remove(); sheet.width = sheet.height = 0; }
   }
 
   function reset() {
@@ -221,7 +261,7 @@ export default function LocalVideoFrame() {
       <div role="group" aria-label="Yerel kare karşılaştırması"
         className={reference ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "space-y-2"}>
         {reference && <figure className="min-w-0">
-          <img src={reference.url} alt="Sabitlenen video karesi" className="h-auto max-w-full rounded border border-slate-700" />
+          <img ref={referenceImage} src={reference.url} alt="Sabitlenen video karesi" className="h-auto max-w-full rounded border border-slate-700" />
           <figcaption>Referans · {timeLabel.format(reference.second)} sn · {reference.width} × {reference.height}</figcaption>
         </figure>}
         <figure className="min-w-0" hidden={!frame}>
@@ -247,6 +287,9 @@ export default function LocalVideoFrame() {
           try { document.body.append(link); link.click(); }
           finally { link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
         }}>Önizlenen kareyi PNG indir</button>
+        {reference && <button className="astral-pill" type="button" disabled={busy} onClick={event => {
+          if (event.nativeEvent.isTrusted) downloadComparison();
+        }}>Karşılaştırmayı PNG indir</button>}
         <LocalVideoFrameProduct blob={frame.blob} />
       </>}
       <button className="astral-pill" type="button" onClick={event => {

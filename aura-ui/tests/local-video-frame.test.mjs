@@ -57,3 +57,17 @@ test("comparison pins only the explicitly reviewed PNG and revokes on reset and 
   assert.match(component, /URL.revokeObjectURL\(referenceUrl.current\)/);
   assert.match(component, /<LocalVideoFrameProduct blob=\{frame\.blob\}/);
 });
+
+
+test("comparison exports only the two reviewed image surfaces and requires a separate trusted activation", () => {
+  const component = readFileSync(new URL("../src/components/LocalVideoFrame.tsx", import.meta.url), "utf8");
+  const download = component.split("function downloadComparison()")[1].split("function reset()")[0];
+  assert.match(download, /left.src !== reference.url/);
+  assert.match(download, /right.width !== frame.width/);
+  assert.match(download, /ctx.drawImage\(left,/);
+  assert.match(download, /ctx.drawImage\(right,/);
+  assert.match(download, /960 \/ Math.max/);
+  assert.match(download, /aura-video-kare-karsilastirmasi\.png/);
+  assert.doesNotMatch(download, /fetch\(|describeLocalProductFrame|element\.|fileInput/);
+  assert.match(component, /if \(event.nativeEvent.isTrusted\) downloadComparison\(\)/);
+});
