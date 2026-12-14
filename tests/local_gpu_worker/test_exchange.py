@@ -533,6 +533,46 @@ class LocalHttpsWorker(unittest.TestCase):
             rejected = approvals[1].split(":")[0] + ":" + "f" * 64
             run(*collect, "--output", report, "--include-result", approvals[0], "--include-result", rejected, code=2)
             self.assertFalse(report.exists())
+            strict = controller / "reviewed-delivery.json"
+            strict_cmd = [*collect, "--output", strict, "--require-all-selected"]
+            run(*strict_cmd, code=2)
+            strict_pins = [part for pair in approvals for part in ("--include-result", pair)]
+            # Controller delivery can lag behind a matched worker result.
+            cresult.unlink()
+            run(*strict_cmd, *strict_pins, code=2)
+            self.assertFalse(strict.exists())
+            cresult.write_bytes(original)
+            cresult.chmod(0o600)
+            cresult.write_bytes(original.replace(b'"finish_reason":"stop"', b'"finish_reason":"length"'))
+            truncated_pin = approvals[0].split(":")[0] + ":" + hashlib.sha256(cresult.read_bytes()).hexdigest()
+            run(*strict_cmd, "--include-result", truncated_pin, "--include-result", approvals[1], code=2)
+            self.assertFalse(strict.exists())
+            cresult.write_bytes(original)
+            fd = os.open(cresult.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                run(*strict_cmd, *strict_pins, code=2)
+                self.assertFalse(strict.exists())
+            finally:
+                os.close(fd)
+            verdict = run(*strict_cmd, *strict_pins)
+            self.assertNotIn(ANSWER, verdict.stdout + verdict.stderr)
+            report_bytes = strict.read_bytes()
+            self.assertEqual(strict.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(json.loads(verdict.stdout)["report_sha256"], hashlib.sha256(report_bytes).hexdigest())
+            self.assertEqual([entry["status"] for entry in json.loads(report_bytes)["jobs"]], ["collected"] * 2)
+            run(*strict_cmd, *strict_pins, code=2)
+            self.assertEqual(strict.read_bytes(), report_bytes)
+            one = controller / "reviewed-single-delivery.json"
+            ignored = controller / "task-0" / "request.json"
+            moved = ignored.with_suffix(".offline")
+            ignored.rename(moved)
+            try:
+                run(*collect, "--output", one, "--require-all-selected", "--include-result", approvals[1])
+            finally:
+                moved.rename(ignored)
+            self.assertEqual([entry["request_sha256"] for entry in json.loads(one.read_bytes())["jobs"]],
+                             [data["jobs"][1]["request_sha256"]])
             result = run(*collect, "--output", report, "--include-result", approvals[0])
             self.assertNotIn(ANSWER, result.stdout + result.stderr)
             self.assertNotIn("Kısa Türkçe", result.stdout + result.stderr)

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { findLocalOcrText } from "../vision/localOcrFind";
 import {
   MAX_OCR_SECTION_TEXT, prepareOcrDocument, type LocalOcrDocumentSection,
 } from "../vision/localOcrDocument";
@@ -9,6 +10,17 @@ export default function LocalOcrDocumentReview({ sections, update }: {
 }) {
   const [preview, setPreview] = useState<{ source: typeof sections; text: string } | null>(null);
   const [notice, setNotice] = useState("");
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<{ source: typeof sections; result: ReturnType<typeof findLocalOcrText> } | null>(null);
+  const [searchError, setSearchError] = useState("");
+  useEffect(() => {
+    const clear = () => {
+      if (document.visibilityState === "visible") return;
+      setQuery(""); setFound(null); setSearchError("");
+    };
+    document.addEventListener("visibilitychange", clear);
+    return () => document.removeEventListener("visibilitychange", clear);
+  }, []);
   const leases = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   useEffect(() => {
     const urls = leases.current;
@@ -21,6 +33,8 @@ export default function LocalOcrDocumentReview({ sections, update }: {
   function change(next: LocalOcrDocumentSection[]) {
     setPreview(null);
     setNotice("");
+    setFound(null);
+    setSearchError("");
     update(next);
   }
 
@@ -69,6 +83,33 @@ export default function LocalOcrDocumentReview({ sections, update }: {
       Eklediğin bölümleri düzelt veya sırala. Yalnızca aşağıdaki metin, düz ve şifrelenmemiş bir dosya olarak indirilir.
       Kaynak görüntüler, sayfa bilgisi ve otomatik kayıt yoktur.
     </p>
+    <form className="space-y-2" onSubmit={event => {
+      event.preventDefault();
+      if (document.visibilityState !== "visible") return;
+      setFound(null); setSearchError("");
+      try {
+        setFound({ source: sections, result: findLocalOcrText(sections, query) });
+      } catch (error) {
+        setSearchError(error instanceof Error ? error.message : "Belgede arama yapılamadı.");
+      }
+    }}>
+      <label className="grid gap-1">
+        Okunan bölümlerde ara (yerel)
+        <input value={query} minLength={2} maxLength={100} required
+          className="rounded bg-slate-950 p-2"
+          onChange={event => { setQuery(event.target.value); setFound(null); setSearchError(""); }} />
+      </label>
+      <button type="submit" className="astral-pill">İfadeyi bul</button>
+    </form>
+    {searchError && <p role="status">{searchError}</p>}
+    {found?.source === sections && <section aria-label="Belge arama sonuçları">
+      <p role="status">{found.result.total} eşleşme
+        {found.result.total > found.result.hits.length ? " (ilk 32 gösteriliyor)" : ""}.</p>
+      <ol className="space-y-2">{found.result.hits.map((hit, index) => <li key={index}>
+        <p className="text-sm text-cyan-200">Bölüm {hit.section} · Sayfa {hit.page} · Satır {hit.line}</p>
+        <p className="whitespace-pre-wrap break-words">{hit.before}<mark>{hit.match}</mark>{hit.after}</p>
+      </li>)}</ol>
+    </section>}
     <ol className="space-y-3">
       {sections.map((section, index) => <li key={section.id} className="space-y-1">
         <label className="grid gap-1">

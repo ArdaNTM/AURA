@@ -571,6 +571,14 @@ yanıt demektir. Özeti uyuşmayan bir dosya için rapor yazılmaz. Dosya özel
 sayıları görünür. İş başlatmaz, ağa bağlanmaz ve yanıtı eylem olarak
 çalıştırmaz. Model metnini sadece veri olarak değerlendir.
 
+Bir paket ancak seçtiğin bütün sonuçlar hazır olduğunda teslim edilecekse
+aynı komuta `--require-all-selected` ekle. En az bir istek/sonuç özeti çifti
+gerekir. Bu mod, seçilmeyen işleri açmadan yalnız onaylanan satırları plan
+sırasında tek özel dosyada yayımlar. Seçili sonuç eksik, kilitli, kesilmiş
+veya özeti farklıysa hiçbir teslim dosyası oluşturmaz. Durumu ayrı raporda
+inceleyip aynı sonuçları yerelde yeniden toplayabilirsin; GPU işi veya ağ
+isteği yeniden başlatılmaz. Var olan raporun üzerine yazılmaz.
+
 ### Onaylı sonuçlardan yeni bir özet veya karşılaştırma işi hazırlama
 
 İlk sonuçları yerelde incele ve yalnızca yeni işte bulunmasına izin verdiğin

@@ -1017,3 +1017,8 @@ geçersiz kılar; yeniden önizleme olmadan gönderim yapılmaz.
 İşletim sistemi kamera seçicisi ve fiziksel cihaz davranışı ayrı kabul
 gerektirir. Geri alma: seçeneği kaldırarak önceki doğrulanmış üniteyi kullan;
 anahtar, hafıza ve model deposu yerinde kalır.
+
+**Sesli takip:** Tek adımda sesli sohbet açıkken tamamlanmış bir sesli yanıtı
+“Sesli takip için seç” ile seç. Önizlemede önceki soru ve yanıtı kontrol et veya
+alıntıyı kaldır. Yalnız sonraki açık sesli gönderimde bu tek kısa alıntı kullanılır;
+yeniden seçmedikçe daha sonraki isteklere taşınmaz veya kayıt olarak saklanmaz.

@@ -230,7 +230,16 @@ class PostgresTaskAcceptance(unittest.TestCase):
                         response = request(second, "reply", batch, target_port=other_web_port, category="/chat/", stream=True)
                         self.assertEqual((response[0], response[1][-1]), (200, {"done": True}))
                         self.assertEqual(json.loads(sent[-1][-2]["content"]), {"alıntılar": [extra, turn]})
-                        self.assertEqual(clips(first, "delete", {"id": extra_id}), (200, {"ok": True}))
+                        updated = {**extra, "answer": "Güncel kayıt."}
+                        self.assertEqual(clips(first, "replace", {"id": extra_id, **updated}), (200, {"ok": True}))
+                        made = clips(second, "list", dest=other_web_port)[1]["snippets"]
+                        self.assertEqual(len(made), 2)
+                        self.assertNotEqual(made[1]["id"], extra_id)
+                        self.assertEqual(made[0], clip)
+                        self.assertEqual(made[1], {"id": made[1]["id"], **updated})
+                        self.assertEqual(clips(second, "replace", {"id": extra_id, **extra}, dest=other_web_port)[0], 409)
+                        self.assertEqual(clips(first, "list"), (200, {"snippets": made}))
+                        self.assertEqual(clips(first, "delete", {"id": made[1]["id"]}), (200, {"ok": True}))
                         count = len(sent)
                         self.assertEqual(request(second, "reply", batch, target_port=other_web_port,
                                                  category="/chat/", stream=True)[0], 404)

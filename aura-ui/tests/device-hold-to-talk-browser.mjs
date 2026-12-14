@@ -102,6 +102,36 @@ try {
   console.log(JSON.stringify({ result: "hold_voice_played", requests: phaseNames, responses, transcript: said,
     release_to_browser_playing_ms: Math.round(await page.evaluate(() => window.testPlayback) - released),
     excluded: ["physical microphone", "physical speaker", "naturalness", "1-second production acceptance"] }));
+  const followupBodies = [];
+  page.on("request", r => {
+    if (new URL(r.url()).pathname === "/chat/reply") followupBodies.push(r.postDataJSON());
+  });
+  const replyText = (await chat.getByText(/^AURA: /).innerText()).slice(6);
+  if (process.env.AURA_TEST_VOICE_FOLLOWUP === "1") {
+    await chat.getByRole("button", {name: "Sesli takip için seç", exact: true}).click();
+    const context = page.getByRole("region", {name: "Sesli takip alıntısı"});
+    await context.getByText("Sen: " + said, {exact: true}).waitFor();
+    assert.deepEqual(followupBodies, []);
+    await hold();
+    await recording.waitFor();
+    await page.waitForTimeout(Number(process.env.AURA_TEST_MIC_MS ?? "5200"));
+    await page.mouse.up();
+    await waitStopped();
+    await chat.getByText(/^AURA: /).nth(1).waitFor();
+    await context.waitFor({state: "hidden"});
+    assert.equal(followupBodies.length, 1);
+    assert.deepEqual(followupBodies[0].voice_context, {message: said, answer: replyText});
+    await hold();
+    await recording.waitFor();
+    await page.waitForTimeout(Number(process.env.AURA_TEST_MIC_MS ?? "5200"));
+    await page.mouse.up();
+    await waitStopped();
+    await chat.getByText(/^AURA: /).nth(2).waitFor();
+    assert.equal(followupBodies.length, 2);
+    assert.equal("voice_context" in followupBodies[1], false);
+    await page.getByText("Bu konuşma parçasını kaydet", {exact: true}).nth(2).waitFor();
+    console.log(JSON.stringify({result: "one_explicit_voice_followup_only", turns: 3}));
+  }
 } finally {
   await browser.close();
 }

@@ -44,3 +44,11 @@ Bir görevin başlığı veya durumu bu sırada başka bir cihazda değişirse h
 Mevcut listeyi yeniden açıp seçimi yeniden oluştur. Bağlantı kesilirse AURA işlemi kendiliğinden
 tekrarlamaz; sonucu listeden kontrol et. Bu işlem yalnızca kayıtlı durumları değiştirir, görevleri
 çalıştırmaz ve ayrıcalıklı anahtar gerektirmez.
+
+### Bir sohbet kaydının metnini düzelt
+
+**Kaydı düzelt** ile kayıtlı soru ve yanıtı yerel taslakta değiştir. AURA ancak yeni metni
+inceleyip **Düzeltilmiş kayıtla değiştir** dediğinde aynı hesabın paylaşılan kaydını değiştirir.
+Önceki kayıt kimliği geçersiz olur; başka bir cihazın eski alıntı seçimi yeni metni sessizce
+kullanamaz ve eski düzenleme yeni kaydın üzerine yazamaz. Yeni metni görmek için kayıtları
+yeniden aç. Bu işlem sohbet geçmişini, cihaz anahtarını veya PostgreSQL rol izinlerini değiştirmez.

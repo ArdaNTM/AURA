@@ -1021,9 +1021,13 @@ def collect_batch(args):
         require(sep and batch_pin(request) in approved and request not in selected,
                 "Her sonuç plan içindeki farklı bir iş için seçilmeli.")
         selected[request] = batch_pin(result)
+    require(not args.require_all_selected or bool(selected),
+            "Eksiksiz teslim için en az bir sonuç özeti seçilmeli.")
     items = []
     for row in jobs:
         request = row.request_sha256
+        if args.require_all_selected and request not in selected:
+            continue
         entry = {"request_sha256": request}
         with directory(row.directory) as fd:
             try:
@@ -1048,8 +1052,13 @@ def collect_batch(args):
                         require(hmac.compare_digest(digest(raw), result),
                                 "Seçilen sonuç onaylanan özetle eşleşmedi.")
                         reply = check_result(raw, row)["reply"]
+                        require(not args.require_all_selected or reply["finish_reason"] == "stop",
+                                "Seçilen yanıtlardan biri kesilmiş; eksiksiz rapor yazılmadı.")
                         entry.update(status="collected", result_sha256=result, reply=reply)
         items.append(entry)
+    if args.require_all_selected:
+        require(all(item["status"] == "collected" for item in items),
+                "Seçilen sonuçların tamamı hazır değil; eksiksiz rapor yazılmadı.")
     report = {"schema": "aura.local-gpu-collected-batch.v1", "plan_sha256": args.plan_sha256,
               "model": jobs[0].model, "model_sha256": jobs[0].model_sha256, "jobs": items}
     with directory(parent) as fd:
@@ -1735,6 +1744,8 @@ def main():
     collect.add_argument("--plan", type=Path, required=True)
     collect.add_argument("--plan-sha256", type=pin, required=True)
     collect.add_argument("--include-result", action="append", default=[], metavar="REQUEST_SHA:RESULT_SHA")
+    collect.add_argument("--require-all-selected", action="store_true",
+                         help="Yalnız seçili ve kesilmemiş yanıtların tamamı hazırsa özel teslim raporu yaz.")
     collect.add_argument("--output", type=Path, required=True)
     follow = sub.add_parser("prepare-follow-up", help="Seçili sonuçlardan yeni, başlatılmamış yerel GPU işi hazırla.")
     follow.add_argument("--plan", type=Path, required=True)

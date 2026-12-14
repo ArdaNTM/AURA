@@ -33,7 +33,7 @@ DEVICE_KEY = re.compile(r"aura-web-[A-Za-z0-9_-]{43}")
 DIGEST = re.compile(r"[0-9a-f]{64}")
 ASSETS = {"/": ("index.html", "text/html"), "/chat.js": ("chat.js", "text/javascript")}
 MAX_BODY = 17000
-SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete"}
+SAVED_ROUTES = {"/chat/saved/list", "/chat/saved/save", "/chat/saved/delete", "/chat/saved/replace"}
 TASK_ROUTES = {"/chat/tasks/" + operation for operation in ("list", "create", "create-list", "set-list-status", "complete", "reopen", "rename", "delete")}
 DEVICE_SESSIONS_ROUTE = "/chat/device-sessions/list"
 DEVICE_LOGOUT_ROUTE = "/chat/device-sessions/revoke-current"
@@ -837,6 +837,19 @@ def valid_pg_clip(row):
     )
 
 
+def replace_saved_clip(rows, data):
+    """Return a new immutable clip; stale IDs never resolve to edited text."""
+    index = next((i for i, row in enumerate(rows) if row["id"] == data["id"]), None)
+    if index is None:
+        return 409, None
+    item = {"id": secrets.token_hex(16), "message": data["message"], "answer": data["answer"]}
+    updated = [*rows[:index], item, *rows[index + 1:]]
+    if any(row["id"] == item["id"] for row in rows) or len(
+            json.dumps(updated, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) > SAVED_BYTES:
+        return 409, None
+    return 200, (updated, item)
+
+
 class PostgresClips(DevicePostgres):
     application_name = "aura_device_clips"
     table = "aura_device.saved_clips_v1"
@@ -860,7 +873,7 @@ class PostgresClips(DevicePostgres):
             connection = await self.connect()
             try:
                 async with connection.transaction():
-                    if operation in {"save", "delete"}:
+                    if operation in {"save", "delete", "replace"}:
                         await self.lock_account(connection, account)
                     if not authorized():
                         return 401, None
@@ -881,6 +894,22 @@ class PostgresClips(DevicePostgres):
                         await connection.execute(
                             "INSERT INTO aura_device.saved_clips_v1 (account, id, message, answer) VALUES ($1, $2, $3, $4)",
                             account, entry["id"], entry["message"], entry["answer"],
+                        )
+                    elif operation == "replace":
+                        status, replacement = replace_saved_clip(rows, data)
+                        if status != 200:
+                            return status, None
+                        _, item = replacement
+                        timestamp = await connection.fetchval(
+                            "DELETE FROM aura_device.saved_clips_v1 WHERE account = $1 AND id = $2 "
+                            "RETURNING created_at", account, data["id"],
+                        )
+                        if timestamp is None:
+                            return 409, None
+                        await connection.execute(
+                            "INSERT INTO aura_device.saved_clips_v1 (account, id, message, answer, created_at) "
+                            "VALUES ($1, $2, $3, $4, $5)",
+                            account, item["id"], item["message"], item["answer"], timestamp,
                         )
                     elif operation == "delete":
                         if not any(row["id"] == data["id"] for row in rows):
@@ -996,7 +1025,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write((json.dumps(event, ensure_ascii=False, separators=(",", ":")) + "\n").encode())
         self.wfile.flush()
 
-    def stream(self, key, message, *, account=None, clips=None, voice_short=False):
+    def stream(self, key, message, *, account=None, clips=None, voice_short=False, voice_context=None):
         opened = False
         held = ""
         secrets_ = (key, self.server.core_key)
@@ -1029,6 +1058,8 @@ class Handler(BaseHTTPRequestHandler):
             payload = {"message": message}
             if voice_short:
                 payload["reply_style"] = "voice_short"
+                if voice_context is not None:
+                    payload["voice_context"] = voice_context
             if clips:
                 if len(clips) == 1:
                     payload["saved_clip"] = clips[0]
@@ -1325,12 +1356,18 @@ class Handler(BaseHTTPRequestHandler):
                                for row in data["reviews"])
                         or len({row["id"] for row in data["reviews"]}) != len(data["reviews"])):
                     raise ValueError()
-            if operation == "save":
-                if (set(data) != {"message", "answer"} or not snippet_text(data["message"], 4000)
-                        or not snippet_text(data["answer"], 12000)
+            if operation in {"save", "replace"}:
+                fields = {"message", "answer"}
+                if operation == "replace":
+                    fields.add("id")
+                if (set(data) != fields
+                        or (operation == "replace" and
+                            (not isinstance(data["id"], str) or not SNIPPET_ID.fullmatch(data["id"])))
+                        or not snippet_text(data["message"], 4000) or not snippet_text(data["answer"], 12000)
                         or any(DEVICE_KEY.search(part) or _SERVICE_KEY.search(part) or self.server.core_key in part
-                               for part in data.values())
-                        or (pg_store is not None and any("\x00" in part for part in data.values()))):
+                               for part in (data["message"], data["answer"]))
+                        or ((pg_store is not None or operation == "replace") and
+                            any("\x00" in part for part in (data["message"], data["answer"])))):
                     raise ValueError()
         except (ValueError, RecursionError):
             self.fail(422)
@@ -1398,6 +1435,12 @@ class Handler(BaseHTTPRequestHandler):
                         self.fail(409)
                         return
                     entry["title"] = data["title"]
+                elif operation == "replace":
+                    status, replacement = replace_saved_clip(rows, data)
+                    if status != 200:
+                        self.fail(status)
+                        return
+                    rows, _ = replacement
                 elif operation == "delete":
                     updated = [row for row in rows if row["id"] != data["id"]]
                     if len(updated) == len(rows):
@@ -1691,7 +1734,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 data = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
                 if (len(raw) != int(length[0]) or not isinstance(data, dict)
-                        or set(data) not in ({"message"}, {"message", "saved_clip_id"}, {"message", "saved_clip_ids"}, {"message", "reply_style"})
+                        or set(data) not in ({"message"}, {"message", "saved_clip_id"}, {"message", "saved_clip_ids"}, {"message", "reply_style"}, {"message", "reply_style", "voice_context"})
                         or not isinstance(data["message"], str)
                         or not 1 <= len(data["message"].strip()) <= 4000):
                     raise ValueError("Invalid message")
@@ -1702,6 +1745,17 @@ class Handler(BaseHTTPRequestHandler):
                     or self.headers.get_all("Accept") != ["application/x-ndjson"]
                 ):
                     raise ValueError("Invalid voice reply profile")
+                voice_context = data.get("voice_context")
+                if "voice_context" in data and (
+                    not isinstance(voice_context, dict) or set(voice_context) != {"message", "answer"}
+                    or any(not snippet_text(part, 400) or "\x00" in part
+                           or DEVICE_KEY.search(part) or _SERVICE_KEY.search(part) or self.server.core_key in part
+                           for part in voice_context.values())
+                ):
+                    raise ValueError("Invalid voice context")
+                if voice_context:
+                    for part in voice_context.values():
+                        part.encode("utf-8")
                 ids = None
                 if "saved_clip_id" in data:
                     ids = [data["saved_clip_id"]]
@@ -1734,7 +1788,7 @@ class Handler(BaseHTTPRequestHandler):
                     if status != 200:
                         self.fail(status)
                         return
-                self.stream(key, data["message"], account=account, clips=clips, voice_short=voice_short)
+                self.stream(key, data["message"], account=account, clips=clips, voice_short=voice_short, voice_context=voice_context)
                 return
             try:
                 reply = ask(self.server.core_port, self.server.core_key, data["message"])

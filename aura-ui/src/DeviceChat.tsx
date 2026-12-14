@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import { DeviceTaskStatusGroup, type TaskStatusPayload } from "./DeviceTaskStatusGroup";
+import { DeviceSavedClipEditor } from "./DeviceSavedClipEditor";
 import { deviceReplyCanBeSpoken, useDeviceReplyAudio } from "./voice/useDeviceReplyAudio";
 import { DeviceTranscriptRetry } from "./voice/DeviceTranscriptRetry";
 import { useDeviceFileTranscription } from "./voice/useDeviceFileTranscription";
@@ -8,7 +9,8 @@ import DeviceVision from "./DeviceVision";
 import type { VisualNoteSave } from "./vision/visualNote";
 import DeviceDataExport from "./DeviceDataExport";
 
-type Turn = { message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
+type VoiceContext = {message: string; answer: string};
+type Turn = { voice?: boolean; message: string; answer: string; complete?: boolean; truncated?: boolean; usedClip?: boolean };
 type Snippet = { id: string; message: string; answer: string };
 const emptyDraft = { text: "", accountDerived: false };
 const clipSearchText = (text: string) => text.normalize("NFC").toLocaleLowerCase("tr-TR").replace(/\s+/gu, " ").trim();
@@ -404,6 +406,7 @@ export default function DeviceChat() {
   const credential = useRef<HTMLInputElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const pending = useRef<AbortController | null>(null);
+  const [voiceContext, setVoiceContext] = useState<VoiceContext | null>(null);
   const [directOptIn, setDirectOptIn] = useState(false);
   const directConsent = useRef(false);
   const [voiceTurnBusy, setVoiceTurnBusy] = useState(false);
@@ -421,6 +424,7 @@ export default function DeviceChat() {
     const hide = () => {
       directConsent.current = false;
       setDirectOptIn(false);
+      setVoiceContext(null);
       if (!voiceTurn.current) return;
       heldPointer.current = null;
       setHeldVoice(false);
@@ -444,6 +448,7 @@ export default function DeviceChat() {
   }, [stopReplyAudio, stopTranscription]);
 
   function finishVoiceTurn() {
+    setVoiceContext(null);
     heldPointer.current = null;
     setHeldVoice(false);
     voiceTurn.current = null;
@@ -542,7 +547,7 @@ export default function DeviceChat() {
     setExportSession(previous => previous + 1);
   }
 
-  async function saved(action: "save" | "list" | "delete", payload: Record<string, string>,
+  async function saved(action: "save" | "list" | "delete" | "replace", payload: Record<string, string>,
     reviewedVisionKey?: string): Promise<VisualNoteSave> {
     if (!available || busy || pending.current || savedRequest.current || voiceTurn.current) return "unavailable";
     const key = credential.current?.value ?? "";
@@ -567,6 +572,7 @@ export default function DeviceChat() {
         setSnippets(null);
         setSelectedClips([]);
         const reason = response.status === 401 ? "Etkin bir hesap cihaz anahtarı gerekli."
+          : response.status === 409 && action === "replace" ? "Kayıt değişmiş, silinmiş veya sınır dolmuş olabilir. Kayıtları yeniden aç."
           : response.status === 409 ? "Kayıt sınırına ulaştın; önce bir kaydı sil."
           : response.status === 422 ? "Bu içerik kaydedilemiyor; boyutu ve gizli anahtarları kontrol et."
           : response.status === 404 ? "Sohbet kayıtları bu geçitte açık değil veya kayıt artık yok."
@@ -585,14 +591,18 @@ export default function DeviceChat() {
         setSelectedClips(previous => previous.filter(clip => result.snippets.some((item: Snippet) => item.id === clip.id)));
       } else {
         if (result.ok !== true) throw new Error();
-        if (action === "save") setSnippets(null);
+        if (action === "replace") {
+          setSnippets(null);
+          setSelectedClips(previous => previous.filter(clip => clip.id !== payload.id));
+          clearRestoredDraft();
+        } else if (action === "save") setSnippets(null);
         else {
           setSnippets(previous => previous?.filter(item => item.id !== payload.id) ?? null);
           setSelectedClips(previous => previous.filter(clip => clip.id !== payload.id));
         }
       }
       setStatus(action === "save" ? (reviewedVisionKey ? "Görsel notu kaydedildi." : "Bu konuşma parçası kaydedildi.") : action === "delete"
-        ? "Konuşma kaydı silindi." : "Hesabındaki kayıtlar açıldı.");
+        ? "Konuşma kaydı silindi." : action === "replace" ? "Konuşma kaydı düzeltildi. Yeni metni görmek için kayıtları aç." : "Hesabındaki kayıtlar açıldı.");
       return "saved";
     } catch {
       if (savedRequest.current === controller) {
@@ -645,6 +655,7 @@ export default function DeviceChat() {
   useEffect(() => {
     const interrupt = () => {
       if (!heldPointer.current) return;
+      setVoiceContext(null);
       heldPointer.current = null;
       voiceTurn.current = null;
       stopTranscription();
@@ -728,9 +739,11 @@ export default function DeviceChat() {
     const controller = new AbortController();
     pending.current = controller;
     const usedClip = clipIds.length > 0;
-    const request = direct ? { message: text, reply_style: "voice_short" }
+    const request = direct ? { message: text, reply_style: "voice_short",
+      ...(voiceContext ? { voice_context: voiceContext } : {}) }
       : clipIds.length > 1 ? { message: text, saved_clip_ids: clipIds }
       : usedClip ? { message: text, saved_clip_id: clipIds[0] } : { message: text };
+    setVoiceContext(null);
     setSelectedClips([]); // Apply only to this request, never retry silently.
     setBusy(true);
     setStatus("AURA yanıtı bekleniyor.");
@@ -773,7 +786,7 @@ export default function DeviceChat() {
             const current = answer;
             setTurns(previous => [...previous.slice(0, -1), { message: text, answer: current, usedClip }]);
           } else if (part.done === true && answer.trim()) {
-            setTurns(previous => [...previous.slice(0, -1), { message: text, answer, complete: true, usedClip }]);
+            setTurns(previous => [...previous.slice(0, -1), { message: text, answer, complete: true, usedClip, voice: !!direct }]);
             setDraft(previous => previous.text.trim() === text ? emptyDraft : previous);
             setStatus("");
             void voice.check(key, autoGeneration === null ? undefined : { answer, generation: autoGeneration });
@@ -824,6 +837,10 @@ export default function DeviceChat() {
           {turn.complete && <div className="mt-2 flex flex-wrap items-center gap-2">
             <button type="button" disabled={saving || busy} className="astral-pill"
               onClick={() => void saved("save", { message: turn.message, answer: turn.answer })}>Bu konuşma parçasını kaydet</button>
+            {directOptIn && turn.voice && !busy && !voiceTurnBusy
+              && [turn.message, turn.answer].every(value => new TextEncoder().encode(value).length <= 400)
+              && <button type="button" className="astral-pill"
+                onClick={() => setVoiceContext({message: turn.message, answer: turn.answer})}>Sesli takip için seç</button>}
             {i === turns.length - 1 && !busy && (voice.available || voice.state !== "idle") &&
               (deviceReplyCanBeSpoken(turn.answer) ? <>
                 {voice.state === "idle" && <button type="button" className="astral-pill"
@@ -878,7 +895,10 @@ export default function DeviceChat() {
         {transcription.microphoneAllowed && <label className="flex items-start gap-2 text-sm text-cyan-100">
           <input type="checkbox" className="mt-1" checked={directOptIn} onChange={event => {
             const enabled = event.target.checked;
-            if (!enabled && voiceTurn.current) stop(false);
+            if (!enabled) {
+              setVoiceContext(null);
+              if (voiceTurn.current) stop(false);
+            }
             directConsent.current = enabled;
             setDirectOptIn(enabled);
           }} />
@@ -889,6 +909,13 @@ export default function DeviceChat() {
               veya Esc'ye bas. Yanıtı duymak için “Yeni yanıtları sesli oku”yu ayrıca aç.</span>
           </span>
         </label>}
+        {directOptIn && voiceContext && <section aria-label="Sesli takip alıntısı" className="rounded border border-cyan-900 p-2 text-sm">
+          <p>Bu alıntı yalnızca kaydı sohbete gönderdiğinde bir kez kullanılır.</p>
+          <p className="break-all">Sen: {voiceContext.message}</p>
+          <p className="break-all">AURA: {voiceContext.answer}</p>
+          <button type="button" className="astral-pill" disabled={voiceTurnBusy}
+            onClick={() => setVoiceContext(null)}>Takip alıntısını kaldır</button>
+        </section>}
         {transcription.review === null ? <>
           {transcription.microphoneAllowed && !transcription.working && <>
             <p className="text-sm text-cyan-200/80">
@@ -1039,7 +1066,7 @@ export default function DeviceChat() {
         <p aria-live="polite" className="text-sm text-cyan-200">{transcription.notice}</p>
       </details>}
       <section className="mt-5 space-y-3" aria-label="Kayıtlı konuşma parçaları">
-        <p className="text-sm text-cyan-200/80">Sohbet otomatik kaydedilmez. Aynı hesabın cihazlarında kayıtları açabilir, silebilir veya sonraki mesaja en çok üç kısa kayıt ekleyebilirsin.</p>
+        <p className="text-sm text-cyan-200/80">Sohbet otomatik kaydedilmez. Aynı hesabın cihazlarında kayıtları açabilir, düzeltebilir, silebilir veya sonraki mesaja en çok üç kısa kayıt ekleyebilirsin.</p>
         <button type="button" disabled={!available || busy || saving} className="astral-pill"
           onClick={() => void saved("list", {})}>Kayıtlı konuşma parçalarını aç</button>
         {snippets?.length === 0 && <p>Henüz kayıt yok.</p>}
@@ -1075,6 +1102,8 @@ export default function DeviceChat() {
             </button> : <p className="text-sm text-cyan-200/80">Bu kayıt alıntı için fazla uzun.</p>}
             <button type="button" disabled={busy || saving} className="astral-pill"
               onClick={() => void saved("delete", { id: item.id })}>Bu kaydı sil</button>
+            <DeviceSavedClipEditor clip={item} disabled={busy || saving || voiceTurnBusy}
+              submit={replacement => void saved("replace", replacement)} />
           </div>
         </li>)}</ul>}
       </section>

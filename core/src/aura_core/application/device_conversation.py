@@ -104,7 +104,7 @@ async def _verified_model(client: httpx.AsyncClient, base: str, model: str) -> N
 
 def _model_request(model: str, max_tokens: int, message: str, *, stream: bool,
                    clip: dict[str, str] | list[dict[str, str]] | None = None, voice_short: bool = False) -> dict:
-    suffix = _VOICE_INSTRUCTION if voice_short else (_CLIP_INSTRUCTION if clip else "")
+    suffix = (_VOICE_INSTRUCTION if voice_short else "") + (_CLIP_INSTRUCTION if clip else "")
     messages = [{"role": "system", "content": _STATIC_PROMPT + suffix}]
     if clip is not None:
         key = "alıntılar" if isinstance(clip, list) else "alıntı"
@@ -293,7 +293,7 @@ def install_device_conversation(
                             return _error(413, "conversation_body_too_large")
                         raw.extend(chunk)
                 body = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_pairs)
-                if (not isinstance(body, dict) or set(body) not in ({"message"}, {"message", "saved_clip"}, {"message", "saved_clips"}, {"message", "reply_style"})
+                if (not isinstance(body, dict) or set(body) not in ({"message"}, {"message", "saved_clip"}, {"message", "saved_clips"}, {"message", "reply_style"}, {"message", "reply_style", "voice_context"})
                         or not isinstance(body["message"], str)):
                     return _error(422, "only_message_allowed")
                 voice_short = "reply_style" in body
@@ -303,6 +303,10 @@ def install_device_conversation(
                 ):
                     return _error(422, "only_message_allowed")
                 clip = None
+                if "voice_context" in body:
+                    clip = _clip(body["voice_context"])
+                    if any(len(part.encode("utf-8")) > 400 or "\x00" in part for part in clip.values()):
+                        return _error(422, "conversation_json_invalid")
                 if "saved_clip" in body or "saved_clips" in body:
                     # Only the trusted host service mode may relay clips
                     # resolved under a live v1 device/account binding.
