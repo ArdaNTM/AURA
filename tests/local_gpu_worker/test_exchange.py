@@ -525,6 +525,78 @@ class LocalHttpsWorker(unittest.TestCase):
             self.assertEqual(conversations[-1]["messages"], [{"role": "user", "content": message_new}])
             self.assertEqual((output / "result.json").read_bytes(), (fresh_dir / "result.json").read_bytes())
 
+    def test_batch_maintenance_persists_and_requires_new_pull_even_after_early_resume(self):
+        release = threading.Event()
+        with tempfile.TemporaryDirectory() as name, endpoint("warm", first_chat_release=release) as (port, calls):
+            workers, _, rows, peers, run, _inspect = self.batch_fixture(
+                Path(name), port, (("a", None), ("b", None)),
+            )
+            plan = workers / "approved.json"
+            plan_pin = hashlib.sha256(plan.read_bytes()).hexdigest()
+
+            def change(mode, code=0, sha=plan_pin):
+                result = subprocess.run([sys.executable, "-IB", SCRIPT, "batch-maintenance",
+                                         "--plan", plan, "--plan-sha256", sha, "--mode", mode],
+                                        capture_output=True, text=True, timeout=8)
+                self.assertEqual(result.returncode, code, result.stderr)
+                return json.loads(result.stdout) if result.stdout else None
+
+            def get_margin():
+                return subprocess.run(run, capture_output=True, text=True, timeout=25)
+
+            change("pause", code=2, sha="f" * 64)
+            self.assertEqual((change("status")["revision"], change("status")["paused"]), (0, False))
+            first = subprocess.Popen(run, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self.addCleanup(self.close_server, first)
+            try:
+                until = time.monotonic() + 8
+                while not any(path == "/api/chat" for path, _ in calls) and time.monotonic() < until:
+                    time.sleep(.025)
+                self.assertTrue(any(path == "/api/chat" for path, _ in calls), "First TLS job did not start")
+                paused = change("pause")
+                self.assertTrue(paused["paused"])
+                self.assertEqual(paused["revision"], 1)
+                self.assertEqual(change("pause"), paused)
+                durable = workers / ("aura-maintenance-" + plan_pin + ".json")
+                self.assertEqual(durable.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(durable.read_bytes()), paused)
+                observed_calls = tuple(calls)
+                blocked = get_margin()
+                self.assertEqual(blocked.returncode, 3, blocked.stderr)
+                self.assertEqual(json.loads(blocked.stdout)["maintenance"], "paused")
+                self.assertEqual(tuple(calls), observed_calls)
+                self.assertFalse((workers / rows[1]["directory"] / "batch-attempt.json").exists())
+                self.assertFalse((peers[1][0] / "controller/claim.json").exists())
+                self.assertEqual(change("resume")["revision"], 2)
+                self.assertFalse(change("status")["paused"])
+                self.assertEqual(tuple(calls), observed_calls)
+            finally:
+                release.set()
+            stdout, stderr = first.communicate(timeout=18)
+            self.assertEqual(first.returncode, 3, stderr)
+            first_report = json.loads(stdout)
+            self.assertEqual(first_report["maintenance"], "interrupted_new_pull_required")
+            self.assertEqual([row["status"] for row in first_report["jobs"]], ["delivered", "ready"])
+            self.assertFalse((peers[1][0] / "controller/claim.json").exists())
+            self.assertEqual([path for path, _ in calls].count("/api/chat"), 1)
+
+            # A corrupted durable state fails closed before touching either peer.
+            state = durable.read_bytes()
+            durable.write_bytes(state + b" ")
+            observed_calls = tuple(calls)
+            self.assertEqual(get_margin().returncode, 2)
+            self.assertEqual(tuple(calls), observed_calls)
+            self.assertFalse((peers[1][0] / "controller/claim.json").exists())
+            durable.write_bytes(state)
+            resumed = get_margin()
+            self.assertEqual(resumed.returncode, 0, resumed.stderr)
+            self.assertEqual([row["status"] for row in json.loads(resumed.stdout)["jobs"]],
+                             ["delivered", "delivered"])
+            self.assertEqual([path for path, _ in calls].count("/api/chat"), 2)
+            for _, peer in peers:
+                _, err = peer.communicate(timeout=8)
+                self.assertEqual(peer.returncode, 0, err)
+
     def test_batch_runs_two_independent_tls_approvals_and_does_not_repeat(self):
         with tempfile.TemporaryDirectory() as name, endpoint("warm") as (port, calls):
             workers, lease, _, peers, run, inspect = self.batch_fixture(

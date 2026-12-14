@@ -38,6 +38,7 @@ export default function LocalWindowPreview() {
   const [working, setWorking] = useState<"window" | "file" | null>(null);
   const [fileSource, setFileSource] = useState(false);
   const [pages, setPages] = useState<File[]>([]);
+  const [pdf, setPdf] = useState<{ file: File; count: number } | null>(null);
   const [currentPage, setCurrentPage] = useState<number | null>(null);
   const [consent, setConsent] = useState(false);
   const [problem, setProblem] = useState("");
@@ -55,6 +56,7 @@ export default function LocalWindowPreview() {
       setFrame(null);
       setFileSource(false);
       setPages([]);
+      setPdf(null);
       setCurrentPage(null);
       setResult("");
       setLines([]);
@@ -151,6 +153,7 @@ export default function LocalWindowPreview() {
     setWorking("window");
     setFileSource(false);
     setPages([]);
+    setPdf(null);
     setCurrentPage(null);
     clearCrop();
     drawn.current = null;
@@ -180,7 +183,7 @@ export default function LocalWindowPreview() {
     }
   }
 
-  async function pickImage(file: File, pageIndex: number) {
+  async function pickDocumentPage(pageIndex: number, render: (signal: AbortSignal) => Promise<ImageData>) {
     if (!canReadLocal || active.current || document.visibilityState !== "visible") return;
     const operation = new AbortController();
     active.current = operation;
@@ -193,7 +196,7 @@ export default function LocalWindowPreview() {
     setRegion(null);
     setConsent(false);
     try {
-      const result = await readLocalOcrImage(file, operation.signal);
+      const result = await render(operation.signal);
       if (active.current !== operation || operation.signal.aborted || document.visibilityState !== "visible") return;
       setFileSource(true);
       setCurrentPage(pageIndex);
@@ -267,6 +270,7 @@ export default function LocalWindowPreview() {
     setFrame(null);
     setFileSource(false);
     setPages([]);
+    setPdf(null);
     setCurrentPage(null);
     setProblem("");
     setConsent(false);
@@ -281,6 +285,29 @@ export default function LocalWindowPreview() {
     } finally { input.value = ""; }
   }
 
+  async function pickPdf(file: File) {
+    if (!canReadLocal || active.current || document.visibilityState !== "visible") return;
+    cancelOrClear();
+    const operation = new AbortController();
+    active.current = operation;
+    setWorking("file");
+    try {
+      const { inspectLocalOcrPdf } = await import("../vision/readLocalOcrPdf");
+      const count = await inspectLocalOcrPdf(file, operation.signal);
+      if (active.current !== operation || operation.signal.aborted || document.visibilityState !== "visible") return;
+      setPdf({ file, count });
+    } catch (error) {
+      if (!operation.signal.aborted) {
+        setProblem(error instanceof Error ? error.message : "PDF açılamadı.");
+      }
+    } finally {
+      if (active.current === operation) {
+        active.current = null;
+        setWorking(null);
+      }
+    }
+  }
+
   return <section aria-label="Yerel pencere önizlemesi" className="space-y-3 rounded border border-cyan-900 p-4">
     <h3 className="font-semibold text-cyan-100">Yerel belge veya pencere OCR’si</h3>
     <p className="text-sm text-slate-400">Seçtiğin uygulama penceresinden bir kare alır, paylaşımı hemen durdurur. Kamera, ses veya kalıcı kayıt kullanılmaz. Metin okuma ayrı bir tıklama gerektirir.</p>
@@ -292,10 +319,30 @@ export default function LocalWindowPreview() {
           className="block" disabled={!!working} onChange={event => pickPages(event.currentTarget.files, event.currentTarget)} />
         <span className="block text-xs text-slate-400">En çok 6 PNG/JPEG sayfası, toplam 24 MB. Sayfayı açmak veri göndermez; yalnız onayladığın kırpım yerel OCR tarafından okunur.</span>
       </label>
+      <label className="block text-sm text-slate-300">
+        Taranmış PDF seç
+        <input type="file" aria-label="Yerel OCR için PDF dosyası" accept="application/pdf,.pdf"
+          className="block" disabled={!!working} onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void pickPdf(file);
+          }} />
+        <span className="block text-xs text-slate-400">En çok 4 MB ve 24 sayfa. PDF yerelde açılır; yalnız seçili sayfayı önizlersin.</span>
+      </label>
+      {pdf && <div className="flex flex-wrap gap-2" role="group" aria-label="PDF sayfaları">
+        {Array.from({ length: pdf.count }, (_, index) => <button key={index} type="button" className="astral-pill"
+          aria-pressed={currentPage === index} disabled={!!working || currentPage === index}
+          onClick={() => void pickDocumentPage(index, async signal => {
+            const { readLocalOcrPdfPage } = await import("../vision/readLocalOcrPdf");
+            return readLocalOcrPdfPage(pdf.file, index + 1, signal);
+          })}>
+          PDF sayfası {index + 1} / {pdf.count}
+        </button>)}
+      </div>}
       {pages.length > 0 && <div className="flex flex-wrap gap-2" role="group" aria-label="Belge sayfaları">
         {pages.map((file, index) => <button key={index} type="button" className="astral-pill"
           aria-pressed={currentPage === index} disabled={!!working || currentPage === index}
-          onClick={() => void pickImage(file, index)}>Sayfa {index + 1} / {pages.length}</button>)}
+          onClick={() => void pickDocumentPage(index, signal => readLocalOcrImage(file, signal))}>Sayfa {index + 1} / {pages.length}</button>)}
       </div>}
     </>}
     {supported && <>
@@ -307,8 +354,8 @@ export default function LocalWindowPreview() {
         {working === "window" ? "Pencere seçimi bekleniyor…" : "Pencereyi seç ve tek kare al"}
       </button>
     </>}
-    {(frame || working || pages.length > 0) && <button type="button" className="astral-pill" onClick={cancelOrClear}>
-      {working ? "Önizlemeyi iptal et" : pages.length ? "Belge oturumunu temizle" : "Kareyi temizle"}
+    {(frame || working || pages.length > 0 || pdf) && <button type="button" className="astral-pill" onClick={cancelOrClear}>
+      {working ? "Önizlemeyi iptal et" : pages.length || pdf ? "Belge oturumunu temizle" : "Kareyi temizle"}
     </button>}
     {problem && <p role="alert" className="text-amber-300">{problem}</p>}
     {frame && <>

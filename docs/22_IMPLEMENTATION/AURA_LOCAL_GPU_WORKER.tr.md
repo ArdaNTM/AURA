@@ -612,3 +612,22 @@ veya model/VRAM/bağlam koşulu sağlanmamış, 2 geçersiz plan ya da komut gir
 anlamına gelir. Gözlenen VRAM Ollama'nın o an bildirdiği bayt sayısıdır;
 fiziksel GPU kimlik kanıtı, rezervasyon veya daha sonra çekme yetkisi değildir.
 İşin ayrı onaylı TLS çekişi bütün mevcut kontrolleri yeniden uygular.
+
+### Bir GPU iş grubunu bakım için duraklat ve yeniden aç
+
+```bash
+python3 -IB scripts/local_gpu_exchange.py batch-maintenance \
+  --plan /ozel/isci/approved.json --plan-sha256 "$PLAN_SHA" --mode pause
+```
+
+Aynı komutun `status` ve `resume` kipleri vardır. Durum, özel plan
+dizininde ilgili plan özetiyle birlikte kalır. Duraklatma yeni iş
+rezervasyonunu durdurur. Daha önce yerelde ayrılmış iş normal şekilde
+tamamlanıp sonucu gönderebilir; yarıda kesilmez. Ayrı sonuç kurtarma da
+girdiyi yeniden açıklamadığı için etkilenmez. Bu durum yalnızca ilgili
+yerel plan dizinini kapsar, başka kopyaları veya uzak işçileri durdurmaz.
+
+`resume` yalnız yeni çekişe izin verir; iş başlatmaz. Bakım sırasında
+çalışan eski `pull-batch` süreci, bu arada `resume` verilmiş olsa bile sonraki
+işe geçmez. Hazır olduğunda yeni ve açık `pull-batch` komutunu ver. Mevcut
+TLS ve GPU kabul kontrolleri değişmez.

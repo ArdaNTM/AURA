@@ -73,3 +73,14 @@ yerel OCR yoluna girer. Satır kutularını açarsan seçili satırları o sayfa
 yerel JSON notu olarak indirebilirsin. Sayfa geçişi önceki kırpımı, OCR sonucunu ve
 indirme önizlemesini geçersiz kılar. Sayfa gizlenir veya oturum temizlenirse
 seçili dosya listesi de bırakılır; belge öyküsü tutulmaz.
+
+### Taranmış PDF sayfası
+
+**Taranmış PDF seç** ile 4 MB ve 24 sayfa sınırındaki tek yerel dosyayı aç.
+Dosyayı seçmek yalnız sayfa sayısını yerelde çıkarır. Bir **PDF sayfası**
+düğmesine bastığında o sayfanın görünür içeriği ayrı yerel PDF worker’ında
+sınırlandırılmış tuvale çizilir; taranmış görüntülerde metin katmanı gerekmez.
+Bağlantılar, formlar ve ekler açılmaz, sayfa arşivlenmez. Sayfayı değiştirmek
+eski kırpımı ve OCR notu önizlemesini temizler. Önizlenen kırpımdan üretilen
+PNG, ancak **Önizlemedeki metni yerelde oku** düğmesinden sonra mevcut
+yetkili yerel OCR hizmetine gider. PDF dosyası, URL’si veya adı gönderilmez.

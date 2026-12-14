@@ -17,6 +17,7 @@ type Session = {
   timer?: ReturnType<typeof setTimeout>;
   frames: Float32Array[];
   endpoint?: ReturnType<typeof oneShotEndpoint>;
+  automaticReview: boolean;
   complete: (file: File) => void;
 };
 
@@ -74,6 +75,7 @@ export function useDeviceMicrophone() {
   const [phase, setPhase] = useState<"idle" | "starting" | "recording">("idle");
   const [notice, setNotice] = useState("");
   const [oneShot, setOneShot] = useState(false);
+  const [automaticReview, setAutomaticReview] = useState(false);
 
   const detach = useCallback(() => {
     const state = current.current;
@@ -86,17 +88,19 @@ export function useDeviceMicrophone() {
     if (state) state.frames.length = 0;
     setPhase("idle");
     setOneShot(false);
+    setAutomaticReview(false);
     setNotice("");
   }, [detach]);
   const finish = useCallback((convert?: Session["complete"], paused = false) => {
     const state = detach();
     setPhase("idle");
     setOneShot(false);
+    setAutomaticReview(false);
     if (state && state.frames.length && (!state.endpoint || state.endpoint.heard()) && !document.hidden) {
       const file = wav(state.frames);
       state.frames.length = 0;
       (convert ?? state.complete)(file);
-      setNotice(convert ? "Mikrofon kapatıldı." : paused
+      setNotice(state.automaticReview ? "Mikrofon kapalı. Bu kayıt için inceleme hazırlanıyor." : convert ? "Mikrofon kapatıldı." : paused
         ? "Duraklama algılandı. Mikrofon kapalı; kayıt yalnızca bu cihazda."
         : "Kayıt bu cihazda hazır. Yazıya çevir demeden yüklenmez.");
       return true;
@@ -123,8 +127,9 @@ export function useDeviceMicrophone() {
     };
   }, [cancel, detach]);
 
-  async function start(ready: (signal: AbortSignal) => Promise<boolean>, complete: Session["complete"], pauseStop = false) {
-    if (current.current || !deviceMicrophoneSupported() || document.hidden) return;
+  async function start(ready: (signal: AbortSignal) => Promise<boolean>, complete: Session["complete"],
+                       pauseStop = false, autoReview = false) {
+    if (current.current || !deviceMicrophoneSupported() || document.hidden || (autoReview && !pauseStop)) return;
     let context: AudioContext;
     try {
       // Resume within the explicit click so browsers with autoplay policy
@@ -134,12 +139,13 @@ export function useDeviceMicrophone() {
       setNotice("Tarayıcı ses işlemcisini açamadı.");
       return;
     }
-    const state: Session = { gate: new AbortController(), context, frames: [], complete,
+    const state: Session = { gate: new AbortController(), context, frames: [], complete, automaticReview: autoReview,
       ...(pauseStop ? { endpoint: oneShotEndpoint() } : {}) };
     const active = () => current.current === state && !state.gate.signal.aborted && !document.hidden;
     current.current = state;
     setPhase("starting");
     setOneShot(pauseStop);
+    setAutomaticReview(autoReview);
     setNotice("");
     state.timer = setTimeout(() => {
       if (current.current !== state) return;
@@ -196,5 +202,5 @@ export function useDeviceMicrophone() {
       }
     }
   }
-  return { phase, notice, oneShot, start, stop, stopAndConvert, cancel };
+  return { phase, notice, oneShot, automaticReview, start, stop, stopAndConvert, cancel };
 }

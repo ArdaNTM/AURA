@@ -220,3 +220,25 @@ uv run --frozen python -m aura_core.evolution.operator_patch_review `
 Kaynak, teklif veya beklenen özetlerden biri farklıysa HTML oluşturulmaz.
 Başarılı işlem yalnız yerel, çalıştırılamayan HTML üretir; onay, test çalıştırma,
 kod uygulama, gönderim veya dağıtım yapmaz. Teslim dosyası şifreli değildir.
+
+### Bir öneriyi yeni sürümde tekrar incele
+
+Başka bir değişiklik ana sürümü ilerlettiyse ancak önerinin hedef dosyası bayt
+bayt aynıysa, yeni model çağrısı yapmadan aynı öneriyi yeni sürümde yeniden
+incelemeye alabilirsin. İki checkout'u ve iki tam sürüm özetini bağımsız olarak
+doğrula; çıktı klasörünü checkout ve gelen dosya klasörlerinden ayrı tut.
+
+```powershell
+uv run --frozen python -m aura_core.evolution.operator_patch_review `
+  --checkout $VerifiedOldCheckout --records $PrivateNewOutput `
+  --expected-release $PinnedOldRelease --expected-draft $ReviewedDraft `
+  carry-handoff --incoming $PrivateIncomingFile `
+  --expected-digest $PinnedHandoffSha256 --expected-packet $ReviewedPacket `
+  --next-checkout $VerifiedNewCheckout --expected-next-release $PinnedNewRelease
+```
+
+Komut yeni SHA-256, taslak ve paket kimliklerini bildirir. Hedef dosyadaki
+tek bayt farkında bile durur; farklı bir konuma otomatik yama uygulamaz.
+Yeni dosyayı bu kimliklerle `inspect-handoff` üzerinden incele. Önceki sürümün
+kararları ve test sonuçları taşınmaz; yeni sürümde yeniden onay ve test gerekir.
+İki checkout'ta da kaynak yazılmaz, çalıştırılmaz veya dağıtılmaz.

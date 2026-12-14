@@ -205,3 +205,91 @@ def test_handoff_tamper_unsafe_destination_and_stale_release_never_render(operat
     with pytest.raises(PatchRejected, match="differs from release inventory"):
         inspect_handoff(op._queue.checkout, out, incoming, **params)
     assert not list(out.iterdir())
+
+
+def _carry_fixture(operation, tmp_path, *, change_target=False):
+    import shutil
+
+    op, base, draft = operation
+    target = tmp_path / "next-release"
+    shutil.copytree(op._queue.checkout, target)
+    other = target / "docs.txt"
+    other.write_bytes(b"Unrelated release note.\n")
+    if change_target:
+        (target / REL).write_bytes((SOURCE + "# Different target.\n").encode())
+    sources = [REL, other.name]
+    entries = {path: hashlib.sha256((target / path).read_bytes()).hexdigest() for path in sources}
+    inventory = "".join(path + "\t" + sha + "\n" for path, sha in sorted(entries.items(), key=lambda row: row[0].lower()))
+    next_release = "sha256:" + hashlib.sha256(inventory.encode()).hexdigest()
+    (target / "release-manifest.final.json").write_text(json.dumps({
+        "algorithm": "SHA-256", "release_digest": next_release, "file_count": 2,
+        "files": [{"path": path, "sha256": sha} for path, sha in entries.items()],
+    }))
+    packet = op.prepare(draft, expected_release=base.release_digest)
+    original = op.handoff(draft, expected_release=base.release_digest, expected_packet=packet)
+    incoming = op.records / (original + ".operator-handoff.json")
+    out = tmp_path / "carry-out"
+    out.mkdir(mode=0o700)
+    params = dict(expected_digest=original, expected_draft=draft, expected_release=base.release_digest,
+                  expected_packet=packet, next_checkout=target, expected_next_release=next_release)
+    return op, base, incoming, out, params
+
+
+def test_carry_handoff_to_new_release_requires_new_independent_review(operation, tmp_path, monkeypatch, capsys):
+    from aura_core.evolution.operator_patch_review import carry_handoff, inspect_handoff
+
+    op, base, incoming, out, args = _carry_fixture(operation, tmp_path)
+    old = incoming.read_bytes()
+    target = args["next_checkout"]
+    docs = tmp_path / "carry-render"
+    docs.mkdir(mode=0o700)
+    # A previous disposition is never transferred to the new packet.
+    op.record(args["expected_draft"], expected_release=base.release_digest,
+              expected_packet=args["expected_packet"], decision="DEFERRED", reason="Önceki paket.")
+    monkeypatch.setattr("sys.argv", [
+        "operator-review", "--checkout", str(op._queue.checkout), "--records", str(out),
+        "--expected-draft", args["expected_draft"], "--expected-release", base.release_digest,
+        "carry-handoff", "--incoming", str(incoming), "--expected-digest", args["expected_digest"],
+        "--expected-packet", args["expected_packet"], "--next-checkout", str(target),
+        "--expected-next-release", args["expected_next_release"],
+    ])
+    assert main() == 0
+    receipt = json.loads(capsys.readouterr().out)
+    sha = receipt["handoff_sha256"]
+    item = out / (sha + ".operator-handoff.json")
+    assert hashlib.sha256(item.read_bytes()).hexdigest() == sha
+    assert receipt["previous_packet_id"] == args["expected_packet"]
+    assert receipt["previous_handoff_sha256"] == args["expected_digest"]
+    assert receipt["packet_id"] != args["expected_packet"]
+    assert receipt["draft_id"] != args["expected_draft"]
+    assert receipt["state"] == "NEEDS_OWNER_REVIEW" and not any(
+        receipt[key] for key in ("authorization_granted", "execution_performed", "tests_passed")
+    )
+    packet = json.loads(item.read_bytes())["packet"]
+    assert packet["candidate_sha256"] == json.loads(old)["packet"]["candidate_sha256"]
+    assert packet["base_source_sha256"] == base.source_sha256 and packet["base_release_digest"] != base.release_digest
+    with pytest.raises(PatchRejected, match="identities differ"):
+        inspect_handoff(target, docs, item, expected_digest=sha, expected_draft=args["expected_draft"],
+                        expected_release=args["expected_next_release"], expected_packet=receipt["packet_id"])
+    inspect_handoff(target, docs, item, expected_digest=sha, expected_draft=receipt["draft_id"],
+                    expected_release=args["expected_next_release"], expected_packet=receipt["packet_id"])
+    with pytest.raises(FileExistsError):
+        carry_handoff(op._queue.checkout, out, incoming, **args)
+    assert incoming.read_bytes() == old
+    assert (target / REL).read_text() == (op._queue.checkout / REL).read_text() == SOURCE
+
+
+def test_carry_handoff_rejects_moved_target_wrong_pin_and_destination_alias(operation, tmp_path):
+    from aura_core.evolution.operator_patch_review import carry_handoff
+
+    op, base, incoming, out, args = _carry_fixture(operation, tmp_path, change_target=True)
+    for result, params, match in (
+        (out, args, "Target source changed"),
+        (out, {**args, "expected_next_release": "sha256:" + "f" * 64}, "target release differs"),
+        (out, {**args, "expected_next_release": base.release_digest}, "different target release"),
+        (out, {**args, "next_checkout": op._queue.checkout}, "must be separate"),
+        (args["next_checkout"], args, "must be separate"),
+    ):
+        with pytest.raises(PatchRejected, match=match):
+            carry_handoff(op._queue.checkout, result, incoming, **params)
+    assert not list(out.iterdir())

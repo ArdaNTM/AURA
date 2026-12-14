@@ -88,8 +88,11 @@ export function useDeviceFileTranscription() {
   const closePanel = useCallback(() => {
     setGlossary("");
     if (conversion.current && !retrying.current) stop();
-    else clearAudio();
-  }, [clearAudio, stop]);
+    else {
+      cancelMicrophone();
+      clearAudio();
+    }
+  }, [cancelMicrophone, clearAudio, stop]);
   const reset = useCallback(() => {
     stop();
     releaseProbe();
@@ -156,6 +159,22 @@ export function useDeviceFileTranscription() {
     }, choose, pauseStop);
   }
 
+  function listenForReview(key: string, getCurrentKey: () => string) {
+    if (!available || !microphoneAllowed || file || review !== null || conversion.current ||
+        document.hidden || !DEVICE_KEY.test(key) || getCurrentKey() !== key) return;
+    void microphone.start(async signal => {
+      const current = await transcriptionStatus(key, signal);
+      // The initial click authorizes exactly this one turn; a changed account
+      // or microphone entitlement cannot inherit the authorization.
+      if (!current?.microphone && !signal.aborted) setMicrophoneAllowed(false);
+      return current?.microphone === true && !signal.aborted && getCurrentKey() === key;
+    }, recording => {
+      if (document.hidden || getCurrentKey() !== key || conversion.current) return;
+      // No direct handoff, retry buffer, glossary or auto-chat for this turn.
+      void convertFile(key, recording, undefined, undefined, undefined, true);
+    }, true, true);
+  }
+
   async function convert(key: string, useGlossary = false) {
     if (!available || !file || review !== null || conversion.current || microphone.phase !== "idle" ||
         document.hidden || !DEVICE_KEY.test(key)) return;
@@ -197,7 +216,7 @@ export function useDeviceFileTranscription() {
   }
 
   async function convertFile(key: string, file: File, handoff?: (text: string) => boolean,
-                             range?: { start: number; end: number }, supplied?: string) {
+                             range?: { start: number; end: number }, supplied?: string, releaseAudio = false) {
     const controller = new AbortController();
     conversion.current = controller;
     retrying.current = !!range;
@@ -242,7 +261,7 @@ export function useDeviceFileTranscription() {
       if (handoff?.(result.text.trim())) {
         setNotice("Yazıya çevrilen kayıt sohbet isteği olarak gönderildi.");
       } else {
-        if (!handoff) setReviewAudio(file);
+        if (!handoff && !releaseAudio) setReviewAudio(file);
         setReview(result.text);
         setNotice("Yazıya çevrildi. İstersen düzenleyip mesaj taslağına ekle.");
       }
@@ -261,7 +280,7 @@ export function useDeviceFileTranscription() {
   }
 
   return { available, file, revision, review, working, notice, choose, convert, check, setReview, stop, reset,
-    clearReview, microphoneAllowed, microphone, startMicrophone, stopAndConvert,
+    clearReview, microphoneAllowed, microphone, startMicrophone, stopAndConvert, listenForReview,
     glossaryAllowed, glossary, setGlossary, glossaryUsable: whisperTermsWire(glossary) !== null,
     reviewAudio, closePanel, retryCount, retrySelection, alternative, acceptAlternative,
     clearAudio: () => { clearAudio(); setNotice("Yerel ses kaldırıldı. İnceleme metni korundu."); },

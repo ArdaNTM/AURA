@@ -87,3 +87,13 @@ listesini açar; **İncelenen planı listeye ekle** düğmesi hepsini tek işlem
 Bir başlık zaten kayıtlıysa veya yeterli yer yoksa hiçbir satır eklenmez.
 İkinci cihaz mevcut görev listesini yenilediğinde aynı sırayı görür. Bu işlem
 sohbet başlatmaz, hatırlatıcı oluşturmaz ve görevleri çalıştırmaz.
+
+### Tek ses kaydını duraklayınca incelemeye al
+
+**Dinle ve incelemeye hazırla** düğmesi yalnız bu tur için mikrofonu açar. Ses
+sonrası duraklama algılanınca (veya **Durdur ve incelemeye hazırla** seçilince)
+mikrofon kapanır ve seçilen kaydın tamamı yerel Whisper'a bir kez gider. Belirgin
+bir ses yoksa kayıt gönderilmez; üst sınır 15 saniyedir. Yazı düzenlenebilir
+inceleme alanında kalır; ses dosyası tekrar kullanmak için tutulmaz, sohbet
+gönderilmez ve mikrofon yeniden açılmaz. Kayıt iptal edilebilir. Sadece cihazda
+kayıt bırakmak için ayrı **Bir kez dinle** düğmesini kullan.

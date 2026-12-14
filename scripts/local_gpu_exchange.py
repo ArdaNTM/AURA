@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import signal
 import ssl
 import stat
@@ -1213,6 +1214,71 @@ def preflight_batch_worker(args):
         return observe("ready_snapshot", **observed)
 
 
+
+class MaintenanceChanged(WorkerError):
+    """This invocation may not disclose any additional approved jobs."""
+
+
+@contextmanager
+def maintenance_lock(fd, lock):
+    try:
+        fcntl.flock(fd, lock | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise MaintenanceChanged("Bakım durumu değişiyor; yeni iş alınmadı.") from None
+    try:
+        yield
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def maintenance_name(plan_sha):
+    # Longer than any allowed plan/job/key name. Stays beside the exact plan.
+    return "aura-maintenance-" + plan_sha + ".json"
+
+
+def maintenance_state(fd, plan_sha):
+    name = maintenance_name(plan_sha)
+    initial = {"schema": "aura.local-gpu-batch-maintenance.v1", "plan_sha256": plan_sha,
+               "revision": 0, "paused": False}
+    if not present(fd, name):
+        return initial
+    raw = read_at(fd, name, 512)
+    state = json.loads(raw, object_pairs_hook=unique_pairs)
+    require(isinstance(state, dict) and set(state) == set(initial) and raw == encode(state)
+            and state["schema"] == initial["schema"] and state["plan_sha256"] == plan_sha
+            and type(state["revision"]) is int and 1 <= state["revision"] <= 2**31 - 1
+            and type(state["paused"]) is bool,
+            "Bakım kaydı planla eşleşmiyor; yeni iş alınmadı.")
+    return state
+
+
+def change_batch_maintenance(args):
+    parent, _jobs = decode_batch(args.plan, args.plan_sha256)
+    mode = args.mode
+    with directory(parent) as fd, maintenance_lock(fd, fcntl.LOCK_SH if mode == "status" else fcntl.LOCK_EX):
+        state = maintenance_state(fd, args.plan_sha256)
+        if mode != "status" and state["paused"] != (mode == "pause"):
+            require(state["revision"] < 2**31 - 1, "Bakım sayacı sınırına ulaştı.")
+            state = {**state, "revision": state["revision"] + 1, "paused": mode == "pause"}
+            temporary = ".aura-maintenance-" + secrets.token_hex(16)
+            write_once(fd, temporary, state)
+            try:
+                os.replace(temporary, maintenance_name(args.plan_sha256), src_dir_fd=fd, dst_dir_fd=fd)
+                os.fsync(fd)
+            finally:
+                if present(fd, temporary):
+                    os.unlink(temporary, dir_fd=fd)
+    return state
+
+
+def require_maintenance_epoch(fd, args, epoch):
+    state = maintenance_state(fd, args.plan_sha256)
+    if state["paused"]:
+        raise MaintenanceChanged("Bakım duraklatması açık; yeni iş alınmadı.")
+    if state["revision"] != epoch:
+        raise MaintenanceChanged("Bakım oturumu değişti; yeni açık çekiş komutu gerekli.")
+
+
 def process_batch(args):
     parent, jobs = decode_batch(args.plan, args.plan_sha256)
     def identity(fd):
@@ -1241,6 +1307,12 @@ def process_batch(args):
                       if current["status"] == "ready"]
             if not active:
                 return {"plan_sha256": args.plan_sha256, "jobs": states}, batch_exit(states)
+            with maintenance_lock(root, fcntl.LOCK_SH):
+                state = maintenance_state(root, args.plan_sha256)
+            if state["paused"]:
+                return {"plan_sha256": args.plan_sha256, "jobs": states, "maintenance": "paused"}, 3
+            epoch = state["revision"]
+            interrupted = False
             # Validate every remaining job locally before any HEAD/GET. A key
             # must be explicit, private and one-use across this batch.
             auth_by_request = {row.request_sha256: private_token(row.channel_key_file)
@@ -1254,6 +1326,12 @@ def process_batch(args):
             for (row, fd), current in active:
                 remaining = deadline - time.monotonic()
                 if remaining < 1:
+                    break
+                try:
+                    with maintenance_lock(root, fcntl.LOCK_SH):
+                        require_maintenance_epoch(root, args, epoch)
+                except MaintenanceChanged:
+                    interrupted = True
                     break
                 try:
                     fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -1276,11 +1354,19 @@ def process_batch(args):
                     # after those checks, durably and under the job lock,
                     # immediately before the HTTPS GET can disclose it.
                     def reserve():
-                        write_once(fd, BATCH_ATTEMPT, batch_record(args.plan_sha256, row))
+                        # Publish the already-reviewed reservation under the
+                        # same lock as pause/resume, then release before network
+                        # I/O. Pausing never interrupts a reserved job.
+                        with maintenance_lock(root, fcntl.LOCK_SH):
+                            require_maintenance_epoch(root, args, epoch)
+                            write_once(fd, BATCH_ATTEMPT, batch_record(args.plan_sha256, row))
 
                     delivered = pull(row, fd, auth_by_request[row.request_sha256],
                                      reserve_disclosure=reserve)
                     record_batch_delivery(args.plan_sha256, row, fd, delivered["result_sha256"])
+                except MaintenanceChanged:
+                    interrupted = True
+                    break
                 except LeaseBusy:
                     current["status"] = "waiting_for_gpu"
                 except (WorkerError, OSError, ValueError, RecursionError, http.client.HTTPException,
@@ -1294,7 +1380,10 @@ def process_batch(args):
                 updated = batch_state(args.plan_sha256, row, fd)
                 if updated["status"] != "ready":
                     current.update(updated)
-            return {"plan_sha256": args.plan_sha256, "jobs": states}, batch_exit(states)
+            report = {"plan_sha256": args.plan_sha256, "jobs": states}
+            if interrupted:
+                return {**report, "maintenance": "interrupted_new_pull_required"}, 3
+            return report, batch_exit(states)
     finally:
         if previous is not None:
             signal.setitimer(signal.ITIMER_REAL, 0)
@@ -1326,6 +1415,10 @@ def main():
     preflight.add_argument("--gpu-lease-dir", type=Path, required=True)
     preflight.add_argument("--port", type=number(1, 65535), default=11434)
     preflight.add_argument("--timeout", type=number(1, 8), default=4)
+    maintenance = sub.add_parser("batch-maintenance", help="Yeni GPU toplu işlerini yerelde duraklat veya yeniden aç.")
+    maintenance.add_argument("--plan", type=Path, required=True)
+    maintenance.add_argument("--plan-sha256", type=pin, required=True)
+    maintenance.add_argument("--mode", choices=("status", "pause", "resume"), required=True)
     for name in ("pull-batch", "inspect-batch", "recover-batch-result"):
         batch = sub.add_parser(name)
         batch.add_argument("--plan", type=Path, required=True)
@@ -1416,6 +1509,9 @@ def main():
         report, status = preflight_batch_worker(args)
         sys.stdout.write(encode(report).decode("utf-8"))
         return status
+    if args.action == "batch-maintenance":
+        sys.stdout.write(encode(change_batch_maintenance(args)).decode("utf-8"))
+        return 0
     if args.action in {"pull-batch", "inspect-batch"}:
         report, status = process_batch(args)
         sys.stdout.write(encode(report).decode("utf-8"))
