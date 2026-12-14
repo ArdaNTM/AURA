@@ -28,6 +28,8 @@ AUDIO = buffer.getvalue()
 
 
 class FixtureServer(ThreadingHTTPServer):
+    daemon_threads = False  # Join in-flight native ASR before interpreter shutdown.
+
     def handle_error(self, request, client_address):
         import sys
         if not isinstance(sys.exception(), (ConnectionError, ssl.SSLError)):
