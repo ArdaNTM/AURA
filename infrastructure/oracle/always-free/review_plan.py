@@ -78,6 +78,12 @@ def harden(plan, expected_compartment, expected_ad, expected_fingerprint, ssh_so
     for address in (instance, volume):
         check(known(address, "availability_domain") == expected_ad, address + ".availability_domain")
 
+    launch_unknown = unknowns[instance].get("launch_options", [])
+    check(isinstance(launch_unknown, list) and len(launch_unknown) <= 1, "instance.launch_options")
+    if launch_unknown:
+        check(all(no_unknown(launch_unknown[0].get(field, False)) for field in
+                  ("network_type", "is_pv_encryption_in_transit_enabled")), "instance launch safety inputs")
+
     metadata = known(instance, "metadata")
     check(isinstance(metadata, dict) and set(metadata) == {"ssh_authorized_keys"}, "instance.metadata")
     check(fingerprint(metadata["ssh_authorized_keys"]) == expected_fingerprint, "instance SSH key fingerprint")

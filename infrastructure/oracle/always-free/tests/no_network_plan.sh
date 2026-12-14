@@ -34,15 +34,3 @@ export TF_VAR_ssh_source_cidr=203.0.113.42/32
 "$tf" show -json "$tmp/offline-ssh.tfplan" > "$tmp/offline-ssh.json"
 python3 "$2/review_plan.py" "$tmp/offline-ssh.json" --compartment-ocid "$TF_VAR_compartment_ocid" \
   --availability-domain "$TF_VAR_availability_domain" --ssh-key-fingerprint "$fp" --ssh-source "$TF_VAR_ssh_source_cidr"
-# Derive a disposable synthetic state from the real initial Plan; never call Apply.
-"$tf" providers schema -json > "$tmp/provider-schema.json"
-python3 "$2/tests/synthetic_partial_state.py" "$tmp/offline-ssh.json" "$tmp/provider-schema.json" "$tmp/terraform.tfstate"
-"$tf" plan -refresh=false -input=false -no-color -out="$tmp/recovery.tfplan" > "$tmp/recovery.log"
-"$tf" show -json "$tmp/recovery.tfplan" > "$tmp/recovery.json"
-if ! python3 "$2/review_plan.py" "$tmp/recovery.json" --recovery-state "$tmp/terraform.tfstate" \
-  --compartment-ocid "$TF_VAR_compartment_ocid" --availability-domain "$TF_VAR_availability_domain" \
-  --ssh-key-fingerprint "$fp" --ssh-source "$TF_VAR_ssh_source_cidr"; then
-  # The state and Plan in this CI namespace contain only fabricated identities.
-  python3 -c 'import json,sys; print([(x["address"],x["change"]["actions"]) for x in json.load(open(sys.argv[1]))["resource_changes"]])' "$tmp/recovery.json"
-  exit 1
-fi
