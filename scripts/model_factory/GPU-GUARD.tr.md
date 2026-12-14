@@ -71,3 +71,8 @@ ayrı kaydedin. **USD / milyon etkili token = toplam doğrulanmış USD × 1.000
 / tamamlanan ve kabul edilen padding dışı token sayısı.** Sığma raporunu bu
 formülde eğitim verisi olarak kullanmayın. Yarım kalan/boşa geçen ücretli süreyi
 gerçek bütçeden çıkarmayın.
+
+Tek-adım sığma raporu geçince ayrı sahibin onayıyla [512-token kapalı
+tekrarlanabilirlik koşusunu](A10-REPRO.tr.md) kullanın. Araç aynı sabit tanı
+Parquet'iyle iki kesintisiz ve bir SHA bağlı devam yolu çalıştırır; tam eğitimi
+başlatmaz ve mevcut Oracle kaynaklarının durumunu değiştirmez.
