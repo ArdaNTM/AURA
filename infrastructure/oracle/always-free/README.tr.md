@@ -132,3 +132,49 @@ ayrı bir prova DB'sine geri yükleme yapar; veri tabanı veya servis kurmaz.
 İlk ve geri alınabilir SSH: [ssh/README.tr.md](ssh/README.tr.md).
 Owner onaylı ARM64 host denetleyicisi: [FRANKFURT-HOST-CONTROLLER.tr.md](FRANKFURT-HOST-CONTROLLER.tr.md).
 Şifreli, sunucudan ayrı yedek adımları: [OFF-INSTANCE-BACKUP.tr.md](OFF-INSTANCE-BACKUP.tr.md).
+
+### Apply öncesi ayrı kontrol: A1 ay içi tüketimi
+
+Bugünkü envanterde görünmeyen, daha önce kapatılmış bir A1 bile bu ay
+ücretsiz saat tüketmiş olabilir. Maliyet raporunda sıfır görünmesi tüketimin
+sıfır olduğunu göstermez. Oracle, [Cost Analysis verilerinin 48 saate
+kadar gecikebileceğini](https://docs.oracle.com/en-us/iaas/Content/Billing/Concepts/costanalysisoverview.htm)
+belirtiyor. Güncel hesap koşullarını ayrıca kontrol et; hesap aşağıdaki
+ihtiyatlı 1.500 OCPU-saat / 9.000 GB-saat sınırlarını kullanır.
+
+Owner, mevcut salt okunur OCI profili ile başı UTC ayın ilk günü 00.00,
+sonu en az 48 saat öncesine düşen son UTC gece yarısı olan şu sorguyu
+çalıştırabilir. Tenancy genelinde çalıştır: bölge, compartment veya kaynak
+filtresi ekleme. `START`, `END`, `TENANCY`, `PROFILE` ve aşağıdaki
+`LAUNCH` değerlerini kendi hesabına göre belirle; bu sorgu kaynak oluşturmaz.
+
+```bash
+umask 077
+oci usage-api usage-summary request-summarized-usages \
+  --profile "$PROFILE" --region eu-frankfurt-1 --tenant-id "$TENANCY" \
+  --query-type USAGE_ONLY --granularity DAILY --is-aggregate-by-time true \
+  --group-by '["skuPartNumber","unit"]' \
+  --filter '{"operator":"OR","dimensions":[{"key":"skuPartNumber","value":"B93297"},{"key":"skuPartNumber","value":"B93298"}]}' \
+  --time-usage-started "$START" --time-usage-ended "$END" --limit 10 --output json \
+  > a1-usage-private.json
+python3 a1_monthly_budget.py a1-usage-private.json \
+  --coverage-start "$START" --coverage-end "$END" --launch "$LAUNCH" \
+  --other-ocpu-hours-upper-bound "$OTHER_OCPU_HOURS" \
+  --other-memory-gb-hours-upper-bound "$OTHER_MEMORY_GB_HOURS"
+```
+
+[OCI CLI sorgu referansı](https://docs.oracle.com/en-us/iaas/tools/oci-cli/latest/oci_cli_docs/cmdref/usage-api/usage-summary/request-summarized-usages.html).
+Üst sınırlar, `END` sonrasındaki **uzlaştırılmamış mevcut/geçmiş kullanım**
+artı ay sonuna dek planlanan **diğer** A1 iş yükleri içindir; yeni 2 OCPU /
+12 GB AURA sunucusunu burada tekrar sayma. Bu aralıkta başka A1 tüketimi
+olmadığını Owner bağımsız olarak doğrulamadan sıfır yazma. Araç, tarihlerin
+ve iki sayaç biriminin eşleşmesini arar; eksik veya farklı biçimli çıktı
+sıfır sayılmaz. Böyle bir durumda faturayı/kullanım ekranını ve hesabın
+kotasını elle kontrol et. İlk günlerde yeterli bir pencere bulunmadığında
+araç otomatik olumlu sonuç vermez. Çıktıda yalnız toplamlar bulunur; ham
+dışa aktarımı paylaşma.
+
+Bu, yalnız A1 tüketimi için çevrimdışı bir senaryo hesabıdır. Disk/VPU,
+yedek, trafik, genel IP, diğer hizmetler, kapasite ve sözleşme koşulları
+ayrı kontrol edilir. Başlatma tarihi değişir veya ay dönerse yeniden
+hesapla; başarılı sonuç **Apply yetkisi değildir**.
