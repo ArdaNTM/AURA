@@ -364,7 +364,8 @@ def plan_resume(args):
         numeric = {"max_length": (128, col.MAX_CONTEXT), "max_steps": (1, 100000),
                    "save_steps": (1, 100000), "accumulate": (1, 64), "seed": (0, 2**32-1)}
         licenses = identity.get("licenses")
-        require(set(identity) - {"execution"} == set(expected) | set(numeric) |
+        languages = gate.receipt_languages(identity)
+        require(set(identity) - {"execution", "languages"} == set(expected) | set(numeric) |
                 {"precision", "profile", "licenses", "dataset_sha256"} and
                 all(identity.get(k) == v for k, v in expected.items()) and
                 layout.valid_identity(identity) and
@@ -386,6 +387,8 @@ def plan_resume(args):
             recipe.extend(["--" + flag, str(identity[field])])
         for license_id in licenses:
             recipe.extend(["--allow-license", license_id])
+        for lang in languages or ():
+            recipe.extend(["--allow-language", lang])
         recipe.extend(layout.resume_options(identity))
         return {"status": "checkpoint_resume_plan_only", "run_identity_sha256": digest,
                 "precision": identity["precision"], "revision": args.revision,
@@ -784,7 +787,8 @@ def prepare_rows(args, tokenizer, pa, pq, *, create_cache=None):
                         max_sequence_tokens=args.max_length, align=8)
             split_rows[split].append({"input_ids": ids, "labels": labels})
 
-    counts = data.verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe)
+    counts = data.verify(args.dataset, args.dataset_sha256, set(args.allow_license), pa, pq, observe=observe,
+                         languages=getattr(args, "allow_language", None))
     require(all(split_rows.values()), "Eğitim ve doğrulama verisi gerekli.")
     require(cached is None or next(cached, end_cache) is end_cache, "Ön token dosyasında fazla satır var.")
     if create_cache is not None:
@@ -848,6 +852,7 @@ def train(args):
     split_rows, counts = prepare_rows(args, tokenizer, pa, pq)
     identity = {**source(args.revision), "dataset_sha256": args.dataset_sha256,
                 "licenses": sorted(set(args.allow_license)), "max_length": args.max_length,
+                **gate.language_receipt(getattr(args, "allow_language", None)),
                 "max_steps": args.steps, "save_steps": args.save_steps, "accumulate": args.accumulate,
                 "seed": args.seed, "precision": "bf16" if bf16 else "fp16", "profile": "qlora-nf4-r8-v1"}
     if execution is not None:
@@ -977,6 +982,7 @@ def main():
     build.add_argument("--revision", required=True, type=pinned_revision)
     build.add_argument("--dataset-sha256", required=True)
     build.add_argument("--allow-license", required=True, action="append")
+    gate.add_language_option(build)
     build.add_argument("--max-length", type=int, default=512)
     build.add_argument("--steps", type=int, default=20)
     build.add_argument("--save-steps", type=int, default=5)
@@ -991,6 +997,7 @@ def main():
     prep.add_argument("--revision", required=True, type=pinned_revision)
     prep.add_argument("--dataset-sha256", required=True)
     prep.add_argument("--allow-license", required=True, action="append")
+    gate.add_language_option(prep)
     prep.add_argument("--max-length", type=int, default=512)
     build.add_argument("--resume-step", type=int)
     build.add_argument("--checkpoint-sha256")

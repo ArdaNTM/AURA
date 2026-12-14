@@ -106,7 +106,7 @@ def file_digest(stream):
     return digest.hexdigest()
 
 
-def verify(path, expected_sha, allowed, pa, pq, *, observe=None):
+def verify(path, expected_sha, allowed, pa, pq, *, observe=None, languages=None):
     if not gate.exact(expected_sha, gate.SHA):
         raise gate.ValidationError("Beklenen SHA-256, 64 küçük onaltılık basamaktan oluşmalı.")
     if path.suffix.lower() != ".parquet" or not path.is_file():
@@ -141,7 +141,7 @@ def verify(path, expected_sha, allowed, pa, pq, *, observe=None):
                     if observe is not None:
                         observe(entry["split"], row["messages"])
 
-        counts = gate.validate(metadata_rows(), allowed)
+        counts = gate.validate(metadata_rows(), allowed, languages=languages)
         if not MINIMUM_SPLITS.issubset(counts) or sum(counts.values()) != parquet.metadata.num_rows:
             raise gate.ValidationError("Zorunlu kümeler veya toplam satır sayısı doğrulanamadı.")
         if not hmac.compare_digest(file_digest(stream), expected_sha):
@@ -154,6 +154,7 @@ def main():
     parser.add_argument("input", type=Path)
     parser.add_argument("--expected-sha256", required=True, help="Hazırlama aşamasında kaydedilen tam dosya özeti")
     parser.add_argument("--allow-license", required=True, action="append")
+    gate.add_language_option(parser)
     parser.add_argument("--check-prompt-overlap", action="store_true",
                         help="Kümeler arasında normalleştirilmiş, yeterince uzun kullanıcı istemi tekrarını engelle")
     args = parser.parse_args()
@@ -166,7 +167,7 @@ def main():
     overlap = PromptOverlap() if args.check_prompt_overlap else None
     try:
         counts = verify(args.input, args.expected_sha256, set(args.allow_license), pa, pq,
-                        observe=overlap.observe if overlap is not None else None)
+                        observe=overlap.observe if overlap is not None else None, languages=args.allow_language)
     except gate.ValidationError as exc:
         print(exc, file=sys.stderr)
         return 2
