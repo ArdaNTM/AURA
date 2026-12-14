@@ -83,8 +83,8 @@ def _private(path: Path, *, directory: bool) -> None:
         raise PatchRejected("Unsupported review storage platform")
 
 
-def _create(path: Path, payload: bytes) -> None:
-    if len(payload) > _MAX_DRAFT:
+def _create(path: Path, payload: bytes, *, limit: int = _MAX_DRAFT) -> None:
+    if len(payload) > limit:
         raise PatchRejected("Review artifact too large")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
                  getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0), 0o600)

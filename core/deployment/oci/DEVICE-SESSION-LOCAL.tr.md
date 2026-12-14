@@ -1,0 +1,46 @@
+# AURA: iki ayrı yerel sohbet oturumu provası
+
+Bu prova, güvenilen sunucu kodunun oturum deposu ile metin sohbeti
+uç noktasını birleştirdiğini gösterir. Gerçek cihaz eşleştirme, tek hesapta
+senkronizasyon, tarayıcı veya Oracle yayını değildir.
+
+- Normal başlatmada davranış değişmez. Uç nokta varsayılan olarak kapalıdır.
+- Güvenilen sunucu kodu, ancak sohbet uç noktası açıkken, kendi
+  `ConversationDeviceSessions` nesnesini
+  `create_api(..., trusted_device_sessions=registry)` ile sağlayabilir.
+  Bu seçenek yalnızca süreç içinden verilir; ağdan oturum oluşturma veya
+  iptal uç noktası yoktur.
+- Sağlanan depoyla uç nokta yalnız `X-AURA-Device-Session` başlığındaki mevcut
+  konuşma oturumunu kabul eder. Eski servis anahtarına ve Owner anahtarına
+  dönmez; bu anahtarları bir cihaza veya tarayıcıya vermeyin.
+- Prova dinleyicisi yalnız `127.0.0.1` üzerinde çalışır; vekil başlıklarını
+  kabul etmez. Uç noktayı ters vekile, LAN’a veya internete açmayın. Tarayıcı
+  kaynak başlıklarıyla gelen oturum istekleri provada reddedilir. Bu kontrol
+  bir istemci kimliği ya da uzaktan erişim mekanizması değildir.
+- İptal edilen oturum sonraki istekte kullanılamaz; diğer oturum etkilenmez.
+  Sunucu model isteğini göndermişse iptal onu durdurmaz. İptal, yanıt
+  verilmeden önce saptanırsa sunucu yanıtı teslim etmez. Önceden teslim
+  edilmiş yanıtlar geri alınmaz.
+- Metin bağlamı oturumlar arasında paylaşılmaz; bu kip kayıt, geçmiş, araç
+  çağrısı, hafıza, kamera veya Owner işlemi sunmaz.
+
+Kilitli Core test ortamında, depo kökünden:
+
+```sh
+PYTHONPATH=core/src python -m pytest -q core/tests/test_device_sessions.py core/tests/test_device_conversation.py
+```
+
+Gerçek HTTP provası iki ayrı istemciyi aynı loopback Core uygulamasına
+bağlar. Türkçe dönüşü yerel, sentetik model sunucusu verir. İlk istemci
+iptal edilir; ikincisinin sohbeti devam eder. Test ayrıca tarayıcı
+başlıklarının, karışık anahtarların ve Owner yolunun reddedildiğini
+kontrol eder. Gerçek cihaz, model kalitesi ve dış ağ kullanılmaz.
+
+### Birden çok görevi aynı anda tamamla veya yeniden aç
+
+Görev listeni açtıktan sonra uygun durumdaki 2–12 görevi seç, başlıkları incele ve onayla.
+Dosya ve PostgreSQL depoları yalnızca etkin cihazın hesabında bütün seçimi tek işlemde uygular.
+Bir görevin başlığı veya durumu bu sırada başka bir cihazda değişirse hiçbir görev güncellenmez.
+Mevcut listeyi yeniden açıp seçimi yeniden oluştur. Bağlantı kesilirse AURA işlemi kendiliğinden
+tekrarlamaz; sonucu listeden kontrol et. Bu işlem yalnızca kayıtlı durumları değiştirir, görevleri
+çalıştırmaz ve ayrıcalıklı anahtar gerektirmez.
