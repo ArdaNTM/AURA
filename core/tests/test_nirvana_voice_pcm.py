@@ -187,6 +187,7 @@ def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkey
                 **sid, "pcm_base64": base64.b64encode(pcm).decode(), "end": end,
             })
             assert response.status_code == 200
+            assert response.headers["cache-control"] == "no-store"
             return response.json()
 
         assert not send(0.1)["wake_detected"]
@@ -195,7 +196,8 @@ def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkey
         assert send(0.2)["wake_detected"]
         assert send(end=True)["listening"]
         assert "stt_complete" not in client.get("/api/speech/health").json()["latency"]
-        assert send(0.5)["transcript"] == "" and frames == []
+        partial = send(0.5)
+        assert partial["transcript"] == partial["partial_transcript"] == "" and frames == []
         final = send(end=True)
         assert final["transcript"] == "Bugün hava nasıl?"
         assert not final["listening"]
@@ -207,3 +209,37 @@ def test_turkish_wake_http_only_transcribes_post_wake_pcm(turkish_config, monkey
 
         (turkish_config.whisper_model_path / "tokenizer.json").unlink()
         assert client.post("/api/speech/sessions", json={**sid, "confirmed": True}).status_code == 503
+
+
+def test_owner_pcm_partial_replaces_hypothesis_without_committing_transcript():
+    from aura_core.application.full_duplex_session import FullDuplexSessionManager
+
+    class RevisingASR(ASR):
+        def get_result(self, stream):
+            return {1: "takvi", 2: "takvimi aç"}.get(len(stream.parts), "")
+
+    async def run():
+        recognizer = object.__new__(SherpaOnnxRecognizer)
+        recognizer._config = SherpaOnnxConfig.from_env()
+        recognizer._lock = asyncio.Lock()
+        recognizer._kws = KWS()
+        recognizer._asr = RevisingASR()
+        recognizer._sessions = {}
+        manager = FullDuplexSessionManager(recognizer=recognizer, synthesizer=None, player=None)
+        await manager.start("owner-pcm")
+        frame = np.zeros(1600, dtype="<f4").tobytes()
+
+        wake = await manager.ingest_pcm(frame)
+        assert wake["wake_detected"] and wake["partial_transcript"] == ""
+        first = await manager.ingest_pcm(frame)
+        second = await manager.ingest_pcm(frame)
+        assert first["partial_transcript"] == "takvi"
+        assert second["partial_transcript"] == "takvimi aç"
+        assert first["transcript"] == second["transcript"] == manager.snapshot().last_transcript == ""
+        final = await manager.ingest_pcm(b"", end=True)
+        assert final["partial_transcript"] == ""
+        assert final["transcript"] == manager.snapshot().last_transcript == "takvimi aç"
+        assert not final["listening"]
+        assert recognizer._sessions == {}
+
+    asyncio.run(run())

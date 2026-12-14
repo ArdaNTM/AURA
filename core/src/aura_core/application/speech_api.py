@@ -104,6 +104,7 @@ async def ingest_audio(
 async def ingest_pcm_chunk(
     body: PCMChunkRequest,
     request: Request,
+    response: Response,
     principal_id: str = Depends(authenticated_principal),
 ) -> dict[str, object]:
     _require_local(request)
@@ -117,6 +118,7 @@ async def ingest_pcm_chunk(
         raise HTTPException(status_code=422, detail="Invalid PCM payload") from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    response.headers["Cache-Control"] = "no-store"
     return {"session_id": body.session_id, **result}
 
 

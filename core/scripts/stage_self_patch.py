@@ -7,6 +7,7 @@ push, merge, regenerate release identities or deploy anything.
 from __future__ import annotations
 
 import argparse
+import ast
 import difflib
 import hashlib
 import json
@@ -172,7 +173,7 @@ def _check_rollback_git_config(gitdir: Path) -> None:
 
 
 def _verified_staged_patch(source: Path, workspace: Path, draft: Path, *,
-                       expected_base: str, expected_id: str, expected_tree: str) -> tuple[Path, str, str]:
+                       expected_base: str, expected_id: str, expected_tree: str) -> tuple[Path, str, str, str, str]:
     """Revalidate the selected review, workspace and exact staged bytes."""
     source = source.resolve(strict=True)
     workspace = workspace.absolute()
@@ -225,19 +226,54 @@ def _verified_staged_patch(source: Path, workspace: Path, draft: Path, *,
     if base_mode != b"100644" or index_mode != base_mode or actual != patch:
         raise PatchRejected("Staged bytes do not match the independently regenerated review")
 
-    return workspace, target, patch
+    return workspace, target, patch, before, after
 
 
 def export_workspace(source: Path, workspace: Path, draft: Path, *,
                      expected_base: str, expected_id: str, expected_tree: str) -> dict[str, str | int]:
     """Return one inert handoff record, never approval or execution authority."""
-    _, target, patch = _verified_staged_patch(
+    _, target, patch, _, _ = _verified_staged_patch(
         source, workspace, draft, expected_base=expected_base, expected_id=expected_id,
         expected_tree=expected_tree,
     )
     return {"version": 1, "status": "review_handoff_only", "target": target,
             "base_commit": expected_base, "draft_id": expected_id, "staged_tree": expected_tree,
             "patch_sha256": hashlib.sha256(patch.encode("utf-8")).hexdigest(), "patch": patch}
+
+
+def inspect_workspace(source: Path, workspace: Path, draft: Path, *,
+                      expected_base: str, expected_id: str, expected_tree: str) -> dict:
+    """Compare top-level Python definitions without importing either revision."""
+    _, target, patch, before, after = _verified_staged_patch(
+        source, workspace, draft, expected_base=expected_base, expected_id=expected_id,
+        expected_tree=expected_tree,
+    )
+
+    def summarize(body: str) -> tuple[dict[str, list[str]], list[str]]:
+        definitions: dict[str, list[str]] = {}
+        other = []
+        for node in ast.parse(body).body:
+            shape = ast.dump(node, include_attributes=False)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                definitions.setdefault(node.name, []).append(shape)
+            else:
+                other.append(shape)
+        return definitions, other
+
+    try:
+        old, old_other = summarize(before)
+        new, new_other = summarize(after)
+    except (SyntaxError, ValueError, RecursionError):
+        raise PatchRejected("Cannot inspect the exact snapshots as Python syntax") from None
+    return {
+        "version": 1, "status": "static_effects_review_only", "target": target,
+        "base_commit": expected_base, "staged_tree": expected_tree, "draft_id": expected_id,
+        "patch_sha256": hashlib.sha256(patch.encode("utf-8")).hexdigest(),
+        "definitions_added": sorted(new.keys() - old.keys()),
+        "definitions_removed": sorted(old.keys() - new.keys()),
+        "definitions_changed": sorted(name for name in old.keys() & new.keys() if old[name] != new[name]),
+        "other_module_statements_changed": old_other != new_other,
+    }
 
 
 REVIEW_DECISIONS = ("no_findings", "changes_requested", "deferred")
@@ -280,7 +316,7 @@ def compare_disposition(handoff: dict[str, str | int], raw: bytes) -> dict[str, 
 def rollback_workspace(source: Path, workspace: Path, draft: Path, *,
                        expected_base: str, expected_id: str, expected_tree: str) -> dict[str, str]:
     """Reverse only the exact reviewed staged change in its disposable clone."""
-    workspace, target, patch = _verified_staged_patch(
+    workspace, target, patch, _, _ = _verified_staged_patch(
         source, workspace, draft, expected_base=expected_base, expected_id=expected_id,
         expected_tree=expected_tree,
     )
@@ -306,12 +342,13 @@ def main() -> int:
     mode.add_argument("--rollback-checkout", type=Path, help="Reverse the exact approved stage in a disposable clone")
     mode.add_argument("--export-checkout", type=Path,
                       help="Print portable review-only JSON from the exact staged clone")
+    mode.add_argument("--inspect-checkout", type=Path, help="Compare verified Python syntax without importing code")
     opinion = parser.add_mutually_exclusive_group()
     opinion.add_argument("--record-review-disposition", choices=REVIEW_DECISIONS,
                          help="Return a snapshot-bound opinion only, not approval")
     opinion.add_argument("--compare-review-disposition", action="store_true",
                          help="Compare one limited disposition from stdin, not an authorization check")
-    parser.add_argument("--expected-staged-tree", help="Exact preparation tree for export or rollback")
+    parser.add_argument("--expected-staged-tree", help="Exact preparation tree for inspect, export or rollback")
     parser.add_argument("--draft", type=Path, required=True)
     parser.add_argument("--expected-base", required=True)
     parser.add_argument("--approve-draft-id", required=True,
@@ -319,6 +356,14 @@ def main() -> int:
     args = parser.parse_args()
     if (args.record_review_disposition or args.compare_review_disposition) and args.export_checkout is None:
         parser.error("Disposition requires --export-checkout")
+    if args.inspect_checkout is not None:
+        if not args.expected_staged_tree:
+            parser.error("--inspect-checkout requires --expected-staged-tree")
+        summary = inspect_workspace(Path(__file__).resolve().parents[2], args.inspect_checkout, args.draft,
+                                    expected_base=args.expected_base, expected_id=args.approve_draft_id,
+                                    expected_tree=args.expected_staged_tree)
+        print(json.dumps(summary, ensure_ascii=True, sort_keys=True))
+        return 0
     if args.export_checkout is not None:
         if not args.expected_staged_tree:
             parser.error("--export-checkout requires --expected-staged-tree")
@@ -340,7 +385,7 @@ def main() -> int:
         print(json.dumps(proof, ensure_ascii=True, sort_keys=True))
         return 0
     if args.expected_staged_tree is not None:
-        parser.error("--expected-staged-tree is only accepted for export or rollback")
+        parser.error("--expected-staged-tree is only accepted for inspect, export or rollback")
     if args.prepare_under is not None:
         proof = prepare_workspace(Path(__file__).resolve().parents[2], args.prepare_under, args.draft,
                                   expected_base=args.expected_base, expected_id=args.approve_draft_id)

@@ -66,15 +66,18 @@ export async function captureWindowPreview(
   signal: AbortSignal,
   sample = sampleFrame,
   nativePixels = false,
+  surface: "window" | "browser" = "window",
 ): Promise<ImageData> {
   signal.throwIfAborted();
-  const stream = await chooser({ video: { displaySurface: "window" }, audio: false });
+  const stream = await chooser({ video: { displaySurface: surface }, audio: false });
   try {
     // The chooser's window option is a hint, not a permission boundary.
     signal.throwIfAborted();
     const video = stream.getVideoTracks();
-    if (video.length !== 1 || video[0].getSettings().displaySurface !== "window" || stream.getAudioTracks().length) {
-      throw new Error("Yalnızca türü doğrulanmış tek bir uygulama penceresi seçilebilir.");
+    if (video.length !== 1 || video[0].getSettings().displaySurface !== surface || stream.getAudioTracks().length) {
+      throw new Error(surface === "window"
+        ? "Yalnızca türü doğrulanmış tek bir uygulama penceresi seçilebilir."
+        : "Yalnızca türü doğrulanmış tek bir tarayıcı sekmesi seçilebilir.");
     }
     const frame = await sample(stream, signal, nativePixels);
     signal.throwIfAborted();

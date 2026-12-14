@@ -73,6 +73,7 @@ export function useFullDuplexAura(
   const [eventConnected, setEventConnected] = useState(false);
   const [message, setMessage] = useState("FULL-DUPLEX SES HAZIR — BAŞLATMAK İÇİN ONAY GEREKLİ");
   const [transcript, setTranscript] = useState("");
+  const [partialTranscript, setPartialTranscript] = useState("");
   const [notices, setNotices] = useState<ProactiveNotice[]>([]);
   const [vision, setVision] = useState<VisionResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -285,6 +286,7 @@ export function useFullDuplexAura(
     pcmGainRef.current = null;
     pcmModeRef.current = false;
     setWakeDetected(false);
+    setPartialTranscript("");
     setAcousticWakeActive(false);
     if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
     frameRef.current = null;
@@ -358,6 +360,7 @@ export function useFullDuplexAura(
       }
       pcmModeRef.current = mode === "acoustic";
       setWakeDetected(false);
+      setPartialTranscript("");
       const id = crypto.randomUUID();
       createdSessionId = id;
       if (health.sherpa_onnx.asr_profile === "whisper-tr") {
@@ -411,11 +414,15 @@ export function useFullDuplexAura(
           pcmQueue = pcmQueue.then(async () => {
             if (!isCurrentPcm()) return;
             const result = await postJson<{
-              wake_detected: boolean; transcript: string; listening: boolean;
+              wake_detected: boolean; partial_transcript?: string; listening: boolean;
             }>("/api/speech/sessions/pcm", {
               session_id: id, pcm_base64: encoded, end: false,
             }, pcmAbort.signal);
             if (!isCurrentPcm()) return;
+            if (!pcmFinalizing) {
+              setPartialTranscript(result.listening && !result.wake_detected
+                ? (result.partial_transcript ?? "") : "");
+            }
             if (result.wake_detected) {
               setWakeDetected(true);
               setMessage("UYANDIRMA ALGILANDI — SES METNİ GÖNDERİLMEDİ");
@@ -547,6 +554,7 @@ export function useFullDuplexAura(
             // not enqueue ambient frames behind it: the next utterance needs
             // to start fresh after this response, not replay stale PCM.
             pcmFinalizing = true;
+            setPartialTranscript("");
             processingRef.current = true;
             setBusy(true);
             speechStartedAtRef.current = null;
@@ -569,6 +577,7 @@ export function useFullDuplexAura(
             }).catch(error => {
               if (!isCurrentPcm()) return;
               setWakeDetected(false);
+              setPartialTranscript("");
               setMessage(error instanceof Error ? error.message : "Konuşma çözümlenemedi.");
             }).finally(() => {
               if (!isCurrentPcm()) return;
@@ -590,6 +599,7 @@ export function useFullDuplexAura(
       pcmAbort.abort();
       pcmModeRef.current = false;
       setWakeDetected(false);
+      setPartialTranscript("");
       setAcousticWakeActive(false);
       stream?.getTracks().forEach((track) => track.stop());
       void context?.close().catch(() => undefined);
@@ -703,7 +713,7 @@ export function useFullDuplexAura(
 
   return {
     active, busy, eventConnected, message, notices, sessionId, speaking, amplitudeRef, wakeDetected, acousticWakeActive, operationalNotice,
-    transcript, vision, start, stop, speak, speakInOrder, speakNotice, describeScreen, interrupt,
+    transcript, partialTranscript, vision, start, stop, speak, speakInOrder, speakNotice, describeScreen, interrupt,
     autonomyState, autonomyResult, runGovernedGoal,
   };
 }

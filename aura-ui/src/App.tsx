@@ -976,6 +976,8 @@ export default function App() {
         </div>
         {voice.state !== "idle" && voice.state !== "unavailable" && <div role={voice.state === "error" ? "alert" : "status"} className="astral-status">{voice.message}</div>}
         {fullDuplex.acousticWakeActive && <p role="status" className="astral-status">{fullDuplex.message}</p>}
+        {fullDuplex.acousticWakeActive && fullDuplex.partialTranscript &&
+          <p className="astral-status">Geçici döküm: {fullDuplex.partialTranscript}</p>}
       </footer>
       <SystemDrawer open={drawer} startSection={drawerSection} onClose={closeDrawer} sections={{
         system: <section className="astral-card"><h3>CANLI CORE DURUMU</h3>

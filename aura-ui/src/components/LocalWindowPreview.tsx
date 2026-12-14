@@ -53,6 +53,7 @@ export default function LocalWindowPreview() {
   const [pdf, setPdf] = useState<{ file: File; count: number } | null>(null);
   const [currentPage, setCurrentPage] = useState<number | null>(null);
   const [consent, setConsent] = useState(false);
+  const [tabConsent, setTabConsent] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => {
     const hide = (event: Event | true) => {
@@ -81,6 +82,7 @@ export default function LocalWindowPreview() {
       setDocumentSections([]);
       setProblem("");
       setConsent(false);
+      setTabConsent(false);
     };
     const clearPage = () => hide(true);
     document.addEventListener("visibilitychange", hide);
@@ -190,8 +192,9 @@ export default function LocalWindowPreview() {
   const canReadLocal = typeof window !== "undefined" &&
     allowSceneCameraOcr(window.location, window.top === window, window.isSecureContext);
 
-  async function pickWindow() {
-    if (!supported || active.current || !consent) return;
+  async function pickWindow(surface: "window" | "browser") {
+    if (!supported || active.current || document.hidden
+        || (surface === "window" ? !consent : !tabConsent || !canReadLocal)) return;
     const operation = new AbortController();
     active.current = operation;
     setWorking("window");
@@ -207,12 +210,14 @@ export default function LocalWindowPreview() {
     setMasks([]);
     setMaskDraft(null);
     setConsent(false);
+    setTabConsent(false);
     try {
       // Call the browser picker in the explicit click gesture; no auto capture.
       const result = await captureWindowPreview(
         options => navigator.mediaDevices.getDisplayMedia(options), operation.signal,
+        undefined, surface === "browser", surface,
       );
-      if (!operation.signal.aborted) {
+      if (!operation.signal.aborted && !document.hidden) {
         setFrame(result);
         setRegion({ x: 0, y: 0, width: result.width, height: result.height });
       }
@@ -244,6 +249,7 @@ export default function LocalWindowPreview() {
     setMasks([]);
     setMaskDraft(null);
     setConsent(false);
+    setTabConsent(false);
     try {
       const result = await render(operation.signal);
       if (active.current !== operation || operation.signal.aborted || document.visibilityState !== "visible") return;
@@ -344,6 +350,7 @@ export default function LocalWindowPreview() {
     setDocumentSections([]);
     setProblem("");
     setConsent(false);
+    setTabConsent(false);
   }
 
   function pickPages(files: FileList | null, input: HTMLInputElement) {
@@ -420,19 +427,27 @@ export default function LocalWindowPreview() {
         <input type="checkbox" checked={consent} disabled={!!working} onChange={event => setConsent(event.currentTarget.checked)} />
         Yalnızca benim seçeceğim uygulama penceresinden tek kare alınmasına izin veriyorum.
       </label>
-      <button type="button" className="astral-pill" disabled={!consent || !!working} onClick={() => void pickWindow()}>
+      <button type="button" className="astral-pill" disabled={!consent || !!working} onClick={event => { if (event.nativeEvent.isTrusted) void pickWindow("window"); }}>
         {working === "window" ? "Pencere seçimi bekleniyor…" : "Pencereyi seç ve tek kare al"}
       </button>
+      {canReadLocal && <>
+        <label className="flex items-start gap-2 text-sm text-slate-300">
+          <input type="checkbox" checked={tabConsent} disabled={!!working} onChange={event => setTabConsent(event.currentTarget.checked)} />
+          Seçeceğim tarayıcı sekmesinden tek kare alınmasına izin veriyorum. Ses alınmaz; kare önce yerelde açılır.
+        </label>
+        <button type="button" className="astral-pill" disabled={!tabConsent || !!working}
+          onClick={event => { if (event.nativeEvent.isTrusted) void pickWindow("browser"); }}>Sekmeyi seç ve tek kare al</button>
+      </>}
     </>}
     {(frame || working || pages.length > 0 || pdf) && <button type="button" className="astral-pill" onClick={cancelOrClear}>
       {working ? "Önizlemeyi iptal et" : pages.length || pdf ? "Belge oturumunu temizle" : "Kareyi temizle"}
     </button>}
     {problem && <p role="alert" className="text-amber-300">{problem}</p>}
     {frame && <>
-      <p role="status" className="text-xs text-slate-400">{fileSource ? `Sayfa ${(currentPage ?? 0) + 1} yerelde hazır. Pencere paylaşımı açılmadı.` : "Tek kare yerelde hazır. Pencere paylaşımı kapatıldı."}</p>
+      <p role="status" className="text-xs text-slate-400">{fileSource ? `Sayfa ${(currentPage ?? 0) + 1} yerelde hazır. Pencere paylaşımı açılmadı.` : "Tek kare yerelde hazır. Paylaşım kapatıldı."}</p>
       <div className="relative w-fit max-w-full">
       <canvas ref={canvas} width={frame.width} height={frame.height} role="img"
-        aria-label={fileSource ? "Kullanıcının seçtiği belge sayfası" : "Kullanıcının seçtiği pencerenin tek karesi"}
+        aria-label={fileSource ? "Kullanıcının seçtiği belge sayfası" : "Kullanıcının seçtiği pencere veya sekmenin tek karesi"}
         className={canReadLocal ? "h-auto max-w-full touch-none cursor-crosshair outline outline-1 outline-cyan-950" : "h-auto max-w-full rounded border border-cyan-950"}
         onPointerDown={event => {
           if (!canReadLocal || !event.isPrimary || event.button !== 0 || !event.currentTarget.clientWidth) return;

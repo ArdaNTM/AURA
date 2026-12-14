@@ -525,18 +525,22 @@ class FullDuplexSessionManager:
             raise RuntimeError("Streaming PCM provider is unavailable")
         started = clock.perf_counter()
         result = await self._recognizer.consume_pcm(payload, session_id=sid, end=end)
-        if end and result.get("command_decoded"):
-            self._latency_metrics.record("stt_complete", (clock.perf_counter() - started) * 1000)
-        if result.get("wake_detected"):
-            self._emit("SpeechWakeDetected", {"provider": "sherpa-onnx"})
-        transcript = str(result.get("transcript") or "").strip()[:8000]
-        if transcript and end:
-            async with self._lock:
+        async with self._lock:
+            if sid != self._session_id or self._state == "idle":
+                raise RuntimeError("Speech recognition was superseded")
+            if end and result.get("command_decoded"):
+                self._latency_metrics.record("stt_complete", (clock.perf_counter() - started) * 1000)
+            if result.get("wake_detected"):
+                self._emit("SpeechWakeDetected", {"provider": "sherpa-onnx"})
+            listening = bool(result.get("listening"))
+            transcript = str(result.get("transcript") or "").strip()[:8000]
+            if transcript and end:
                 self._transcript = transcript
                 self._emit("SpeechTranscript", {"characters": len(transcript)})
-        return {"wake_detected": bool(result.get("wake_detected")),
-                "transcript": transcript if end else "",
-                "listening": bool(result.get("listening")), "complete": end}
+            return {"wake_detected": bool(result.get("wake_detected")),
+                    "transcript": transcript if end else "",
+                    "partial_transcript": transcript if not end and listening and not result.get("wake_detected") else "",
+                    "listening": listening, "complete": end}
 
     async def speak(self, text: str, *, return_audio: bool = False) -> dict[str, str] | None:
         session_id = self._require_session()

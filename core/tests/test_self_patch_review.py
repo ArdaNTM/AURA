@@ -183,6 +183,16 @@ def test_stage_operator_applies_only_to_separate_clean_branch(review, tmp_path):
         assert handoff["patch_sha256"] == __import__("hashlib").sha256(handoff["patch"].encode()).hexdigest()
         assert handoff["base_commit"] == sha and handoff["staged_tree"] == proof["staged_tree"]
         assert str(made) not in str(handoff)
+        summary = module.inspect_workspace(isolated, made, draft, **rollback)
+        assert summary["status"] == "static_effects_review_only"
+        assert summary["definitions_changed"] == ["_escape_markdown"]
+        assert summary["definitions_added"] == summary["definitions_removed"] == []
+        assert summary["other_module_statements_changed"] is False
+        assert summary["patch_sha256"] == handoff["patch_sha256"]
+        assert summary["staged_tree"] == proof["staged_tree"]
+        assert "patch" not in summary and str(made) not in str(summary)
+        with pytest.raises(PatchRejected):
+            module.inspect_workspace(isolated, made, draft, **{**rollback, "expected_tree": "0" * 40})
         disposition = module.review_disposition(handoff, "changes_requested")
         returned = json.dumps(disposition).encode("ascii")
         reverified = module.export_workspace(isolated, made, draft, **rollback)

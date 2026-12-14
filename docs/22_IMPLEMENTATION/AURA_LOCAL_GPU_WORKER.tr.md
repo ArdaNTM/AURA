@@ -798,3 +798,13 @@ ilk teklif süresi içinde sonucunu döndürebilir. `resume` eski işlemi
 yeniden açmaz; yeni bir açık `offer-batch` çağrısı gerekir. Kapanış
 raporunda `local_https_batch_drained` ve her işin son durumu görünür;
 sonucu gelmeyen ayrılmış işler yeniden çalıştırılmaz.
+
+Duraklatılmış **koordinatör** planında
+`batch-maintenance --mode status --check-coordinator-drain` çalıştır.
+Bütün iş dizinlerini aynı anda paylaşımlı kilitle gözler; tutarsız,
+erişilemeyen veya hâlâ kullanımda olan dizinde çıkış kodu 3 döner.
+Kanallar kapalı olsa da daha önce ayrılmış sonuç eksikse
+`result_recovery_required` görünür. İşi yeniden açıklama; yalnız mevcut
+sonucun sabit özetiyle normal kurtarma akışını kullan. Bu komut ağ
+bağlantısı açmaz, dosya yazmaz, istem veya yanıt metni göstermez.
+Yalnız bu yerel, sabitlenmiş planın anlık durumunu doğrular.

@@ -1645,6 +1645,26 @@ def require_batch_root(fd, path):
         raise MaintenanceChanged("Plan dizini taşındı veya değişti; yeni iş alınmadı.")
 
 
+def check_coordinator_drain(args):
+    """Observe paused channels without starting listeners or redisclosing jobs."""
+    parent, jobs = decode_batch(args.plan, args.plan_sha256)
+    with ExitStack() as stack, directory(parent) as fd, maintenance_lock(fd, fcntl.LOCK_SH):
+        require_batch_root(fd, parent)
+        state = maintenance_state(fd, args.plan_sha256)
+        require(state["paused"], "Kanal boşaltma kontrolü için koordinatörü önce duraklat.")
+        rows = []
+        for job in jobs:
+            status = read_reconciliation_job(
+                stack, job.directory, lambda work: controller_evidence(work, job)
+            )["status"]
+            rows.append({"request_sha256": job.request_sha256, "status": status})
+        require_batch_root(fd, parent)
+        settled = all(row["status"] in {"not_claimed", "claimed", "result"} for row in rows)
+    return {**state, "coordinator_channels_drained": settled,
+            "result_recovery_required": any(row["status"] == "claimed" for row in rows),
+            "jobs": rows}, 0 if settled else 3
+
+
 def change_batch_maintenance(args):
     parent, _jobs = decode_batch(args.plan, args.plan_sha256)
     mode = args.mode
@@ -1875,6 +1895,8 @@ def main():
     maintenance.add_argument("--plan", type=Path, required=True)
     maintenance.add_argument("--plan-sha256", type=pin, required=True)
     maintenance.add_argument("--mode", choices=("status", "pause", "resume"), required=True)
+    maintenance.add_argument("--check-coordinator-drain", action="store_true",
+                             help="Duraklatılmış koordinatörde kanalların kapandığını ve bekleyen sonuçları denetle.")
     for name in ("pull-batch", "inspect-batch", "recover-batch-result"):
         batch = sub.add_parser(name)
         batch.add_argument("--plan", type=Path, required=True)
@@ -1987,6 +2009,11 @@ def main():
         sys.stdout.write(encode(report).decode("utf-8"))
         return status
     if args.action == "batch-maintenance":
+        if args.check_coordinator_drain:
+            require(args.mode == "status", "Kanal boşaltma kontrolü yalnız status modunda kullanılabilir.")
+            report, status = check_coordinator_drain(args)
+            sys.stdout.write(encode(report).decode("utf-8"))
+            return status
         sys.stdout.write(encode(change_batch_maintenance(args)).decode("utf-8"))
         return 0
     if args.action in {"pull-batch", "inspect-batch"}:

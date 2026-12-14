@@ -336,3 +336,14 @@ ekler ve dönen JSON'u standart girdiye verir. Başka taslağa veya ağaca ait
 kayıt reddedilir. Eşleşme, **aynı içeriğe ait görüş** demektir; inceleyicinin
 kimliğini doğrulamaz, değişiklik yetkisi vermez, testi veya Owner onayını
 atlamaz. Görüşü yalnızca güvenilir ve önceden yetkilendirilmiş kanaldan kabul et.
+
+For quick independent triage before reading the full diff, run
+`stage_self_patch.py --inspect-checkout <workspace> --expected-staged-tree <tree>`
+with the same draft, base and selected-digest options as the export. This
+revalidates the exact staged snapshot and prints added, removed and structurally
+changed top-level Python definitions, plus a separate flag for other module
+statements. The output is pinned to the same patch digest and contains neither
+source nor an absolute workspace path. This is a static syntax comparison:
+comments and formatting may not appear in these fields, and a clean summary is
+not proof of behavioral equivalence, safety or approval. No code is imported
+from the candidate; continue to inspect the full diff and use existing review gates.

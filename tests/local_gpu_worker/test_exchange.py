@@ -951,8 +951,13 @@ class LocalHttpsWorker(unittest.TestCase):
                 while "/api/chat" not in [route for route, _ in calls] and time.monotonic() < until:
                     time.sleep(.02)
                 self.assertIn("/api/chat", [route for route, _ in calls])
-                for mode in ("pause", "resume"):
-                    subprocess.run([*maintenance, mode], check=True, capture_output=True, timeout=5)
+                subprocess.run([*maintenance, "pause"], check=True, capture_output=True, timeout=5)
+                drain = [*maintenance, "status", "--check-coordinator-drain"]
+                waiting = subprocess.run(drain, capture_output=True, timeout=5)
+                self.assertEqual(waiting.returncode, 3)
+                observed = json.loads(waiting.stdout)
+                self.assertFalse(observed["coordinator_channels_drained"])
+                self.assertIn("busy", [row["status"] for row in observed["jobs"]])
 
                 until = time.monotonic() + 2
                 while True:
@@ -967,6 +972,13 @@ class LocalHttpsWorker(unittest.TestCase):
                     time.sleep(.025)
                 self.assertIsNone(daemon.poll())
                 self.assertFalse((controller / "job-0" / "result.json").exists())
+                subprocess.run([*maintenance, "resume"], check=True, capture_output=True, timeout=5)
+                self.assertEqual(subprocess.run(drain, capture_output=True, timeout=5).returncode, 2)
+                with socket.socket() as sock:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                    sock.bind(("127.0.0.1", ports[1]))
+                subprocess.run([*maintenance, "pause"], check=True, capture_output=True, timeout=5)
+
             finally:
                 release.set()
             worker.communicate(timeout=10)
@@ -975,6 +987,25 @@ class LocalHttpsWorker(unittest.TestCase):
             report = json.loads(out)
             self.assertEqual(report["status"], "local_https_batch_drained")
             self.assertEqual([x["status"] for x in report["jobs"]], ["result", "not_claimed"])
+            complete = subprocess.run(drain, check=True, capture_output=True, timeout=5)
+            proof = json.loads(complete.stdout)
+            self.assertTrue(proof["coordinator_channels_drained"])
+            self.assertFalse(proof["result_recovery_required"])
+            self.assertEqual([x["status"] for x in proof["jobs"]], ["result", "not_claimed"])
+            self.assertNotIn(ANSWER.encode(), complete.stdout)
+            completed_result = controller / "job-0" / "result.json"
+            saved_result = completed_result.with_name("test-saved-result")
+            completed_result.rename(saved_result)
+            interrupted = subprocess.run(drain, check=True, capture_output=True, timeout=5)
+            recovery = json.loads(interrupted.stdout)
+            self.assertTrue(recovery["coordinator_channels_drained"])
+            self.assertTrue(recovery["result_recovery_required"])
+            self.assertEqual(recovery["jobs"][0]["status"], "claimed")
+            saved_result.rename(completed_result)
+
+            subprocess.run([*maintenance, "resume"], check=True, capture_output=True, timeout=5)
+            self.assertEqual(subprocess.run(drain, capture_output=True, timeout=5).returncode, 2)
+
             self.assertEqual([route for route, _ in calls].count("/api/chat"), 1)
 
     def test_batch_coordinator_precheck_and_maintenance_fail_closed(self):

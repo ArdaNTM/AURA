@@ -60,8 +60,9 @@ test("sampling errors still release the stream and frame size is bounded", async
 
 test("preview UI keeps explicit opt-in capture and no direct external or file sinks", () => {
   const src = readFileSync(new URL("../src/components/LocalWindowPreview.tsx", import.meta.url), "utf8");
-  assert.match(src, /\|\| !consent\) return/);
-  assert.match(src, /onClick=\{\(\) => void pickWindow\(\)\}/);
+  assert.match(src, /surface === "window" \? !consent : !tabConsent \|\| !canReadLocal/);
+  assert.match(src, /event.nativeEvent.isTrusted\) void pickWindow\("window"\)/);
+  assert.match(src, /event.nativeEvent.isTrusted\) void pickWindow\("browser"\)/);
   assert.doesNotMatch(src, /\bfetch\(|localStorage|download|toDataURL|getUserMedia/);
 });
 
@@ -140,4 +141,23 @@ test("owner OCR replaces even transparent secret bytes before PNG, clipped to th
   assert.equal(frame.data[20], 20);
   assert.throws(() => copyWindowOcrRegion(frame, selection, [{ x: 3, y: 2, width: 2, height: 1 }]), /dışında/);
   assert.throws(() => copyWindowOcrRegion(frame, selection, Array(9).fill(masks[0])), /geçersiz/);
+});
+
+test("explicit browser tab choice samples only browser surfaces and releases the track", async () => {
+  for (const [surface, audio, accepts] of [["browser", false, true], ["browser", true, false],
+    ["window", false, false], ["monitor", false, false], [undefined, false, false]]) {
+    const { stream, calls } = fakeStream(surface, audio);
+    const frame = { width: 800, height: 600 };
+    const operation = captureWindowPreview(async options => {
+      assert.deepEqual(options, { video: { displaySurface: "browser" }, audio: false });
+      return stream;
+    }, new AbortController().signal, async (_source, _signal, nativePixels) => {
+      assert.equal(nativePixels, true);
+      calls.samples++;
+      return frame;
+    }, true, "browser");
+    if (accepts) assert.equal(await operation, frame);
+    else await assert.rejects(operation, /tarayıcı sekmesi/);
+    assert.deepEqual(calls, { videoStops: 1, audioStops: Number(audio), samples: Number(accepts) });
+  }
 });
