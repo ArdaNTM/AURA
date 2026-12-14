@@ -131,6 +131,22 @@ try {
   await page.getByRole("button", { name: "Bölgeyi önizle", exact: true }).click();
   await preview.waitFor();
   assert.equal(imagePosts, 0);
+  if (!live && !photo && !crop) {
+    await page.getByRole("button", { name: "Özel alanları karart" }).click();
+    assert.equal(await save.isDisabled(), true);
+    for (const [label, value] of [["Genişlik", 100], ["Yükseklik", 100]]) {
+      await page.getByRole("spinbutton", { name: `Karartma: ${label} (px)`, exact: true }).fill(String(value));
+    }
+    await page.getByRole("button", { name: "Karartma alanı ekle" }).click();
+    await page.getByRole("button", { name: "Gizleme düzenlemesini bitir" }).click();
+    assert.equal(await save.isDisabled(), true);
+    await page.getByRole("button", { name: "Bölgeyi önizle", exact: true }).click();
+    await preview.waitFor();
+    assert.deepEqual(await preview.evaluate(canvas => [
+      Array.from(canvas.getContext("2d").getImageData(1, 1, 1, 1).data),
+      Array.from(canvas.getContext("2d").getImageData(100, 100, 1, 1).data),
+    ]), [[0, 0, 0, 255], [170, 35, 18, 255]]);
+  }
   const [exported] = await Promise.all([page.waitForEvent("download"), save.click()]);
   assert.equal(exported.suggestedFilename(), "aura-gorsel-kopyasi.png");
   const saved = readFileSync(await exported.path());
@@ -163,7 +179,7 @@ try {
   await page.getByLabel("Bu cihazın sohbet anahtarı").fill("");
   assert.equal(await preview.count(), 0);
   assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]);
-  console.log("PASS: verified window only, one-shot track release, no pre-send/canceled upload, explicit single PNG, cleared on key change.");
+  console.log("PASS: verified window only, one-shot track release, no pre-send/canceled upload, offline redacted PNG equals explicitly sent PNG, cleared on key change.");
 } finally {
   await browser.close();
 }

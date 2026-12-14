@@ -74,6 +74,12 @@ class Handler(SimpleHTTPRequestHandler):
             return self.send({"available": True}, "application/json", [("X-AURA-Device-Microphone", "1")])
         if self.path == "/chat/voice/transcribe":
             self.server.stt += 1
+            if self.server.live:
+                with wave.open(io.BytesIO(raw)) as recording:
+                    assert (recording.getnchannels(), recording.getsampwidth(), recording.getframerate()) == (1, 2, 16000)
+                    count = recording.getnframes()
+                    assert count * 2 + 44 == len(raw)
+                    self.server.preview_frames.append(count)
             if self.server.live and self.server.stt == 3:
                 time.sleep(1)
             text = self.server.whisper.transcribe(raw) if self.server.whisper else f"Sesli soru {self.server.stt}"
@@ -114,6 +120,7 @@ def main():
         server.n = server.stt = 0
         server.live = os.getenv("DEVICE_LIVE_TRANSCRIPT") == "1"
         server.whisper = None
+        server.preview_frames = []
         if server.live and (pin := os.getenv("DEVICE_WHISPER_PIN")):
             from aura_core.application.paired_device_transcription import LocalWhisper
 
@@ -125,6 +132,10 @@ def main():
             subprocess.run(["node", str(ROOT / "aura-ui/tests" / script)],
                            env={**os.environ, "URL": f"https://127.0.0.1:{server.server_port}"},
                            check=True, timeout=35)
+            if server.live:
+                first, final, canceled = server.preview_frames
+                assert first == canceled == 40_000 and 40_000 < final <= 240_000
+                print(f"Accepted WAV frame counts: preview={first}, full={final}, canceled preview already disclosed={canceled}")
         finally:
             server.shutdown()
             thread.join(5)
