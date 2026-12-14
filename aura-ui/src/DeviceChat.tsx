@@ -1,4 +1,4 @@
-import { filterDeviceTasks, turkishAccountSearchText as clipSearchText, type TaskView } from "./deviceTaskFilter";
+import { filterDeviceTasks, orderDeviceTasks, type TaskOrder, turkishAccountSearchText as clipSearchText, type TaskView } from "./deviceTaskFilter";
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from "react";
 import { DeviceTaskStatusGroup, type TaskStatusPayload } from "./DeviceTaskStatusGroup";
 import { DeviceSavedClipEditor } from "./DeviceSavedClipEditor";
@@ -47,7 +47,8 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
   const [taskSnapshot, setTaskSnapshot] = useState(0);
   const [taskQuery, setTaskQuery] = useState("");
   const [taskView, setTaskView] = useState<TaskView>("all");
-  const visibleTasks = tasks === null ? [] : filterDeviceTasks(tasks, taskQuery, taskView);
+  const [taskOrder, setTaskOrder] = useState<TaskOrder>("original");
+  const visibleTasks = tasks === null ? [] : orderDeviceTasks(filterDeviceTasks(tasks, taskQuery, taskView), taskOrder);
 
   const [title, setTitle] = useState("");
   const [listText, setListText] = useState("");
@@ -246,6 +247,17 @@ function PersonalTasks({ getKey, available, onInvalidKey, onAsk, allowAsk, voice
             <option value="all">Tümü</option>
             <option value="open">Açık</option>
             <option value="complete">Tamamlandı</option>
+          </select>
+        </label>
+        <label className="grid gap-1">Görev sırası
+          <select value={taskOrder} disabled={busy} onChange={event => {
+            const order = event.target.value;
+            if (order !== "original" && order !== "title-asc" && order !== "title-desc") return;
+            setTaskOrder(order); setEdit(null); setTaskSnapshot(previous => previous + 1);
+          }} className="rounded border border-cyan-900 bg-slate-950 p-2">
+            <option value="original">Mevcut sıra</option>
+            <option value="title-asc">Başlık: A–Z</option>
+            <option value="title-desc">Başlık: Z–A</option>
           </select>
         </label>
       </div>}
