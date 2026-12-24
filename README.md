@@ -10,7 +10,7 @@ AURA pairs a desktop workspace with a Python Core for conversation, speech, task
 What you’ll find here:
 
 - **Desktop and web interface.** A workspace for conversation, voice input, and reviewing task state.
-- **Local inference and speech.** The reference stack uses Ollama and Qwen3. Gemma is also being evaluated for Turkish response quality and latency; it is not the default model. Speech recognition is a separate step, handled by faster-whisper with a CPU fallback.
+- **Local inference and speech.** The reference model stack uses Ollama and Qwen3; speech recognition uses faster-whisper with a CPU fallback.
 - **Permission-checked tools.** The Core separates proposed actions from execution and routes supported tools through its authorization boundary.
 - **Scoped task memory.** The runtime can recall context for a task. Recalled text is treated as data, not permission to act.
 
