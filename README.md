@@ -1,38 +1,42 @@
-# JARVIS Architecture Specification (JAS)
+# AURA
 
-Official architecture specification and implementation repository for the JARVIS / AURA system.
+**A local-first personal assistant with explicit control over tools and permissions.**
 
-This repository contains:
+JAS (JARVIS Architecture Specification) is the architecture and version-governance reference for AURA. This repository brings that specification together with the Python Core and the React, Vite, and Electron interface.
 
-- the JAS architecture and version-governance source of truth;
-- AURA Core implementation under `core/`;
-- AURA desktop/web UI under `aura-ui/`;
-- acquisition, ADR, documentation, templates, and version-lock material;
-- deterministic release-lock artifacts.
+## What’s in the repository
 
-## Architecture
+- **Desktop and web interface.** A workspace for conversation, voice input, and reviewing task state.
+- **Local inference and speech.** The reference model stack uses Ollama and Qwen3; speech recognition uses faster-whisper with a CPU fallback.
+- **Permission-checked tools.** The Core separates proposed actions from execution and routes supported tools through its authorization boundary.
+- **Scoped task memory.** The runtime can recall context for a task. Recalled text is treated as data, not permission to act.
 
-JAS remains the architecture and version-governance authority.
+## How AURA is organized
 
-AURA Core provides the deterministic execution foundation:
+```text
+Desktop / web UI → AURA Core
+                      ├─ Local inference and speech
+                      └─ Capability registry → Permission Engine → MCP Gateway → Provider
+```
 
-`Kernel → ServiceRegistry / CapabilityRegistry / ProviderRegistry → PermissionEngine → MCP Gateway → Provider`
+The Kernel coordinates the runtime. Registries describe the available services, capabilities, and providers. The Permission Engine decides whether a requested capability may run, and the MCP Gateway is the controlled path to its provider.
 
-Provider implementations are not allowed to bypass the capability and authorization boundary.
+| Path | Purpose |
+| --- | --- |
+| [`core/`](core/) | Runtime, APIs, permissions, memory, and Python tests |
+| [`aura-ui/`](aura-ui/) | React, Vite, and Electron interface |
+| [`docs/`](docs/) · [`adr/`](adr/) | Architecture guides and design decisions |
+| [`version_lock/`](version_lock/) · [`release-manifest.final.json`](release-manifest.final.json) | Approved versions and release verification |
+| [`acquisition/`](acquisition/) | Supporting acquisition and host evidence |
 
-The local inference baseline is Ollama with the locked Qwen3 configuration defined by the JAS version-lock documents.
+## Development status
 
-## Repository layout
+AURA is under active development. The Core test suite, frontend build, and release lock verify specific aspects of the implementation. Live model, device, and deployment behavior still needs to be verified on the target environment. A passing build is not a production-readiness claim.
 
-- `core/` — AURA Core runtime, APIs, security, MCP, agent execution, tests, and release tooling.
-- `aura-ui/` — AURA React/Vite/Electron user interface.
-- `docs/` — architecture and approved-stack documentation.
-- `version_lock/` — version-lock and release-governance source material.
-- `acquisition/` — host and acquisition evidence.
-- `adr/` — architecture decision records.
-- `release-manifest.final.json` — deterministic SHA-256 release lock for the selected implementation files.
+<details>
+<summary>Technical notes: speech, memory, and experiment controls</summary>
 
-## Local STT acceleration and bounded background reflection
+### Local STT acceleration and bounded background reflection
 
 Local speech recognition uses `faster-whisper`. Runtime selection is configurable:
 
@@ -58,30 +62,28 @@ The worker examines at most 20 existing records per cycle and stores at most fiv
 
 CUDA availability and precision depend on the installed CTranslate2 build, NVIDIA driver, CUDA runtime, and hardware. Automatic mode safely selects CPU INT8 when CUDA is unavailable. Measure end-to-end latency on the target machine before deciding whether GPU acceleration is active.
 
-### STT runtime fallback
+#### STT runtime fallback
 
 If CUDA model initialization fails (including unsupported `float16` or missing runtime libraries), Core logs a safe diagnostic and retries model loading with CPU `int8`. If CUDA initializes but fails during inference or lazy segment decoding, Core retries that recording once with CPU `int8`. The retry is bounded to one CPU attempt to avoid loops. A context-adapter, episodic-memory, or invalid context-cache setting failure falls back to `AURA_STT_INITIAL_PROMPT` (or the built-in Turkish prompt) and does not prevent transcription. The API continues to hide raw exception strings and local paths from UI responses.
 
-## Bounded autonomy, experiments, and continuous listening
+### Bounded autonomy, experiments, and continuous listening
 
 The autonomy work follows the research patterns in [ReAct](https://arxiv.org/abs/2210.03629) (interleaved reasoning and observations), [Generative Agents](https://arxiv.org/abs/2304.03442) (memory/reflection/planning), [Voyager](https://arxiv.org/abs/2305.16291) (reusable skills with feedback and verification), and [SWE-agent](https://arxiv.org/abs/2405.15793) (a purpose-built, constrained agent-computer interface). These papers describe useful design patterns, not a guarantee of general intelligence.
 
-### Restricted autonomy laboratory
+#### Restricted autonomy laboratory
 
 - `POST /api/autonomy/plan/validate` validates a bounded, acyclic task graph. It does not schedule or execute the graph.
 - `POST /api/autonomy/experiment` evaluates a small pure-expression language over JSON input. It rejects imports, function calls, attributes/introspection, assignments, comprehensions, and arbitrary Python. Input, syntax-tree, depth, time, exponent, and result sizes are bounded.
 - Both endpoints require a local client. This is an experiment harness for deterministic calculations, not an OS-level sandbox for arbitrary generated programs. Do not treat it as a safe general-purpose Python execution environment.
 - The response explicitly states that no tool execution or memory mutation took place. Real capabilities must still pass the Permission Engine and MCP Gateway. Proposed plans and experimental outcomes are not automatically promoted into trusted skills or memory.
 
-### Opt-in continuous listening
+#### Opt-in continuous listening
 
 The UI now exposes an explicit `SÜREKLİ DİNLE` control. It uses browser microphone permission, local Web Audio RMS voice-activity detection, and a bounded in-memory audio ring buffer to segment speech. Speech segments are sent to the configured local Core transcription endpoint. The user can stop listening at any time; leaving the page also releases the microphone. Captured speech only fills the directive field: it does not submit or execute the directive. ENTER remains a separate explicit execution step.
 
 Microphone access is opt-in and visible, not secretly enabled on startup. Browser/device VAD thresholds vary; this is an initial local prototype, not a guarantee of studio-quality or always-correct detection. A later production hardening step should add browser-level tests for permission denial, device removal, long speech, and repeated segmentation.
 
-
-
-### Hierarchical task memory
+#### Hierarchical task memory
 
 The initial task-lifecycle integration is implemented in `core/src/aura_core/application/task_memory.py` and `core/src/aura_core/memory/hierarchical_memory.py`:
 
@@ -91,7 +93,7 @@ The initial task-lifecycle integration is implemented in `core/src/aura_core/app
 - Memory text is data, not authority; it cannot grant capabilities or modify Gateway arguments.
 - The current `ReasoningPlanner` remains deterministic and does not change its plan based on recalled memory yet. This integration preserves context for the task runtime; model-level context selection, cross-task retrieval, retention/deletion policy, and adversarial prompt-injection evaluation remain follow-up work.
 
-### Isolated Python experiment runner
+#### Isolated Python experiment runner
 
 The restricted expression evaluator remains available for deterministic calculations. A separate `POST /api/autonomy/python` endpoint can run an untrusted Python draft only when all of these conditions hold:
 
@@ -104,7 +106,7 @@ The runner uses no network, no host mounts or Docker socket mount, a read-only r
 
 Real MCP tool execution remains behind AgentExecutor → MCPGateway → Permission Engine. Sandbox execution is a separate capability authorized by the Permission Engine; it does not invoke MCP tools.
 
-### Research links
+#### Research links
 
 - ReAct — https://arxiv.org/abs/2210.03629
 - Generative Agents — https://arxiv.org/abs/2304.03442
@@ -112,12 +114,4 @@ Real MCP tool execution remains behind AgentExecutor → MCPGateway → Permissi
 - SWE-agent — https://arxiv.org/abs/2405.15793
 - OWASP Excessive Agency — https://genai.owasp.org/llmrisk/llm062025-excessive-agency/
 
-## Validation
-
-The implementation is validated by the Core Python test suite, frontend production build, and release-lock verification scripts.
-
-The release lock covers the implementation files selected by `core/scripts/generate_final_lock.py`. Generated caches, virtual environments, dependency installation directories, build output, and backup artifacts are excluded.
-
-## Status
-
-The repository contains implementation code. Real-world infrastructure/provider validation remains separate from deterministic source-level validation; live PostgreSQL/Qdrant, Ollama inference, browser/voice/vision/computer providers, and final environment-specific deployment checks must be validated on the target host before claiming full production deployment readiness.
+</details>
