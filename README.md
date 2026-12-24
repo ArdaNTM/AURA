@@ -23,8 +23,8 @@ Instead of getting only a text description, you’d see an interactive engine mo
 | Area | What we’re building | Status |
 | --- | --- | --- |
 | **Holographic-style desktop HUD** | A floating, translucent overlay for answers, object details, and visual callouts. Use a keyboard shortcut to summon it even when the main window is closed, with support for multi-monitor setups. | Prototype; the full HUD is in development |
-| **Interactive 3D** | Open a suitable 3D asset by voice or text, then inspect, rotate, and zoom it in the overlay. | Planned |
-| **Camera and gesture controls** | With opt-in camera access, use hand tracking to move, rotate, or zoom objects in the viewer. | Planned |
+| **Interactive 3D** | Open a suitable 3D asset by voice or text, then inspect, rotate, and zoom it in the overlay. | In development; not yet available |
+| **Camera and gesture controls** | With opt-in camera access, use hand tracking to move, rotate, or zoom objects in the viewer. | In development; not yet available |
 | **Screen-aware assistance** | Ask about an image, item, or region on a screen you explicitly share. A paired device could request the same assistance from an authorized desktop session. | In development; cross-device capture not yet verified |
 | **Hands-free voice** | Address AURA by name, dictate naturally, and review actions that need confirmation. Wake-word and background behavior depend on device and OS support. | Prototype; always-on wake-up is not available across devices |
 | **Desktop, iPhone, and iPad** | Use the same Core from approved devices over a private connection. An iPhone and iPad reached the hosted Core in a browser pilot while the Windows PC was off; this does not verify the same flow in the native apps. | Browser pilot passed; native end-to-end testing incomplete |
