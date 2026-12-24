@@ -21,6 +21,7 @@ from aura_core.application.event_bus_runtime import EventBusRuntime
 from aura_core.application.event_driven_orchestration import EventDrivenOrchestrationCoordinator
 from aura_core.application.capability_discovery import DynamicCapabilityDiscovery
 from aura_core.application.tasks import AgentTaskService
+from aura_core.application.meeting_chat import install_meeting_draft_policy
 from aura_core.application.task_memory import TaskMemoryCoordinator
 from aura_core.application.task_state_machine import TaskStateMachine
 from aura_core.application.autonomy_composition import compose_governed_autonomy
@@ -259,6 +260,7 @@ def build_app() -> FastAPI:
     filesystem_tools = MCPToolRegistry()
 
     http_bearer_token, http_principal_id = load_http_auth_config()
+    install_meeting_draft_policy(kernel, http_principal_id)
     approval_fingerprint_key = _load_approval_fingerprint_key()
     approval_store = None
     task_state_machine = None

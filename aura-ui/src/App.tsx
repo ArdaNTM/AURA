@@ -216,6 +216,7 @@ export default function App() {
   const [audioEnergy, setAudioEnergy] = useState(0);
   const [micEnergy, setMicEnergy] = useState(0);
   const executionRef = useRef(false);
+  const meetingRef = useRef<{ token: string; directive: string } | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
   const [assistantHistory, setAssistantHistory] = useState<Array<{role: "user" | "assistant"; content: string}>>([]);
   const activeReplyId = useRef<string | null>(null);
@@ -428,7 +429,33 @@ export default function App() {
     );
 
     try {
-      let generated = await generateTaskPlan(text);
+      const waiting = meetingRef.current;
+      let generated = await generateTaskPlan(text, waiting?.token);
+      if (generated.meeting) {
+        const meeting = generated.meeting;
+        const originalDirective = waiting?.directive ?? text;
+        meetingRef.current = meeting.continuation
+          ? { token: meeting.continuation, directive: originalDirective }
+          : null;
+        setPlan([]);
+        setTaskId(null);
+        setResearchOutput(null);
+        setChatHistory((current) => [...current, {
+          id: makeId(),
+          role: "assistant" as const,
+          content: meeting.reply,
+          source: "AURA Core · yerel toplantı akışı",
+          meetingDraft: meeting.draft ?? undefined,
+          meetingGoals: meeting.goals.map(goal => ({
+            ...goal,
+            source: Array.from(originalDirective).slice(goal.start, goal.end).join(""),
+          })),
+        }].slice(-40));
+        setSessionState("idle");
+        setSystemState("idle");
+        setTaskState(meeting.continuation ? "TARİH BEKLENİYOR" : "HAZIR");
+        return;
+      }
       let projection: { target: string; model: VisualizationModelId } | null = null;
 
       if (generated.resource_scope === "local-discovery" && generated.steps.length === 0) {

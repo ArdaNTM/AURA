@@ -26,9 +26,23 @@ export interface TaskRequest {
   steps: TaskStep[];
 }
 
+export interface MeetingGoal {
+  id: "sum" | "date" | "draft";
+  start: number;
+  end: number;
+  status: "complete" | "waiting" | "blocked";
+}
+
 export interface GeneratedPlan {
   resource_scope: string;
   steps: TaskStep[];
+  meeting?: {
+    reply: string;
+    continuation: string | null;
+    draft: string | null;
+    goals: MeetingGoal[];
+    sent: false;
+  };
 }
 
 export interface TaskStepResult {
@@ -159,6 +173,7 @@ export function getUIContract(): Promise<UIContractResponse> {
 
 export function generateTaskPlan(
   directive: string,
+  meetingContinuation?: string,
 ): Promise<GeneratedPlan> {
   return request<GeneratedPlan>(
     "/api/tasks/plan",
@@ -166,6 +181,7 @@ export function generateTaskPlan(
       method: "POST",
       body: JSON.stringify({
         directive,
+        meeting_continuation: meetingContinuation,
       }),
     },
   );

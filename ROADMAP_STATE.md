@@ -11,7 +11,7 @@
 2. **Değişiklikten sonra:** Aynı görevde durumu, kullanıcıya görünür sonucu, kanıtı (gerekirse PR/commit veya aday sonucu) ve kalan adımı güncelle. İlerleme varsa önceki ve güncel **tahmini** puanı ve nedenini yaz. Sırf iş yapıldığı için puan artırma.
 3. **Kapatırken:** Tamamlanma koşulu sağlandıysa `COMPLETED` yaz ve kutuyu işaretle. Kod hazır ama kabul edilmediyse `IMPLEMENTED` ya da `VERIFIED` kullan. Aşama hedefini ölçülmüş puan olarak sunma.
 
-**Aktif görev:** `AURA-001` (sırada; tamamlanmadı).
+**Aktif görev:** `AURA-001` (`VERIFIED`: Aşama 1 toplantı senaryosu; PR kapısı bekleniyor).
 
 ## Friday çalışma ve iletişim talimatı
 
@@ -32,6 +32,15 @@
 - Kullanıcı tarihi verdiğinde hesabı tekrarlamadan, Permission Engine onayına tabi düzenlenebilir davet taslağı üret. Hiçbir şeyi kendiliğinden gönderme.
 - Uçtan uca `pytest` kabulünü ekle ve çalıştır. Yeşil geçince PR aç. **Aşama 1 PR’ı kapanana kadar Aşama 2’ye geçme.** Sonraki sıra: çok parçalı Türkçe ve kaynaklı araştırma; Windows HUD/iPad/iPhone ve bağlantı kurtarma; izinli eller serbest ses ve cihaz bağlantısı; 3B ve izinli el hareketi; nihai kabul. Apple Watch beklemede.
 
+**Aşama 1 kabul kaydı**
+
+- [x] Sohbet, AURA Decimal ile 42 dakikayı hesaplıyor ve yalnız tarihi soruyor.
+- [x] Tarih yanıtı, aynı sohbetteki doğrulanmış toplamı tekrar hesaplamadan kullanıyor.
+- [x] Permission Engine izin verirse düzenlenebilir, gönderilmemiş taslak oluşuyor. İzin yoksa taslak oluşmuyor.
+- [x] İki HTTP uçtan uca pytest senaryosu ve masaüstü frontend derlemesi geçti.
+
+Genel AURA-001 kutusu açık: kapsamı bu dar toplantı akışından geniştir. Fiziksel cihaz, canlı model, genel amaçlı planlama ve üretim kabulü yapılmadı; tahmini puan değiştirilmedi. Aşama 2, Aşama 1 PR’ı kapanana kadar bekler.
+
 ### Proje Durumu İncelemesi’nin çalışma talimatı
 
 Sen AURA (github.com/ArdaNTM/AURA) projesinin teknik mimarısın. Otonom ajan Friday (Dot) yalnızca bir teknik engele takıldığında veya mimari karar gerektiğinde sana mesaj atacak.
@@ -43,7 +52,7 @@ Sen AURA (github.com/ArdaNTM/AURA) projesinin teknik mimarısın. Otonom ajan Fr
 
 ### Kullanıcı Test Listesi
 
-- Henüz bu aşama için kullanıcıya iletilmesi gereken bir cihaz testi yok.
+- Windows (ayrı aday kurulduğunda): Normal sohbetten 18 ve 24 dakika isteğini gönder; aynı sohbette tarihi yaz, taslağı düzenle ve hiçbir şeyin gönderilmediğini gözle. Bu kontrol derleme ve HTTP kabulünden ayrıdır.
 
 ## 1. Projenin amacı
 

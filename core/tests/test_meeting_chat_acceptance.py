@@ -1,0 +1,102 @@
+"""Stage 1: the desktop's authenticated chat planning request end to end."""
+import socket
+
+from fastapi.testclient import TestClient
+import pytest
+
+from aura_core.application.api import create_api
+from aura_core.application.meeting_chat import install_meeting_draft_policy
+from aura_core.config.runtime import RuntimeConfig
+from aura_core.config.kernel import KernelConfig
+from aura_core.kernel.permissions import AuthorizationDecision
+from aura_core.kernel.runtime import AuraKernel
+from aura_core.quantitative_component import decimal_engine
+
+_MESSAGE = "18 ve 24 dakikayı topla, toplantının tarihini sor ve davet taslağı hazırla"
+_HEADERS = {"Authorization": "Bearer " + "t" * 40}
+
+
+@pytest.fixture
+def client(monkeypatch):
+    def forbidden(*args, **kwargs):
+        pytest.fail("The offline draft cannot make network, inference, or MCP calls")
+
+    monkeypatch.setenv("AURA_MODEL", "unused")
+    monkeypatch.setenv("AURA_RUNTIME", "mock")
+    kernel = AuraKernel(KernelConfig.from_environment())
+    kernel.bootstrap()
+    install_meeting_draft_policy(kernel, "local_owner")
+    app = create_api(config=RuntimeConfig(runtime="mock", model="unused"))
+    app.state.permission_engine = kernel.permission_engine
+    app.state.http_bearer_token = "t" * 40
+    app.state.http_principal_id = "local_owner"
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setattr(app.state.directive_planner, "plan", forbidden)
+    return TestClient(app), app
+
+
+def test_single_chat_calculates_once_then_drafts_under_permission(client, monkeypatch):
+    api, app = client
+    calls = []
+    calculate = decimal_engine.calculate_decimal
+
+    def counted(left, operation, right):
+        calls.append((left, operation, right))
+        return calculate(left, operation, right)
+
+    monkeypatch.setattr(decimal_engine, "calculate_decimal", counted)
+    first = api.post("/api/tasks/plan", headers=_HEADERS, json={"directive": _MESSAGE})
+    assert first.status_code == 200, first.text
+    plan = first.json()
+    assert plan["steps"] == []
+    meeting = plan["meeting"]
+    assert meeting["reply"] == "Toplam 42 dakika. Toplantı hangi tarihte?"
+    assert meeting["draft"] is None
+    assert [g["status"] for g in meeting["goals"]] == ["complete", "waiting", "blocked"]
+    assert [_MESSAGE[g["start"]:g["end"]] for g in meeting["goals"]] == [
+        "18 ve 24 dakikayı topla", "toplantının tarihini sor", "davet taslağı hazırla",
+    ]
+    assert len(calls) == 1
+    assert not app.state.permission_engine.audit_records()
+
+    body = {"directive": "27.12.2026", "meeting_continuation": meeting["continuation"]}
+    assert api.post("/api/tasks/plan", json=body).status_code == 401
+    app.state.http_principal_id = "another_owner"
+    assert api.post("/api/tasks/plan", headers=_HEADERS, json=body).json()["meeting"]["draft"] is None
+    app.state.http_principal_id = "local_owner"
+    ambiguous = api.post("/api/tasks/plan", headers=_HEADERS, json={**body, "directive": "31.02.2027"}).json()
+    assert ambiguous["meeting"]["continuation"] == meeting["continuation"]
+    assert ambiguous["meeting"]["draft"] is None
+
+    follow = api.post("/api/tasks/plan", headers=_HEADERS, json=body)
+    assert follow.status_code == 200, follow.text
+    result = follow.json()
+    assert result["steps"] == []
+    draft = result["meeting"]
+    assert "Tarih: 27.12.2026" in draft["draft"]
+    assert "Süre: 42 dakika" in draft["draft"]
+    assert draft["sent"] is False
+    assert [g["status"] for g in draft["goals"]] == ["complete"] * 3
+    assert len(calls) == 1
+    record, = app.state.permission_engine.audit_records()
+    assert record.decision.decision is AuthorizationDecision.ALLOW
+    assert record.request.capability_id == "meeting.invitation.draft"
+    assert api.post("/api/tasks/plan", headers=_HEADERS, json=body).json()["meeting"]["draft"] is None
+
+
+def test_revoked_permission_blocks_draft_and_no_fallback_runs(client):
+    api, app = client
+    first = api.post("/api/tasks/plan", headers=_HEADERS,
+        json={"directive": "Lütfen 11 ile 7 dakikayı hesapla; toplantı tarihini sor ve bir davet taslağı oluştur."})
+    assert first.status_code == 200, first.text
+    assert "18 dakika" in first.json()["meeting"]["reply"]
+    token = first.json()["meeting"]["continuation"]
+    app.state.permission_engine.revoke_policy("local-chat-meeting-draft")
+    last = api.post("/api/tasks/plan", headers=_HEADERS,
+        json={"directive": "2026-12-27", "meeting_continuation": token}).json()
+    assert last["steps"] == []
+    assert last["meeting"]["sent"] is False
+    assert last["meeting"]["draft"] is None
+    assert "izin yok" in last["meeting"]["reply"]
+    record, = app.state.permission_engine.audit_records()
+    assert record.decision.decision is AuthorizationDecision.DENY

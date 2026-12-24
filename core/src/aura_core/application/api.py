@@ -71,6 +71,7 @@ from aura_core.application.self_tool_synthesis import CandidateToolValidator, To
 from aura_core.application.predictive_prefetch import PredictivePrefetchPlanner
 from aura_core.application.predictive_simulation import PredictiveSimulator
 from aura_core.application.system_telemetry import SystemTelemetry
+from aura_core.application.meeting_chat import MeetingChat, MeetingTurn
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
@@ -305,11 +306,13 @@ class DirectivePlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     directive: str = Field(min_length=1, max_length=4000)
+    meeting_continuation: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
 class DirectivePlanResponse(BaseModel):
     resource_scope: str
     steps: list[TaskStepPayload]
+    meeting: MeetingTurn | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AssistantHistoryMessage(BaseModel):
@@ -587,6 +590,7 @@ def create_api(
 
     app.state.capability_discovery = None
     app.state.directive_planner = DirectivePlanner()
+    app.state.meeting_chat = MeetingChat()
     app.state.chat_memory = ChatMemory(
         SemanticMemoryStore(
             embeddings=OllamaEmbeddingProvider(
@@ -2387,6 +2391,13 @@ def create_api(
         request: DirectivePlanRequest,
         principal_id: str = Depends(authenticated_principal),
     ) -> DirectivePlanResponse:
+        meeting = app.state.meeting_chat.turn(
+            request.directive, principal_id, request.meeting_continuation,
+            getattr(app.state, "permission_engine", None),
+        )
+        if meeting is not None:
+            return DirectivePlanResponse(resource_scope="local-meeting-chat", steps=[], meeting=meeting)
+
         # Explicit discovery never reaches the probabilistic tool selector.
         # This is metadata-only planning; the actual outbound GET later
         # requires the separately authenticated, Gateway-governed endpoint.
