@@ -4,7 +4,7 @@
 
 AURA pairs a desktop workspace with a Python Core for conversation, speech, task memory, and permission-checked tools. The goal is to make the assistant available where you’re already working: in a lightweight desktop overlay, through voice, or on another device you’ve paired.
 
-[Overview](#overview) · [Product direction](#product-direction) · [Architecture](#architecture) · [Repository map](#repository-map) · [Development status](#development-status)
+[Overview](#overview) · [Features in development](#features-in-development) · [Architecture](#architecture) · [Repository map](#repository-map) · [Development status](#development-status)
 
 ## Overview
 What you’ll find here:
@@ -14,7 +14,7 @@ What you’ll find here:
 - **Permission-checked tools.** The Core separates proposed actions from execution and routes supported tools through its authorization boundary.
 - **Scoped task memory.** The runtime can recall context for a task. Recalled text is treated as data, not permission to act.
 
-## Product direction
+## Features in development
 
 > “AURA, show me a Porsche 911 engine in 3D.”
 
@@ -22,13 +22,16 @@ Instead of getting only a text description, you’d see an interactive engine mo
 
 | Area | What we’re building | Status |
 | --- | --- | --- |
-| **Holographic-style desktop HUD** | A floating, translucent overlay that can show answers, object details, and visual callouts without taking over your desktop. | In development |
+| **Holographic-style desktop HUD** | A floating, translucent overlay for answers, object details, and visual callouts. Use a keyboard shortcut to summon it even when the main window is closed, with support for multi-monitor setups. | Prototype; the full HUD is in development |
 | **Interactive 3D** | Open a suitable 3D asset by voice or text, then inspect, rotate, and zoom it in the overlay. | Planned |
 | **Camera and gesture controls** | With opt-in camera access, use hand tracking to move, rotate, or zoom objects in the viewer. | Planned |
 | **Screen-aware assistance** | Ask about an image, item, or region on a screen you explicitly share. A paired device could request the same assistance from an authorized desktop session. | In development; cross-device capture not yet verified |
 | **Hands-free voice** | Address AURA by name, dictate naturally, and review actions that need confirmation. Wake-word and background behavior depend on device and OS support. | Prototype; always-on wake-up is not available across devices |
-| **Desktop, iPhone, and iPad** | Use the same Core from approved devices over a private connection, without exposing the Core to the public internet. | Windows and mobile prototypes; native release and device acceptance incomplete |
-| **Turkish language and multi-step tasks** | Improve natural instruction following, validate calculations when possible, and distinguish suggestions from completed work. | In active testing |
+| **Desktop, iPhone, and iPad** | Use the same Core from approved devices over a private connection. An iPhone and iPad reached the hosted Core in a browser pilot while the Windows PC was off; this does not verify the same flow in the native apps. | Browser pilot passed; native end-to-end testing incomplete |
+| **Turkish language quality** | Improve Turkish instruction following and verify calculations when possible. | In active testing |
+| **Source-backed research** | Compare information from multiple sources and produce a brief that links conclusions to their supporting evidence and calls out disagreements. | In development |
+| **Multi-step task planning** | Work on independent preparation steps while a missing prerequisite is resolved. Ask a focused question or request permission only where needed; restricted actions still wait for approval. | In development |
+| **Apple Watch** | Explore a watch companion for short requests and replies. | On hold; not tested |
 
 Camera, microphone, and screen access are separate permissions. Turning one on does not authorize the others, and a voice or gesture input does not bypass permission checks for tool actions.
 
