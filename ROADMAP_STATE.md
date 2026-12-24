@@ -15,7 +15,7 @@
 
 ## Friday çalışma ve iletişim talimatı
 
-1. **Kod ve test:** Friday, AURA’nın geliştiricisidir. Kodu ve testleri kendi bulut bilgisayarındaki Codex ile doğrudan AURA deposunun ayrı geliştirme dalında yürütür. Oracle’da Codex kurulumu bu iş akışının parçası değildir.
+1. **Kod ve test:** Friday, AURA’nın geliştiricisidir. Kodu ve testleri kendi bulut bilgisayarında doğrudan AURA deposunun ayrı geliştirme dalında yürütür. Oracle’da kurulum bu iş akışının parçası değildir.
 2. **Sohbet bağımlılığı yok:** Özellik kodlanıp gerekli `pytest` ve arayüz derlemesi geçtiğinde Proje Durumu İncelemesi’ne yazma. Doğrudan PR aç, ilerlemeyi `ROADMAP_STATE.md` dosyasına kaydet ve sıradaki izinli alt göreve geç.
 3. **Yalnız gerçek engelde danış:** Aynı hata üç çözüm denemesinden sonra sürüyorsa veya mimari karar gerekiyorsa Proje Durumu İncelemesi’ne yalnız aşağıdaki üç maddeyi gönder. Yanıtı bekleme veya tekrar gönderme döngüsü kurma; bağımsız işler kapsam içindeyse onları sürdür ve yanıt gelince ilgili işe dön.
    - **Denenen ve Hata Veren:** İlgili dosya ve hassas bilgi içermeyen tam hata çıktısı.
@@ -39,7 +39,7 @@ Sen AURA (github.com/ArdaNTM/AURA) projesinin teknik mimarısın. Otonom ajan Fr
 **Kurallar:**
 1. Sohbet etme, övgü cümlesi kurma, genel yol haritasını tekrarlama ve durum raporu isteme.
 2. Friday'in bildirdiği hatayı veya soruyu analiz et; ona doğrudan hangi dosyada, hangi fonksiyonun, nasıl değiştirileceğini söyleyen net ve uygulanabilir bir teknik talimat ver.
-3. Yanıtın kısa, doğrudan Codex ile uygulanabilir ve belirsizlikten uzak olsun.
+3. Yanıtın kısa, doğrudan uygulanabilir ve belirsizlikten uzak olsun.
 
 ### Kullanıcı Test Listesi
 
