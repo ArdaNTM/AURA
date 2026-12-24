@@ -4,22 +4,60 @@
 
 JAS (JARVIS Architecture Specification) is the architecture and version-governance reference for AURA. This repository brings that specification together with the Python Core and the React, Vite, and Electron interface.
 
-## What’s in the repository
+[Overview](#overview) · [Architecture](#architecture) · [Repository map](#repository-map) · [Development status](#development-status)
+
+## Overview
+What you’ll find here:
 
 - **Desktop and web interface.** A workspace for conversation, voice input, and reviewing task state.
 - **Local inference and speech.** The reference model stack uses Ollama and Qwen3; speech recognition uses faster-whisper with a CPU fallback.
 - **Permission-checked tools.** The Core separates proposed actions from execution and routes supported tools through its authorization boundary.
 - **Scoped task memory.** The runtime can recall context for a task. Recalled text is treated as data, not permission to act.
 
-## How AURA is organized
+## Architecture
 
-```text
-Desktop / web UI → AURA Core
-                      ├─ Local inference and speech
-                      └─ Capability registry → Permission Engine → MCP Gateway → Provider
+One interface, two distinct paths: a conversational path for inference and speech, and a permission-checked path for tool actions.
+
+```mermaid
+flowchart LR
+    UI["AURA desktop and web"] --> API["Core API"]
+    API --> K["Kernel"]
+    K --> L["Local inference and speech"]
+    K --> R["Service and capability registries"]
+    K <--> M["Scoped task memory"]
+    R --> P{"Permission Engine"}
+    P -->|Allowed| G["MCP Gateway"]
+    P -->|Denied| D["No provider call"]
+    G --> T["Authorized provider"]
 ```
 
-The Kernel coordinates the runtime. Registries describe the available services, capabilities, and providers. The Permission Engine decides whether a requested capability may run, and the MCP Gateway is the controlled path to its provider.
+### What happens when AURA proposes a tool action?
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant C as AURA Core
+    participant P as Permission Engine
+    participant G as MCP Gateway
+    participant T as Provider
+    U->>C: Submit a request
+    C->>P: Check the proposed capability and scope
+    alt Authorized
+        P-->>C: Allow
+        C->>G: Dispatch the permitted action
+        G->>T: Invoke the provider
+        T-->>G: Return the result
+        G-->>C: Return the outcome
+        C-->>U: Show the outcome
+    else Not authorized
+        P-->>C: Deny
+        C-->>U: Show that the action was not run
+    end
+```
+
+An assistant response or a recalled note does not grant authority. The tool path runs only after an authorization decision.
+
+## Repository map
 
 | Path | Purpose |
 | --- | --- |
