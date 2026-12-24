@@ -37,4 +37,4 @@ $env:AURA_LEARNING_MAX_ITERATIONS = "4"
 $env:AURA_LEARNING_MAX_RUNTIME_SECONDS = "180"
 
 Write-Host "AURA learning environment loaded."
-$env:AURA_EVENT_STREAM_TOKEN = "aura-dev-event-stream-token-7f3c9a2e6b1d4f8c0e5a9b7d3c1f6e2a"
+# The caller supplies the event stream credential, or start-local.ps1 generates one for this process.
