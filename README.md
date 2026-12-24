@@ -1,10 +1,10 @@
 # AURA
 
-**A local-first personal assistant with explicit control over tools and permissions.**
+**A local-first personal assistant that can talk, show, and act within the permissions you grant.**
 
-JAS (JARVIS Architecture Specification) is the architecture and version-governance reference for AURA. This repository brings that specification together with the Python Core and the React, Vite, and Electron interface.
+AURA pairs a desktop workspace with a Python Core for conversation, speech, task memory, and permission-checked tools. The goal is to make the assistant available where you’re already working: in a lightweight desktop overlay, through voice, or on another device you’ve paired.
 
-[Overview](#overview) · [Architecture](#architecture) · [Repository map](#repository-map) · [Development status](#development-status)
+[Overview](#overview) · [Product direction](#product-direction) · [Architecture](#architecture) · [Repository map](#repository-map) · [Development status](#development-status)
 
 ## Overview
 What you’ll find here:
@@ -13,6 +13,24 @@ What you’ll find here:
 - **Local inference and speech.** The reference model stack uses Ollama and Qwen3; speech recognition uses faster-whisper with a CPU fallback.
 - **Permission-checked tools.** The Core separates proposed actions from execution and routes supported tools through its authorization boundary.
 - **Scoped task memory.** The runtime can recall context for a task. Recalled text is treated as data, not permission to act.
+
+## Product direction
+
+> “AURA, show me a Porsche 911 engine in 3D.”
+
+Instead of getting only a text description, you’d see an interactive engine model in a transparent desktop panel. You could ask AURA to turn it around or, with the camera explicitly enabled, rotate it with a hand gesture. This is a target workflow, not a feature available in the current build.
+
+| Area | What we’re building | Status |
+| --- | --- | --- |
+| **Holographic-style desktop HUD** | A floating, translucent overlay that can show answers, object details, and visual callouts without taking over your desktop. | In development |
+| **Interactive 3D** | Open a suitable 3D asset by voice or text, then inspect, rotate, and zoom it in the overlay. | Planned |
+| **Camera and gesture controls** | With opt-in camera access, use hand tracking to move, rotate, or zoom objects in the viewer. | Planned |
+| **Screen-aware assistance** | Ask about an image, item, or region on a screen you explicitly share. A paired device could request the same assistance from an authorized desktop session. | In development; cross-device capture not yet verified |
+| **Hands-free voice** | Address AURA by name, dictate naturally, and review actions that need confirmation. Wake-word and background behavior depend on device and OS support. | Prototype; always-on wake-up is not available across devices |
+| **Desktop, iPhone, and iPad** | Use the same Core from approved devices over a private connection, without exposing the Core to the public internet. | Windows and mobile prototypes; native release and device acceptance incomplete |
+| **Turkish language and multi-step tasks** | Improve natural instruction following, validate calculations when possible, and distinguish suggestions from completed work. | In active testing |
+
+Camera, microphone, and screen access are separate permissions. Turning one on does not authorize the others, and a voice or gesture input does not bypass permission checks for tool actions.
 
 ## Architecture
 
@@ -66,6 +84,7 @@ An assistant response or a recalled note does not grant authority. The tool path
 | [`docs/`](docs/) · [`adr/`](adr/) | Architecture guides and design decisions |
 | [`version_lock/`](version_lock/) · [`release-manifest.final.json`](release-manifest.final.json) | Approved versions and release verification |
 | [`acquisition/`](acquisition/) | Supporting acquisition and host evidence |
+| [`components/aura-decimal/`](components/aura-decimal/) | Standalone MIT-licensed decimal arithmetic module; the license applies only to that component |
 
 ## Development status
 
