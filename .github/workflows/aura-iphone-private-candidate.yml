@@ -62,7 +62,7 @@ jobs:
           for key in NSCameraUsageDescription NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
             test -n "$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist")"
           done
-          xcrun lipo -verify_arch arm64 "$app/AURA"
+          xcrun lipo "$app/AURA" -verify_arch arm64
           cp -R "$app" "$tmp/Payload/"
           (cd "$tmp" && zip -q -r AURA.ipa Payload && unzip -tq AURA.ipa)
           cat > "$tmp/recipient.pem" <<'CERT'
