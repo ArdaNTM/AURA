@@ -228,7 +228,11 @@ function assemble(root: RecordValue, meshes: LocalGlbPart[][]): LocalGlbPart | n
   return { label: "Birleşik sahne", totalTriangles, points };
 }
 
-export function projectLocalPart(part: LocalGlbPart, yawDegrees: number, pitchDegrees: number): string {
+type Pixel = readonly [number, number];
+export function projectLocalPoints(part: LocalGlbPart, yawDegrees: number, pitchDegrees: number, zoom = 1): Pixel[] {
+  if (![yawDegrees, pitchDegrees, zoom].every(Number.isFinite) || zoom < 0.5 || zoom > 2.5) {
+    throw new Error("GLB görünümü izinli açı veya yakınlık sınırının dışında.");
+  }
   const yaw = Math.PI / 180 * yawDegrees;
   const pitch = Math.PI / 180 * pitchDegrees;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -238,13 +242,37 @@ export function projectLocalPart(part: LocalGlbPart, yawDegrees: number, pitchDe
     max[i] = Math.max(max[i], point[i]);
   }
   const center = min.map((v, i) => (v + max[i]) * 0.5);
-  const scale = 110 / (Math.hypot(...max.map((v, i) => v - min[i])) || 1);
-  const coords = part.points.map(point => {
+  const scale = 110 * zoom / (Math.hypot(...max.map((v, i) => v - min[i])) || 1);
+  return part.points.map(point => {
     const [x, y, z] = point.map((v, i) => (v - center[i]) * scale);
     const rest = -x * sy + z * cy;
-    return (160 + x * cy + z * sy).toFixed(2) + " " + (100 - y * cp + rest * sp).toFixed(2);
+    return [Number((160 + x * cy + z * sy).toFixed(2)), Number((100 - y * cp + rest * sp).toFixed(2))];
   });
+}
+export function localMeshPath(points: readonly Pixel[]): string {
+  const coords = points.map(([x, y]) => x.toFixed(2) + " " + y.toFixed(2));
   const commands: string[] = [];
   for (let i = 0; i < coords.length; i += 3) commands.push("M" + coords[i] + "L" + coords[i + 1] + "L" + coords[i + 2] + "Z");
   return commands.join("");
+}
+
+
+export function projectLocalPart(part: LocalGlbPart, yaw: number, pitch: number, zoom = 1): string {
+  return localMeshPath(projectLocalPoints(part, yaw, pitch, zoom));
+}
+
+/** The union of visible projected triangles, never OS or pointer coordinates. */
+export function hitsLocalMesh(points: readonly Pixel[], u: number, v: number): boolean {
+  if (!Number.isFinite(u) || !Number.isFinite(v) || u < 0 || u > 1 || v < 0 || v > 1) return false;
+  const point: Pixel = [320 * u, 200 * v];
+  const side = (a: Pixel, b: Pixel, c: Pixel) =>
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  for (let i = 0; i + 2 < points.length; i += 3) {
+    const [a, b, c] = [points[i], points[i + 1], points[i + 2]];
+    const area = side(a, b, c);
+    if (Math.abs(area) < 0.0001) continue;
+    const sign = Math.sign(area);
+    if (side(a, b, point) * sign >= 0 && side(b, c, point) * sign >= 0 && side(c, a, point) * sign >= 0) return true;
+  }
+  return false;
 }

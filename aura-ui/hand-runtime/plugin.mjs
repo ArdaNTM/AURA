@@ -1,6 +1,6 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { runtime, models, readVerifiedAsset } from "../../scripts/check_offline_hand_wasm.mjs";
+import { readHandPins, readVerifiedAsset } from "./verified-assets.mjs";
 
 export const PREFIX = "/_aura/local-hand-runtime/";
 export const WORKER_CSP = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'none'";
@@ -15,16 +15,29 @@ const HEADERS = {
   "Referrer-Policy": "no-referrer",
 };
 
-export function handRuntimeMiddleware(uiPort, assetDir) {
+const REPO_ASSETS = {
+  pins: new URL("../../scripts/offline-hand-asset-pins.json", import.meta.url),
+  geometry: new URL("../src/spatial/handRgbGeometry.mjs", import.meta.url),
+};
+const INSTALLED_ASSETS = {
+  pins: new URL("./offline-hand-asset-pins.json", import.meta.url),
+  geometry: new URL("./handRgbGeometry.mjs", import.meta.url),
+};
+
+export function handRuntimeMiddleware(uiPort, assetDir, { installed = false } = {}) {
   const host = `127.0.0.1:${uiPort}`;
   let assets;
   if (typeof assetDir === "string" && path.isAbsolute(assetDir) && !/^[\\/]{2}/.test(assetDir)) {
     try {
-      if (!lstatSync(assetDir).isDirectory()) throw new Error("Unusable local asset directory");
+      if (!lstatSync(assetDir).isDirectory() || path.relative(path.resolve(assetDir), realpathSync(assetDir)) !== "") {
+        throw new Error("Unusable local asset directory");
+      }
+      const paths = installed ? INSTALLED_ASSETS : REPO_ASSETS;
+      const { runtime, models } = readHandPins(paths.pins);
       const loaded = new Map([
         ["bootstrap.mjs", [JS, readFileSync(new URL("./worker.mjs", import.meta.url))]],
         ["scene-worker.mjs", [JS, readFileSync(new URL("./scene-worker.mjs", import.meta.url))]],
-        ["handRgbGeometry.mjs", [JS, readFileSync(new URL("../src/spatial/handRgbGeometry.mjs", import.meta.url))]],
+        ["handRgbGeometry.mjs", [JS, readFileSync(paths.geometry)]],
         ["ort.wasm.min.mjs", [JS, readVerifiedAsset(assetDir, runtime.module)]],
         ["ort-wasm-simd-threaded.mjs", [JS, readVerifiedAsset(assetDir, runtime.glue)]],
         ["engine.wasm", ["application/wasm", readVerifiedAsset(assetDir, runtime.wasm)]],
@@ -53,9 +66,9 @@ export function handRuntimeMiddleware(uiPort, assetDir) {
   };
 }
 
-export function auraLocalHandRuntime(uiPort, assetDir) {
+export function auraLocalHandRuntime(uiPort, assetDir, options) {
   function configure(server) {
-    server.middlewares.use(handRuntimeMiddleware(uiPort, assetDir));
+    server.middlewares.use(handRuntimeMiddleware(uiPort, assetDir, options));
   }
   return { name: "aura-local-hand-runtime", configureServer: configure, configurePreviewServer: configure };
 }

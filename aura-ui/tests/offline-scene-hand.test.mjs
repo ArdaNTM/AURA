@@ -44,3 +44,23 @@ test("slow inference is discarded and scene tracking is reset before a fresh res
   assert.equal(await session.submit(frame(),90),true);
   assert.deepEqual(output,[0,1]);
 });
+
+test("while the detector stalls, the deadline releases tracking and discards the eventual old frame", async () => {
+  let complete;
+  let lost;
+  const reportedLoss = new Promise(resolve => { lost = resolve; });
+  const result = [];
+  const s = createOfflineSceneHandSession({ allowed: () => true,
+    detect: async () => new Promise(resolve => { complete = resolve; }),
+    publish: hands => { result.push(hands.length); if (!hands.length) lost(); } });
+  assert.equal(s.start(), true);
+  const old = frame();
+  const submission = s.submit(old, 0);
+  await reportedLoss;
+  assert.deepEqual(result, [0]);
+  complete(message(hand()));
+  assert.equal(await submission, false);
+  assert.equal(old.closed, 1);
+  assert.deepEqual(result, [0]);
+  s.stop();
+});

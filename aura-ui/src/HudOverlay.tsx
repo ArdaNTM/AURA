@@ -6,6 +6,8 @@ import DynamicHologram3D, { type VisualizationModelId } from "./components/Dynam
 import { classifyCreativeScene } from "./components/creativeScenes";
 import HudGameStudio from "./components/HudGameStudio";
 import LocalWindowPreview from "./components/LocalWindowPreview";
+import LocalGlbPreview from "./components/LocalGlbPreview";
+import ParametricObjectPreview from "./components/ParametricObjectPreview";
 import { getContinuousEvolutionStatus, setContinuousEvolution,
   type ContinuousEvolutionStatus } from "./api/client";
 import "./hud.css";
@@ -89,7 +91,7 @@ export default function HudOverlay() {
   const [connected, setConnected] = useState(false);
   const [topic, setTopic] = useState("Porsche 911");
   const [question, setQuestion] = useState("Ekranda hangi nesneler var?");
-  const [showFrame, setShowFrame] = useState(false);
+  const [showLocalPreview, setShowLocalPreview] = useState<"frame" | "glb" | "prototype" | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState("");
   const [continuous, setContinuous] = useState<ContinuousEvolutionStatus | null>(null);
@@ -120,7 +122,7 @@ export default function HudOverlay() {
   }, []);
 
   useEffect(() => {
-    if (!scene?.interactive || !scene.primary) setShowFrame(false);
+    if (!scene?.interactive || !scene.primary) setShowLocalPreview(null);
   }, [scene?.interactive, scene?.primary]);
 
   const toggleContinuous = async () => {
@@ -348,10 +350,21 @@ export default function HudOverlay() {
       <button onClick={() => void publishVisualization(topic, "game")}>GAME STUDIO</button>
       <small>Görsel araması yalnızca açık isteğinizle Wikimedia Commons'a gider.</small>
       <button onClick={() => void showBriefing()}>GÜNÜN PLANI / KRİTİK UYARILAR</button>
-      <button type="button" aria-expanded={showFrame} onClick={() => setShowFrame(show => !show)}>
-        {showFrame ? "Seçili kareyi kapat" : "Ekran veya pencere seç · OCR konumu"}
+      <button type="button" aria-expanded={showLocalPreview === "glb"}
+        onClick={() => setShowLocalPreview(tab => tab === "glb" ? null : "glb")}>
+        {showLocalPreview === "glb" ? "Yerel modeli kapat" : "Kendi 3B modelini aç (.glb)"}
       </button>
-      {showFrame && <div className="hud-measured-preview"><LocalWindowPreview /></div>}
+      {showLocalPreview === "glb" && <div className="hud-measured-preview"><LocalGlbPreview /></div>}
+      <button type="button" aria-expanded={showLocalPreview === "prototype"}
+        onClick={() => setShowLocalPreview(tab => tab === "prototype" ? null : "prototype")}>
+        {showLocalPreview === "prototype" ? "Parametrik modeli kapat" : "Türkçe komutla 3B model oluştur"}
+      </button>
+      {showLocalPreview === "prototype" && <div className="hud-measured-preview"><ParametricObjectPreview /></div>}
+      <button type="button" aria-expanded={showLocalPreview === "frame"}
+        onClick={() => setShowLocalPreview(tab => tab === "frame" ? null : "frame")}>
+        {showLocalPreview === "frame" ? "Seçili kareyi kapat" : "Ekran veya pencere seç · OCR konumu"}
+      </button>
+      {showLocalPreview === "frame" && <div className="hud-measured-preview"><LocalWindowPreview /></div>}
       <small>Konum kutusu yalnız seçtiğin karede, yerel OCR ölçümüyle gösterilir. Model tahminleri kutuya dönüştürülmez.</small>
       <label>SCREENREAD QUESTION <input maxLength={400} value={question}
         onChange={e => setQuestion(e.target.value)} /></label>

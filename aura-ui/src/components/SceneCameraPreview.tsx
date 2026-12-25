@@ -5,13 +5,16 @@ import { useEffect, useRef, useState } from "react";
 import { openLocalHandInference } from "../spatial/localHandInference";
 import { createOfflineSceneHandSession } from "../spatial/offlineSceneHandSession";
 import { createLiveSceneGrab, createLiveSceneZoom, sampleGestureFrame, type LocalRgbFrame } from "../spatial/liveSceneHand";
+import { safeSceneGesture, safeSceneZoom } from "../spatial/sceneGestureBoundary";
 import type { HandPreview } from "../spatial/sceneHandPreview";
 
 import { allowLocalSceneCamera, claimLocalCameraPreview, createSceneCameraSession, sceneCameraVisible, type CameraPreviewState } from "../spatial/sceneCameraSession";
 
-export default function SceneCameraPreview({ onGesture, onZoom }: {
+export default function SceneCameraPreview({ onGesture, onZoom, reportPointer = false, onTrackingStop }: {
   onGesture?: (change: HandPreview) => void;
   onZoom?: (cameraDelta: number) => void;
+  reportPointer?: boolean;
+  onTrackingStop?: () => void;
 }) {
   const [state, setState] = useState<CameraPreviewState>("off");
   const [ready, setReady] = useState(false);
@@ -25,7 +28,8 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
   const [gestureMode, setGestureMode] = useState<"grab" | "zoom">("grab");
   const callback = useRef(onGesture);
   const zoomCallback = useRef(onZoom);
-  useEffect(() => { callback.current = onGesture; zoomCallback.current = onZoom; }, [onGesture, onZoom]);
+  const trackingStop = useRef(onTrackingStop);
+  useEffect(() => { callback.current = onGesture; zoomCallback.current = onZoom; trackingStop.current = onTrackingStop; }, [onGesture, onZoom, onTrackingStop]);
   const ref = useRef<HTMLVideoElement>(null);
   const panel = useRef<HTMLElement>(null);
   const visible = () => sceneCameraVisible(panel.current, document.visibilityState);
@@ -81,8 +85,10 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
   }, [local]);
 
   function stopTracking() {
-    tracking.current?.abort();
+    const job = tracking.current;
     tracking.current = null;
+    job?.abort();
+    if (job) trackingStop.current?.();
   }
 
   async function startTracking() {
@@ -100,8 +106,16 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
     if (!worker) { stopTracking(); setGesture("unavailable"); return; }
 
     const control = gestureMode === "zoom"
-      ? createLiveSceneZoom(delta => { if (allowed()) zoomCallback.current?.(delta); })
-      : createLiveSceneGrab(change => { if (allowed()) callback.current?.(change); });
+      ? createLiveSceneZoom(delta => {
+        const bounded = safeSceneZoom(delta);
+        if (allowed() && bounded !== null) zoomCallback.current?.(bounded);
+      })
+      : createLiveSceneGrab(change => {
+        if (!allowed()) return;
+        const bounded = safeSceneGesture(change);
+        if (bounded) callback.current?.(bounded);
+        else stopTracking();
+      }, reportPointer);
     const detector = createOfflineSceneHandSession<LocalRgbFrame>({
       allowed, detect: frame => worker.detect(frame), publish: control.consume,
     });

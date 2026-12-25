@@ -521,7 +521,7 @@ export interface SpeechTranscriptionResponse {
 }
 
 /** Send microphone audio to AURA's local faster-whisper endpoint. */
-export async function transcribeLocalAudio(blob: Blob): Promise<SpeechTranscriptionResponse> {
+export async function transcribeLocalAudio(blob: Blob, signal?: AbortSignal): Promise<SpeechTranscriptionResponse> {
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let binary = "";
   const chunkSize = 0x8000;
@@ -529,7 +529,7 @@ export async function transcribeLocalAudio(blob: Blob): Promise<SpeechTranscript
     binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
   }
   return request<SpeechTranscriptionResponse>("/api/speech/transcribe", {
-    method: "POST",
+    method: "POST", signal, cache: "no-store", redirect: "error",
     body: JSON.stringify({
       audio_base64: btoa(binary),
       mime_type: blob.type || "audio/webm",
@@ -834,6 +834,59 @@ export function readConnectedHomeState(deviceId: string, signal: AbortSignal) {
     "/api/runtime/connected-home/" + encodeURIComponent(deviceId) + "/state",
     { cache: "no-store", redirect: "error", signal },
   );
+}
+
+export interface ParametricPrototype {
+  shape: "kutu" | "silindir";
+  parameters_mm: Record<string, number>;
+  material: "ahşap" | "plastik" | "metal" | "mat";
+  display_color: string;
+  vertices_mm: [number, number, number][];
+  triangles: [number, number, number][];
+  physically_validated: false;
+  manufacturing_approved: false;
+}
+
+export function previewParametricObject(command: string, signal: AbortSignal) {
+  if (!allowChatManagedApps()) throw new Error("Parametrik önizleme yalnız yerel AURA oturumunda kullanılabilir.");
+  return request<ParametricPrototype>("/api/runtime/prototype-object", {
+    method: "POST", cache: "no-store", redirect: "error", signal, body: JSON.stringify({ command }),
+  });
+}
+
+export function reviseParametricObject(current: ParametricPrototype, command: string, signal: AbortSignal) {
+  if (!allowChatManagedApps()) throw new Error("Parametrik düzenleme yalnız yerel AURA oturumunda kullanılabilir.");
+  const { shape, parameters_mm, material } = current;
+  return request<
+    | { status: "needs_amount"; field: string; current_mm: number; message: string }
+    | { status: "updated"; field: string; before_mm: number; after_mm: number; model: ParametricPrototype }
+  >("/api/runtime/prototype-object/revise", {
+    method: "POST", cache: "no-store", redirect: "error", signal,
+    body: JSON.stringify({ shape, parameters_mm, material, command }),
+  });
+}
+
+export interface PrototypeSpringInputs {
+  mass_kg: number;
+  stiffness_n_per_m: number;
+  damping_n_s_per_m: number;
+  displacement_mm: number;
+}
+export interface PrototypeReportResult {
+  geometry: { method: "parametric_mesh"; analytic_volume_mm3: number; mesh_volume_mm3: number; triangles: number };
+  simulation: { origin: "computed_numeric_no_model"; model: string; integrator: string; steps: number;
+    time_step_seconds: number; hardware_verified: false; numerical_convergence_verified: false;
+    samples: { time_seconds: number; displacement_m: number; velocity_m_s: number; mechanical_energy_j: number }[];
+  };
+  physical_validation: false; language_model_used: false;
+}
+export function generatePrototypeReport(current: ParametricPrototype, spring: PrototypeSpringInputs, signal: AbortSignal) {
+  if (!allowChatManagedApps()) throw new Error("Teknik rapor yalnız yerel AURA oturumunda kullanılabilir.");
+  const { shape, parameters_mm, material } = current;
+  return request<PrototypeReportResult>("/api/runtime/prototype-object/report", {
+    method: "POST", cache: "no-store", redirect: "error", signal,
+    body: JSON.stringify({ shape, parameters_mm, material, spring }),
+  });
 }
 
 export interface PendingApproval {

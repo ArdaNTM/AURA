@@ -38,12 +38,17 @@ export function createSceneDetectorSession<Frame extends DisposableFrame>(option
     lastTime = timeMs;
     inFlight = true;
     const mayPublish = () => active && !life.signal.aborted && options.allowed();
+    let overdue = false;
+    const deadline = setTimeout(() => {
+      overdue = true;
+      if (mayPublish()) options.publish([]);
+    }, maxGapMs);
     try {
       if (gap && mayPublish()) options.publish([]);
       if (!mayPublish()) return false;
       const started = clock();
       const hands = await options.detect(frame, timeMs, life.signal);
-      if (!mayPublish()) return false;
+      if (!mayPublish() || overdue) return false;
       const elapsed = clock() - started;
       if (!Number.isFinite(elapsed) || elapsed < 0 || elapsed > maxGapMs) {
         options.publish([]);
@@ -57,6 +62,7 @@ export function createSceneDetectorSession<Frame extends DisposableFrame>(option
       stop();
       return false;
     } finally {
+      clearTimeout(deadline);
       inFlight = false;
       frame.close();
     }

@@ -47,7 +47,15 @@ assert.ok(hud.includes("trusted_session_token"), "Trusted ScreenRead token must 
 
 assert.doesNotMatch(main + preload + hud, /hudSetRegions|hud-set-regions|model_estimate|scene\?\.regions/);
 assert.match(main, /window: \(\) => hudInteractive \? hudWindow : null/);
-assert.match(hud, /showFrame && <div className="hud-measured-preview"><LocalWindowPreview/);
+assert.match(hud, /showLocalPreview === "frame" && <div className="hud-measured-preview"><LocalWindowPreview/);
+assert.match(hud, /showLocalPreview === "glb" && <div className="hud-measured-preview"><LocalGlbPreview/);
+assert.match(hud, /showLocalPreview === "prototype" && <div className="hud-measured-preview"><ParametricObjectPreview/);
+const prototypePreview = readFileSync(new URL("../src/components/ParametricObjectPreview.tsx", import.meta.url), "utf8");
+assert.match(prototypePreview, /previewParametricObject\(value,/);
+assert.match(prototypePreview, /physically_validated !== false/);
+assert.doesNotMatch(prototypePreview, /navigator\.mediaDevices|localStorage|fetch\(/);
+assert.match(prototypePreview, /onClick=\{saveModel\}/);
+assert.match(hud, /!scene\?\.interactive \|\| !scene\.primary\) setShowLocalPreview\(null\)/);
 const measured = readFileSync(new URL("../src/components/LocalWindowPreview.tsx", import.meta.url), "utf8");
 assert.match(measured, /include_regions: true/);
 assert.match(measured, /selected\.width \/ frame\.width/);

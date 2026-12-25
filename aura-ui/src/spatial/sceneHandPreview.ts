@@ -1,7 +1,10 @@
 import { adaptSceneDetectorFrames } from "./sceneDetectorFrames.ts";
 type Point = { x: number; y: number };
 export type HandFrame = { confidence: number; thumb: Point; index: Point } | null;
-export type HandPreview = { selection: Point | null; yaw: number; pitch: number; lost: boolean };
+export type HandPreview = {
+  selection: Point | null; yaw: number; pitch: number; lost: boolean;
+  pointing?: Point | null; released?: true;
+};
 const within = (value: number) => Number.isFinite(value) && value >= 0 && value <= 1;
 const clamp = (value: number, limit: number) => Math.min(limit, Math.max(-limit, value));
 
