@@ -12,3 +12,5 @@ Temiz aday dalında:
 Makbuz imza veya dağıtım onayı değildir. Windows'taki NSIS kurulum testi ve iPad/iPhone üzerinde gerçek derleme, kurulum, ses ve ağ kabulü ayrı kanıtlardır. Özellikle iPhone kaynak ZIP'i imzalı uygulama değildir.
 
 Ordinary candidate PR'ları ayrıca salt okunur `AURA Candidate Release Governance` denetiminden geçer. Bu denetim özellik kanıt kaydındaki ve mühürlü F2.7 dosyalarındaki değişiklikleri reddeder; sürüm kilidini ve kanıt envanterini yeniden doğrular. `.github/CODEOWNERS` ilgili dosyaları depo sahibinin incelemesine yönlendirir. Bu dosya tek başına GitHub dal koruması veya üretim onayı oluşturmaz. Ayrı bir F2.7 ya da özellik kanıtı değişikliği varsa aday PR'ına eklenmez.
+
+Son aday denetiminde, yayıncının bellek güvenliği gerekçesiyle geri çektiği PyAV 19.0.1 yerine aynı sürüm ailesindeki düzeltme olan [PyAV 19.0.2](https://pypi.org/project/av/19.0.2/) kilitlendi. Core bağımlılık kilidinin tamamı son dosya envanterine dahildir. Bu, uygulamadaki normal ses kapsayıcıları için regresyon denetimi gerektirir; fiziksel ses kabulü değildir.

@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:46:31.000034+00:00",
-  "git_commit": "9892a0dcdb958e4db762661ccfdb73db0073f16a",
+  "generated_at": "2026-12-25T07:48:14.776470+00:00",
+  "git_commit": "4f2f4a81e5dc90e7b61665b63ccb5830a0a24e58",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:dafa015cbed2d8a2618ab4b84ba741e4d24fed3335fa47cc66beadd6e26ed91f",
+  "release_digest": "sha256:6fc716716d37bef2bfd6b9d0ea2b6a94e32af6c29cb879c2eb075ed4013cb6c5",
   "file_count": 675,
   "files": [
     {
@@ -766,7 +766,7 @@
     },
     {
       "path": "core/pyproject.toml",
-      "sha256": "3b18fadc88c6490cb1f258d5a7b37f3e2461142ae83e85b2671aa8f5e3430fc1"
+      "sha256": "af6fc6df1d64bc1e591501c18c717a46550ac263cf0b7ece946a3aabd71a1044"
     },
     {
       "path": "core/scripts/attest_osworld_network.py",
@@ -798,7 +798,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "1c423f720e406640f438dd3fa0cb17be0d8e1bebd523b03a5f08e4b4fd4cffbc"
+      "sha256": "67cfa58113fa0ad4886f07a768a9bc0d0afe891259eabc408d6ba57552f55223"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2630,7 +2630,7 @@
     },
     {
       "path": "core/uv.lock",
-      "sha256": "fdf4f2b50a539388370ebfa27fb07aa6ed6106097074bfa1f23fc7c4f0d288ab"
+      "sha256": "e644d58aac7641546730dd6524a496f8bdfca50352d4efdce38992d17b8b0f13"
     },
     {
       "path": "docs/22_IMPLEMENTATION/AURA_GOVERNED_SELF_CODE_IMPROVEMENT.md",

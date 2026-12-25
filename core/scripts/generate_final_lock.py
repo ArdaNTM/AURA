@@ -171,6 +171,7 @@ def files_to_hash() -> list[Path]:
         ROOT / "components" / "aura-decimal" / "LICENSE",
         ROOT / "core" / "pyproject.toml",
         ROOT / "core" / "uv.lock",
+        ROOT / "core" / "uv.lock",
         ROOT / "aura-ui" / "src",
         ROOT / "aura-ui" / "tests" / "aura-hud-shell.test.mjs",
         ROOT / "aura-ui" / "package.json",
