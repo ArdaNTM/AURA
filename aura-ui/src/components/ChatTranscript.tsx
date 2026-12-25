@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { ChatDocumentResult } from "../documents/chatDocumentAnalysis";
 import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, EditableResearchReport, MeetingGoal, ResearchComparison, ResearchSource, UnsentCorrespondence } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
+import ChatResearchExport from "./ChatResearchExport";
 import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
 export type ChatTurn = {
@@ -115,13 +116,16 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
                 </ol>
               </section>
             )}
-            {turn.editableResearchReport && (
-              <label className="mt-3 block text-xs text-slate-300">
-                Düzenlenebilir araştırma raporu
-                <textarea rows={12} defaultValue={turn.editableResearchReport.text}
-                  className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
-              </label>
-            )}
+            {turn.researchSources && turn.researchSources.length > 0
+              ? <ChatResearchExport sources={turn.researchSources}
+                  initialText={turn.editableResearchReport?.text ?? turn.content} />
+              : turn.editableResearchReport && (
+                <label className="mt-3 block text-xs text-slate-300">
+                  Düzenlenebilir araştırma raporu
+                  <textarea rows={12} defaultValue={turn.editableResearchReport.text}
+                    className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
+                </label>
+              )}
             {turn.researchSources && (
               <details open className="mt-3 rounded border border-cyan-900 p-2 text-xs">
                 <summary>Web araştırması kaynakları</summary>

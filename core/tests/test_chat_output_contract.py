@@ -431,3 +431,32 @@ def test_deep_research_uses_bounded_subtopics_and_one_editable_report():
     assert "Alt araştırma 2 alıntısı" in report["text"]
     assert "Alt araştırma 1 alıntısı" not in report["text"]
     assert provider.payloads == []
+
+
+def test_research_export_is_downloadable_local_and_does_not_execute_publisher_content():
+    import csv
+    import io
+    import zipfile
+    from xml.etree import ElementTree
+
+    client, provider = _client("Kullanılmamalı.")
+    body = {"report": "Yazar notu: <script>çalışmamalı</script>",
+            "sources": [{"url": "https://source.example/a", "title": "=UNTRUSTED()",
+                         "snippet": "+1+1", "published_at": "2026-03-16"}]}
+    path = "/api/research/chat-export"
+    assert client.post(path, json={**body, "format": "docx"}).status_code == 401
+    csv_result = client.post(path, headers=_HEADERS, json={**body, "format": "csv"})
+    cells = list(csv.reader(io.StringIO(csv_result.content.decode("utf-8-sig"))))
+    assert cells[1][0] == "'=UNTRUSTED()" and cells[1][3] == "'+1+1"
+    word = client.post(path, headers=_HEADERS, json={**body, "format": "docx"})
+    assert word.status_code == 200 and "attachment" in word.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(word.content)) as archive:
+        assert set(archive.namelist()) == {"[Content_Types].xml", "_rels/.rels", "word/document.xml"}
+        doc = ElementTree.fromstring(archive.read("word/document.xml"))
+        all_text = "".join(doc.itertext())
+        assert "https://source.example/a" in all_text and "Yazar notu" in all_text
+    slides = client.post(path, headers=_HEADERS, json={**body, "format": "html"})
+    assert "<section" in slides.text and "&lt;script&gt;" in slides.text and "<script>" not in slides.text
+    report = client.post(path, headers=_HEADERS, json={**body, "format": "markdown"})
+    assert "https://source.example/a" in report.text and "doğrulanmadı" in report.text
+    assert provider.payloads == []

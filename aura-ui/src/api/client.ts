@@ -142,6 +142,24 @@ export interface EditableResearchReport {
   facts_verified: false;
 }
 
+export type ResearchExportFormat = "markdown" | "csv" | "docx" | "html";
+
+export async function exportChatResearch(format: ResearchExportFormat, report: string, sources: ResearchSource[]) {
+  const response = await fetch(`${API_BASE}/api/research/chat-export`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      format, report,
+      sources: sources.slice(0, 10).map(source => ({
+        title: source.title, url: source.url, snippet: source.excerpt, published_at: source.published_on,
+      })),
+    }),
+  });
+  if (!response.ok) throw new Error(`Araştırma dosyası oluşturulamadı (HTTP ${response.status}).`);
+  return response.blob();
+}
+
 export interface TaskResponse {
   task_id: string;
   plan_id: string;

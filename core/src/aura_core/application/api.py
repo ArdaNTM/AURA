@@ -51,6 +51,7 @@ from aura_core.application.research_notices import ResearchCompletionNotices
 from aura_core.research.evidence import collect_search_evidence
 from aura_core.research.source_comparison import compare_search_evidence
 from aura_core.research.chat_dossier import chat_research_queries, compose_chat_report
+from aura_core.research.chat_export import ResearchFormat, render_research_export
 from aura_core.application.self_tool_synthesis import ToolCandidate
 from aura_core.application.persona_policy import PersonaPolicy
 from aura_core.application.reflexion import ExperimentBudget, ProceduralSkillLibrary, ReflexionExperimentLoop
@@ -454,6 +455,13 @@ class SpeechSynthesisRequest(BaseModel):
 class SpeechSynthesisResponse(BaseModel):
     mime_type: str
     audio_base64: str
+
+class ResearchExportRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    format: ResearchFormat
+    report: str = Field(max_length=18000)
+    sources: list[dict[str, object]] = Field(min_length=1, max_length=10)
+
 
 class TaskResponse(BaseModel):
     task_id: str
@@ -2585,6 +2593,22 @@ def create_api(
         return app.state.meeting_chat.revise(
             principal_id, request, getattr(app.state, "permission_engine", None),
         )
+
+    @app.post("/api/research/chat-export")
+    def export_chat_research(
+        body: ResearchExportRequest, http_request: Request,
+        principal_id: str = Depends(authenticated_principal),
+    ) -> Response:
+        require_local_client(http_request)
+        try:
+            filename, media, payload = render_research_export(body.format, body.report, body.sources)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return Response(payload, media_type=media, headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+            "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'",
+        })
 
     @app.post(
         "/api/tasks/plan",

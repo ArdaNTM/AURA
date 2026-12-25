@@ -72,48 +72,53 @@ class SourcedReport:
             ))
         paragraphs.append("Bibliography")
         paragraphs.extend(render_bibliography(self.cited_reviews).splitlines())
-        if sum(len(x) for x in paragraphs) > _MAX_CHARS:
-            raise ValueError("Word report exceeds bounded size")
-        body = "".join(
-            '<w:p><w:r><w:t xml:space="preserve">' + escape(paragraph) +
-            '</w:t></w:r></w:p>'
-            for paragraph in paragraphs
-        )
-        document = (
-            '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-            '<w:body>' + body + '<w:sectPr/></w:body></w:document>'
-        )
-        types = (
-            '<?xml version="1.0" encoding="UTF-8"?>'
-            '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
-            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-            '<Override PartName="/word/document.xml" ContentType="'
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
-            '</Types>'
-        )
-        rels = (
-            '<?xml version="1.0" encoding="UTF-8"?>'
-            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
-            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
-            '</Relationships>'
-        )
-        data = io.BytesIO()
-        with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as z:
-            for name, source in (
-                ("[Content_Types].xml", types),
-                ("_rels/.rels", rels),
-                ("word/document.xml", document),
-            ):
-                info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
-                info.compress_type = zipfile.ZIP_DEFLATED
-                info.create_system = 3
-                info.external_attr = 0o600 << 16
-                z.writestr(info, source.encode("utf-8"))
-        output = data.getvalue()
-        if len(output) > 2_000_000:
-            raise ValueError("Word report byte budget exceeded")
-        return output
+        return export_plain_docx(paragraphs)
+
+
+def export_plain_docx(paragraphs: list[str]) -> bytes:
+    """Render plain text without macros, attachments or external relationships."""
+    if sum(len(x) for x in paragraphs) > _MAX_CHARS:
+        raise ValueError("Word report exceeds bounded size")
+    body = "".join(
+        '<w:p><w:r><w:t xml:space="preserve">' + escape(paragraph) +
+        '</w:t></w:r></w:p>'
+        for paragraph in paragraphs
+    )
+    document = (
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+        '<w:body>' + body + '<w:sectPr/></w:body></w:document>'
+    )
+    types = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+        '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        '<Override PartName="/word/document.xml" ContentType="'
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+        '</Types>'
+    )
+    rels = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+        '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+        '</Relationships>'
+    )
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        for name, source in (
+            ("[Content_Types].xml", types),
+            ("_rels/.rels", rels),
+            ("word/document.xml", document),
+        ):
+            info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.create_system = 3
+            info.external_attr = 0o600 << 16
+            z.writestr(info, source.encode("utf-8"))
+    output = data.getvalue()
+    if len(output) > 2_000_000:
+        raise ValueError("Word report byte budget exceeded")
+    return output
 
 
 def author_research_report(
