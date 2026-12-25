@@ -100,6 +100,70 @@ class SQLiteWorkflowStore:
                 )
             """)
 
+            self._connection.execute("""
+                CREATE TABLE IF NOT EXISTS owner_workflow_recipes (
+                    recipe_id TEXT PRIMARY KEY, principal_id TEXT NOT NULL,
+                    definition_json TEXT NOT NULL, created_at TEXT NOT NULL
+                )
+            """)
+            self._connection.execute("""
+                CREATE INDEX IF NOT EXISTS owner_workflow_recipes_scope
+                ON owner_workflow_recipes(principal_id, created_at)
+            """)
+
+    def save_recipe(self, *, principal_id: str, recipe_id: str, definition_json: str) -> None:
+        principal_id = _required(principal_id, "principal_id")
+        recipe_id = _required(recipe_id, "recipe_id")
+        if type(definition_json) is not str or len(definition_json.encode("utf-8")) > 10000:
+            raise ValueError("Invalid recipe definition")
+        with self._lock:
+            self._connection.execute("BEGIN IMMEDIATE")
+            try:
+                existing = self._connection.execute(
+                    "SELECT COUNT(*) FROM owner_workflow_recipes WHERE principal_id=?", (principal_id,),
+                ).fetchone()[0]
+                if existing >= 50:
+                    raise WorkflowConflict("Recipe limit reached")
+                self._connection.execute(
+                    "INSERT INTO owner_workflow_recipes VALUES (?, ?, ?, ?)",
+                    (recipe_id, principal_id, definition_json, _timestamp()),
+                )
+                self._connection.execute("COMMIT")
+            except Exception:
+                self._connection.execute("ROLLBACK")
+                raise
+
+    def list_recipes(self, *, principal_id: str) -> tuple[tuple[str, str], ...]:
+        principal_id = _required(principal_id, "principal_id")
+        with self._lock:
+            rows = self._connection.execute(
+                """SELECT recipe_id, definition_json FROM owner_workflow_recipes
+                   WHERE principal_id=? ORDER BY created_at DESC, recipe_id LIMIT 50""", (principal_id,),
+            ).fetchall()
+        return tuple((row["recipe_id"], row["definition_json"]) for row in rows)
+
+    def get_recipe(self, *, principal_id: str, recipe_id: str) -> str:
+        principal_id = _required(principal_id, "principal_id")
+        recipe_id = _required(recipe_id, "recipe_id")
+        with self._lock:
+            row = self._connection.execute(
+                "SELECT definition_json FROM owner_workflow_recipes WHERE principal_id=? AND recipe_id=?",
+                (principal_id, recipe_id),
+            ).fetchone()
+        if row is None:
+            raise KeyError("Recipe not found")
+        return row["definition_json"]
+
+    def delete_recipe(self, *, principal_id: str, recipe_id: str) -> None:
+        principal_id = _required(principal_id, "principal_id")
+        recipe_id = _required(recipe_id, "recipe_id")
+        with self._lock:
+            changed = self._connection.execute(
+                "DELETE FROM owner_workflow_recipes WHERE principal_id=? AND recipe_id=?", (principal_id, recipe_id),
+            ).rowcount
+        if changed != 1:
+            raise KeyError("Recipe not found")
+
     def close(self) -> None:
         with self._lock:
             self._connection.close()

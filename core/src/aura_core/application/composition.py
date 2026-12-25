@@ -20,6 +20,12 @@ from aura_core.application.ws_api import router as ws_router
 from aura_core.application.diagnostics_api import router as provider_diagnostics_router
 from aura_core.application.jarvis_api import router as jarvis_router
 from aura_core.application.autonomy_api import router as autonomy_router
+from aura_core.application.developer_workbench import register_workbench_syntax, router as developer_workbench_router
+from aura_core.application.personal_hub_api import router as personal_hub_router
+from aura_core.application.episodic_memory import EpisodicMemoryStore
+from aura_core.config.storage import StorageMode, storage_mode_from_environment
+from aura_core.memory.episodic_mcp import ScopedEpisodicMemoryMCP, register_scoped_memory
+from aura_core.application.repeatable_workflows import router as local_recipe_router
 from aura_core.application.stage_c_api import router as stage_c_router
 from aura_core.application.speech_api import router as speech_router
 from aura_core.application.perception_api import router as perception_router
@@ -77,6 +83,20 @@ def create_composed_app(
     app.state.kernel = kernel
     app.state.mcp_gateway = gateway
     app.state.permission_engine = permission_engine
+    local = (storage_mode or storage_mode_from_environment()) == StorageMode.LOCAL
+    if (os.getenv("AURA_WORKBENCH_SYNTAX_ENABLED", "0") == "1" and local
+            and kernel is not None and isinstance(gateway, MCPGateway)):
+        register_workbench_syntax(kernel)
+    app.state.personal_hub_enabled = False
+    if (os.getenv("AURA_PERSONAL_HUB_ENABLED", "0") == "1" and local
+            and kernel is not None and isinstance(gateway, MCPGateway)):
+        memory = getattr(app.state, "episodic_memory", None) or EpisodicMemoryStore.from_environment()
+        register_scoped_memory(kernel, ScopedEpisodicMemoryMCP(
+            memory, task_memory=lambda: getattr(app.state, "task_memory", None),
+        ))
+        app.state.episodic_memory = memory
+        app.state.personal_hub_enabled = True
+
     app.state.ocr_provider_configured = False
     ocr_executable = os.getenv("AURA_TESSERACT_EXECUTABLE", "").strip()
     if ocr_executable and kernel is not None and isinstance(gateway, MCPGateway):
@@ -130,6 +150,9 @@ def create_composed_app(
     app.include_router(provider_diagnostics_router)
     app.include_router(jarvis_router)
     app.include_router(autonomy_router)
+    app.include_router(developer_workbench_router)
+    app.include_router(local_recipe_router)
+    app.include_router(personal_hub_router)
     app.include_router(stage_c_router)
     app.include_router(speech_router)
     app.include_router(perception_router)

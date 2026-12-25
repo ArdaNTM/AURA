@@ -110,6 +110,36 @@ export default function FullDuplexPanel({ voice, goal, replayActive = false }: {
         >
           {voice.autonomyState === "running" || voice.autonomyState === "starting" ? "GOVERNOR ÇALIŞIYOR…" : "GOVERNOR İLE ÇALIŞTIR"}
         </button>
+        {voice.goalStages.length > 0 && (
+          <ol aria-label="Görev aşamaları" className="mt-2 space-y-1">
+            {voice.goalStages.map((stage, index) => {
+              const labels: Record<string, string> = {
+                pending: "Önkoşulu bekliyor", ready: "Hazır", running: "Çalışıyor", paused: "Duraklatıldı",
+                succeeded: "Tamamlandı", failed: "Başarısız", cancelled: "İptal edildi",
+                timed_out: "Süresi doldu", blocked: "Engellendi",
+              };
+              const specialistLabels = new Map([
+                ["coder", "Yazılım"], ["researcher", "Araştırma"],
+                ["analyst", "Veri analizi"], ["generalist", "Genel"],
+              ]);
+              const role = stage.planned_specialist_role && specialistLabels.get(stage.planned_specialist_role);
+              const canControl = voice.autonomyState === "running" &&
+                ["pending", "ready", "paused"].includes(stage.state);
+              return (
+                <li key={stage.task_id} className="flex items-center justify-between gap-2 text-xs text-cyan-100">
+                  <span>{index + 1}. aşama: {labels[stage.state] ?? "Durum belirsiz"}{role && ` · Planlanan uzmanlık: ${role}`}</span>
+                  {canControl && <button type="button" disabled={voice.stageBusy}
+                    aria-label={`${index + 1}. aşamayı ${stage.state === "paused" ? "sürdür" : "duraklat"}`}
+                    onClick={() => void voice.setGoalStageHold(stage, stage.state !== "paused")}
+                    className="border border-cyan-800 px-2 py-1 disabled:opacity-30">
+                    {stage.state === "paused" ? "Sürdür" : "Duraklat"}
+                  </button>}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+        {voice.stageNotice && <p role="status" className="mt-2 text-xs text-cyan-100">{voice.stageNotice}</p>}
         {voice.autonomyResult && <p className="mt-2 whitespace-pre-wrap break-words text-[10px] leading-5 text-cyan-100">{voice.autonomyResult}</p>}
       </div>
 

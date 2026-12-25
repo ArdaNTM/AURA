@@ -16,6 +16,7 @@ dependencies = [
     "qdrant-client>=1.12,<2",
     "playwright>=1.50,<2",
     "faster-whisper>=1.1,<2",
+    "av==19.0.2",  # Minimum reviewed fix for withdrawn audio decoder build.
     "kokoro>=0.9.4",
     "soundfile>=0.14.0",
 ]

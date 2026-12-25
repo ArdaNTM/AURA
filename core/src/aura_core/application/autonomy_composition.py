@@ -15,6 +15,7 @@ from aura_core.application.governed_autonomous_loop import (
     GovernedAutonomousLoop, VerificationReport,
 )
 from aura_core.application.ollama_completion import OllamaJSONCompletionProvider
+from aura_core.application.specialist_selection import SpecialistProfile
 from aura_core.application.tasks import AgentTaskService
 from aura_core.kernel.capabilities import (
     CapabilityCategory, CapabilityDefinition, ProviderType,
@@ -69,10 +70,27 @@ def _operations_from_env() -> tuple[AllowedOperation, ...]:
                 risk_level=RiskLevel(item.get("risk_level", "low")),
                 allowed_argument_keys=frozenset(item["allowed_argument_keys"]),
                 max_attempts=int(item.get("max_attempts", 1)),
+                specialist_role=item.get("specialist_role"),
             ))
         except (KeyError, TypeError, ValueError) as exc:
             raise RuntimeError("Invalid autonomy operation allow-list entry") from exc
     return tuple(operations)
+
+
+
+def _specialist_profiles_from_env() -> tuple[SpecialistProfile, ...]:
+    raw = os.getenv("AURA_AUTONOMY_SPECIALISTS", "").strip()
+    if not raw:
+        return ()
+    if len(raw) > 24_000:
+        raise RuntimeError("Specialist profile configuration exceeds its size limit")
+    try:
+        values = json.loads(raw)
+        if not isinstance(values, list) or not 1 <= len(values) <= 32:
+            raise ValueError("Expected 1..32 specialist profiles")
+        return tuple(SpecialistProfile(**value) for value in values)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError("Invalid AURA_AUTONOMY_SPECIALISTS catalog") from exc
 
 
 def compose_governed_autonomy(*, kernel, task_service: AgentTaskService) -> AutonomyComposition | None:
@@ -90,6 +108,7 @@ def compose_governed_autonomy(*, kernel, task_service: AgentTaskService) -> Auto
     )
     planner = CapabilityDrivenPlanner(
         completion_provider=completion, operations=operations,
+        capability_registry=kernel.capability_registry, specialist_profiles=_specialist_profiles_from_env(),
         max_steps=int(os.getenv("AURA_AUTONOMY_MAX_TASKS", "8")),
     )
     sandbox = DockerIsolatedSandbox(event_bus=kernel.event_bus)

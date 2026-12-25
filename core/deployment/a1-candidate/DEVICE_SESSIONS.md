@@ -42,3 +42,22 @@ Test, masaüstü veya donanım sağlayıcısı olmadan gerçek Core HTTP uygulam
 iki cihazın ortak geçmişiyle sohbeti, güvenli görev durumu okumayı ve masaüstü
 isteğinin reddini çalıştırır. Test sağlayıcısı kullanılır; gerçek Windows
 cihazı kapatılmadı, özel ağ yayına alınmadı.
+
+## AURA-073: bildirilen yedekten güvenli kurtarma
+
+1. Cihaz hizmetini durdur veya kapalı oturumlarla başlatmak için
+   `AURA_DEVICE_SESSIONS_RECOVERY=declared` kullan. Bu durumda cihaz
+   uçları 503 döner, depoyu açmaz ve mevcut cihaz anahtarlarıyla çalışmaz.
+2. Yetkili, kapalı bir SQLite anlık görüntüsünden ayrı 0700 yerel dizinde
+   **yeni** bir 0600 aday dosyası oluştur:
+   `python core/scripts/manage_device_sessions.py --db <yeni-dosya> restore-history --snapshot <anlık-görüntü> --confirm-no-sessions`.
+   Bu işlem çalışan depoyu değiştirmez. Yalnız `AURA_API_PRINCIPAL_ID`
+   sahibinin doğrulanmış konuşma geçmişini aktarır; cihaz oturumu, bearer
+   özeti, onay veya iptal verisi aktarmaz. Bozuk ya da açık WAL dosyası
+   bulunan kaynak reddedilir.
+3. Yeni dosya doğrulandıktan sonra aday yapılandırmasını ona al, bildirilen
+   kurtarma bayrağını kaldır ve cihazlara normal yerel araçla yeni oturumlar
+   ver. Eski aktif ve iptal edilmiş cihaz bearer’ları yeni depoda geçersizdir.
+
+Bu, operatörün bildirdiği kurtarma içindir. Bildirilmeden disk veya VM yedeği
+geri döndürülürse bağımsız güncellik kaynağı yerine geçmez.

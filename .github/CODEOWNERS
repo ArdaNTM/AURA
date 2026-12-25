@@ -1,0 +1,19 @@
+# Release evidence and sealed runtime components are reviewed by the repository owner.
+/release-manifest.final.json @ArdaNTM
+/release-manifest.f26.json @ArdaNTM
+/core/scripts/generate_final_lock.py @ArdaNTM
+/core/scripts/verify_final_lock.py @ArdaNTM
+/scripts/audit_aura_117_completion.py @ArdaNTM
+/scripts/verify-candidate-governance.py @ArdaNTM
+/docs/22_IMPLEMENTATION/AURA_FEATURE_TRACKER.json @ArdaNTM
+/docs/22_IMPLEMENTATION/AURA_ACCEPTANCE_GROUPS.json @ArdaNTM
+/docs/22_IMPLEMENTATION/AURA_CORE_PROVENANCE_RECONCILIATION.json @ArdaNTM
+/core/src/aura_core/osworld/audit_broker_f27_* @ArdaNTM
+/core/src/aura_core/osworld/audit_broker_ubuntu_transport.py @ArdaNTM
+/core/scripts/aura_ubuntu_broker_* @ArdaNTM
+/core/scripts/aura_docker_broker_service.py @ArdaNTM
+/scripts/*AuraF27* @ArdaNTM
+/scripts/verify_f27_runtime_imports.py @ArdaNTM
+/.github/workflows/aura-f27-offline.yml @ArdaNTM
+/.github/workflows/aura-candidate-release-governance.yml @ArdaNTM
+/.github/CODEOWNERS @ArdaNTM

@@ -166,3 +166,43 @@ def test_agent_task_service_awaits_async_task_state_store(tmp_path):
         assert (await store.get("async-task", principal_id="principal:test")).state is TaskState.SUCCEEDED
         store.close()
     asyncio.run(scenario())
+
+
+def test_chain_waits_at_owner_hold_and_resumes_without_replaying(tmp_path):
+    async def scenario():
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        class GatedRuntime(OrderedRuntime):
+            async def execute(self, task, plan, cancelled=None):
+                if task.task_id == "parent":
+                    started.set()
+                    await finish.wait()
+                return await super().execute(task, plan, cancelled=cancelled)
+
+        machine = TaskStateMachine(tmp_path / "chain.sqlite3")
+        runtime = GatedRuntime()
+        service = AgentTaskService(runtime, state_machine=machine)
+        owner = "principal:test"
+        parent = SubmittedTask(make_task("parent", 5), make_plan("parent"))
+        child = SubmittedTask(make_task("child", 5), make_plan("child"), dependencies=("parent",))
+        chain = asyncio.create_task(service.submit_chain((parent, child)))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            hold = await service.set_stage_hold("child", principal_id=owner, hold=True, expected_revision=0)
+            finish.set()
+            for _ in range(50):
+                if machine.get("parent", principal_id=owner).state == TaskState.SUCCEEDED:
+                    break
+                await asyncio.sleep(0.005)
+            assert machine.get("parent", principal_id=owner).state == TaskState.SUCCEEDED
+            assert not chain.done()
+            assert runtime.started == ["parent"]
+            assert (await service.stage_progress("child", principal_id=owner)).state == TaskState.PAUSED
+            await service.set_stage_hold("child", principal_id=owner, hold=False, expected_revision=hold.revision)
+            assert all(item.state == PlanState.SUCCEEDED for item in await asyncio.wait_for(chain, 1))
+            assert runtime.started == ["parent", "child"]
+        finally:
+            chain.cancel()
+            await asyncio.gather(chain, return_exceptions=True)
+            machine.close()
+    asyncio.run(scenario())

@@ -35,6 +35,9 @@ import LocalParallelResearch from "./components/LocalParallelResearch";
 import DeviceInventoryPreview from "./components/DeviceInventoryPreview";
 import LocalPluginManifest from "./components/LocalPluginManifest";
 import LocalPatchReview from "./components/LocalPatchReview";
+import DeveloperWorkbench from "./components/DeveloperWorkbench";
+import RepeatableWorkflows from "./components/RepeatableWorkflows";
+import PersonalKnowledgeHub from "./components/PersonalKnowledgeHub";
 import StageCControlPanel from "./components/StageCControlPanel";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -1190,9 +1193,9 @@ export default function App() {
         </section><ChatDocumentPicker onResult={result => { showDocumentFindings(result); closeDrawer(); }} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
         evolution: <><OwnerPreferencePanel /><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
         image: <><LocalWindowPreview /><SceneCameraPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
-        documents: <LocalDocumentPreview />,
+        documents: <><LocalDocumentPreview /><PersonalKnowledgeHub activeTaskId={taskId ?? undefined} /></>,
         agenda: <LocalCalendarPreview />,
-        tools: <><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
+        tools: <><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><DeveloperWorkbench /><RepeatableWorkflows /><CapabilityWorkbench /></>,
       }} />
     </div>
     <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} taskEvidenceId={assistantTaskEvidenceId} replyId={activeReplyId.current} onPreview={handleAssistantPreview} onComplete={handleAssistantComplete} onInterrupted={handleAssistantInterrupted} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speak} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} />

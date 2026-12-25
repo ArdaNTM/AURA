@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { existsSync, lstatSync, readFileSync, realpathSync, mkdirSync, mkdtempSync } = require("node:fs");
+const { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, mkdirSync, mkdtempSync } = require("node:fs");
 const path = require("node:path");
 
 function verifyInstalledFiles(root) {
@@ -16,6 +16,7 @@ function verifyInstalledFiles(root) {
     throw new Error("AURA candidate inventory missing or invalid.");
   }
   const names = new Set();
+  const exactNames = new Set();
   for (const { name, sha256 } of manifest.files) {
     if (typeof name !== "string" || !/^[a-zA-Z0-9._/-]+$/.test(name) ||
         name.split("/").some(part => !part || part === "." || part === "..") ||
@@ -23,6 +24,7 @@ function verifyInstalledFiles(root) {
       throw new Error("AURA candidate inventory entry invalid.");
     }
     names.add(name.toLowerCase());
+    exactNames.add(name);
     const filename = path.join(root, ...name.split("/"));
     if (!existsSync(filename) || !lstatSync(filename).isFile() ||
         path.relative(resolvedRoot, realpathSync(filename)) !== path.relative(root, filename) ||
@@ -30,6 +32,18 @@ function verifyInstalledFiles(root) {
       throw new Error("AURA candidate file missing or changed: " + name);
     }
   }
+  function checkInventory(directory, prefix) {
+    for (const entry of readdirSync(directory)) {
+      const current = path.join(directory, entry);
+      const relative = prefix + entry;
+      const info = lstatSync(current);
+      if (info.isDirectory()) checkInventory(current, relative + "/");
+      else if (!info.isFile() || !exactNames.has(relative)) {
+        throw new Error("Unlisted or nonregular candidate payload: " + relative);
+      }
+    }
+  }
+  for (const segment of ["dist", "hand-runtime"]) checkInventory(path.join(root, segment), segment + "/");
 }
 
 if (require.main === module) {

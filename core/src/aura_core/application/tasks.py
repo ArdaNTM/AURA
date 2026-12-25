@@ -4,9 +4,12 @@ from __future__ import annotations
 import asyncio
 import inspect
 from dataclasses import asdict, dataclass, replace
+from datetime import UTC, datetime
+from time import monotonic
 from typing import Protocol
 
 from aura_core.agent.runtime import ExecutionResult, Plan, PlanState, Task, _request_id_context
+from aura_core.application.specialist_selection import SpecialistSelection
 from aura_core.application.task_memory import TaskMemoryCoordinator
 from aura_core.application.task_state_machine import TaskState, TaskStateMachine
 from aura_core.enterprise.workflow_store import SQLiteWorkflowStore, WorkflowStatus
@@ -24,6 +27,11 @@ class SubmittedTask:
     plan: Plan
     request_id: str | None = None
     dependencies: tuple[str, ...] = ()
+    specialist: SpecialistSelection | None = None
+
+
+class _DispatchStateChanged(Exception):
+    """The task changed before claiming it; no runtime effect can have happened."""
 
 
 class AgentTaskService:
@@ -81,11 +89,41 @@ class AgentTaskService:
             prepared.add(item.task.task_id)
         results: list[ExecutionResult] = []
         for item in chain:
-            record = await self._invoke(self._state_machine.get, item.task.task_id, principal_id=item.task.principal_id)
-            if record.state == TaskState.PENDING:
-                raise RuntimeError(f"Task dependencies are not yet succeeded: {item.task.task_id}")
-            results.append(await self._execute_submitted(item))
+            held_until = monotonic() + 300  # Does not extend the existing per-task deadline.
+            while True:
+                task = item.task
+                record = await self._invoke(self._state_machine.get, task.task_id, principal_id=task.principal_id)
+                if record.state is TaskState.PAUSED:
+                    if monotonic() >= held_until or (
+                        record.deadline is not None and record.deadline <= datetime.now(UTC)
+                    ):
+                        raise TimeoutError("Paused task reached its deadline")
+                    await asyncio.sleep(0.1)
+                    continue
+                if record.state is not TaskState.READY:
+                    raise RuntimeError(f"Task is not ready for execution: {record.state.value}")
+                try:
+                    results.append(await self._execute_submitted(item, expected_revision=record.revision))
+                except _DispatchStateChanged:
+                    # Only a compare-and-set failure before runtime entry can retry
+                    # the gate. Completed/in-flight/unknown states are never replayed.
+                    if monotonic() >= held_until:
+                        raise TimeoutError("Task dispatch state did not settle") from None
+                    continue
+                break
         return tuple(results)
+
+    async def stage_progress(self, task_id: str, *, principal_id: str):
+        if self._state_machine is None:
+            raise RuntimeError("Progress control requires a persistent task ledger")
+        return await self._invoke(self._state_machine.get, task_id, principal_id=principal_id)
+
+    async def set_stage_hold(self, task_id: str, *, principal_id: str, hold: bool, expected_revision: int):
+        if self._state_machine is None:
+            raise RuntimeError("Progress control requires a persistent task ledger")
+        method = self._state_machine.pause if hold else self._state_machine.resume
+        return await self._invoke(method, task_id, principal_id=principal_id,
+                                  expected_revision=expected_revision)
 
     async def cancel(self, task_id: str, *, principal_id: str) -> None:
         """Request cancellation only within the task owner's scope."""
@@ -96,7 +134,8 @@ class AgentTaskService:
         if event is not None:
             event.set()
 
-    async def _execute_submitted(self, submitted: SubmittedTask) -> ExecutionResult:
+    async def _execute_submitted(self, submitted: SubmittedTask, *,
+                                 expected_revision: int | None = None) -> ExecutionResult:
         task_id = submitted.task.task_id
         lock = self._task_locks.setdefault(task_id, asyncio.Lock())
         async with lock:
@@ -111,11 +150,19 @@ class AgentTaskService:
             record = None
             if self._state_machine is not None:
                 record = await self._ensure_record(submitted)
+                if expected_revision is not None and record.revision != expected_revision:
+                    raise _DispatchStateChanged
                 if record.state != TaskState.READY:
                     raise RuntimeError(f"Task is not ready for execution: {record.state.value}")
-                record = await self._invoke(self._state_machine.transition,
-                    task_id, principal_id=task.principal_id, target=TaskState.RUNNING
-                )
+                try:
+                    revision_guard = {} if expected_revision is None else {"expected_revision": expected_revision}
+                    record = await self._invoke(self._state_machine.transition, task_id,
+                        principal_id=task.principal_id, target=TaskState.RUNNING, **revision_guard)
+                except ValueError:
+                    current = await self._invoke(self._state_machine.get, task_id, principal_id=task.principal_id)
+                    if expected_revision is not None and current.revision != expected_revision:
+                        raise _DispatchStateChanged from None
+                    raise
             try:
                 await self._transition_workflow(task_id, WorkflowStatus.RUNNING)
             except Exception:
@@ -374,6 +421,7 @@ class AgentTaskService:
         target_by_task_state = {
             TaskState.PENDING: WorkflowStatus.PENDING,
             TaskState.READY: WorkflowStatus.PENDING,
+            TaskState.PAUSED: WorkflowStatus.PENDING,
             TaskState.RUNNING: WorkflowStatus.RUNNING,
             TaskState.SUCCEEDED: WorkflowStatus.SUCCEEDED,
             TaskState.FAILED: WorkflowStatus.FAILED,

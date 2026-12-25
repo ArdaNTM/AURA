@@ -294,3 +294,34 @@ def test_malformed_json_never_renders_as_raw_hud_data():
     assert regions == []
     assert "objects" not in description
     assert "geçersiz" in description
+
+
+def test_legacy_perception_screen_uses_identical_owner_approval_and_never_uses_direct_capture(tmp_path):
+    from aura_core.application.perception_api import router as perception_router
+
+    async def run():
+        app, capture, vision, store, _ = make_app(tmp_path)
+        app.include_router(perception_router)
+
+        class DirectService:
+            async def describe_screen(self, **_kwargs):
+                raise AssertionError("Ungoverned screen service must not be used")
+
+        app.state.controlled_vision_service = DirectService()
+        path = "/api/perception/screen/describe"
+        body = {"principal_id": "local_owner", "prompt": "Örnek ekran", "confirmed": True}
+        try:
+            assert (await post(app, path, body, bearer=False)).status_code == 401
+            assert (await post(app, path, {**body, "principal_id": "foreign"})).status_code == 403
+            assert (await post(app, path, {**body, "confirmed": False})).status_code == 409
+            app.state.screen_read_operator_approval = lambda _prompt: False
+            assert (await post(app, path, body)).status_code == 403
+            assert capture.count == 0 and not vision.calls
+            app.state.screen_read_operator_approval = lambda _prompt: True
+            response = await post(app, path, body)
+            assert response.status_code == 200 and capture.count == 1
+            assert not store.list_pending()
+        finally:
+            store.close()
+
+    asyncio.run(run())

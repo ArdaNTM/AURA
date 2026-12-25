@@ -97,6 +97,35 @@ def test_postgresql_task_state_machine_persists_dependency_gates_and_owner_scope
 
 
 
+def test_postgresql_paused_stage_preserves_dependency_and_revision():
+    if not DATABASE_URL:
+        pytest.skip("requires AURA_TEST_DATABASE_URL and a running PostgreSQL service")
+
+    async def scenario():
+        owner = f"pause-owner-{uuid4().hex}"
+        store = PostgreSQLTaskStateMachine(DATABASE_URL)
+        try:
+            await store.initialize()
+            first = await store.create_task(principal_id=owner, goal="first")
+            next_stage = await store.create_task(principal_id=owner, goal="next", dependencies=(first.task_id,))
+            held = await store.pause(next_stage.task_id, principal_id=owner, expected_revision=next_stage.revision)
+            await store.transition(first.task_id, principal_id=owner, target=TaskState.RUNNING)
+            await store.transition(first.task_id, principal_id=owner, target=TaskState.SUCCEEDED)
+            await store.close()
+            store = PostgreSQLTaskStateMachine(DATABASE_URL)
+            assert (await store.get(next_stage.task_id, principal_id=owner)).state is TaskState.PAUSED
+            with pytest.raises(KeyError):
+                await store.resume(next_stage.task_id, principal_id="not-owner", expected_revision=held.revision)
+            with pytest.raises(ValueError, match="Stale"):
+                await store.resume(next_stage.task_id, principal_id=owner, expected_revision=next_stage.revision)
+            resumed = await store.resume(next_stage.task_id, principal_id=owner, expected_revision=held.revision)
+            assert resumed.state is TaskState.READY and resumed.revision == held.revision + 1
+        finally:
+            await store.close()
+
+    asyncio.run(scenario())
+
+
 def test_postgresql_hierarchical_memory_checkpoints_survive_reopen_and_are_scoped():
     if not DATABASE_URL:
         pytest.skip("requires AURA_TEST_DATABASE_URL and a running PostgreSQL service")

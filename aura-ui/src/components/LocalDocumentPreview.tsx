@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import KnowledgeSaveButton from "./KnowledgeSaveButton";
 import {
   findLocalLines, type LocalSearchMode, type LocalTextPreview,
 } from "../documents/localTextPreview";
@@ -405,6 +406,8 @@ export default function LocalDocumentPreview() {
           </label>
           <p className="text-xs text-slate-400">Rapor kaynak adlarını içerir. Alıntıları eklersen belge metni de dosyaya yazılır.</p>
           <button type="button" className="astral-pill" onClick={downloadCitations}>Görünen kaynakları JSON olarak indir</button>
+          <KnowledgeSaveButton category="document" label="Belge kaynak raporunu bilgi merkezine kaydet"
+            text={localCitationReport(compareMode, rankedIndex?.limited ?? comparisons.some(source => source.limited), citations, includeExcerpts)} />
         </div>}
         {rankedIndex && <>
           <p role="status" className="text-xs text-slate-400">

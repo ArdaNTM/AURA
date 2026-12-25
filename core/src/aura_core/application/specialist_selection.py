@@ -13,7 +13,7 @@ from aura_core.kernel.capabilities import CapabilityRegistry, CapabilityState
 from aura_core.kernel.permissions import RiskLevel
 
 _ID = re.compile(r"[A-Za-z][A-Za-z0-9._:-]{0,127}\Z", re.ASCII)
-_ROLES = frozenset({"coder", "researcher"})
+SPECIALIST_ROLES = frozenset({"coder", "researcher", "analyst", "generalist"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,7 +78,7 @@ def suggest_registered_specialist(
         if profile_id.casefold() in seen:
             raise ValueError("duplicate specialist profile identity")
         seen.add(profile_id.casefold())
-        if type(profile.role) is not str or profile.role not in _ROLES:
+        if type(profile.role) is not str or profile.role not in SPECIALIST_ROLES:
             raise ValueError("unsupported specialist role")
         if type(profile.priority) is not int or not -20 <= profile.priority <= 20:
             raise ValueError("invalid profile priority")

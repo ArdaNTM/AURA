@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import KnowledgeSaveButton from "./KnowledgeSaveButton";
 import { exportChatResearch, type ResearchExportFormat, type ResearchSource } from "../api/client";
 
 const OPTIONS: { format: ResearchExportFormat; label: string; filename: string }[] = [
@@ -55,6 +56,7 @@ export default function ChatResearchExport({ initialText, sources }: { initialTe
         </select>
       </label>
       <button type="button" className="astral-pill" disabled={busy} onClick={() => void download()}>Dosyayı indir</button>
+      <KnowledgeSaveButton category="research" text={text} label="Rapor metnini bilgi merkezine kaydet" />
       <p role="status">{feedback}</p>
     </details>
   );
