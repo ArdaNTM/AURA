@@ -77,6 +77,7 @@ from aura_core.application.directive_review import DirectiveReview, review_compo
 from aura_core.application.directive_clarification import DirectiveClarification
 from aura_core.application.output_contract import INVALID_OUTPUT, OutputContract, parse_output_contract
 from aura_core.application.clarifying_question import clarify_explicit_options
+from aura_core.application.directive_decimal import quantitative_reply
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
@@ -1429,6 +1430,9 @@ def create_api(
         local_question = clarify_explicit_options(request.message)
         if local_question is not None:
             return AssistantRespondResponse(assistant_reply=local_question, model="core/clarification")
+        calculation = quantitative_reply(request.message)
+        if calculation is not None:
+            return AssistantRespondResponse(assistant_reply=calculation, model="core/decimal")
         contract = _output_contract(request.message)
         inference_request, memory_enabled, request_id = (
             await _prepare_assistant_inference(request, http_request, principal_id, contract)
@@ -1997,11 +2001,13 @@ def create_api(
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
         local_question = clarify_explicit_options(request.message)
-        if local_question is not None:
+        local_reply = local_question or quantitative_reply(request.message)
+        if local_reply is not None:
             async def clarification_stream():
-                yield json.dumps({"delta": local_question}, ensure_ascii=False) + "\n"
+                yield json.dumps({"delta": local_reply}, ensure_ascii=False) + "\n"
                 yield json.dumps({
-                    "done": True, "finish_reason": "stop", "model": "core/clarification",
+                    "done": True, "finish_reason": "stop",
+                    "model": "core/clarification" if local_question is not None else "core/decimal",
                 }) + "\n"
             return StreamingResponse(
                 clarification_stream(), media_type="application/x-ndjson",

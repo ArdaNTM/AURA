@@ -41,6 +41,7 @@ export interface VerifiedCalculation {
   value: string;
   unit: string | null;
   source: "aura-decimal";
+  details: string[];
 }
 
 export interface DirectiveGoal {

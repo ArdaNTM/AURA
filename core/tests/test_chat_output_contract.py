@@ -128,3 +128,25 @@ def test_multiple_explicit_options_keep_order_and_do_not_weave_in_commands():
         "message": "Pazartesi mi salı mı diye sor; e-postayı gönder.",
     }).json()
     assert r["assistant_reply"] == "Normal değerlendirme."
+
+
+@pytest.mark.parametrize(("directive", "values"), [
+    ("2/8 oranını yüzde olarak hesapla", ("%25", "Pay ve payda")),
+    ("13/40 ile 23/50 oranlarını ve yüzde puan farkını karşılaştır", ("%32,5", "%46", "13,5 yüzde puan", "İkinci oran")),
+    ("3 adet × 2,75 EUR toplam maliyeti hesapla", ("8,25 EUR", "vergi, indirim veya kur eklenmedi")),
+    ("2 saati dakikaya dönüştür", ("120 dakika",)),
+    ("4/0 oranını yüzde olarak hesapla", ("doğrulamadı",)),
+])
+def test_numeric_outputs_use_decimal_and_preserve_explicit_assumptions(directive, values):
+    client, provider = _client("Model tahmini kullanılmamalı.")
+    response = client.post("/api/assistant/respond", headers=_HEADERS, json={"message": directive})
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["model"] == "core/decimal"
+    assert all(value in result["assistant_reply"] for value in values)
+    assert provider.payloads == []
+    plan = client.post("/api/tasks/plan", headers=_HEADERS, json={"directive": directive}).json()
+    assert plan["steps"] == []
+    goal = plan["review"]["goals"][0]
+    assert goal["kind"] == "calculation"
+    assert (goal["calculation"] is None) is ("doğrulamadı" in values)
