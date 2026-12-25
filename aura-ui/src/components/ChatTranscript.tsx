@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, MeetingGoal, ResearchComparison, ResearchSource, UnsentCorrespondence } from "../api/client";
+import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, EditableResearchReport, MeetingGoal, ResearchComparison, ResearchSource, UnsentCorrespondence } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
 import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
@@ -11,6 +11,7 @@ export type ChatTurn = {
   evidence?: ChatEvidence;
   researchSources?: ResearchSource[];
   researchComparison?: ResearchComparison;
+  editableResearchReport?: EditableResearchReport;
   approvalId?: string | null;
   reviewAvailable?: boolean;
   meetingDraft?: string;
@@ -95,6 +96,13 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
               <label className="mt-3 block text-xs text-slate-300">
                 Gönderilmemiş davet taslağı
                 <textarea rows={7} defaultValue={turn.meetingDraft}
+                  className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
+              </label>
+            )}
+            {turn.editableResearchReport && (
+              <label className="mt-3 block text-xs text-slate-300">
+                Düzenlenebilir araştırma raporu
+                <textarea rows={12} defaultValue={turn.editableResearchReport.text}
                   className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
               </label>
             )}

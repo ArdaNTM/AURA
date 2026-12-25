@@ -394,3 +394,40 @@ def test_turkish_search_task_returns_unverified_sources_only_after_success():
     })
     assert summary.json()["evidence"]["research"] == "unverified_reference"
     assert "Kısa Türkçe alıntı" in provider.payloads[-1]["messages"][-1]["content"]
+
+
+def test_deep_research_uses_bounded_subtopics_and_one_editable_report():
+    from aura_core.agent.runtime import ExecutionResult, PlanState, StepResult, StepState
+    from aura_core.application.tasks import AgentTaskService
+
+    class ResearchRuntime:
+        async def execute(self, task, plan, cancelled=None):
+            assert task.resource_scope == "public-web"
+            steps = tuple(
+                StepResult(step.step_id, StepState.FAILED if index == 1 else StepState.SUCCEEDED, 1, {
+                    "results": [{"url": f"https://run.example/{index}", "title": f"Kaynak {index}",
+                                 "snippet": f"Alt araştırma {index} alıntısı"}]
+                })
+                for index, step in enumerate(plan.steps)
+            )
+            return ExecutionResult(plan.plan_id, PlanState.FAILED, steps, 0.01)
+
+    client, provider = _client("Kullanılmamalı.", task_service=AgentTaskService(ResearchRuntime()))
+    message = "Derin araştır: Berlin bisiklet ağı; güvenlik; maliyet"
+    plan = client.post("/api/tasks/plan", headers=_HEADERS, json={"directive": message}).json()
+    assert [step["arguments"]["query"] for step in plan["steps"]] == [
+        "Berlin bisiklet ağı", "Berlin bisiklet ağı — güvenlik", "Berlin bisiklet ağı — maliyet",
+    ]
+    assert {step["capability_id"] for step in plan["steps"]} == {"internet.search"}
+    result = client.post("/api/tasks", headers=_HEADERS, json={
+        "task_id": "deep-check", "title": message, "principal_id": "local_owner", **plan,
+    })
+    assert result.status_code == 200, result.text
+    result = result.json()
+    report = result["research_report"]
+    assert report["complete"] is False and report["facts_verified"] is False
+    assert [step["status"] for step in report["sections"]] == ["sources", "not_completed", "sources"]
+    assert "Alt araştırma 0 alıntısı" in report["text"]
+    assert "Alt araştırma 2 alıntısı" in report["text"]
+    assert "Alt araştırma 1 alıntısı" not in report["text"]
+    assert provider.payloads == []

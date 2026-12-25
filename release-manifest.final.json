@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T02:41:08.586456+00:00",
-  "git_commit": "f1a86af167f660b7a323b2f8a31b9c688b2c54ca",
+  "generated_at": "2026-12-25T02:42:29.173771+00:00",
+  "git_commit": "e66514f6d264fe49ac69476d252040b1b3cab498",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:1da473aea15347266b73300fa0df3ad44509e7463adc98a878202a39ae62bc00",
-  "file_count": 614,
+  "release_digest": "sha256:980b033ac6892c59d91d84618e418600d37543458d60425120eb44b62c8f0589",
+  "file_count": 615,
   "files": [
     {
       "path": ".gitattributes",
@@ -86,7 +86,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "fc22b39f96f96659633e891c527c1e7e8d7ffb33b37b244e19759df81299c72a"
+      "sha256": "824b38a0d4f1cec1d0f933701dbd136e64b8b1b75b8c9aff7b8886689df8a5ca"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -98,7 +98,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "5ea7adff9688cb113de7254b26bc8234cb1ce0414fb035f902d22a0999c616db"
+      "sha256": "ec8542450d08730bb7a15ef55093b7a5ac7d66ba0d98019306ba7dc896b97433"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -190,7 +190,7 @@
     },
     {
       "path": "aura-ui/src/components/ChatTranscript.tsx",
-      "sha256": "b0960015d762a2a979ca678f37e5592b0987f7ad7b2f9f0213899f07d63d7c62"
+      "sha256": "78df07da386f2dffcc046af07a0481714d75eb1eb0999070d0cec1336171507e"
     },
     {
       "path": "aura-ui/src/components/creativeGlb.ts",
@@ -778,7 +778,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "c16863837e82c2954fb1a2fd2835523bb6d3d1355923bde5807960d669ccd9ac"
+      "sha256": "f673bf3b612586e5c3d69e6dd195e75d23ef3b020e5e568917d21042247e6629"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -2085,6 +2085,10 @@
       "sha256": "7df7d49c12d870307c7a070bb33b0781e577eaa2b28d4b91a8c1e0f7346a23fb"
     },
     {
+      "path": "core/src/aura_core/research/chat_dossier.py",
+      "sha256": "1d668d730f578d88d0d8a27088809f8b6d31708489177db57d1e81a5bb156cc9"
+    },
+    {
       "path": "core/src/aura_core/research/citations.py",
       "sha256": "645193a57ebf0ada7fed6c907bbd0cbf6135bc4022722e93bd9e4d35958b82b3"
     },
@@ -2330,7 +2334,7 @@
     },
     {
       "path": "core/tests/test_chat_output_contract.py",
-      "sha256": "147916e18513def18c620fc049c83a00e4fe9e3f7d6013df3d28c74b58cf0bf6"
+      "sha256": "79f4b44fe9b2a3ce12c091ace541a119f91d14ac7cc524ea78e7a107f74a0617"
     },
     {
       "path": "core/tests/test_evolution_multi_provider_stability.py",

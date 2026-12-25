@@ -135,6 +135,13 @@ export interface ResearchComparison {
   facts_verified: false;
 }
 
+export interface EditableResearchReport {
+  text: string;
+  sections: { topic: string; status: "sources" | "no_sources" | "not_completed"; source_refs: string[] }[];
+  complete: boolean;
+  facts_verified: false;
+}
+
 export interface TaskResponse {
   task_id: string;
   plan_id: string;
@@ -142,6 +149,7 @@ export interface TaskResponse {
   steps: TaskStepResult[];
   research_sources?: ResearchSource[];
   research_comparison?: ResearchComparison;
+  research_report?: EditableResearchReport;
 }
 
 export interface HealthComponent {

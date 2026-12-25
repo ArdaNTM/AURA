@@ -741,6 +741,26 @@ export default function App() {
         return;
       }
 
+      if (submitted.task_id === result.task_id && submitted.research_report) {
+        const report = submitted.research_report;
+        setSystemState("idle");
+        setSessionState("idle");
+        setResearchOutput(null);
+        setTaskState(report.complete ? "RAPOR HAZIR" : "KISMİ ARAŞTIRMA RAPORU");
+        setChatHistory(current => [...current, {
+          id: makeId(),
+          role: "assistant" as const,
+          content: report.complete
+            ? "Alt araştırmaları tek taslakta topladım. Metni düzenleyebilirsin."
+            : "Araştırmanın bir bölümü tamamlanamadı; alınan kaynaklar taslakta duruyor.",
+          source: "MCP Gateway · derin araştırma",
+          researchSources: submitted.research_sources?.length ? submitted.research_sources : undefined,
+          researchComparison: submitted.research_comparison,
+          editableResearchReport: report,
+        }].slice(-40));
+        return;
+      }
+
       if (["failed", "cancelled", "timed_out"].includes(result.state)) {
         setSystemState("idle");
         setTaskState("BAŞARISIZ");

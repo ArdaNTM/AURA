@@ -50,6 +50,7 @@ from aura_core.application.semantic_intent_review import advisory_intent, numeri
 from aura_core.application.research_notices import ResearchCompletionNotices
 from aura_core.research.evidence import collect_search_evidence
 from aura_core.research.source_comparison import compare_search_evidence
+from aura_core.research.chat_dossier import chat_research_queries, compose_chat_report
 from aura_core.application.self_tool_synthesis import ToolCandidate
 from aura_core.application.persona_policy import PersonaPolicy
 from aura_core.application.reflexion import ExperimentBudget, ProceduralSkillLibrary, ReflexionExperimentLoop
@@ -461,6 +462,7 @@ class TaskResponse(BaseModel):
     steps: list[dict[str, object]]
     research_sources: list[dict[str, object]] | None = Field(default=None, exclude_if=lambda value: value is None)
     research_comparison: dict[str, object] | None = Field(default=None, exclude_if=lambda value: value is None)
+    research_report: dict[str, object] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def create_api(
@@ -2612,6 +2614,19 @@ def create_api(
         if correspondence is not None:
             return DirectivePlanResponse(resource_scope="local-chat-draft", steps=[], correspondence=correspondence)
 
+        try:
+            queries = chat_research_queries(request.directive)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if queries is not None:
+            return DirectivePlanResponse(resource_scope="public-web", steps=[
+                TaskStepPayload(
+                    step_id=f"deep-research-{index}", capability_id="internet.search",
+                    operation_id="internet.search", tool_name="search", risk_level=RiskLevel.LOW,
+                    arguments={"query": query}, depends_on=[],
+                ) for index, query in enumerate(queries, 1)
+            ])
+
         if (clarify_explicit_options(request.directive) is not None
                 or task_status_reply(request.directive, ChatEvidence()) is not None):
             return DirectivePlanResponse(resource_scope="local-assistant", steps=[])
@@ -2738,12 +2753,25 @@ def create_api(
                     seen_sources.add(source["url"])
                     research_sources.append(source)
 
+        research_report = None
+        if research_sources is not None:
+            try:
+                queries = chat_research_queries(task.title)
+            except ValueError:
+                queries = None
+            if (queries is not None and len(plan.steps) == len(queries)
+                    and all(step.step_id == f"deep-research-{index}"
+                            and step.step_id in research_ids and step.arguments == {"query": query}
+                            for index, (step, query) in enumerate(zip(plan.steps, queries, strict=True), 1))):
+                research_report = compose_chat_report(queries, result.steps)
+
         return TaskResponse(
             task_id=task.task_id,
             plan_id=result.plan_id,
             state=result.state,
             research_sources=research_sources,
             research_comparison=compare_search_evidence(research_sources) if research_sources else None,
+            research_report=research_report,
             steps=[
                 {
                     "step_id": step.step_id,
