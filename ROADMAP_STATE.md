@@ -169,7 +169,7 @@ Bu aşamanın amacı AURA'nın birbirinden bağımsız veya birbirine bağlı is
 
 ### 1.3 Günlük görev arayüzü
 
-- [ ] **AURA-008 — Görev önizlemesini Windows sohbetine yerleştir.** Mevcut hesap paneli, düzenlenebilir alanlar ve gerçek görev kartları birlikte kullanılmalıdır. Kullanıcı normal sohbetten kopmadan gerekli bilgileri tamamlayabilmelidir.
+- [x] **AURA-008 — Görev önizlemesini Windows sohbetine yerleştir.** Mevcut hesap paneli, düzenlenebilir alanlar ve gerçek görev kartları birlikte kullanılmalıdır. Kullanıcı normal sohbetten kopmadan gerekli bilgileri tamamlayabilmelidir.
 
 - [ ] **AURA-009 — Düzenlenebilir gerçek çıktı sun.** E-posta, toplantı daveti ve mesaj taslakları oluşturulabilmeli. Taslak üretimi, dış hizmete gönderimden ayrı tutulmalıdır.
 
