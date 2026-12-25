@@ -49,3 +49,44 @@ def test_authenticated_local_owner_gets_editable_geometry_not_a_machine_command(
         assert http.post(url, json={**command, "save_path": "ignored"}, headers=headers).status_code == 422
     with TestClient(app, base_url="http://127.0.0.1:8000", client=("192.0.2.10", 55000)) as http:
         assert http.post(url, json=command, headers=headers).status_code == 403
+
+
+def test_turkish_revision_binds_active_shape_and_changes_only_named_dimension():
+    from aura_core.application.parametric_object_api import ParameterRevision, revise_prototype
+
+    initial = {"shape": "kutu", "parameters_mm": {"width_mm": 30, "depth_mm": 20, "height_mm": 15}, "material": "ahşap"}
+    missing = revise_prototype(ParameterRevision(**initial, command="yüksekliğini artır"))
+    assert missing == {"status": "needs_amount", "message": "Yüksekliği kaç mm veya cm artırayım?",
+                       "field": "height_mm", "current_mm": 15}
+    enlarged = revise_prototype(ParameterRevision(**initial, command="yüksekliğini 1,2 cm artır"))
+    assert enlarged["before_mm"] == 15 and enlarged["after_mm"] == 27
+    assert enlarged["model"]["parameters_mm"] == {"width_mm": 30, "depth_mm": 20, "height_mm": 27}
+    assert max(v[2] for v in enlarged["model"]["vertices_mm"]) == 27
+    assert enlarged["model"]["material"] == "ahşap"
+    narrowed = revise_prototype(ParameterRevision(**initial, command="genişliğini 5 mm azalt"))
+    assert narrowed["after_mm"] == 25
+    assert narrowed["model"]["parameters_mm"]["height_mm"] == 15
+    with pytest.raises(ValueError):
+        revise_prototype(ParameterRevision(**initial, command="yarıçapını 5 mm artır"))
+    with pytest.raises(ValueError):
+        revise_prototype(ParameterRevision(**initial, command="genişliğini 35 mm azalt"))
+    assert initial["parameters_mm"]["width_mm"] == 30
+
+
+def test_revision_http_rejects_non_local_and_returns_current_shape_without_side_effects():
+    app = FastAPI()
+    app.include_router(router)
+    app.state.http_bearer_token = "a" * 40
+    app.state.http_principal_id = "local_owner"
+    headers = {"Authorization": "Bearer " + "a" * 40}
+    body = {"shape": "silindir", "parameters_mm": {"radius_mm": 3, "height_mm": 8},
+            "material": "mat", "command": "yüksekliğini 12 mm yap"}
+    url = "/api/runtime/prototype-object/revise"
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 55000)) as http:
+        assert http.post(url, json=body).status_code == 401
+        result = http.post(url, json=body, headers=headers)
+        assert result.status_code == 200 and result.json()["after_mm"] == 12
+        assert result.json()["model"]["physically_validated"] is False
+        assert "no-store" in result.headers["cache-control"]
+        invalid = {**body, "parameters_mm": {"radius_mm": True, "height_mm": 8}}
+        assert http.post(url, json=invalid, headers=headers).status_code == 422

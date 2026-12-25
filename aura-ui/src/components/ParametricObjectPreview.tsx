@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { previewParametricObject, type ParametricPrototype } from "../api/client";
+import { previewParametricObject, reviseParametricObject, type ParametricPrototype } from "../api/client";
 import { projectLocalPart, type LocalGlbPart } from "../spatial/localGlbPreview";
 
 const dimensionLabels: Record<string, string> = {
@@ -30,6 +30,8 @@ export default function ParametricObjectPreview() {
   const [command, setCommand] = useState(sampleBox);
   const [model, setModel] = useState<ParametricPrototype | null>(null);
   const [part, setPart] = useState<LocalGlbPart | null>(null);
+  const [edit, setEdit] = useState("");
+  const [editNotice, setEditNotice] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [yaw, setYaw] = useState(30);
@@ -37,6 +39,36 @@ export default function ParametricObjectPreview() {
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => { active.current?.abort(); active.current = null; }, []);
   const path = useMemo(() => part ? projectLocalPart(part, yaw, 25) : "", [part, yaw]);
+
+  function applyGeometry(result: ParametricPrototype) {
+    const shape = asPart(result);
+    setPart(shape);
+    setModel(result);
+    setDims(Object.fromEntries(Object.entries(result.parameters_mm).map(([name, mm]) => [name, String(mm)])));
+  }
+
+  async function revise() {
+    if (!model || !edit.trim() || active.current || document.visibilityState !== "visible") return;
+    const job = new AbortController();
+    active.current = job;
+    setBusy(true);
+    setEditNotice("");
+    try {
+      const result = await reviseParametricObject(model, edit, AbortSignal.any([job.signal, AbortSignal.timeout(10_000)]));
+      if (active.current !== job) return;
+      if (result.status === "needs_amount") {
+        setEditNotice(result.message + " Şu an " + result.current_mm + " mm; model değişmedi.");
+      } else {
+        applyGeometry(result.model);
+        setEditNotice(dimensionLabels[result.field] + ": " + result.before_mm + " → " + result.after_mm + " mm");
+        setEdit("");
+      }
+    } catch {
+      if (active.current === job) setEditNotice("Düzenleme uygulanmadı. Örneğin: yüksekliğini 5 mm artır.");
+    } finally {
+      if (active.current === job) { active.current = null; setBusy(false); }
+    }
+  }
 
   async function generate(value: string) {
     if (active.current || !value.trim() || document.visibilityState !== "visible") return;
@@ -47,10 +79,9 @@ export default function ParametricObjectPreview() {
     try {
       const result = await previewParametricObject(value, AbortSignal.any([job.signal, AbortSignal.timeout(10_000)]));
       if (active.current !== job) return;
-      const shape = asPart(result);
-      setPart(shape);
-      setModel(result);
-      setDims(Object.fromEntries(Object.entries(result.parameters_mm).map(([name, mm]) => [name, String(mm)])));
+      applyGeometry(result);
+      setEdit("");
+      setEditNotice("");
     } catch {
       if (active.current === job) setNotice("Model oluşturulamadı. Kutu için üç boyutu, silindir için yarıçap ve yüksekliği mm veya cm ile belirt; malzemeyi de yaz.");
     } finally {
@@ -77,6 +108,13 @@ export default function ParametricObjectPreview() {
         <input type="range" min={-180} max={180} value={yaw} onChange={event => setYaw(Number(event.currentTarget.value))} />
       </label>
       <p>{model.shape} · Görünüm: {model.material}</p>
+      <label className="block">Bu modeli Türkçe komutla düzenle
+        <input value={edit} maxLength={160} disabled={busy} placeholder="yüksekliğini 5 mm artır"
+          onChange={event => setEdit(event.currentTarget.value)} />
+      </label>
+      <button type="button" disabled={busy || !edit.trim()} onClick={() => void revise()}>Düzenlemeyi uygula</button>
+      {editNotice && <p role="status">{editNotice}</p>}
+
       {Object.entries(dims).map(([name, value]) => <label className="block" key={name}>
         {dimensionLabels[name]} (mm)
         <input type="number" min={0.1} max={500} step={0.001} value={value} disabled={busy}

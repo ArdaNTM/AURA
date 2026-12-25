@@ -854,6 +854,18 @@ export function previewParametricObject(command: string, signal: AbortSignal) {
   });
 }
 
+export function reviseParametricObject(current: ParametricPrototype, command: string, signal: AbortSignal) {
+  if (!allowChatManagedApps()) throw new Error("Parametrik düzenleme yalnız yerel AURA oturumunda kullanılabilir.");
+  const { shape, parameters_mm, material } = current;
+  return request<
+    | { status: "needs_amount"; field: string; current_mm: number; message: string }
+    | { status: "updated"; field: string; before_mm: number; after_mm: number; model: ParametricPrototype }
+  >("/api/runtime/prototype-object/revise", {
+    method: "POST", cache: "no-store", redirect: "error", signal,
+    body: JSON.stringify({ shape, parameters_mm, material, command }),
+  });
+}
+
 export interface PendingApproval {
   approval_id: string; principal_id: string; capability_id: string; operation_id: string;
   resource_scope: string; status: string; version: number;

@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:44:36.914666+00:00",
-  "git_commit": "f2a606494d0be0f250a49fefcbb42946fd00c691",
+  "generated_at": "2026-12-25T06:45:32.226810+00:00",
+  "git_commit": "4b7eec273982bc999d203694e0641e232eacc21c",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:b9c269dc5e4a9190825412dc18d5207bbd3d00fef2819880b4da424d2d21c785",
+  "release_digest": "sha256:4547e88f3e98bb1814fba8932a69df45d52de869fc4e031303be3a7b450d5802",
   "file_count": 656,
   "files": [
     {
@@ -114,7 +114,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "2641e2736bca146ac019c82162f890cd81c6ed153b59ef0a8509bc9954655e1a"
+      "sha256": "e0e8e517d159aa1be629d4c6eab45d02c42072607062264f2119272fae6c7758"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -358,7 +358,7 @@
     },
     {
       "path": "aura-ui/src/components/ParametricObjectPreview.tsx",
-      "sha256": "352a5563fd6f55b499a36bcc9f9cc95caee23c8869db3d06b7244b400a12fef5"
+      "sha256": "55cb2d208e371a4f1344f1d0bac2ade498ca9fc547f3555b0c2d703097635f17"
     },
     {
       "path": "aura-ui/src/components/SceneCameraPreview.tsx",
@@ -1174,7 +1174,7 @@
     },
     {
       "path": "core/src/aura_core/application/parametric_object_api.py",
-      "sha256": "3f202a75c99b5496ef738cb00366b255ae3698f245e6e8604b527b3f12493e8c"
+      "sha256": "7632fdc0ddd6496b149ef18b9ef043720bdce58b09d5c4b0fc18483a71c4f56f"
     },
     {
       "path": "core/src/aura_core/application/perception_api.py",
