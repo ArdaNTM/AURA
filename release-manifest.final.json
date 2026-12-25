@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:00:34.546146+00:00",
-  "git_commit": "13cfcbd9342db2a20e986772b4ce9e2879abd7f3",
+  "generated_at": "2026-12-25T06:01:52.398597+00:00",
+  "git_commit": "82d24bf848be1866ff225715a917470cdfb8676a",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:e27aa1dd5fba53785b94809cbdef94440a4e48402d569694b2cfce2051b717a0",
+  "release_digest": "sha256:c2aa2bd3a7a3c1b81c7aa6758ac4ecf8562baff1aacc4aed01ae4f01d2b7e65c",
   "file_count": 649,
   "files": [
     {
@@ -50,15 +50,15 @@
     },
     {
       "path": "aura-ui/desktop-source-picker.cjs",
-      "sha256": "99ffcceb64e143b08e9da30fa38d576f8d428a4835db59f0887112b4dc01c150"
+      "sha256": "864b2c6e9771c3fc36eb7882084689339c7cf363b055f24f093dbe61cedd460b"
     },
     {
       "path": "aura-ui/electron-main.cjs",
-      "sha256": "7ec886cae64d1d9e5cb5f479fc7ffddb33d66d37d2a04d8c3b82262d5c91e7ea"
+      "sha256": "3fa37686f7ca0909d5cd192da71c8508fb6e39036b4f63ff121f77616dfc41ff"
     },
     {
       "path": "aura-ui/electron-preload.cjs",
-      "sha256": "dbc9895f51c11f203df74217508e68c287d53e2f39dae3f36f2fe1e55adb2f27"
+      "sha256": "ae0a82889c33b90f8889498135cc81b8fc2e9cfed743e52c67cb18aaaf5d555b"
     },
     {
       "path": "aura-ui/hand-runtime/plugin.mjs",
@@ -458,11 +458,11 @@
     },
     {
       "path": "aura-ui/src/hud.css",
-      "sha256": "08e17f0709825472b16986e426570277ed963d026d2da9701a85ed8a61c9718c"
+      "sha256": "39c4162674adca9b8c580f06e2fe9f08336100b622ed59f5e8d346c922fd9503"
     },
     {
       "path": "aura-ui/src/HudOverlay.tsx",
-      "sha256": "6f37bc55cf15acad2a336d32e584f951566ea4d80032b864a5991a38e7297fdd"
+      "sha256": "05996d07d2d02b9af7b542d4e85058d95198f8e7c7deeb45eabbf507fd49a1a5"
     },
     {
       "path": "aura-ui/src/image/offlinePhoto.ts",
@@ -634,7 +634,7 @@
     },
     {
       "path": "aura-ui/tests/aura-hud-shell.test.mjs",
-      "sha256": "9cbff3709257947b6e2fa035368048a9c4638ee79b404f560c10c627e216c23f"
+      "sha256": "d94c8f20bfc1bc013baf088128e713cb2aac3851057431e69824ebfb7589bcd7"
     },
     {
       "path": "aura-ui/tests/aura-proxy.test.mjs",
@@ -646,7 +646,7 @@
     },
     {
       "path": "aura-ui/tests/desktop-source-picker.test.mjs",
-      "sha256": "47879ed6a9e35dc8c72efa33231e90ef3a2b9d4c5f180f3ae73bbfe8477eee68"
+      "sha256": "2113a831dd42669fc6cbba10c588158fd0be212e1874ad66ec58e28042fde203"
     },
     {
       "path": "aura-ui/tests/recovery-shell.test.mjs",

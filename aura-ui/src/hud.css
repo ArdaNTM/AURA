@@ -23,13 +23,6 @@ html:has(.hud-root),body:has(.hud-root),body:has(.hud-root) #root {
 .hud-bars{height:35px;display:flex;gap:5px;align-items:center;padding-left:14px}
 .hud-bars span{height:2px;width:35px;background:#0cc9e6;box-shadow:0 0 10px #07cce9;animation:aura-breathe 1.9s ease-in-out infinite alternate}
 .hud-bars span:nth-child(2){width:65px;animation-delay:.3s}.hud-bars span:nth-child(3){width:20px;animation-delay:.6s}
-.hud-region{position:absolute;z-index:2;border:1px dashed #53f6ffc7;box-shadow:0 0 20px #00f5ff31,inset 0 0 20px #00d7ff16;animation:aura-outline .9s ease-in-out infinite alternate}
-.hud-region:before,.hud-region:after{content:"";position:absolute;width:18px;height:18px;border-color:#9afaff}
-.hud-region:before{top:-2px;left:-2px;border-top:3px solid;border-left:3px solid}
-.hud-region:after{right:-2px;bottom:-2px;border-right:3px solid;border-bottom:3px solid}
-.hud-region-tag{position:absolute;top:-21px;left:0;white-space:nowrap;color:#8af8ff;font-size:9px;text-shadow:0 0 12px #00ebff}
-.hud-region-reticle{position:absolute;left:50%;top:50%;width:27px;height:27px;transform:translate(-50%,-50%);border:1px solid #7ef7fc;border-radius:50%;animation:aura-orbit 3s linear infinite}
-.hud-region-reticle:after{content:"";position:absolute;left:50%;top:-9px;width:1px;height:45px;background:#7ef7fc70}
 .hud-sweep{position:absolute;z-index:1;left:0;right:0;top:0;height:2px;background:#59f8ff95;box-shadow:0 0 35px 9px #02bfff4a;animation:aura-sweep 2.3s linear infinite alternate}
 .hud-hint{position:absolute;bottom:19px;left:27px;color:#4299aa;font-size:9px;letter-spacing:.13em}
 .hud-command{position:absolute;z-index:20;right:25px;bottom:32px;width:min(350px,90vw);display:flex;flex-direction:column;gap:9px;padding:17px;background:#031423f2;backdrop-filter:blur(14px);border:1px solid #41dfff;box-shadow:0 0 35px #00cbf933;border-radius:8px;pointer-events:auto}
@@ -45,7 +38,7 @@ html:has(.hud-root),body:has(.hud-root),body:has(.hud-root) #root {
 @keyframes aura-breathe{to{opacity:.3;transform:scaleX(.65)}}
 @keyframes aura-outline{to{filter:brightness(1.8)}}
 @keyframes aura-arrive{from{opacity:0;transform:translateY(22px) scale(.95)}to{opacity:1;transform:none}}
-@media(prefers-reduced-motion:reduce){.hud-orbit i,.hud-region,.hud-region-reticle,.hud-sweep,.hud-bars span,.hud-float{animation:none}}
+@media(prefers-reduced-motion:reduce){.hud-orbit i,.hud-sweep,.hud-bars span,.hud-float{animation:none}}
 
 /* Sourced-media panel: a real Commons thumbnail, with visible attribution. */
 .hud-media{position:relative;padding:0 13px 10px}
@@ -83,3 +76,5 @@ html:has(.hud-root),body:has(.hud-root),body:has(.hud-root) #root {
 .hud-evolution-top:disabled{opacity:.5;cursor:not-allowed}
 .hud-evolution-pulse{animation:aura-breathe 1.2s ease-in-out infinite alternate}
 @media(prefers-reduced-motion:reduce){.hud-evolution-pulse{animation:none}}
+
+.hud-command .hud-measured-preview{max-height:min(48vh,420px);overflow:auto;overscroll-behavior:contain}

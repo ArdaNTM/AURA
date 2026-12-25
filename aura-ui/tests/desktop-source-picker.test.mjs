@@ -10,13 +10,14 @@ const topology = () => ({ primaryId: 77, activeId: 22, displays: [
 ] });
 const monitor = { id: "screen:0:0", name: "Screen A", display_id: "77" };
 const thirdParty = { id: "window:12:0", name: "Selected window" };
-function fixture(response) {
+function fixture(response, dynamic = false) {
   const events = [];
   const frame = { send: (...event) => events.push(event) };
   let handler;
   let listed = 0;
   let shown = 0;
   let visible = true;
+  let interactive = true;
   const window = { isDestroyed: () => false, isVisible: () => visible, isFocused: () => true,
     webContents: { mainFrame: frame } };
   const capturer = { async getSources(opts) {
@@ -31,9 +32,9 @@ function fixture(response) {
     assert.equal(options.defaultId, 0);
     assert.equal(options.cancelId, 0);
     assert.deepEqual(options.buttons, ["İptal", "1. Ekran: Screen A", "2. Pencere: Selected window"]);
-    return { response: typeof response === "function" ? response(() => { visible = false; }) : response };
+    return { response: typeof response === "function" ? response(() => { if (dynamic) interactive = false; else visible = false; }) : response };
   } };
-  installDesktopSourcePicker({ setDisplayMediaRequestHandler(fn) { handler = fn; } }, { window, capturer, dialog, origin, topology });
+  installDesktopSourcePicker({ setDisplayMediaRequestHandler(fn) { handler = fn; } }, { window: dynamic ? () => interactive ? window : null : window, capturer, dialog, origin, topology });
   return { request: (extra = {}) => new Promise(resolve => handler({
     frame, securityOrigin: origin, userGesture: true, videoRequested: true, audioRequested: false, ...extra
   }, resolve)), counters: () => [listed, shown], events };
@@ -82,4 +83,12 @@ test("unknown display association never defaults to the primary monitor", () => 
   const stale = projectChosenTopology({ ...monitor, display_id: "123" }, topology());
   assert.equal(stale.selectedMonitor, null);
   assert.deepEqual(projectChosenTopology(monitor, { ...topology(), primaryId: 123 }).monitors, []);
+});
+
+test("a HUD switched to click-through during selection releases no source or metadata", async () => {
+  const ui = fixture(closeControls => { closeControls(); return 2; }, true);
+  assert.deepEqual(await ui.request(), {});
+  assert.deepEqual(ui.events, []);
+  assert.deepEqual(await ui.request(), {});
+  assert.deepEqual(ui.counters(), [1, 1]);
 });

@@ -43,13 +43,15 @@ function projectChosenTopology(source, { displays, primaryId, activeId }) {
 }
 
 /** Electron grants only the explicitly chosen source, never the default or all screens. */
-function installDesktopSourcePicker(session, { window, capturer, dialog, origin, topology }) {
+function installDesktopSourcePicker(session, { window: target, capturer, dialog, origin, topology }) {
   let choosing = false;
-  const eligible = request => !window.isDestroyed() && window.isVisible() &&
-    request.frame === window.webContents.mainFrame && request.securityOrigin === origin &&
-    request.userGesture === true && request.videoRequested === true && request.audioRequested === false;
+  const current = () => typeof target === "function" ? target() : target;
   session.setDisplayMediaRequestHandler((request, callback) => {
-    if (choosing || !eligible(request) || !window.isFocused()) { callback({}); return; }
+    const window = current();
+    const eligible = () => window && current() === window && !window.isDestroyed() && window.isVisible() &&
+      request.frame === window.webContents.mainFrame && request.securityOrigin === origin &&
+      request.userGesture === true && request.videoRequested === true && request.audioRequested === false;
+    if (choosing || !eligible() || !window.isFocused()) { callback({}); return; }
     choosing = true;
     void (async () => {
       let selected;
@@ -58,7 +60,7 @@ function installDesktopSourcePicker(session, { window, capturer, dialog, origin,
           types: ["screen", "window"], thumbnailSize: { width: 0, height: 0 }, fetchWindowIcons: false,
         })).filter(source => /^(?:screen|window):/.test(source.id)).slice(0, MAX_SOURCES);
         let offset = 0;
-        while (choices.length && eligible(request)) {
+        while (choices.length && eligible()) {
           const page = choices.slice(offset, offset + MAX_CHOICES);
           const labels = ["İptal", ...page.map((choice, index) => label(choice, offset + index))];
           const next = offset + page.length < choices.length ? labels.push("Sonraki kaynaklar") - 1 : -1;
@@ -77,7 +79,7 @@ function installDesktopSourcePicker(session, { window, capturer, dialog, origin,
       } catch {
         // Cancellation, permissions, or a stale source always fail closed.
       } finally {
-        const accepted = selected && eligible(request);
+        const accepted = selected && eligible();
         choosing = false;
         if (accepted && topology) {
           try {
