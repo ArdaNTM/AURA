@@ -427,7 +427,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 - [x] **AURA-072 — Bütünleşik yetki yönetimi.** Tüm araç işlemlerinin gerçek Kernel, PermissionEngine ve MCP Gateway üzerinden geçtiği doğrulanmalıdır. Güvenlik sınırını aşan kestirmeler kapatılmalıdır.
 
-- [ ] **AURA-073 — İptal ve kurtarma.** Hizmet yeniden başlatma, depo bozulması, geçersiz veya iptal edilmiş oturum ve güvenli geri yükleme davranışları birleşik adayda korunmalıdır.
+- [x] **AURA-073 — İptal ve kurtarma.** Hizmet yeniden başlatma, depo bozulması, geçersiz veya iptal edilmiş oturum ve güvenli geri yükleme davranışları birleşik adayda korunmalıdır.
 
 - [ ] **AURA-074 — Eski yedek sorunu.** İptal geçmişinden bağımsız, yetkili güncellik kaynağı bulunabiliyorsa mevcut kurtarma mekanizmasına bağlanmalıdır. Kaynak bulunamıyorsa operatör kontrollü güvenli duruş korunmalı ve bildirilmemiş eski yedeği otomatik tespit etme özelliği açık kabul edilmelidir.
 
