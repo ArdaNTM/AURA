@@ -37,6 +37,12 @@ export type GoalConstraint = "prohibited" | "conditional" | "priority" | "withdr
 
 export type GoalField = "date" | "time" | "location" | "quantity" | "recipient";
 
+export interface VerifiedCalculation {
+  value: string;
+  unit: string | null;
+  source: "aura-decimal";
+}
+
 export interface DirectiveGoal {
   id: string;
   kind: "calculation" | "draft" | "clarification" | "external" | "review";
@@ -45,7 +51,10 @@ export interface DirectiveGoal {
   constraints: GoalConstraint[];
   follows: string | null;
   missing: GoalField[];
-  calculation: { value: string; unit: string | null; source: "aura-decimal" } | null;
+  calculation: VerifiedCalculation | null;
+  calculation_from: string | null;
+  linked_calculation: VerifiedCalculation | null;
+  duration_unresolved: boolean;
   values: { field: GoalField; value: string; source: "directive" | "follow_up" }[];
 }
 

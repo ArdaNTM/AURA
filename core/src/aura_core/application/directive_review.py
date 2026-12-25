@@ -12,6 +12,12 @@ from aura_core.application.directive_clarification import (
 from aura_core.application.directive_decimal import VerifiedCalculation, calculation_clause, verify_calculation
 from aura_core.application.goal_planning import GoalStep, plan_goal_steps
 
+_DURATION_REFERENCE = re.compile(
+    r"\b(?:bu süreyle|bu süre(?:yi)? kullanarak|hesaplanan süreyle|çıkan süreyle)\b",
+    re.IGNORECASE,
+)
+_DURATION_UNITS = frozenset({"dakika", "saat", "saniye"})
+
 GoalKind = Literal["calculation", "draft", "clarification", "external", "review"]
 _SEPARATORS = re.compile(r",(?=\s)|[;\n]+|\b(?:ardından|sonra|ayrıca|ve)\b", re.IGNORECASE)
 _DRAFT = re.compile(r"\b(?:tasla[ğk]\w*|metnini)\b[^;\n]{0,80}\b(?:hazırla|oluştur|yaz)\w*\b")
@@ -51,6 +57,9 @@ class DirectiveGoal(BaseModel):
     missing: list[FieldKind] = Field(default_factory=list)
     values: list[ClarificationValue] = Field(default_factory=list)
     calculation: VerifiedCalculation | None = None
+    calculation_from: str | None = None
+    linked_calculation: VerifiedCalculation | None = None
+    duration_unresolved: bool = False
 
 
 class DirectiveReview(BaseModel):
@@ -161,11 +170,23 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
                    and _ORDER_CONNECTOR.search(text[previous.end:start]) else None)
         if follows and "priority" not in constraints:
             constraints.append("priority")
+        linked = None
+        needs_duration = kind == "draft" and bool(_DURATION_REFERENCE.search(text[start:end]))
+        if needs_duration:
+            candidates = [goal for goal in goals
+                          if goal.calculation is not None and goal.calculation.unit in _DURATION_UNITS]
+            if len(candidates) == 1:
+                linked = candidates[0]
         goals.append(DirectiveGoal(
             id=f"goal-{index:02d}", kind=kind, start=start, end=end,
-            constraints=constraints, follows=follows, missing=missing, values=values, calculation=calculation,
+            constraints=constraints, follows=follows, missing=missing, values=values,
+            calculation=calculation, calculation_from=linked.id if linked else None,
+            linked_calculation=linked.calculation if linked else None,
+            duration_unresolved=needs_duration and linked is None,
         ))
-    steps = tuple(GoalStep(g.id, g.kind, dependencies=(g.follows,) if g.follows else ()) for g in goals)
+    steps = tuple(GoalStep(g.id, g.kind, dependencies=tuple(dict.fromkeys(
+        goal_id for goal_id in (g.follows, g.calculation_from) if goal_id is not None
+    ))) for g in goals)
     projection = plan_goal_steps(steps, principal_id="chat", goal_id="intent-review")
     # Dependencies are planning data only; the display remains in exact source order.
     if len(projection.ordered_step_ids) != len(goals):

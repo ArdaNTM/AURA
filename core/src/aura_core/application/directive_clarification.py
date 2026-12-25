@@ -30,6 +30,11 @@ _LOCATION = re.compile(r"[^;\n\r!?]{1,100}\Z")
 _LABELS: dict[FieldKind, str] = {
     "date": "tarih", "time": "saat", "location": "konum", "quantity": "miktar", "recipient": "alıcı",
 }
+_DATED_DRAFT = re.compile(
+    r"\b(?:toplantı|etkinlik)\s+davet\w*.*\b(?:tasla[ğk]\w*|metnini)"
+    r".{0,80}\b(?:hazırla|oluştur|yaz)\b"
+    r"|\btarihli\b.{0,80}\b(?:tasla[ğk]\w*|metnini)\b"
+)
 _GATHER = re.compile(r"\b(?:toplantı\w*|randevu\w*|etkinlik\w*)\b.*\b(?:planla|ayarla|takvime ekle)\b")
 _SEND = re.compile(r"\b(?:gönder|yolla|ilet)\b")
 _BUY = re.compile(r"\b(?:satın al|sipariş ver)\b")
@@ -88,6 +93,8 @@ def slots_for_clause(text: str) -> tuple[list[FieldKind], list[ClarificationValu
     required: list[FieldKind] = []
     if _GATHER.search(folded):
         required.extend(("date", "time"))
+    elif _DATED_DRAFT.search(folded):
+        required.append("date")
     if _LOCALE.search(folded):
         required.append("location")
     if _BUY.search(folded):

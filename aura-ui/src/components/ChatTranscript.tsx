@@ -70,6 +70,15 @@ export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
                     {goal.kind === "calculation" && !goal.calculation && !goal.constraints.some(scope =>
                       scope === "prohibited" || scope === "conditional" || scope === "withdrawn"
                     ) && <p className="text-xs text-amber-300">Core bu hesabı doğrulamadı.</p>}
+                    {goal.linked_calculation && (
+                      <p className="text-xs text-cyan-300">
+                        Taslağa bağlı süre: {goal.linked_calculation.value} {goal.linked_calculation.unit ?? ""}
+                      </p>
+                    )}
+                    {goal.duration_unresolved && <p className="text-xs text-amber-300">Taslağa bağlanacak süre belirsiz.</p>}
+                    {goal.kind === "draft" && goal.missing.includes("date") && (
+                      <p className="text-xs text-amber-300">Yalnız bu taslak tarih bekliyor.</p>
+                    )}
                     {goal.values.map(field => (
                       <p key={field.field} className="text-xs text-slate-400">{FIELD_LABELS[field.field]}: {field.value}</p>
                     ))}

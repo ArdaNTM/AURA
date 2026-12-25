@@ -260,3 +260,25 @@ def test_only_decimal_result_is_exposed_and_bad_math_fails_closed(client, direct
     assert plan["steps"] == []
     result = plan["review"]["goals"][0]["calculation"]
     assert (result["value"] if result else None) == expected
+
+
+def test_draft_waits_for_date_without_blocking_its_verified_duration(client):
+    api, _ = client
+    first = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "20 ve 22 dakikayı topla; bu süreyle toplantı daveti taslağı yaz",
+    }).json()["review"]
+    calculation, draft = first["goals"]
+    assert calculation["calculation"]["value"] == "42"
+    assert calculation["missing"] == []
+    assert draft["calculation_from"] == calculation["id"]
+    assert draft["linked_calculation"] == calculation["calculation"]
+    assert draft["missing"] == ["date"]
+    assert first["prompt"]["goal_id"] == draft["id"]
+    last = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "28.12.2026", "review_continuation": first["continuation"],
+    }).json()["review"]
+    assert last["goals"][0]["calculation"] == calculation["calculation"]
+    assert last["goals"][1]["linked_calculation"] == calculation["calculation"]
+    assert last["goals"][1]["missing"] == []
+    assert last["prompt"] is None
+    assert last["authorization_granted"] is False
