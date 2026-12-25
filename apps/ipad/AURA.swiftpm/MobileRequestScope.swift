@@ -7,15 +7,16 @@ struct MobileRequestScope {
         let conversation: UUID
         let userTurn: UUID
         let draft: String
+        let pairingID: UUID
     }
 
     private var epoch = UUID()
     private(set) var pending: Pending?
 
-    mutating func begin(conversation: UUID, userTurn: UUID, draft: String) -> Pending? {
+    mutating func begin(conversation: UUID, userTurn: UUID, draft: String, pairingID: UUID) -> Pending? {
         guard pending == nil else { return nil }
         let ticket = Pending(epoch: epoch, attempt: UUID(), conversation: conversation,
-                             userTurn: userTurn, draft: draft)
+                             userTurn: userTurn, draft: draft, pairingID: pairingID)
         pending = ticket
         return ticket
     }

@@ -9,7 +9,7 @@ yanıtı yeni oturuma eklenmez. Ayarlanmamış ilk açılışta ağ bağlantıs�
 python3 apps/ipad/scripts/package_candidate.py /tmp/AURA-iPad-0.3.4.zip
 ```
 
-Arşivde tek `AURA.swiftpm` klasörü, dokuz Swift kaynağı ve mevcut görsel katalog
+Arşivde tek `AURA.swiftpm` klasörü, on Swift kaynağı ve mevcut görsel katalog
 vardır. Anahtar veya bağlantı adresi eklenmez. Kaynak arşivi ve Swift sözdizimi
 denetimi, iPad'de imzalı kurulum veya fiziksel kullanım kabulü değildir.
 
@@ -42,3 +42,10 @@ iPhone aynı SwiftUI kaynaklarını, daha dar kenar boşluklarını ve kısa yaz
 alanını kullanır. Sağ elde ana düğme sağ alttadır; ayardan sola alınabilir.
 iPad bölünmüş görünümü iPhone olarak işlem görmez. Bu kaynak düzeni,
 imzalı iPhone kurulumu veya cihaz kabulü değildir.
+
+
+iPad ve iPhone aynı `POST /device/v1/chat` sözleşmesini kullanır. Eşleşme
+kimliği ve geçici yetki yalnız o cihazın oturumundadır; çerez, HTTP kimlik
+deposu, önbellek veya iCloud kullanılmaz. Cihazlara ayrı süreli anahtar
+verilir. İstemci kendi başına sunucu anahtarı üretmez; gerçek sunucu eşleşmesi
+ve fiziksel cihazlar arası kabul bu kaynak testinin parçası değildir.

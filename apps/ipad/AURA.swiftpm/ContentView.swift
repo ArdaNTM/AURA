@@ -15,7 +15,6 @@ private enum Appearance: String, CaseIterable, Identifiable {
     }
 }
 
-private struct ChatBody: Encodable { let message: String }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -26,38 +25,12 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
 
 private enum PilotFailure: Error, Equatable { case unauthorized, transport, badReply }
 
-private struct Pairing {
-    let url: URL
-    let token: String
-    init?(_ address: String, _ token: String) {
-        let key = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard key.utf8.count == 43,
-              key.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
-                                   (48...57).contains($0) || $0 == 45 || $0 == 95 }),
-              let parts = URLComponents(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
-              parts.scheme == "https",
-              let host = parts.host?.lowercased(), host.hasSuffix(".ts.net"),
-              parts.port == nil || parts.port == 443,
-              parts.user == nil, parts.password == nil, parts.query == nil, parts.fragment == nil,
-              parts.percentEncodedPath == "/device/v1/chat", let url = parts.url else { return nil }
-        self.url = url
-        self.token = key
-    }
-}
 private enum PilotClient {
     static func send(_ text: String, to pairing: Pairing) async throws -> PilotReply {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.urlCache = nil
-        config.timeoutIntervalForRequest = 65
-        config.timeoutIntervalForResource = 70
-        let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+        let session = URLSession(configuration: Pairing.networkConfiguration(),
+                                 delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        var request = URLRequest(url: pairing.url, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer " + pairing.token, forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONEncoder().encode(ChatBody(message: text))
+        let request = try pairing.chatRequest(text)
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw PilotFailure.badReply }
         if http.statusCode == 401 { throw PilotFailure.unauthorized }
@@ -656,6 +629,10 @@ struct ContentView: View {
                 if personalizeFirst { appearanceOptions }
                 Section {
                     Label(state.title, systemImage: pairing == nil ? "link" : "lock.shield")
+                    if let pairing {
+                        Text(pairing.family.description + " · ayrı geçici oturum")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
                     TextField("Özel HTTPS adresi", text: $address)
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
                     SecureField("Süreli oturum anahtarı", text: $token)
@@ -664,7 +641,7 @@ struct ContentView: View {
                         Text("Özel sohbet adresini ve oturum anahtarını kontrol et.").foregroundStyle(.orange)
                     }
                     Button(pairing == nil ? "Core’a bağlan" : "Oturumu değiştir") {
-                        guard let verified = Pairing(address, token) else { pairingError = true; return }
+                        guard let verified = Pairing(address, token, family: isPhone ? .phone : .pad) else { pairingError = true; return }
                         if pairing != nil || !turns.isEmpty || !archived.isEmpty {
                             clearSession()
                         } else {
@@ -688,7 +665,7 @@ struct ContentView: View {
                 } header: {
                     Text("Özel bağlantı")
                 } footer: {
-                    Text("Bağlantı ilk mesajla sınanır. Anahtar yalnızca bu oturumda kullanılır. Oturum değişince önceki sohbetler ve taslaklar silinir.")
+                    Text("Bağlantı ilk mesajla sınanır. Bu cihaz için ayrı bir süreli anahtar kullan. Anahtar diğer cihazlarla eşitlenmez. Oturum değişince önceki sohbetler ve taslaklar silinir.")
                 }
                 if !personalizeFirst { appearanceOptions }
                 Section {
@@ -834,7 +811,7 @@ struct ContentView: View {
         if turns.count > 80 { turns.removeFirst(turns.count - 80) }
     }
     private func noteRecovery(_ reason: ReplyRecovery, for ticket: MobileRequestScope.Pending) {
-        guard pairing != nil, replyScope.accepts(ticket, conversation: conversationID),
+        guard pairing?.identity == ticket.pairingID, replyScope.accepts(ticket, conversation: conversationID),
               let index = turns.firstIndex(where: { $0.id == ticket.userTurn && $0.user }) else { return }
         turns[index].recovery = reason
         if let restored = replyScope.recoveryDraft(for: ticket, conversation: conversationID, replacing: draft) {
@@ -855,18 +832,20 @@ struct ContentView: View {
         endInput()
         let text = normalized
         let sentTurn = Turn(text: text, user: true)
-        guard let ticket = replyScope.begin(conversation: conversationID, userTurn: sentTurn.id, draft: draft) else { return }
+        guard let ticket = replyScope.begin(conversation: conversationID, userTurn: sentTurn.id, draft: draft, pairingID: pairing.identity) else { return }
         state = .waiting
         composerFocused = false
         append(sentTurn)
         draft = ""
         request = Task {
             defer {
-                if replyScope.finish(ticket, conversation: conversationID) { request = nil }
+                if self.pairing?.identity == ticket.pairingID,
+                   replyScope.finish(ticket, conversation: conversationID) { request = nil }
             }
             do {
                 let reply = try await PilotClient.send(text, to: pairing)
-                guard replyScope.accepts(ticket, conversation: conversationID), !Task.isCancelled else { return }
+                guard self.pairing?.identity == ticket.pairingID,
+                      replyScope.accepts(ticket, conversation: conversationID), !Task.isCancelled else { return }
                 let answer = Turn(text: reply.assistant_reply, user: false, partial: reply.degraded,
                                   presentation: reply.presentation,
                                   unverifiedResearchContext: reply.hasUnverifiedResearchContext)
@@ -876,7 +855,8 @@ struct ContentView: View {
                     readback.toggle(answer.text, id: answer.id)
                 }
             } catch {
-                guard replyScope.accepts(ticket, conversation: conversationID), !Task.isCancelled else { return }
+                guard self.pairing?.identity == ticket.pairingID,
+                      replyScope.accepts(ticket, conversation: conversationID), !Task.isCancelled else { return }
                 if (error as? PilotFailure) == .unauthorized {
                     self.pairing = nil
                     token = ""
