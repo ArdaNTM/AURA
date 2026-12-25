@@ -1,13 +1,16 @@
 ﻿from typing import Any
 import os
+from contextlib import contextmanager
+from threading import BoundedSemaphore
 
 from aura_core.config.backend import BackendConfig
+from aura_core.config.chat_budget import ChatBudget
 from aura_core.contracts.messages import (
     InferenceRequest,
     InferenceResponse,
 )
 from aura_core.runtime.backend import InferenceBackend
-from aura_core.runtime.errors import BackendInvalidResponseError
+from aura_core.runtime.errors import BackendInvalidResponseError, BackendUnavailableError
 from aura_core.runtime.transport import JsonTransport
 
 
@@ -33,6 +36,20 @@ class AdapterBackend(InferenceBackend):
     ) -> None:
         self._config = config
         self._transport = transport
+        self._budget = ChatBudget.from_environment()
+        self._local_slot = BoundedSemaphore(1)
+
+    @contextmanager
+    def _transport_slot(self):
+        if self._budget is None:
+            yield
+            return
+        if not self._local_slot.acquire(blocking=False):
+            raise BackendUnavailableError("The A1 candidate is still serving another model request")
+        try:
+            yield
+        finally:
+            self._local_slot.release()
 
     def _build_payload(
         self,
@@ -64,6 +81,11 @@ class AdapterBackend(InferenceBackend):
                 )
             payload["think"] = False
             payload["keep_alive"] = "10m"
+
+        if self._budget is not None:
+            options["num_predict"] = self._budget.output_tokens(request)
+            options["num_ctx"] = self._budget.context_tokens
+            payload["keep_alive"] = self._budget.keep_alive
 
         payload["options"] = options
 
@@ -104,6 +126,9 @@ class AdapterBackend(InferenceBackend):
             else None
         )
 
+        if self._budget is not None and reason not in {"stop", "length"}:
+            finish_reason = None
+
         return InferenceResponse(
             model=request.model,
             content=content,
@@ -116,11 +141,12 @@ class AdapterBackend(InferenceBackend):
     ) -> InferenceResponse:
         payload = self._build_payload(request)
 
-        response = self._transport.post_json(
-            endpoint=f"{self._config.endpoint}/api/chat",
-            payload=payload,
-            timeout=self._config.timeout,
-        )
+        with self._transport_slot():
+            response = self._transport.post_json(
+                endpoint=f"{self._config.endpoint}/api/chat",
+                payload=payload,
+                timeout=self._config.timeout,
+            )
 
         return self._parse_response(
             request,
@@ -140,28 +166,30 @@ class AdapterBackend(InferenceBackend):
         payload = self._build_payload(request)
         payload["stream"] = True
         finished = False
-        for event in stream_method(
-            endpoint=f"{self._config.endpoint}/api/chat",
-            payload=payload,
-            timeout=self._config.timeout,
-        ):
-            if event.get("error"):
-                # The transport already classifies HTTP statuses. Reject malformed
-                # streaming payloads without echoing untrusted backend text.
-                raise BackendInvalidResponseError("Ollama stream returned an error")
-            message = event.get("message")
-            if isinstance(message, dict):
-                fragment = message.get("content", "")
-                if not isinstance(fragment, str):
-                    raise BackendInvalidResponseError("Inference stream contains invalid content")
-                if fragment:
-                    yield {"delta": fragment}
-            if event.get("done") is True:
-                finished = True
-                yield {
-                    "done": True,
-                    "finish_reason": event.get("done_reason", "stop"),
-                }
-                break
+        with self._transport_slot():
+            for event in stream_method(
+                endpoint=f"{self._config.endpoint}/api/chat",
+                payload=payload,
+                timeout=self._config.timeout,
+            ):
+                if event.get("error"):
+                    # The transport already classifies HTTP statuses. Reject malformed
+                    # streaming payloads without echoing untrusted backend text.
+                    raise BackendInvalidResponseError("Ollama stream returned an error")
+                message = event.get("message")
+                if isinstance(message, dict):
+                    fragment = message.get("content", "")
+                    if not isinstance(fragment, str):
+                        raise BackendInvalidResponseError("Inference stream contains invalid content")
+                    if fragment:
+                        yield {"delta": fragment}
+                if event.get("done") is True:
+                    finished = True
+                    yield {
+                        "done": True,
+                        "finish_reason": event.get("done_reason", "stop")
+                        if self._budget is None else event.get("done_reason"),
+                    }
+                    break
         if not finished:
             raise BackendInvalidResponseError("Inference stream ended before completion")

@@ -24,3 +24,14 @@ Bu depo Oracle’da oturum açmaz, model indirmez, hizmet kurmaz.
 
 [Ollama yerel çalışma yapılandırması](https://docs.ollama.com/faq) ·
 [systemd kaynak sınırları](https://www.freedesktop.org/software/systemd/man/latest/systemd.resource-control.html)
+
+## AURA-045: kaynak ve gecikme bütçesi
+
+Core, adayın 11435 loopback portuna açıkça bağlanır. `a1-candidate` seçiliyse
+tek eşzamanlı Ollama çağrısı, 4096 bağlam, iki dakika model bellekte tutma ve
+65 saniyelik toplam uygulama süresi kullanılır. İstek içeriği muhafazakâr
+bir bayt bütçesiyle kontrol edilir; kullanıcı kısıtları veya geçmiş sessizce
+kırpılmaz. Sığmayan istek 422 alır. Kesilen/tamamlanmamış model yanıtı
+tamamlandı olarak işaretlenmez. Akışta kesilmeye kadar gelen yazı geçici
+önizlemedir, geçmişe alınmaz. Eski sağlayıcı işi kapanmadan ikinci bir A1
+çağrısı başlatılmaz. Bu, fiziksel A1 hız ölçümü değildir.

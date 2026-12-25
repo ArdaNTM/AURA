@@ -86,6 +86,7 @@ from aura_core.application.directive_decimal import quantitative_reply
 from aura_core.application.chat_evidence import ChatEvidence, evidence_status, source_guidance, task_status_reply
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.models.chat_strategy import choose_chat_model
+from aura_core.config.chat_budget import ChatBudget, ChatBudgetExceeded
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
 from aura_core.contracts.messages import InferenceRequest, InferenceResponse
@@ -491,6 +492,17 @@ def create_api(
         backend_config=resolved_backend_config,
         transport=transport,
     )
+
+    chat_budget = ChatBudget.from_environment()
+
+    async def with_chat_deadline(operation):
+        if chat_budget is None:
+            return await operation()
+        try:
+            async with asyncio.timeout(chat_budget.deadline_seconds):
+                return await operation()
+        except TimeoutError as exc:
+            raise HTTPException(504, "Model yanıtı toplam süre sınırında kesildi.") from exc
 
     readiness = ReadinessService(
         config=config,
@@ -1461,7 +1473,7 @@ def create_api(
                         "tool": definition.tool_name[:96],
                         "risk": str(definition.risk_level)[:16],
                     })
-                    if len(active_tools) >= 64:
+                    if len(active_tools) >= (8 if chat_budget is not None else 64):
                         break
             except (KeyError, ValueError, AttributeError, RuntimeError):
                 active_tools = []
@@ -1516,6 +1528,12 @@ def create_api(
             max_tokens=config.max_tokens,
         )
 
+        if chat_budget is not None:
+            try:
+                chat_budget.output_tokens(inference_request)
+            except ChatBudgetExceeded as exc:
+                raise HTTPException(422, str(exc)) from exc
+
         return inference_request, memory_enabled, request_id
 
     async def _continuous_control_reply(
@@ -1555,7 +1573,7 @@ def create_api(
         http_request: Request,
         principal_id: str = Depends(authenticated_principal),
     ) -> AssistantRespondResponse:
-        return await _respond_to_chat(request, http_request, principal_id)
+        return await with_chat_deadline(lambda: _respond_to_chat(request, http_request, principal_id))
 
     async def _respond_to_chat(
         request: AssistantRespondRequest, http_request: Request, principal_id: str, *, paired_chat: bool = False,
@@ -1608,6 +1626,8 @@ def create_api(
 
         inference_trace.finish_stage("inference", outcome="success")
         assistant_reply = result.content.strip()
+        if chat_budget is not None and (result.finish_reason != "stop" or not assistant_reply):
+            raise HTTPException(502, "Model yanıtı tamamlanmadı.")
         if contract is not None and (result.finish_reason == "length" or not contract.accepts(assistant_reply)):
             raise HTTPException(status_code=422, detail=INVALID_OUTPUT)
 
@@ -2137,6 +2157,8 @@ def create_api(
         principal_id: str = Depends(authenticated_principal),
     ) -> StreamingResponse:
         """Authenticated incremental NDJSON; never exposes thought traces or tools."""
+        deadline = (asyncio.get_running_loop().time() + chat_budget.deadline_seconds
+                    if chat_budget is not None else None)
         control = await _continuous_control_reply(request, http_request, principal_id)
         if control is not None:
             async def control_stream():
@@ -2170,12 +2192,16 @@ def create_api(
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
         contract = _output_contract(request.message)
-        prepared, _, request_id = await _prepare_assistant_inference(
-            request, http_request, principal_id, contract, evidence
-        )
+        try:
+            async with asyncio.timeout_at(deadline):
+                prepared, _, request_id = await _prepare_assistant_inference(
+                    request, http_request, principal_id, contract, evidence
+                )
+        except TimeoutError as exc:
+            raise HTTPException(504, "Model hazırlığı toplam süre sınırında kesildi.") from exc
         gate = getattr(app.state, "assistant_stream_gate", None)
         if gate is None:
-            gate = asyncio.Semaphore(2)
+            gate = asyncio.Semaphore(1 if chat_budget is not None else 2)
             app.state.assistant_stream_gate = gate
 
         def next_event(iterator):
@@ -2183,11 +2209,15 @@ def create_api(
 
         async def response_stream():
             iterator = None
+            pending = None
+            acquired = False
             total = 0
             completed = False
             buffered: list[str] = []
             try:
-                async with gate:
+                async with asyncio.timeout_at(deadline):
+                    await gate.acquire()
+                    acquired = True
                     iterator = application.infer_stream(prepared)
                     while True:
                         # Keep the SSE/NDJSON socket alive during cold model
@@ -2212,6 +2242,10 @@ def create_api(
                             else:
                                 buffered.append(fragment)
                         if item.get("done") is True:
+                            if chat_budget is not None and item.get("finish_reason") != "stop":
+                                yield json.dumps({"error": "incomplete_reply", "message": "Model yanıtı tamamlanmadı."}, ensure_ascii=False) + "\n"
+                                completed = True
+                                break
                             completed = True
                             if contract is not None:
                                 content = "".join(buffered).strip()
@@ -2232,6 +2266,8 @@ def create_api(
                             break
                     if not completed:
                         raise ValueError("Inference stream did not complete")
+            except TimeoutError:
+                yield json.dumps({"error": "chat_deadline", "message": "Model yanıtı toplam süre sınırında kesildi."}, ensure_ascii=False) + "\n"
             except (asyncio.CancelledError, GeneratorExit):
                 raise
             except BackendUnavailableError as exc:
@@ -2260,8 +2296,19 @@ def create_api(
                     "request_id": request_id,
                 }, ensure_ascii=False) + "\n"
             finally:
+                if acquired:
+                    gate.release()
                 if iterator is not None:
-                    await asyncio.to_thread(iterator.close)
+                    if pending is not None and not pending.done():
+                        def close_after_worker(task):
+                            try:
+                                task.exception()
+                            except asyncio.CancelledError:
+                                pass
+                            asyncio.create_task(asyncio.to_thread(iterator.close))
+                        pending.add_done_callback(close_after_worker)
+                    else:
+                        await asyncio.to_thread(iterator.close)
 
         return StreamingResponse(
             response_stream(),
@@ -3144,7 +3191,7 @@ def create_api(
 
     async def paired_reply(http_request: Request, owner: str, message: str, history: list[dict[str, str]]) -> dict[str, object]:
         body = AssistantRespondRequest(message=message, history=history)
-        result = await _respond_to_chat(body, http_request, owner, paired_chat=True)
+        result = await with_chat_deadline(lambda: _respond_to_chat(body, http_request, owner, paired_chat=True))
         return {"assistant_reply": result.assistant_reply, "model": result.model, "degraded": result.degraded}
 
     def paired_task_state(owner: str, task_id: str) -> str:
