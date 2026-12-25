@@ -3,8 +3,14 @@ import type { HandFrame, HandPreview } from "./sceneHandPreview";
 export type LocalRgbFrame = { width: number; height: number; rgb: ArrayBuffer; close: () => void };
 const EDGE = 384;
 const clamp = (n: number) => Math.min(.13, Math.max(-.13, n));
+type GesturePoint = { x: number; y: number };
+const blend = (from: GesturePoint, to: GesturePoint, weight: number): GesturePoint =>
+  ({ x: from.x + (to.x - from.x) * weight, y: from.y + (to.y - from.y) * weight });
+const distanceBetween = (a: GesturePoint, b: GesturePoint) => Math.hypot(a.x - b.x, a.y - b.y);
+const DEADBAND = .008;
+const MOTION_JUMP = .19;
 const healthyHand = (hand: HandFrame): hand is NonNullable<HandFrame> => !!hand &&
-  hand.confidence >= .8 && [hand.confidence, hand.thumb.x, hand.thumb.y, hand.index.x, hand.index.y]
+  hand.confidence >= .85 && [hand.confidence, hand.thumb.x, hand.thumb.y, hand.index.x, hand.index.y]
     .every(n => Number.isFinite(n) && n >= 0 && n <= 1);
 const centerOf = (hand: NonNullable<HandFrame>) => ({
   x: (hand.thumb.x + hand.index.x) / 2, y: (hand.thumb.y + hand.index.y) / 2,
@@ -46,12 +52,15 @@ export function sampleGestureFrame(
 
 /** Produces only one-shot 3D deltas. A missing or ambiguous hand drops a grab. */
 export function createLiveSceneGrab(publish: (change: HandPreview) => void, emitPointer = false) {
-  let previous: { x: number; y: number } | null = null;
+  let previous: GesturePoint | null = null;
+  let filtered: GesturePoint | null = null;
+  let raw: GesturePoint | null = null;
+  let pointer: GesturePoint | null = null;
   let closeCount = 0;
   let pointerVisible = false;
   function reset() {
     const active = previous || pointerVisible;
-    previous = null; closeCount = 0; pointerVisible = false;
+    previous = null; filtered = null; raw = null; pointer = null; closeCount = 0; pointerVisible = false;
     if (emitPointer && active) publish({ selection: null, pointing: null, yaw: 0, pitch: 0, lost: true, released: true });
   }
   function consume(hands: readonly HandFrame[]) {
@@ -65,23 +74,31 @@ export function createLiveSceneGrab(publish: (change: HandPreview) => void, emit
     const center = centerOf(hand);
     if (distance >= .085) {
       const wasGrabbed = !!previous;
-      previous = null; closeCount = 0;
+      previous = null; filtered = null; raw = null; closeCount = 0;
       if (emitPointer) {
+        const previousPointer = pointer;
+        pointer = pointer && distanceBetween(pointer, hand.index) < MOTION_JUMP ? blend(pointer, hand.index, .35) : hand.index;
         pointerVisible = true;
-        publish({ selection: null, pointing: hand.index, yaw: 0, pitch: 0, lost: false,
-          ...(wasGrabbed ? { released: true } : {}) });
+        if (wasGrabbed || !previousPointer || distanceBetween(previousPointer, pointer) >= DEADBAND) {
+          publish({ selection: null, pointing: pointer, yaw: 0, pitch: 0, lost: false,
+            ...(wasGrabbed ? { released: true } : {}) });
+        }
       }
       return;
     }
     if (previous) {
-      const yaw = clamp((center.x - previous.x) * 3);
-      const pitch = clamp((center.y - previous.y) * 3);
-      if (yaw || pitch) publish({ selection: null, yaw, pitch, lost: false });
-      previous = center;
+      if (!raw || !filtered || distanceBetween(raw, center) > MOTION_JUMP) { reset(); return; }
+      raw = center;
+      filtered = blend(filtered, center, .55);
+      if (distanceBetween(previous, filtered) < DEADBAND) return;
+      const yaw = clamp((filtered.x - previous.x) * 3);
+      const pitch = clamp((filtered.y - previous.y) * 3);
+      publish({ selection: null, ...(emitPointer ? { pointing: filtered } : {}), yaw, pitch, lost: false });
+      previous = filtered;
     } else {
       closeCount = distance <= .055 ? closeCount + 1 : 0;
       if (closeCount >= 3) {
-        previous = center;
+        previous = filtered = raw = center;
         publish({ selection: center, ...(emitPointer ? { pointing: center } : {}), yaw: 0, pitch: 0, lost: false });
       }
     }

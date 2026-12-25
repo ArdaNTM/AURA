@@ -16,7 +16,7 @@ test("three close frames select once; rotation is bounded and lost hands need re
   assert.equal(events.length, 0);
   ctrl.consume([hand(.5)]);
   assert.deepEqual(events[0], { selection: { x: .5, y: .5 }, yaw: 0, pitch: 0, lost: false });
-  ctrl.consume([hand(.8)]);
+  ctrl.consume([hand(.60)]);
   assert.deepEqual(events[1], { selection: null, yaw: .13, pitch: 0, lost: false });
   ctrl.consume([]);
   ctrl.consume([hand(.8)]);
@@ -147,4 +147,24 @@ test("real GLB preview uses only scene-local pointer and memoized projection ang
   assert.match(source, /pointer\.x \* 320/);
   assert.match(source, /onZoom=\{delta/);
   assert.doesNotMatch(source, /screenX|ipcRenderer|sendInput|executeTool/);
+});
+
+test("jitter does not rotate, low confidence releases, and a discontinuity cannot jump the model", () => {
+  const events = [];
+  const ctrl = createLiveSceneGrab(change => events.push(change), true);
+  for (let i = 0; i < 3; i++) ctrl.consume([hand(.5)]);
+  for (const x of [.503, .497, .504, .495, .501, .503]) ctrl.consume([hand(x)]);
+  assert.equal(events.length, 1);
+  ctrl.consume([hand(.62)]);
+  assert.ok(events[1].yaw > 0 && events[1].yaw <= .13);
+  ctrl.consume([hand(.89)]);
+  assert.equal(events[2].lost, true);
+  ctrl.consume([hand(.8, .035, .83)]);
+  ctrl.consume([hand(.8)]);
+  ctrl.consume([hand(.8)]);
+  assert.equal(events.length, 3);
+  ctrl.consume([hand(.8)]);
+  assert.ok(events[3].selection);
+  ctrl.consume([hand(.8, .035, .81)]);
+  assert.equal(events[4].lost, true);
 });
