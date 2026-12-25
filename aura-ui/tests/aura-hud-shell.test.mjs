@@ -29,21 +29,29 @@ const hud = readFileSync(new URL("../src/HudOverlay.tsx", import.meta.url), "utf
 const css = readFileSync(new URL("../src/hud.css", import.meta.url), "utf8");
 for (const fragment of ["screen.getAllDisplays()", "display-added", "display-removed",
   "display-metrics-changed", "hudWindows", "setIgnoreMouseEvents", "moveDraggedPanel",
-  "aura-hud-set-regions", "aura-hud-publish-panel"]) {
+  "installDesktopSourcePicker", "aura-hud-publish-panel"]) {
   assert.ok(main.includes(fragment), "Multi-display HUD invariant missing: " + fragment);
 }
-for (const fragment of ["useContinuousAuraVoice", "hud-canvas", "model_estimate", "confirmed: true", "hud-region"]) {
+for (const fragment of ["useContinuousAuraVoice", "hud-canvas", "LocalWindowPreview", "confirmed: true", "hud-measured-preview"]) {
   assert.ok(hud.includes(fragment), "Spatial HUD contract missing: " + fragment);
 }
 assert.ok(css.includes("100vw") && css.includes("100vh"), "Spatial canvas must use full viewport");
 console.log("PASS: spatial panel and consented wake-word presentation invariants");
 
-for (const fragment of ["hudGetScene", "hudPublishPanel", "hudUpdatePanel", "hudDragStart", "hudSetRegions"]) {
+for (const fragment of ["hudGetScene", "hudPublishPanel", "hudUpdatePanel", "hudDragStart", "onSelectedSourceTopology"]) {
   assert.ok(preload.includes(fragment), "HUD IPC API missing " + fragment);
 }
 assert.ok(hud.includes("WIKIMEDIA COMMONS") && hud.includes("hud-media"), "Real licensed media surface missing");
 assert.ok(hud.includes("trusted_session_token"), "Trusted ScreenRead token must be scoped to explicit capture calls");
 
+
+assert.doesNotMatch(main + preload + hud, /hudSetRegions|hud-set-regions|model_estimate|scene\?\.regions/);
+assert.match(main, /window: \(\) => hudInteractive \? hudWindow : null/);
+assert.match(hud, /showFrame && <div className="hud-measured-preview"><LocalWindowPreview/);
+const measured = readFileSync(new URL("../src/components/LocalWindowPreview.tsx", import.meta.url), "utf8");
+assert.match(measured, /include_regions: true/);
+assert.match(measured, /selected\.width \/ frame\.width/);
+assert.match(measured, /region\.x \+ region\.width > frame\.width/);
 
 // Execute the production spectrum helper using a deterministic analyser fixture.
 // The real browser mic and playback are wired to the same helper.

@@ -22,6 +22,8 @@ from langgraph.graph import END, START, StateGraph
 
 from aura_core.kernel.permissions import AuthorizationDecision, RiskLevel
 from aura_core.mcp.gateway import MCPGatewayRequest
+from aura_core.mcp.screen_control_provider import validate_screen_action
+from aura_core.mcp.provider_receipt import BoundProviderReceipt, bind_provider_response
 
 MAX_ACTIONS = 8
 TIMEOUT_SECONDS = 120
@@ -29,6 +31,24 @@ _ALLOWED = {
     ("BrowserControl", "BrowserControl", "browser_action"),
     ("ScreenControl", "ScreenControl", "screen_control"),
 }
+
+
+def _provider_confirmed_step(step: dict, result: object) -> bool:
+    """One bounded status witness, not evidence that the broader task worked."""
+    if not isinstance(result, dict) or result.get("isError") is True or result.get("is_error") is True:
+        return False
+    action = step["arguments"].get("action")
+    if step["capability"] == "ScreenControl":
+        if action == "observe":
+            return result.get("untrusted") is True and isinstance(result.get("description"), str)
+    else:
+        if action == "read":
+            return result.get("untrusted") is True and isinstance(result.get("text"), str)
+        if action == "close":
+            return result.get("closed") is True
+        if action == "navigate":
+            return result.get("untrusted") is True and isinstance(result.get("url"), str)
+    return action is not None and result.get("executed") is True and result.get("action") == action
 
 
 class StageCError(RuntimeError):
@@ -83,6 +103,11 @@ class StageCLedger:
             step_no INTEGER NOT NULL, state TEXT NOT NULL,
             UNIQUE(run_id, step_no)
         )""")
+        self._db.execute("""CREATE TABLE IF NOT EXISTS stage_c_provider_receipts (
+            action_key TEXT PRIMARY KEY, run_id TEXT NOT NULL, principal TEXT NOT NULL,
+            step_no INTEGER NOT NULL, operation TEXT NOT NULL,
+            provider TEXT NOT NULL, reference TEXT NOT NULL, UNIQUE(provider, reference)
+        )""")
         self._db.execute("CREATE TABLE IF NOT EXISTS flags (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
         self._db.execute("INSERT OR IGNORE INTO flags VALUES ('stopped', 0)")
         self._db.commit()
@@ -126,9 +151,26 @@ class StageCLedger:
 
     def public(self, run_id: str, principal: str) -> dict:
         row = self.get(run_id, principal)
-        # Never expose model-supplied raw arguments, page content or persisted goal.
-        return {key: row[key] for key in
-                ("run_id", "state", "cursor", "used", "deadline", "approval_id", "error")}
+        # Never expose arguments, page content, model-generated IDs or goals.
+        steps = json.loads(row["plan"]) if row["plan"] else []
+        numbers = {step["step_id"]: index + 1 for index, step in enumerate(steps) if "step_id" in step}
+        result = {key: row[key] for key in
+                  ("run_id", "state", "cursor", "used", "deadline", "approval_id", "error")}
+        with self._lock:
+            receipts = {number: {"status": "provider_acknowledged", "operation_id": operation,
+                                 "provider_id": provider, "provider_reference": reference}
+                        for number, operation, provider, reference in self._db.execute(
+                            """SELECT step_no,operation,provider,reference FROM stage_c_provider_receipts
+                               WHERE run_id=? AND principal=?""", (run_id, principal))}
+        result["steps"] = [
+            {"number": index + 1, "external_verification": receipts.get(index, {"status": "unverified"}), "capability": step["capability"],
+             "requires": [numbers[dep] for dep in step.get("depends_on", ()) if dep in numbers],
+             "state": "succeeded" if index < row["cursor"] else
+                      row["state"] if index == row["cursor"] else
+                      "blocked" if row["state"] in {"denied", "needs_review", "expired", "stopped"} else "waiting"}
+            for index, step in enumerate(steps)
+        ]
+        return result
 
     def set_plan(self, run_id: str, principal: str, steps: list[dict]) -> None:
         def op(db):
@@ -148,33 +190,48 @@ class StageCLedger:
             if row is None or db.execute("SELECT value FROM flags WHERE name='stopped'").fetchone()[0]:
                 raise StageCError("Run unavailable or stopped")
             state, deadline, plan, cursor, used, approval_id, active_key = row
+            if state not in {"ready", "awaiting_approval"}:
+                raise StageCError("Run is not executable; unknown results cannot be replayed")
             if time.time() >= deadline:
-                db.execute("UPDATE runs SET state='expired' WHERE run_id=?", (run_id,))
-                raise StageCError("Stage C deadline expired")
+                db.execute("UPDATE runs SET state='expired',approval_id=NULL WHERE run_id=?", (run_id,))
+                return None
+            steps = json.loads(plan)
+            if cursor >= len(steps):
+                raise StageCError("Action budget exhausted")
+            step = steps[cursor]
+            prior = {item.get("step_id"): index for index, item in enumerate(steps[:cursor])}
+            for dependency in step.get("depends_on", ()):
+                if dependency not in prior or db.execute(
+                    "SELECT state FROM actions WHERE run_id=? AND step_no=?",
+                    (run_id, prior[dependency]),
+                ).fetchone() != ("succeeded",):
+                    raise StageCError("A prerequisite did not succeed")
             if state == "awaiting_approval" and resume and approval_id and active_key:
                 db.execute("UPDATE runs SET state='in_flight' WHERE run_id=?", (run_id,))
                 db.execute("UPDATE actions SET state='in_flight' WHERE action_key=?", (active_key,))
-                return json.loads(plan)[cursor], active_key, approval_id
+                return step, active_key, approval_id
             if state != "ready" or resume:
                 raise StageCError("Run is not executable; unknown results cannot be replayed")
-            steps = json.loads(plan)
-            if used >= MAX_ACTIONS or cursor >= len(steps):
+            if used >= MAX_ACTIONS:
                 raise StageCError("Action budget exhausted")
-            step = steps[cursor]
             key = hashlib.sha256(f"{run_id}:{cursor}:{json.dumps(step, sort_keys=True)}".encode()).hexdigest()
             db.execute("INSERT INTO actions VALUES (?,?,?,'in_flight')",
                        (key, run_id, cursor))
             db.execute("""UPDATE runs SET state='in_flight',used=used+1,active_key=?,approval_id=NULL
                           WHERE run_id=?""", (key, run_id))
             return step, key, None
-        return self._transaction(op)
+        reservation = self._transaction(op)
+        if reservation is None:
+            raise StageCError("Stage C deadline expired")
+        return reservation
 
     def complete(self, run_id: str, principal: str, key: str, status: str,
-                 *, approval_id: str | None = None, error: str = "") -> None:
+                 *, approval_id: str | None = None, error: str = "",
+                 provider_receipt: BoundProviderReceipt | None = None) -> None:
         if status not in {"approved_pending", "succeeded", "denied", "needs_review"}:
             raise ValueError("Unexpected action outcome")
         def op(db):
-            row = db.execute("SELECT state,active_key,plan,cursor FROM runs WHERE run_id=? AND principal=?",
+            row = db.execute("SELECT state,active_key,plan,cursor,scope FROM runs WHERE run_id=? AND principal=?",
                              (run_id, principal)).fetchone()
             if row is None or row[0] != "in_flight" or row[1] != key:
                 raise StageCError("Stale or mismatched completion")
@@ -187,8 +244,22 @@ class StageCLedger:
                 db.execute("UPDATE runs SET state='awaiting_approval',approval_id=? WHERE run_id=?",
                            (approval_id, run_id))
             elif status == "succeeded":
-                next_index = row[3] + 1
-                terminal = "succeeded" if next_index == len(json.loads(row[2])) else "ready"
+                steps = json.loads(row[2])
+                step_no = row[3]
+                step = steps[step_no]
+                if (type(provider_receipt) is BoundProviderReceipt
+                        and provider_receipt.principal_id == principal and provider_receipt.task_id == run_id
+                        and provider_receipt.step_id == step.get("step_id", f"step-{step_no + 1}")
+                        and provider_receipt.operation_id == step["operation"]
+                        and provider_receipt.resource_scope == row[4] and provider_receipt.request_id == key):
+                    # An acknowledgement already assigned to another action is
+                    # not a second proof. Keep the second action unverified.
+                    db.execute("""INSERT OR IGNORE INTO stage_c_provider_receipts
+                               VALUES (?,?,?,?,?,?,?)""",
+                               (key, run_id, principal, step_no, provider_receipt.operation_id,
+                                provider_receipt.provider_id, provider_receipt.provider_reference))
+                next_index = step_no + 1
+                terminal = "succeeded" if next_index == len(steps) else "ready"
                 db.execute("""UPDATE runs SET cursor=?,state=?,approval_id=NULL,active_key=NULL
                               WHERE run_id=?""", (next_index, terminal, run_id))
             else:
@@ -264,8 +335,11 @@ class StageCController:
             args = dict(step.arguments)
             if step.capability_id == "BrowserControl":
                 args["run_id"] = row["run_id"]
+            else:
+                validate_screen_action(args)
             steps.append({"capability": step.capability_id, "operation": step.operation_id,
-                          "tool": step.tool_name, "arguments": args})
+                          "tool": step.tool_name, "arguments": args, "step_id": step.step_id,
+                          "depends_on": sorted(step.depends_on)})
         if not 1 <= len(steps) <= MAX_ACTIONS:
             raise StageCError("Stage C action budget exceeded")
         self.ledger.set_plan(row["run_id"], row["principal"], steps)
@@ -308,12 +382,17 @@ class StageCController:
         if response.decision is AuthorizationDecision.REQUIRE_APPROVAL and response.approval_id:
             self.ledger.complete(run_id, principal, key, "approved_pending",
                                  approval_id=response.approval_id)
-        elif response.decision is AuthorizationDecision.ALLOW and not (
-                isinstance(response.result, dict) and response.result.get("isError") is True):
-            self.ledger.complete(run_id, principal, key, "succeeded")
+        elif response.decision is AuthorizationDecision.ALLOW:
+            output, receipt = bind_provider_response(
+                request, response, step_id=step.get("step_id", f"step-{row['cursor'] + 1}"),
+            )
+            if _provider_confirmed_step(step, output):
+                self.ledger.complete(run_id, principal, key, "succeeded", provider_receipt=receipt)
+            else:
+                self.ledger.complete(run_id, principal, key, "needs_review", error="Tool outcome unconfirmed; stopped")
         else:
             self.ledger.complete(run_id, principal, key, "denied",
-                                 error="Gateway declined or tool reported error")
+                                 error="Gateway declined authorization")
         return {"phase": self.ledger.get(run_id, principal)["state"]}
 
     async def _verify(self, state: FlowState):

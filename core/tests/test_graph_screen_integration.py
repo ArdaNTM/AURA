@@ -57,7 +57,7 @@ class FakeUser32:
 
     def SendInput(self, number, event, size):
         self.events.append((number, size))
-        return 1
+        return number
 
 
 def test_windows_input_driver_dispatches_bounded_real_win32_api_shape():
@@ -68,26 +68,24 @@ def test_windows_input_driver_dispatches_bounded_real_win32_api_shape():
         await driver.type_text("Hello")
         await driver.press_key("enter")
         assert user32.cursor == (10, 20)
-        assert len(user32.events) == 14
+        assert [count for count, _ in user32.events] == [2, 10, 2]
         with pytest.raises(ValueError):
             await driver.click(9999, 20)
         with pytest.raises(ValueError):
             await driver.press_key("f12")
         with pytest.raises(ValueError):
             await driver.type_text("bad\ncommand")
+        with pytest.raises(ValueError):
+            await driver.type_text("hidden\u202econtrol")
+        await driver.type_text("🙂")
+        assert user32.events[-1][0] == 4  # surrogate pair, each with down/up
     asyncio.run(scenario())
 
 
 def test_gateway_screen_control_consumed_approval_is_required(tmp_path):
-    class Driver:
-        def __init__(self):
-            self.clicks = []
-
-        async def click(self, x, y):
-            self.clicks.append((x, y))
-
     async def scenario():
-        driver = Driver()
+        user32 = FakeUser32()
+        driver = WindowsDesktopInputDriver(user32=user32)
         provider = ScreenControlMCPProvider(input_driver=driver)
         services = ServiceRegistry()
         record = services.register(ServiceDefinition(
@@ -118,16 +116,34 @@ def test_gateway_screen_control_consumed_approval_is_required(tmp_path):
                 approval_store=store, approval_fingerprint_key=b"k" * 32)
             pending = await gateway.invoke(request)
             assert pending.decision is AuthorizationDecision.REQUIRE_APPROVAL
-            assert pending.approval_id and not driver.clicks
+            assert pending.approval_id and not user32.events
             record = store.get(pending.approval_id)
             approved = store.decide(record.approval_id, expected_version=record.version,
                 approver_id="human:test", decision=ApprovalStatus.APPROVED)
             from dataclasses import replace
+            mismatch = await gateway.invoke(replace(
+                request, approval_id=approved.approval_id, arguments={"action": "click", "x": 11, "y": 20},
+            ))
+            assert mismatch.decision is AuthorizationDecision.REQUIRE_APPROVAL
+            assert not user32.events
             executed = await gateway.invoke(replace(request, approval_id=approved.approval_id))
             assert executed.decision is AuthorizationDecision.ALLOW
-            assert driver.clicks == [(10, 20)]
+            assert user32.cursor == (10, 20) and [count for count, _ in user32.events] == [2]
             replay = await gateway.invoke(replace(request, approval_id=approved.approval_id))
             assert replay.decision is AuthorizationDecision.REQUIRE_APPROVAL
-            assert driver.clicks == [(10, 20)]
+            assert user32.cursor == (10, 20) and [count for count, _ in user32.events] == [2]
 
     asyncio.run(scenario())
+
+
+def test_windows_batch_partial_delivery_is_not_reported_or_retried():
+    class PartialUser32(FakeUser32):
+        def SendInput(self, number, event, size):
+            super().SendInput(number, event, size)
+            return number - 1
+
+    user32 = PartialUser32()
+    driver = WindowsDesktopInputDriver(user32=user32)
+    with pytest.raises(OSError, match="entire action"):
+        asyncio.run(driver.type_text("Test"))
+    assert [count for count, _ in user32.events] == [8]

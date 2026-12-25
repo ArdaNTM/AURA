@@ -5,14 +5,11 @@ import { useContinuousAuraVoice } from "./voice/useContinuousAuraVoice";
 import DynamicHologram3D, { type VisualizationModelId } from "./components/DynamicHologram3D";
 import { classifyCreativeScene } from "./components/creativeScenes";
 import HudGameStudio from "./components/HudGameStudio";
+import LocalWindowPreview from "./components/LocalWindowPreview";
 import { getContinuousEvolutionStatus, setContinuousEvolution,
   type ContinuousEvolutionStatus } from "./api/client";
 import "./hud.css";
 
-type Region = {
-  label: string; x: number; y: number; width: number; height: number;
-  verified: false; source: "model_estimate";
-};
 type MediaAsset = { url: string; page: string; artist: string; license: string };
 type Panel = {
   id: string; displayId: number; x: number; y: number;
@@ -21,7 +18,7 @@ type Panel = {
 type Scene = {
   displayId: number; primary: boolean; interactive: boolean;
   bounds: { x: number; y: number; width: number; height: number } | null;
-  panels: Panel[]; regions: Region[];
+  panels: Panel[];
 };
 type HUDDesktop = {
   hudSetInteractive?: (enabled: boolean) => Promise<boolean>;
@@ -31,12 +28,12 @@ type HUDDesktop = {
   hudPublishPanel?: (panel: { title: string; kind: string; copy?: string }) => Promise<string | null>;
   hudUpdatePanel?: (id: string, media: MediaAsset) => Promise<boolean>;
   hudDismissPanel?: (id: string) => Promise<boolean>;
-  hudSetRegions?: (regions: Region[]) => Promise<boolean>;
   hudDragStart?: (id: string) => Promise<boolean>;
   hudDragEnd?: () => Promise<boolean>;
 };
 declare global {
   interface Window { auraDesktop?: HUDDesktop & {
+    onSelectedSourceTopology?: (listener: (data: import("./vision/localWindowPreview").ChosenTopology) => void) => () => void;
     minimize?: () => Promise<void>; maximize?: () => Promise<void>; close?: () => Promise<void>;
   }; }
 }
@@ -92,6 +89,7 @@ export default function HudOverlay() {
   const [connected, setConnected] = useState(false);
   const [topic, setTopic] = useState("Porsche 911");
   const [question, setQuestion] = useState("Ekranda hangi nesneler var?");
+  const [showFrame, setShowFrame] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState("");
   const [continuous, setContinuous] = useState<ContinuousEvolutionStatus | null>(null);
@@ -120,6 +118,10 @@ export default function HudOverlay() {
     const interval = window.setInterval(refresh, 5000);
     return () => { mounted = false; window.clearInterval(interval); };
   }, []);
+
+  useEffect(() => {
+    if (!scene?.interactive || !scene.primary) setShowFrame(false);
+  }, [scene?.interactive, scene?.primary]);
 
   const toggleContinuous = async () => {
     if (!continuous || continuousBusy) return;
@@ -160,31 +162,21 @@ export default function HudOverlay() {
     setError(""); setScanning(true);
     try {
       const usable = session && session.remaining > 0 && Date.now() < session.until ? session : null;
-      const result = await postHUD<{ description: string; regions?: Region[]; bounding_boxes_verified: false }>(
+      const result = await postHUD<{ description: string; bounding_boxes_verified: false }>(
         "/api/hud/screen/read",
         { prompt: prompt.slice(0, 400), confirmed: true,
           ...(usable ? { trusted_session_token: usable.token } : {}) });
       if (usable) setTrusted(previous => previous && previous.token === usable.token ?
         { ...previous, remaining: Math.max(0, previous.remaining - 1) } : previous);
-      const regions = Array.isArray(result.regions) ? result.regions.filter(region =>
-        region && region.verified === false && region.source === "model_estimate" &&
-        [region.x, region.y, region.width, region.height].every(value =>
-          typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 1) &&
-        region.x + region.width <= 1.001 && region.y + region.height <= 1.001
-      ).slice(0, 8) : [];
-      await window.auraDesktop?.hudSetRegions?.(regions);
-      if (regions.length) {
-        for (const item of regions) {
-          await window.auraDesktop?.hudPublishPanel?.({
-            title: item.label, kind: "vision · unverified", copy: result.description.slice(0, 4000),
-          });
-        }
-      } else {
-        await window.auraDesktop?.hudPublishPanel?.({
-          title: "SCREENREAD / LOCAL VLM", kind: "vision",
-          copy: result.description.slice(0, 4000),
-        });
+      // A language model's proposed coordinates are not measurements. Keep
+      // its response textual; only the selected-frame OCR renders highlights.
+      if (typeof result.description !== "string" || !result.description.trim()) {
+        throw new Error("Yerel analiz metin döndürmedi.");
       }
+      await window.auraDesktop?.hudPublishPanel?.({
+        title: "Ekran analizi · model tahmini", kind: "vision",
+        copy: result.description.slice(0, 4000),
+      });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "ScreenRead başarısız");
       if (session) setTrusted(null);
@@ -318,12 +310,6 @@ export default function HudOverlay() {
     </div>
     {isPrimary && <div className="hud-orbit" aria-hidden="true"><i /><i /><i /></div>}
     {scanning && isPrimary && <div className="hud-sweep" aria-label="Görsel analiz sürüyor" />}
-    {(scene?.regions ?? []).map((region, index) => <div key={index} className="hud-region"
-      style={{ left: region.x * 100 + "%", top: region.y * 100 + "%",
-        width: region.width * 100 + "%", height: region.height * 100 + "%" }}>
-      <span className="hud-region-tag">{region.label} · MODEL TAHMİNİ</span>
-      <div className="hud-region-reticle" />
-    </div>)}
     {(scene?.panels ?? []).map(panel => <article className="hud-float" key={panel.id}
       style={{ left: panel.x - (scene?.bounds?.x ?? 0),
         top: panel.y - (scene?.bounds?.y ?? 0) }}>
@@ -362,6 +348,11 @@ export default function HudOverlay() {
       <button onClick={() => void publishVisualization(topic, "game")}>GAME STUDIO</button>
       <small>Görsel araması yalnızca açık isteğinizle Wikimedia Commons'a gider.</small>
       <button onClick={() => void showBriefing()}>GÜNÜN PLANI / KRİTİK UYARILAR</button>
+      <button type="button" aria-expanded={showFrame} onClick={() => setShowFrame(show => !show)}>
+        {showFrame ? "Seçili kareyi kapat" : "Ekran veya pencere seç · OCR konumu"}
+      </button>
+      {showFrame && <div className="hud-measured-preview"><LocalWindowPreview /></div>}
+      <small>Konum kutusu yalnız seçtiğin karede, yerel OCR ölçümüyle gösterilir. Model tahminleri kutuya dönüştürülmez.</small>
       <label>SCREENREAD QUESTION <input maxLength={400} value={question}
         onChange={e => setQuestion(e.target.value)} /></label>
       <button disabled={scanning} onClick={() => void readScreen(question, activeSession ?? undefined)}>

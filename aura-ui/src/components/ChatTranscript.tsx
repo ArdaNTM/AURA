@@ -3,6 +3,7 @@ import type { ChatDocumentResult } from "../documents/chatDocumentAnalysis";
 import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, EditableResearchReport, MeetingGoal, ResearchComparison, ResearchSource, UnsentCorrespondence } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
 import ChatResearchExport from "./ChatResearchExport";
+import ChatDocumentExport from "./ChatDocumentExport";
 import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
 export type ChatTurn = {
@@ -114,6 +115,7 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
                     </li>
                   ))}
                 </ol>
+                {turn.localDocument.findings.length > 0 && <ChatDocumentExport documentResult={turn.localDocument} />}
               </section>
             )}
             {turn.researchSources && turn.researchSources.length > 0

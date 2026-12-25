@@ -987,3 +987,45 @@ def test_gateway_combinators_fail_closed_and_keep_refs_forbidden(schema, value, 
     else:
         with pytest.raises((ValueError, TypeError)):
             _validate_json_schema(value, schema)
+
+
+def test_external_receipt_uses_typed_adapter_and_server_task_binding():
+    from aura_core.mcp.mcp_provider import MCPTool
+    from aura_core.mcp.provider_receipt import AcknowledgedProviderCall, bind_provider_response
+
+    class Adapter:
+        calls = 0
+
+        async def list_tools(self):
+            return (MCPTool("read_file", None, {"type": "object"}),)
+
+        async def call_tool(self, name, arguments):
+            self.calls += 1
+            if self.calls == 1:
+                return {"status": "ok", "provider_receipt": {"provider_reference": "not-evidence"}}
+            return AcknowledgedProviderCall({"status": "ok"}, "provider-ref-001", OPERATION_ID)
+
+    async def run():
+        gateway, engine, adapter = make_gateway(provider=Adapter())
+        task = Task("owner-task", "agent:planner", "fixture", RESOURCE_SCOPE)
+        plan = Plan("same-plan", task.task_id, (
+            PlanStep("plain-json", CAPABILITY_ID, OPERATION_ID, "read_file", RiskLevel.LOW),
+            PlanStep("typed", CAPABILITY_ID, OPERATION_ID, "read_file", RiskLevel.LOW,
+                     depends_on={"plain-json"}),
+        ))
+        denied = await gateway.invoke(replace(make_request(), task_id=task.task_id))
+        assert denied.result is None and adapter.calls == 0
+        engine.add_policy(make_policy(AuthorizationDecision.ALLOW))
+        result = await AgentExecutor(gateway).execute(task, plan)
+        assert result.steps[0].outside_evidence() == {"status": "unverified"}
+        proof = result.steps[1].provider_receipt
+        assert (proof.principal_id, proof.task_id, proof.step_id, proof.operation_id, proof.resource_scope) == (
+            "agent:planner", "owner-task", "typed", OPERATION_ID, RESOURCE_SCOPE,
+        )
+        assert (proof.provider_id, proof.provider_reference, proof.request_id) == (
+            PROVIDER_ID, "provider-ref-001", "same-plan:typed:1",
+        )
+        unbound = make_request()
+        assert bind_provider_response(unbound, await gateway.invoke(unbound), step_id="typed")[1] is None
+
+    asyncio.run(run())

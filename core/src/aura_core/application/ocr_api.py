@@ -21,6 +21,7 @@ class SelectedPNG(BaseModel):
     image_base64: str = Field(min_length=20, max_length=((8 * 1024 * 1024 + 2) // 3) * 4)
     language: Literal["eng", "tur", "eng+tur"]
     confirmed: StrictBool
+    include_regions: StrictBool = False
 
 
 @router.post("")
@@ -40,7 +41,7 @@ async def read_selected_png(
     try:
         image = base64.b64decode(body.image_base64, validate=True)
         evidence = await GovernedOCRReader(gateway, authenticated_principal_id=principal_id).read(
-            image, language=body.language, capture_confirmed=body.confirmed,
+            image, language=body.language, capture_confirmed=body.confirmed, include_regions=body.include_regions,
         )
     except (ValueError, binascii.Error) as exc:
         raise HTTPException(422, "Invalid selected PNG") from exc
@@ -51,4 +52,7 @@ async def read_selected_png(
     except OCRUnavailable as exc:
         raise HTTPException(503, "Local Tesseract OCR failed or could not read this PNG") from exc
     response.headers["Cache-Control"] = "no-store"
-    return {**asdict(evidence), "cloud_used": False}
+    result = asdict(evidence)
+    if not body.include_regions:
+        result.pop("regions")
+    return {**result, "cloud_used": False}

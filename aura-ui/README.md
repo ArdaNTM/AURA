@@ -110,3 +110,33 @@ verilerini kaldırma sırasında silmez. Fiziksel bilgisayarda test edilecekse
 ayrı D: dizini kullanılır; paket imzalı bir üretim dağıtımı değildir.
 
 Paketleme biçimi: [Electron Builder NSIS](https://www.electron.build/v26/docs/nsis/).
+
+## Seçili ekrandan veya pencereden tek kare (AURA-046)
+
+Görüntü stüdyosunda kaynak türünü ve izin kutusunu kullanıcı seçer. Yerel
+tarayıcı güvenli sistem seçicisini; Windows Electron adayı ise kullanıcı
+hareketine ve ana pencereye bağlı yerel Electron iletişim kutusunu kullanır.
+Liste önizleme pikselleri yüklemez. Son seçim doğrulanmıyorsa, ses de
+istenirse veya kullanıcı vazgeçerse kare alınmaz. Seçilen kaynaktan bir
+kare gösterilir, akış hemen kapanır. Analiz ayrı kullanıcı eylemidir.
+
+[Electron: display media istekleri](https://www.electronjs.org/docs/latest/api/session#setdisplaymediarequesthandlerhandler-opts)
+· [Electron: ekran kaynağı seçimi](https://www.electronjs.org/docs/latest/api/desktop-capturer)
+
+### Seçilen karede nesne tahmini
+
+Ekran önizlemesi veya açık kamera, ayrı düğmeye basıldığında yerel modele yalnız bir kare gönderir. Core'da `AURA_SELECTED_VISION_ENABLED=1` ve yerelde kurulu `AURA_VISION_MODEL` gerekir; bu ayar tek başına izin vermez. Yetkili `local_owner` için `vision.image.describe` yeteneğine `vision/consented/image` kapsamında ayrı okuma izni gerekir. Sonuç sınırlı genel kategorilerde model tahminidir; kişi adı, kişi kimliği veya otomasyon koordinatı gösterilmez.
+
+Onaylı karedeki ekran bilgisi, HUD'un kullandığı [yerel Electron ekran düzeninden](https://www.electronjs.org/docs/latest/api/screen) alınır. Kaynağın hangi monitörde olduğu yalnızca [sistem açıkça bir eşleşme bildirdiğinde](https://www.electronjs.org/docs/latest/api/structures/desktop-capturer-source) gösterilir. DIP konumu fiziksel piksel veya fare tıklama koordinatı değildir. Ekran düzeni geçicidir ve Core'a gönderilmez.
+
+Şeffaf HUD (Ctrl+Alt+H), ana pencere kapalıyken de mevcut nesne ve bilgi panellerini açar. "Ekran veya pencere seç · OCR konumu" aynı onaylı tek kare akışıdır. Vurgular yalnızca o kare içindeki ölçülmüş OCR sözcük konumlarını gösterir; model tahminleri metin olarak kalır. HUD tekrar tıklama geçişine alındığında açık kare temizlenir.
+
+### Sohbetten izinli dosya ve uygulama işlemleri
+
+Sohbetin **Dosya ve uygulama işlemleri** kartı mevcut yerel belge okuyucusunu açar. Alıntılar kaynak konumuyla yalnız yerel sohbete eklenir; istenirse ayrı bir düz metin dosyası olarak indirilir. Kaynak dosya değiştirilmez; klasör tarama, otomatik üzerine yazma veya silme yoktur.
+
+Uygulama kartı yalnız önceden yapılandırılmış yönetilen uygulama kimliğini kabul eder. Aynı makinedeki Core mevcut MCP Gateway üzerinden ayrı Owner onayı ister. Bağımsız incelemenin ardından kullanıcı ikinci kez düğmeye basar; yürütülebilir dosya, argüman veya izin sohbetten değiştirilemez. Windows için mevcut manifest/NTFS doğrulama sınırı bu kartla değiştirilmez.
+
+Sağlayıcının işlem sonucunu bildirmesi ile dış etkisinin doğrulanması ayrı durumlardır. Görev yanıtındaki `external_verification` alanı kullanılmalıdır; araç cevabı içindeki serbest metin veya benzer adlı JSON bir makbuz değildir. Sağlayıcı makbuzu yoksa durum doğrulanmamış kalır. Makbuz alınsa bile bu yalnız sağlayıcının kabulünü bildirir, e-posta teslimi veya fiziksel hareketi kanıtlamaz.
+
+**Bağlı ev cihazları** kartı yalnız önceden kayıtlı ve izinli Home MCP envanterini okur. Bir varlığın durumu için aynı sağlayıcının güncel envanteri ve o varlığa ayrı okuma izni gerekir. Genel ağ keşfi veya Home Assistant komutu yoktur. Akıllı anahtarın mevcut komut yolu ayrıca yakın zamanda ayrı izinle alınmış, aynı cihaza ait imzalı bir durum örneği ve tek kullanımlık Owner onayı ister. Bir mobil oturum tek başına uzak masaüstü bağlantısı değildir.

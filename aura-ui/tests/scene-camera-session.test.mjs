@@ -84,3 +84,58 @@ test("only the mounted scene has the preview; hide and unmount stop it without d
   assert.match(ui, /pagehide/);
   assert.doesNotMatch(ui, /fetch\(|localStorage|MediaRecorder|captureStream|ipcRenderer/);
 });
+
+test("the image tools preview has its own control, not dependent on a 3D scene", () => {
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const camera = readFileSync(new URL("../src/components/SceneCameraPreview.tsx", import.meta.url), "utf8");
+  assert.match(app, /image:.*<SceneCameraPreview \/>/);
+  assert.match(camera, /Kayıt kapalı/);
+  assert.match(camera, /localOcr && state === "live" && ready/);
+  assert.match(camera, /attributeFilter: \["hidden", "inert"\]/);
+});
+
+test("hidden panels refuse new starts and do not leave a second camera live", async () => {
+  const { claimLocalCameraPreview, sceneCameraVisible } = await import("../src/spatial/sceneCameraSession.ts");
+  let hidden = false;
+  const panel = { closest: () => hidden ? {} : null };
+  assert.equal(sceneCameraVisible(panel, "hidden"), false);
+  assert.equal(sceneCameraVisible(panel, "visible"), true);
+  const a = new Track(), b = new Track(), states = [];
+  let secondRequests = 0;
+  const first = createSceneCameraSession({ allowed: () => sceneCameraVisible(panel, "visible"),
+    claim: claimLocalCameraPreview, request: async () => stream(a), publish: value => states.push(value) });
+  const second = createSceneCameraSession({ allowed: () => true, claim: claimLocalCameraPreview,
+    request: async () => { secondRequests++; return stream(b); }, publish: value => states.push(value) });
+  await first.start();
+  await second.start();
+  assert.equal(secondRequests, 0);
+  assert.equal(states.at(-1), "unavailable");
+  hidden = true;
+  first.stop();
+  assert.equal(a.stops, 1);
+  await first.start();
+  await second.start();
+  assert.equal(secondRequests, 1);
+  second.stop();
+  assert.equal(b.stops, 1);
+});
+
+test("closing a pending permission prompt disposes its late tracks before another preview requests", async () => {
+  const { claimLocalCameraPreview } = await import("../src/spatial/sceneCameraSession.ts");
+  let settle, requests = 0;
+  const late = new Track(), live = new Track();
+  const first = createSceneCameraSession({ allowed: () => true, claim: claimLocalCameraPreview,
+    request: () => new Promise(resolve => { settle = resolve; }), publish: () => {} });
+  const second = createSceneCameraSession({ allowed: () => true, claim: claimLocalCameraPreview,
+    request: async () => { requests++; return stream(live); }, publish: () => {} });
+  const pending = first.start();
+  first.stop();
+  await second.start();
+  assert.equal(requests, 0);
+  settle(stream(late));
+  await pending;
+  assert.equal(late.stops, 1);
+  await second.start();
+  assert.equal(requests, 1);
+  second.stop();
+});

@@ -1,6 +1,8 @@
 const {
   app,
   BrowserWindow,
+  desktopCapturer,
+  dialog,
   ipcMain,
   nativeImage,
   Tray,
@@ -12,6 +14,7 @@ const {
 const { spawn } = require("child_process");
 const path = require("path");
 const { randomUUID } = require("crypto");
+const { installDesktopSourcePicker } = require("./desktop-source-picker.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const CORE = path.join(ROOT, "core");
@@ -23,7 +26,6 @@ let hudWindow = null; // Primary overlay; retained for compatibility
 const hudWindows = new Map();
 let hudInteractive = false;
 let hudPanels = [];
-let hudRegions = [];
 let hudDrag = null;
 let hudDragTimer = null;
 let hudSequence = 0;
@@ -140,6 +142,19 @@ function createWindow() {
     },
   });
 
+  if (process.platform === "win32" && (WINDOWS_CANDIDATE || process.env.AURA_DESKTOP_MODE !== "production")) {
+    const origin = WINDOWS_CANDIDATE ? new URL(candidateUrl).origin : "http://127.0.0.1:5173";
+    const selectionWindow = mainWindow;
+    installDesktopSourcePicker(mainWindow.webContents.session, {
+      window: selectionWindow, capturer: desktopCapturer, dialog, origin,
+      topology: () => ({
+        displays: displays(),
+        primaryId: screen.getPrimaryDisplay().id,
+        activeId: screen.getDisplayMatching(selectionWindow.getBounds()).id,
+      }),
+    });
+  }
+
   if (WINDOWS_CANDIDATE) {
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     mainWindow.webContents.on("will-navigate", (event) => event.preventDefault());
@@ -183,7 +198,6 @@ function sceneFor(id) {
     bounds: display?.bounds ?? null,
     interactive: hudInteractive,
     panels: hudPanels.filter(panel => panel.displayId === id),
-    regions: id === screen.getPrimaryDisplay().id ? hudRegions : [],
   };
 }
 function broadcastScene() {
@@ -418,17 +432,6 @@ ipcMain.handle("aura-hud-dismiss-panel", (event, id) => {
   broadcastScene();
   return true;
 });
-ipcMain.handle("aura-hud-set-regions", (event, regions) => {
-  if (!HUD_MODE || owner(event) === null || !Array.isArray(regions)) return false;
-  hudRegions = regions.slice(0, 8).filter(r =>
-    r && r.verified === false && r.source === "model_estimate" &&
-    ["x","y","width","height"].every(k => typeof r[k] === "number" &&
-      Number.isFinite(r[k]) && r[k] >= 0 && r[k] <= 1) &&
-    r.x + r.width <= 1.001 && r.y + r.height <= 1.001
-  ).map(r => ({...r, label: String(r.label || "").slice(0, 80)}));
-  broadcastScene();
-  return true;
-});
 ipcMain.handle("aura-hud-drag-start", (event, id) => {
   if (!HUD_MODE || !hudInteractive || owner(event) === null) return false;
   const panel = hudPanels.find(p => p.id === id);
@@ -447,6 +450,17 @@ ipcMain.handle("aura-hud-drag-end", event => {
 app.whenReady().then(() => {
   if (HUD_MODE) {
     createHudWindow();
+    if (process.platform === "win32" && hudWindow) {
+      installDesktopSourcePicker(hudWindow.webContents.session, {
+        window: () => hudInteractive ? hudWindow : null,
+        capturer: desktopCapturer, dialog, origin: "http://127.0.0.1:5173",
+        topology: () => ({
+          displays: displays(),
+          primaryId: screen.getPrimaryDisplay().id,
+          activeId: hudWindow ? screen.getDisplayMatching(hudWindow.getBounds()).id : null,
+        }),
+      });
+    }
     screen.on("display-added", syncHudWindows);
     screen.on("display-removed", syncHudWindows);
     screen.on("display-metrics-changed", syncHudWindows);

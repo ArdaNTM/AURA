@@ -207,3 +207,71 @@ def test_provider_errors_do_not_leak_home_secrets():
     with pytest.raises(HomeStateInvalid) as exc:
         _run(reader)
     assert "private" not in str(exc.value)
+
+
+def test_local_owner_home_route_requires_latest_inventory_and_exact_state_permission():
+    from datetime import datetime, timedelta, timezone
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from aura_core.application.connected_home_api import router
+
+    source, provider, engine = _system()
+    gateway = source._gateway
+    caps = engine._capability_registry
+    caps.register(CapabilityDefinition(
+        capability_id="home.device.discover", name="Home inventory", version="1.0.0",
+        description="Owner-scoped read only", provider_id="home.fake", provider_type=ProviderType.MCP,
+        category=CapabilityCategory.AUTOMATION, tool_name="list_devices", risk_level="medium",
+    ))
+    availability = True
+    when = datetime.now(timezone.utc)
+    original_list = provider.list_tools
+
+    async def tools():
+        return (*await original_list(), MCPTool("list_devices", None, {"type": "object"}))
+
+    async def call(name, args):
+        provider.calls.append((name, args))
+        if name == "list_devices":
+            return {"devices": [{"device_id": "light.desk", "category": "light", "available": availability}]}
+        return {"device_id": "light.desk", "state": "on", "sampled_at": when.isoformat()}
+
+    provider.list_tools = tools
+    provider.call_tool = call
+    app = FastAPI()
+    app.include_router(router)
+    app.state.mcp_gateway = gateway
+    app.state.http_bearer_token = "b" * 40
+    app.state.http_principal_id = "local_owner"
+    headers = {"Authorization": "Bearer " + "b" * 40}
+    inventory = "/api/runtime/connected-home"
+    state = inventory + "/light.desk/state"
+
+    with TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000)) as http:
+        assert http.get(inventory).status_code == 401
+        assert http.get(inventory, headers=headers).status_code == 403
+        assert not provider.calls
+        engine.add_policy(PermissionPolicy(
+            policy_id="owner.home.inventory", policy_version="1.0.0",
+            principal_id="local_owner", capability_id="home.device.discover", operation_id="home.device.discover",
+            resource_scope="home/devices/read-only", authorization_level=AuthorizationLevel.READ,
+            decision=AuthorizationDecision.ALLOW,
+        ))
+        assert http.get(inventory, headers=headers).json()["read_only"] is True
+        assert http.get(state, headers=headers).status_code == 403
+        assert "get_entity_state" not in [name for name, _ in provider.calls]
+        engine.add_policy(PermissionPolicy(
+            policy_id="owner.home.entity", policy_version="1.0.0",
+            principal_id="local_owner", capability_id="home.entity.state.read", operation_id="home.entity.state.read",
+            resource_scope="home/entities/light.desk/read-only", authorization_level=AuthorizationLevel.READ,
+            decision=AuthorizationDecision.ALLOW,
+        ))
+        current = http.get(state, headers=headers)
+        assert current.json()["state"] == "on" and "no-store" in current.headers["cache-control"]
+        when -= timedelta(minutes=5)
+        assert http.get(state, headers=headers).status_code == 409
+        availability = False
+        reads = sum(name == "get_entity_state" for name, _ in provider.calls)
+        assert http.get(state, headers=headers).status_code == 403
+        assert sum(name == "get_entity_state" for name, _ in provider.calls) == reads
+        assert http.post(state, headers=headers, json={"action": "off"}).status_code == 405

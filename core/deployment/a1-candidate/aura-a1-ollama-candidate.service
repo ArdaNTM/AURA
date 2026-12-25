@@ -1,0 +1,27 @@
+[Unit]
+Description=AURA A1 isolated Ollama candidate (no production activation)
+StartLimitIntervalSec=90
+StartLimitBurst=3
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/aura-a1-candidate
+Environment=OLLAMA_HOST=127.0.0.1:11435
+Environment=OLLAMA_NO_CLOUD=1
+Environment=OLLAMA_NUM_PARALLEL=1
+Environment=OLLAMA_MAX_LOADED_MODELS=1
+Environment=OLLAMA_KEEP_ALIVE=2m
+Environment=OLLAMA_CONTEXT_LENGTH=2048
+Environment=OLLAMA_MODELS=%h/.local/share/aura-a1-candidate/models
+ExecStartPre=%h/.local/share/aura-a1-candidate/venv/bin/python %h/.local/share/aura-a1-candidate/preflight.py ollama
+ExecStart=%h/.local/share/aura-a1-candidate/bin/ollama serve
+Restart=on-failure
+RestartSec=6
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+CPUQuota=150%
+MemoryHigh=6G
+MemoryMax=7G
+TasksMax=96

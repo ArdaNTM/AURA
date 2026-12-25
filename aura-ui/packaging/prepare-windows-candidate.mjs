@@ -59,7 +59,7 @@ for (const name of reachable.keys()) {
   });
 }
 await cp(path.join(ui, "dist"), path.join(stage, "dist"), { recursive: true, errorOnExist: true, force: false });
-for (const file of ["electron-main.cjs", "electron-preload.cjs", "loopback-preview.mjs"]) {
+for (const file of ["electron-main.cjs", "electron-preload.cjs", "loopback-preview.mjs", "desktop-source-picker.cjs"]) {
   await copyFile(path.join(ui, file), path.join(stage, file));
 }
 await copyFile(path.join(ui, "packaging", "installed-candidate.cjs"), path.join(stage, "installed-candidate.cjs"));
@@ -79,7 +79,7 @@ async function inventory(dir, prefix = "") {
 // Builder can omit documentation or normalize node_modules metadata. Keep the
 // independently checked application payload distinct from dependency packaging.
 for (const entry of ["dist"]) await inventory(path.join(stage, entry), entry + "/");
-for (const name of ["package.json", "installed-candidate.cjs", "electron-main.cjs", "electron-preload.cjs", "loopback-preview.mjs"]) {
+for (const name of ["package.json", "installed-candidate.cjs", "electron-main.cjs", "electron-preload.cjs", "loopback-preview.mjs", "desktop-source-picker.cjs"]) {
   files.push({ name, sha256: createHash("sha256").update(await readFile(path.join(stage, name))).digest("hex") });
 }
 await writeFile(path.join(stage, "candidate-files.json"), JSON.stringify({ schema: "aura-windows-candidate-v1", files }, null, 2) + "\n");

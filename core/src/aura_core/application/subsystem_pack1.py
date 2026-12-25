@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Mapping, Protocol
+from typing import Any, Callable, Mapping, Protocol
 
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
@@ -146,8 +146,10 @@ class RemoteControlPrecondition:
 
     def __init__(self, *, gateway: Any, db_path: str | Path,
                  device_id: str, principal_id: str, key: bytes,
-                 resource_scope: str = "local_default") -> None:
+                 resource_scope: str = "local_default",
+                 connected: Callable[[str, str], bool] | None = None) -> None:
         self.gateway = gateway
+        self._connected = connected
         self.path = Path(db_path)
         self.device_id = _identifier(device_id, "device_id")
         self.principal_id = _identifier(principal_id, "principal_id")
@@ -197,6 +199,10 @@ class RemoteControlPrecondition:
             self.fingerprint(envelope), signature
         ):
             raise PermissionError("invalid remote device signature")
+        # A signed envelope is not a live channel. Only the trusted managed
+        # transport can attest a currently attached device/owner pair.
+        if self._connected is None or self._connected(self.device_id, self.principal_id) is not True:
+            raise PermissionError("Remote desktop is not connected")
         # Persist the nonce before any potentially executing authorization call.
         try:
             with _database(self.path) as connection:

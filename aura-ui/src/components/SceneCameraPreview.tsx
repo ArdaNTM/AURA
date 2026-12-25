@@ -1,4 +1,5 @@
 import { readSelectedLocalPng } from "../api/client";
+import SelectedFrameObjects from "./SelectedFrameObjects";
 import { allowSceneCameraOcr, readSceneCameraFrame } from "../spatial/sceneCameraOcr";
 import { useEffect, useRef, useState } from "react";
 import { openLocalHandInference } from "../spatial/localHandInference";
@@ -6,13 +7,14 @@ import { createOfflineSceneHandSession } from "../spatial/offlineSceneHandSessio
 import { createLiveSceneGrab, createLiveSceneZoom, sampleGestureFrame, type LocalRgbFrame } from "../spatial/liveSceneHand";
 import type { HandPreview } from "../spatial/sceneHandPreview";
 
-import { allowLocalSceneCamera, createSceneCameraSession, type CameraPreviewState } from "../spatial/sceneCameraSession";
+import { allowLocalSceneCamera, claimLocalCameraPreview, createSceneCameraSession, sceneCameraVisible, type CameraPreviewState } from "../spatial/sceneCameraSession";
 
 export default function SceneCameraPreview({ onGesture, onZoom }: {
   onGesture?: (change: HandPreview) => void;
   onZoom?: (cameraDelta: number) => void;
 }) {
   const [state, setState] = useState<CameraPreviewState>("off");
+  const [ready, setReady] = useState(false);
   const [reading, setReading] = useState(false);
   const [ocrMessage, setOcrMessage] = useState("");
   const [ocrText, setOcrText] = useState("");
@@ -25,6 +27,8 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
   const zoomCallback = useRef(onZoom);
   useEffect(() => { callback.current = onGesture; zoomCallback.current = onZoom; }, [onGesture, onZoom]);
   const ref = useRef<HTMLVideoElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const visible = () => sceneCameraVisible(panel.current, document.visibilityState);
   const lifecycle = useRef<ReturnType<typeof createSceneCameraSession> | null>(null);
   const local = allowLocalSceneCamera(window.location.origin, window.top === window, window.isSecureContext)
     && typeof navigator.mediaDevices?.getUserMedia === "function";
@@ -38,7 +42,8 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
     let mounted = true;
     const element = ref.current;
     const controller = createSceneCameraSession({
-      allowed: () => mounted && document.visibilityState === "visible",
+      allowed: () => mounted && visible(),
+      claim: claimLocalCameraPreview,
       request: constraints => navigator.mediaDevices.getUserMedia(constraints),
       publish: (next, stream) => {
         if (element) element.srcObject = stream;
@@ -47,6 +52,7 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
         if (mounted) {
           setState(next);
           if (next !== "live") {
+            setReady(false);
             setReading(false);
             setGesture("off");
             setOcrMessage("");
@@ -56,7 +62,11 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
       },
     });
     lifecycle.current = controller;
-    const hide = () => { if (document.visibilityState !== "visible") controller.stop(); };
+    const hide = () => { if (!visible()) controller.stop(); };
+    const observer = new MutationObserver(hide);
+    for (let host = panel.current?.parentElement; host; host = host.parentElement) {
+      observer.observe(host, { attributes: true, attributeFilter: ["hidden", "inert"] });
+    }
     const leave = () => controller.stop();
     document.addEventListener("visibilitychange", hide);
     window.addEventListener("pagehide", leave);
@@ -64,6 +74,7 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
       mounted = false;
       lifecycle.current = null;
       controller.stop();
+      observer.disconnect();
       document.removeEventListener("visibilitychange", hide);
       window.removeEventListener("pagehide", leave);
     };
@@ -83,7 +94,7 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
     tracking.current = job;
     setGesture("starting");
     const allowed = () => tracking.current === job && !job.signal.aborted &&
-      video.srcObject === stream && document.visibilityState === "visible" && actionAvailable();
+      video.srcObject === stream && visible() && actionAvailable();
     const worker = await openLocalHandInference(job.signal);
     if (!allowed()) { worker?.close(); return; }
     if (!worker) { stopTracking(); setGesture("unavailable"); return; }
@@ -118,7 +129,7 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
 
   async function readFrame() {
     const video = ref.current;
-    if (!video || !localOcr || state !== "live" || document.visibilityState !== "visible"
+    if (!video || !localOcr || !ready || state !== "live" || !visible()
         || !video.srcObject || pendingOcr.current) return;
     const job = new AbortController();
     pendingOcr.current = job;
@@ -145,15 +156,18 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
 
   if (!local) return <p className="p-2 text-xs">Kamera önizlemesi yalnızca güvenli yerel AURA oturumunda kullanılabilir.</p>;
   const busy = state === "live" || state === "requesting";
-  return <section aria-label="Yerel 3B kamera önizlemesi" className="space-y-2 p-2 text-xs">
-    <p>Ses veya kayıt yok. El kontrolü ayrıca açılır ve yalnız bu sahneyi etkiler. Kimlik doğrulamaz.</p>
-    <p role="status">{state === "live" ? "Kamera açık" : state === "requesting" ? "Kamera izni bekleniyor"
-      : state === "unavailable" ? "Kamera açılamadı. İzni ve cihazı kontrol et." : "Kamera kapalı"}</p>
+  return <section ref={panel} aria-label="Yerel kamera önizlemesi" className="space-y-2 p-2 text-xs">
+    <p>Kayıt kapalı. Mikrofon kullanılmaz. Analiz için ayrı bir düğmeye basman gerekir.
+      {onGesture ? " El kontrolü yalnız bu sahneyi etkiler." : ""}</p>
+    <p role="status" aria-live="polite">{state === "live" ? (ready ? "Kamera açık · Canlı görüntü" : "Kamera açık · Görüntü bekleniyor") : state === "requesting" ? "Kamera izni bekleniyor"
+      : state === "unavailable" ? "Kamera açılamadı. İzni, cihazı ve başka bir açık kamera önizlemesi olup olmadığını kontrol et." : "Kamera kapalı"}</p>
     <button className="astral-pill" type="button" onClick={() => {
       if (busy) lifecycle.current?.stop();
       else void lifecycle.current?.start();
     }}>{busy ? "Kamerayı durdur" : "Yerel kamerayı aç"}</button>
-    <video ref={ref} onError={() => lifecycle.current?.stop("unavailable")} muted autoPlay playsInline disablePictureInPicture aria-label="Yerel kamera görüntüsü"
+    <video ref={ref} onLoadedData={() => {
+      if (ref.current?.srcObject && visible()) setReady(true);
+    }} onEmptied={() => setReady(false)} onError={() => lifecycle.current?.stop("unavailable")} muted autoPlay playsInline disablePictureInPicture aria-label="Yerel kamera görüntüsü"
       className="max-h-40 max-w-full" hidden={state !== "live"} />
     {localOcr && state === "live" && onGesture && <>
       {onZoom && <label className="block">El kontrolü modu
@@ -176,7 +190,11 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
           : "El kontrolü açık. Başparmak ve işaret parmağını birleştirip modeli seç ve döndür.")
         : "Yerel el modeli kullanılamıyor. Kamera önizlemesi etkilenmedi."}</p>}
     </>}
-    {localOcr && state === "live" && <>
+    {localOcr && state === "live" && ready && <>
+      <SelectedFrameObjects readFrame={() => {
+        if (!ref.current?.srcObject || !visible()) throw new Error("Kamera kapalı.");
+        return readSceneCameraFrame(ref.current);
+      }} />
       <label className="block">Metin okuma dili <select disabled={reading} value={language}
         onChange={event => {
           const value = event.currentTarget.value;

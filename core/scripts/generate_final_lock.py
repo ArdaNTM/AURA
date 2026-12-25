@@ -56,6 +56,13 @@ def files_to_hash() -> list[Path]:
     roots = (
         ROOT / ".gitattributes",
         ROOT / "core" / "src",
+        ROOT / "core" / "deployment" / "a1-candidate",
+        ROOT / "core" / "tests" / "test_a1_candidate_service.py",
+        ROOT / "core" / "scripts" / "manage_device_sessions.py",
+        ROOT / "core" / "tests" / "test_device_sessions.py",
+        ROOT / "core" / "tests" / "test_device_conversations.py",
+        ROOT / "core" / "tests" / "test_device_server_access.py",
+        ROOT / "core" / "tests" / "test_a1_chat_budget.py",
         # Protect attestor signer and release-lock scripts as executable assets.
         ROOT / "core" / "scripts" / "evolution_attestor_sign.py",
         ROOT / "core" / "scripts" / "start_owner_control_plane.py",
@@ -142,6 +149,8 @@ def files_to_hash() -> list[Path]:
         ROOT / "aura-ui" / "public" / "aura-recovery.css",
         ROOT / "aura-ui" / "tests" / "recovery-shell.test.mjs",
         ROOT / "aura-ui" / "electron-main.cjs",
+        ROOT / "aura-ui" / "desktop-source-picker.cjs",
+        ROOT / "aura-ui" / "tests" / "desktop-source-picker.test.mjs",
         ROOT / "aura-ui" / "scripts" / "windows-candidate.mjs",
         ROOT / "aura-ui" / "loopback-preview.mjs",
         ROOT / "aura-ui" / "packaging",

@@ -8,6 +8,8 @@ interface RunState {
   deadline: number;
   approval_id: string | null;
   error: string;
+  steps?: { number: number; capability: string; requires: number[]; state: string;
+    external_verification?: { status: "unverified" | "provider_acknowledged" } }[];
 }
 
 interface StageCStatus {
@@ -175,6 +177,19 @@ export default function StageCControlPanel() {
                       Harici onay bekleniyor: {run.approval_id}
                     </p>
                   )}
+                  {!!run.steps?.length && <ol aria-label="Onaylı görev adımlarının sırası">
+                    {run.steps.map(step => <li key={step.number}>
+                      {step.number}. {step.capability === "ScreenControl" ? "Masaüstü işlemi" : "Tarayıcı işlemi"}
+                      {step.requires.length > 0 && " · Önce " + step.requires.join(", ")}
+                      {" · "}{({ succeeded: "Sağlayıcı sonucu alındı", awaiting_approval: "Bağımsız onay bekliyor",
+                        in_flight: "İşlem sürüyor", denied: "İzin reddedildi", blocked: "Önkoşul tamamlanmadı",
+                        needs_review: "Sonuç doğrulanmadı", expired: "Süresi doldu", stopped: "Durduruldu",
+                      } as Record<string, string>)[step.state] || "Bekliyor"}
+                      {step.state === "succeeded" && (step.external_verification?.status === "provider_acknowledged"
+                        ? " · Sağlayıcı makbuzu var; sonuç ayrıca doğrulanmadı"
+                        : " · Dış sonuç doğrulanmadı (makbuz yok)")}
+                    </li>)}
+                  </ol>}
                   {run.error && <p className="text-red-300">{run.error}</p>}
                 </div>
               )}

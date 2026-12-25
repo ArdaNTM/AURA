@@ -9,7 +9,7 @@ function verifyInstalledFiles(root) {
   const manifest = JSON.parse(readFileSync(path.join(root, "candidate-files.json"), "utf8"));
   if (manifest.schema !== "aura-windows-candidate-v1" || !Array.isArray(manifest.files) ||
       !["dist/index.html", "electron-main.cjs", "electron-preload.cjs", "loopback-preview.mjs",
-        "installed-candidate.cjs", "package.json"].every(name => manifest.files.some(entry => entry.name === name))) {
+        "installed-candidate.cjs", "desktop-source-picker.cjs", "package.json"].every(name => manifest.files.some(entry => entry.name === name))) {
     throw new Error("AURA candidate inventory missing or invalid.");
   }
   const names = new Set();

@@ -1,0 +1,41 @@
+[Unit]
+Description=AURA A1 isolated Core candidate (no production activation)
+Requires=aura-a1-ollama-candidate.service
+After=aura-a1-ollama-candidate.service
+StartLimitIntervalSec=90
+StartLimitBurst=3
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/share/aura-a1-candidate/core
+Environment=AURA_STORAGE_MODE=local
+Environment=AURA_CORE_HOST=127.0.0.1
+Environment=AURA_CORE_PORT=18080
+Environment=AURA_RUNTIME=ollama
+Environment=AURA_MODEL=qwen3:4b-instruct-2507-q4_K_M
+Environment=AURA_OLLAMA_BASE_URL=http://127.0.0.1:11435
+Environment=AURA_BACKEND_ENDPOINT=http://127.0.0.1:11435
+Environment=AURA_BACKEND_TIMEOUT=58
+Environment=AURA_CHAT_BUDGET_PROFILE=a1-candidate
+Environment=AURA_OLLAMA_URL=http://127.0.0.1:11435
+Environment=AURA_OLLAMA_MODEL=qwen3:4b-instruct-2507-q4_K_M
+Environment=AURA_INFERENCE_MODEL=qwen3:4b-instruct-2507-q4_K_M
+Environment=AURA_BACKGROUND_THINKING_ENABLED=0
+Environment=AURA_EVOLUTION_AUTO_ACTIVATE=0
+Environment=AURA_EVOLUTION_SELF_PATCH_ENABLED=0
+Environment=AURA_DATA_DIR=%h/.local/share/aura-a1-candidate/state
+Environment=AURA_MEMORY_DB=%h/.local/share/aura-a1-candidate/state/episodic-memory.sqlite3
+Environment=AURA_API_PRINCIPAL_ID=local_owner
+EnvironmentFile=%h/.config/aura-a1-candidate/core.env
+ExecStartPre=%h/.local/share/aura-a1-candidate/venv/bin/python %h/.local/share/aura-a1-candidate/preflight.py core
+ExecStart=%h/.local/share/aura-a1-candidate/venv/bin/python -m aura_core
+Restart=on-failure
+RestartSec=6
+TimeoutStopSec=25
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+CPUQuota=50%
+MemoryHigh=2G
+MemoryMax=3G
+TasksMax=48

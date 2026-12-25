@@ -6,6 +6,33 @@ from aura_core.mcp.dispatch_context import current_dispatch
 from aura_core.mcp.mcp_provider import MCPTool
 
 
+_ACTION_FIELDS = {
+    "observe": {"action"},
+    "click": {"action", "x", "y"},
+    "type": {"action", "text"},
+    "key": {"action", "key"},
+}
+_KEY_NAMES = frozenset({"enter", "tab", "escape", "backspace", "space", "up", "down", "left", "right"})
+
+
+def validate_screen_action(args: object) -> str:
+    """One exact bounded action; unrelated fields never influence dispatch."""
+    if not isinstance(args, dict) or not isinstance(action := args.get("action"), str):
+        raise ValueError("An exact GUI action is required")
+    if _ACTION_FIELDS.get(action) != set(args):
+        raise ValueError("Unexpected or missing GUI arguments")
+    if action == "click" and not all(type(args[key]) is int and 0 <= args[key] <= 10000 for key in ("x", "y")):
+        raise ValueError("Invalid screen coordinates")
+    if action == "type":
+        text = args["text"]
+        if (not isinstance(text, str) or not 1 <= len(text) <= 1000
+                or any(not char.isprintable() for char in text)):
+            raise ValueError("Text must contain 1..1000 printable characters")
+    if action == "key" and (not isinstance(args["key"], str) or args["key"] not in _KEY_NAMES):
+        raise ValueError("Key not in the bounded allowlist")
+    return action
+
+
 class ScreenControlMCPProvider:
     provider_id = "aura.screen-control"
     requires_approval = True
@@ -31,8 +58,8 @@ class ScreenControlMCPProvider:
                 grant.tool_name != name or grant.capability_id != "ScreenControl" or
                 not grant.approval_consumed or grant.risk_level not in {"high", "critical"}):
             raise PermissionError("ScreenControl requires consumed interactive Gateway approval")
-        args = arguments or {}
-        action = args["action"]
+        args = arguments
+        action = validate_screen_action(args)
         if action == "observe":
             if self.vision is None:
                 raise RuntimeError("Screen vision adapter not configured")
@@ -42,21 +69,9 @@ class ScreenControlMCPProvider:
         if self.input_driver is None:
             raise RuntimeError("Screen input driver not configured")
         if action == "click":
-            x, y = args.get("x"), args.get("y")
-            if type(x) is not int or type(y) is not int or not (0 <= x <= 10000 and 0 <= y <= 10000):
-                raise ValueError("Invalid screen coordinates")
-            await self.input_driver.click(x, y)
+            await self.input_driver.click(args["x"], args["y"])
         elif action == "type":
-            text = args.get("text")
-            if (not isinstance(text, str) or not 1 <= len(text) <= 1000
-                    or any(ord(char) < 32 or ord(char) == 127 for char in text)):
-                raise ValueError("Text must contain 1..1000 printable characters")
             await self.input_driver.type_text(args["text"])
-        elif action == "key":
-            key = args.get("key")
-            if not isinstance(key, str) or not 1 <= len(key) <= 50:
-                raise ValueError("Key must contain 1..50 characters")
-            await self.input_driver.press_key(args["key"])
         else:
-            raise ValueError("Unsupported screen action")
+            await self.input_driver.press_key(args["key"])
         return {"executed": True, "action": action}
