@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T02:33:29.861106+00:00",
-  "git_commit": "8a6d638d7f55eecafb0f4e49b3c7d9e4a00b3c1f",
+  "generated_at": "2026-12-25T02:35:03.811560+00:00",
+  "git_commit": "116e59305ac92810bdde8a7b2bbe4e2fce1fa050",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:6d9b9f8dfe3d0603134f65aad576d91d99710e0a9f42c07fb1aa88c8c88ce077",
+  "release_digest": "sha256:36d3ad1cb4978eb1d852f4dee32edbb8f3e2f0cff4f6ef2f7ffa0fd52d9ed3de",
   "file_count": 611,
   "files": [
     {
@@ -774,7 +774,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "66dd005cc4f7002a649974ac8ca78fa4b17ec09422e6bec66fb381956181aff5"
+      "sha256": "c1a7ac17a2ecbcda380d6ba69381de5bb59a45eb3140334f6965b156cc4a2e99"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -890,7 +890,7 @@
     },
     {
       "path": "core/src/aura_core/application/episodic_memory.py",
-      "sha256": "96ca2844a67b8617c69bedfdf9c3e3ffbdbd53c01c87103d3c0fce9377841f08"
+      "sha256": "53fd19b25de739b63dacfd0b737ee817427666edfb44e235b03eb948c8b38a7f"
     },
     {
       "path": "core/src/aura_core/application/event_bridge.py",
@@ -2318,7 +2318,7 @@
     },
     {
       "path": "core/tests/test_chat_output_contract.py",
-      "sha256": "e16edfe8cb88897c45e62931b0029140ecd72e7f18a34561c41c2128059fe5f2"
+      "sha256": "4ea3fdba86965ca3172b09aa409217f2b4dfe1ea435a301351372c00ca886c7e"
     },
     {
       "path": "core/tests/test_evolution_multi_provider_stability.py",

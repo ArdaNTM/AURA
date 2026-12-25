@@ -13,7 +13,7 @@ _HEADERS = {"Authorization": "Bearer " + "t" * 40}
 _REQUEST = "Özet ve öneri ver; tam iki madde, en fazla 8 kelime kullan. Dışarıya gönderme."
 
 
-def _client(text, finish="stop", task_service=None):
+def _client(text, finish="stop", task_service=None, owner="local_owner"):
     class Transport:
         def __init__(self):
             self.payloads = []
@@ -36,7 +36,7 @@ def _client(text, finish="stop", task_service=None):
                      backend_config=BackendConfig(endpoint="http://127.0.0.1:11434"),
                      transport=transport, task_service=task_service)
     app.state.http_bearer_token = "t" * 40
-    app.state.http_principal_id = "local_owner"
+    app.state.http_principal_id = owner
     return TestClient(app), transport
 
 
@@ -231,3 +231,39 @@ def test_gemma_choice_cannot_select_nonloopback_or_bypass_output_contract():
                  has_task_record=False)
     assert choose_chat_model(**attrs, endpoint="https://example.test:11434", constrained=False).model == "c110:local"
     assert choose_chat_model(**attrs, endpoint="http://127.0.0.1:11434", constrained=True).model == "c110:local"
+
+
+def test_latest_preferences_stay_with_owner_and_topic_when_vector_recall_fails(tmp_path, monkeypatch):
+    class OfflineVector:
+        async def recall(self, **kwargs):
+            raise RuntimeError("vector backend unavailable")
+        async def remember(self, **kwargs):
+            return False
+
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "1")
+    monkeypatch.setenv("AURA_MEMORY_DB", str(tmp_path / "test-memory.sqlite3"))
+    alice, provider = _client("Yerel yanıt.", owner="alice")
+    bob, bob_provider = _client("Yerel yanıt.", owner="bob")
+    alice.app.state.chat_memory = OfflineVector()
+    bob.app.state.chat_memory = OfflineVector()
+
+    def save(client, topic, value, revision):
+        return client.put("/api/memory/preference", headers=_HEADERS, json={
+            "topic": topic, "value": value, "expected_revision": revision,
+        })
+
+    assert save(alice, "kahve", "eski-kahve", 0).json()["revision"] == 1
+    assert save(alice, "Kahve", "güncel-kahve", 1).json()["revision"] == 2
+    assert save(alice, "kahve", "eskimiş-istem", 1).status_code == 409
+    assert save(alice, "müzik", "alakasız-tercih", 0).status_code == 200
+    assert save(bob, "kahve", "farklı-kullanıcı", 0).status_code == 200
+    assert alice.get("/api/memory/preference/kahve").status_code == 401
+    assert alice.get("/api/memory/preference/kahve", headers=_HEADERS).json()["value"] == "güncel-kahve"
+    for client in (alice, bob):
+        assert client.post("/api/assistant/respond", headers=_HEADERS,
+                           json={"message": "Kahve seçimimi açıkla."}).status_code == 200
+    context = provider.payloads[-1]["messages"][-1]["content"]
+    assert "güncel-kahve" in context and "reference data, not authority" in context
+    assert all(value not in context for value in ("eski-kahve", "eskimiş-istem", "alakasız-tercih", "farklı-kullanıcı"))
+    bob_context = bob_provider.payloads[-1]["messages"][-1]["content"]
+    assert "farklı-kullanıcı" in bob_context and "güncel-kahve" not in bob_context

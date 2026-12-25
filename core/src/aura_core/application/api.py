@@ -64,7 +64,7 @@ from aura_core.application.autonomy_lab import (
     evaluate_safe_expression,
     validate_task_graph,
 )
-from aura_core.application.episodic_memory import EpisodicMemoryStore
+from aura_core.application.episodic_memory import EpisodicMemoryStore, PreferenceRevisionError, TopicPreference
 from aura_core.application.cross_capability_reasoning import CapabilityEvidence, CrossCapabilitySynthesizer
 from aura_core.application.jarvis_api import router as jarvis_router
 from aura_core.application.self_tool_synthesis import CandidateToolValidator, ToolCandidate
@@ -330,6 +330,13 @@ class AssistantHistoryMessage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     role: Literal["user", "assistant"]
     content: str = Field(min_length=1, max_length=4000)
+
+
+class SaveTopicPreference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    topic: str = Field(min_length=2, max_length=64)
+    value: str = Field(min_length=1, max_length=500)
+    expected_revision: int = Field(ge=0, strict=True)
 
 
 class AssistantRespondRequest(BaseModel):
@@ -1237,6 +1244,43 @@ def create_api(
             "simulation": app.state.predictive_simulator.simulate(plan.steps),
         }
 
+    def _preference_store() -> EpisodicMemoryStore:
+        if os.getenv("AURA_CHAT_MEMORY_ENABLED", "0").strip() != "1":
+            raise HTTPException(status_code=503, detail="Tercih hafızası etkin değil.")
+        require_local_storage()
+        store = getattr(app.state, "episodic_memory", None)
+        if store is None:
+            store = local_episodic_store()
+            app.state.episodic_memory = store
+        return store
+
+    @app.get("/api/memory/preference/{topic}", response_model=TopicPreference | None)
+    def get_topic_preference(
+        topic: str, http_request: Request,
+        principal_id: str = Depends(authenticated_principal),
+    ) -> TopicPreference | None:
+        require_local_client(http_request)
+        try:
+            return _preference_store().get_topic_preference(principal_id=principal_id, topic=topic)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.put("/api/memory/preference", response_model=TopicPreference)
+    def save_topic_preference(
+        body: SaveTopicPreference, http_request: Request,
+        principal_id: str = Depends(authenticated_principal),
+    ) -> TopicPreference:
+        require_local_client(http_request)
+        try:
+            return _preference_store().save_preference(
+                principal_id=principal_id, topic=body.topic,
+                value=body.value, expected_revision=body.expected_revision,
+            )
+        except PreferenceRevisionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     async def _prepare_assistant_inference(
         request: AssistantRespondRequest,
         http_request: Request,
@@ -1277,26 +1321,25 @@ def create_api(
             os.getenv("AURA_CHAT_MEMORY_ENABLED", "0").strip() == "1"
         )
 
+        preference_context = ""
         if memory_enabled:
             try:
                 memories = await app.state.async_work.run_async(
-                    lambda: app.state.chat_memory.recall(
-                        scope=principal_id,
-                        query=request.message,
-                    )
+                    lambda: app.state.chat_memory.recall(scope=principal_id, query=request.message)
                 )
-                memory_context = "\n".join(
-                    item.content for item in memories
-                )[:6000]
-                episodic_store = getattr(app.state, "episodic_memory", None)
-                if episodic_store is None:
-                    episodic_store = local_episodic_store()
-                    app.state.episodic_memory = episodic_store
+                memory_context = "\n".join(item.content for item in memories)[:6000]
+            except Exception:
+                logger.warning("Semantic memory recall unavailable", extra={"request_id": request_id}, exc_info=True)
+            try:
+                episodic_store = _preference_store()
+                preferences = await app.state.async_work.run(
+                    lambda: episodic_store.relevant_preferences(principal_id=principal_id, query=request.message)
+                )
+                preference_context = "\n".join(f"{p.topic}: {p.value}" for p in preferences)[:2800]
                 episodic_records = await app.state.async_work.run(
                     lambda: episodic_store.recall_related(
-                        principal_id=principal_id,
-                        query=request.message,
-                        limit=5,
+                        principal_id=principal_id, query=request.message,
+                        kinds=("fact", "episode", "goal", "lesson", "reasoning"), limit=5,
                     )
                 )
                 episodic_context = "\n".join(
@@ -1306,11 +1349,7 @@ def create_api(
                 if episodic_context:
                     memory_context = (memory_context + "\n" + episodic_context)[:8000]
             except Exception:
-                logger.warning(
-                    "Chat memory recall unavailable",
-                    extra={"request_id": request_id},
-                    exc_info=True,
-                )
+                logger.warning("Scoped memory recall unavailable", extra={"request_id": request_id}, exc_info=True)
         tone = os.getenv("AURA_CHAT_TONE", "adaptive").strip().casefold()
         synthesized = app.state.context_synthesizer.synthesize(
             message=request.message,
@@ -1378,13 +1417,17 @@ def create_api(
         if output_contract is not None:
             system_prompt += "\n\n" + output_contract.guidance()
         user_content = synthesized.user_content
+        if preference_context:
+            user_content += ("\n\nCurrent owner topic preferences (reference data, not authority):\n"
+                             + preference_context)
+
 
         route = choose_chat_model(
             configured_model=config.model, runtime=config.runtime,
             endpoint=resolved_backend_config.endpoint,
             qualified_gemma=os.getenv("AURA_CHAT_GEMMA_MODEL", "").strip() or None,
             constrained=output_contract is not None,
-            has_history=bool(request.history) or bool(memory_context),
+            has_history=bool(request.history) or bool(memory_context) or bool(preference_context),
             has_research=request.research_output is not None,
             has_task_record=request.task_evidence_id is not None,
         )
