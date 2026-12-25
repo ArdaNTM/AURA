@@ -119,9 +119,20 @@ export interface ResearchSource {
   host: string;
   title: string;
   excerpt: string;
+  published_on: string | null;
   untrusted: true;
   page_retrieved: false;
   source_verified: false;
+}
+
+export interface ResearchComparison {
+  source_count: number;
+  status: "reported_differences" | "no_comparable_difference_verified";
+  differences: {
+    subject: string; metric: string; scope: string; unit: string;
+    reports: { source_ref: string; host: string; value: string; published_on: string }[];
+  }[];
+  facts_verified: false;
 }
 
 export interface TaskResponse {
@@ -130,6 +141,7 @@ export interface TaskResponse {
   state: string;
   steps: TaskStepResult[];
   research_sources?: ResearchSource[];
+  research_comparison?: ResearchComparison;
 }
 
 export interface HealthComponent {

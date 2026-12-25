@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, MeetingGoal, ResearchSource, UnsentCorrespondence } from "../api/client";
+import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, MeetingGoal, ResearchComparison, ResearchSource, UnsentCorrespondence } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
 import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
@@ -10,6 +10,7 @@ export type ChatTurn = {
   source?: string;
   evidence?: ChatEvidence;
   researchSources?: ResearchSource[];
+  researchComparison?: ResearchComparison;
   approvalId?: string | null;
   reviewAvailable?: boolean;
   meetingDraft?: string;
@@ -107,11 +108,28 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
                     return <li key={source.source_ref}>
                       {url ? <a href={url} target="_blank" rel="noopener noreferrer"
                         className="text-cyan-300">{source.title || source.host}</a> : <strong>{source.title || source.host}</strong>}
-                      <small className="ml-1">{source.host}</small>
+                      <small className="ml-1">{source.host} · {source.published_on
+                        ? `Bildirilen yayın tarihi: ${source.published_on}` : "Yayın tarihi bilinmiyor"}</small>
                       {source.excerpt && <p>{source.excerpt}</p>}
                     </li>;
                   })}
                 </ol>
+              </details>
+            )}
+            {turn.researchComparison && turn.researchComparison.source_count > 1 && (
+              <details className="mt-2 rounded border border-amber-900 p-2 text-xs">
+                <summary>Kaynak karşılaştırması</summary>
+                {turn.researchComparison.differences.length === 0
+                  ? <p>Alıntılar karşılaştırılabilir bir fark göstermiyor. Bu, kaynakların uzlaştığını kanıtlamaz.</p>
+                  : <><p>Aynı kapsam için farklı değerler bildirildi. Hangisinin doğru olduğu doğrulanmadı.</p>
+                    <ul>{turn.researchComparison.differences.map((difference, index) => (
+                      <li key={index}><strong>{difference.subject} · {difference.metric} · {difference.scope}</strong>
+                        <ul>{difference.reports.map(report => (
+                          <li key={report.source_ref + report.value}>{report.host}: {report.value} {difference.unit}
+                            {report.published_on && ` · ${report.published_on}`}</li>
+                        ))}</ul>
+                      </li>
+                    ))}</ul></>}
               </details>
             )}
             {turn.evidence && (

@@ -49,6 +49,7 @@ from aura_core.application.ollama_completion import OllamaJSONCompletionProvider
 from aura_core.application.semantic_intent_review import advisory_intent, numeric_loopback_base
 from aura_core.application.research_notices import ResearchCompletionNotices
 from aura_core.research.evidence import collect_search_evidence
+from aura_core.research.source_comparison import compare_search_evidence
 from aura_core.application.self_tool_synthesis import ToolCandidate
 from aura_core.application.persona_policy import PersonaPolicy
 from aura_core.application.reflexion import ExperimentBudget, ProceduralSkillLibrary, ReflexionExperimentLoop
@@ -459,6 +460,7 @@ class TaskResponse(BaseModel):
     state: str
     steps: list[dict[str, object]]
     research_sources: list[dict[str, object]] | None = Field(default=None, exclude_if=lambda value: value is None)
+    research_comparison: dict[str, object] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def create_api(
@@ -2741,6 +2743,7 @@ def create_api(
             plan_id=result.plan_id,
             state=result.state,
             research_sources=research_sources,
+            research_comparison=compare_search_evidence(research_sources) if research_sources else None,
             steps=[
                 {
                     "step_id": step.step_id,

@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T02:39:50.830366+00:00",
-  "git_commit": "5e843dde665b3a3dc072bee52af10a8cef325250",
+  "generated_at": "2026-12-25T02:41:08.586456+00:00",
+  "git_commit": "f1a86af167f660b7a323b2f8a31b9c688b2c54ca",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:da0b3218e7fa415ce7aecb96c79dd1193a3bd41d7cfe0ed7fc5b41c439c0e4f7",
-  "file_count": 613,
+  "release_digest": "sha256:1da473aea15347266b73300fa0df3ad44509e7463adc98a878202a39ae62bc00",
+  "file_count": 614,
   "files": [
     {
       "path": ".gitattributes",
@@ -86,7 +86,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "4f5fb9511c68e0b107577c85cc3ec638d326fb1d16bed3a63b9cb07bb097d019"
+      "sha256": "fc22b39f96f96659633e891c527c1e7e8d7ffb33b37b244e19759df81299c72a"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -98,7 +98,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "864e677f07fbd31909b46f54804eeacd27901e652463cd7fd8f3f6480e3583fc"
+      "sha256": "5ea7adff9688cb113de7254b26bc8234cb1ce0414fb035f902d22a0999c616db"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -190,7 +190,7 @@
     },
     {
       "path": "aura-ui/src/components/ChatTranscript.tsx",
-      "sha256": "7922890680abc38ca0e8ce2ae47b5618da44a64743278f81a3b3111d8cd3017d"
+      "sha256": "b0960015d762a2a979ca678f37e5592b0987f7ad7b2f9f0213899f07d63d7c62"
     },
     {
       "path": "aura-ui/src/components/creativeGlb.ts",
@@ -778,7 +778,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "5779ac16e4e91c1edf31109f123b867ffb0a72819b46c50668fda33c4cfbcdc2"
+      "sha256": "c16863837e82c2954fb1a2fd2835523bb6d3d1355923bde5807960d669ccd9ac"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -2098,7 +2098,7 @@
     },
     {
       "path": "core/src/aura_core/research/evidence.py",
-      "sha256": "783d1306a877e96713c8def1c89c7d9d4b6ba6f8eaa3bb6e531c925d81a07d9b"
+      "sha256": "710a9ac954a06c32c284879fa7c28022eda284a3b3b2e44564917d7919899035"
     },
     {
       "path": "core/src/aura_core/research/feed_monitor.py",
@@ -2127,6 +2127,10 @@
     {
       "path": "core/src/aura_core/research/scientific_triage.py",
       "sha256": "89b4c23bfa1a03f0a191338d8c30c1bcb85b53209f703c30302b6a7efb5a1dfd"
+    },
+    {
+      "path": "core/src/aura_core/research/source_comparison.py",
+      "sha256": "af01dfa9e12feedfddcd199de6bcf1323fbc5687adb564ef984487bbc889ba76"
     },
     {
       "path": "core/src/aura_core/runtime/__init__.py",

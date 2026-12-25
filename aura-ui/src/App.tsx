@@ -780,7 +780,8 @@ export default function App() {
           setSessionState("idle");
           return;
         }
-        setResearchOutput(research ? { sources, source_verified: false } : result.steps);
+        const comparison = sources.length ? submitted.research_comparison : undefined;
+        setResearchOutput(research ? { sources, comparison, source_verified: false } : result.steps);
         setAssistantTaskEvidenceId(result.task_id);
         const replyId = makeId();
         activeReplyId.current = replyId;
@@ -788,6 +789,7 @@ export default function App() {
           id: replyId, role: "assistant" as const, content: "",
           source: "MCP Gateway · " + generated.steps.map((step) => step.capability_id).join(", "),
           researchSources: sources.length ? sources : undefined,
+          researchComparison: comparison,
         }].slice(-40));
         setAssistantDirective(projection ? text + " — Araştırma sonuçlarına dayanarak açıkla. 3B model temsili ve ölçeksizdir; doğrulanmış CAD ya da termal ölçüm değildir. Kullanıcıya hangi bölümü incelemek istediğini sor." : text);
         setAssistantRequestId(
