@@ -17,6 +17,7 @@ import { parseLocalPanelIntent } from "./components/localPanelIntent";
 import OfflinePhotoStudio from "./components/OfflinePhotoStudio";
 import LocalDocumentPreview from "./components/LocalDocumentPreview";
 import LocalWindowPreview from "./components/LocalWindowPreview";
+import SceneCameraPreview from "./components/SceneCameraPreview";
 import LocalGlbPreview from "./components/LocalGlbPreview";
 import ScheduleDraftPreview from "./components/ScheduleDraftPreview";
 import { useDiskWarning } from "./automation/useDiskWarning";
@@ -1177,7 +1178,7 @@ export default function App() {
           {announcements.feedback && <p role="status">{announcements.feedback}</p>}
         </section><ChatDocumentPicker onResult={result => { showDocumentFindings(result); closeDrawer(); }} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
         evolution: <><OwnerPreferencePanel /><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
-        image: <><LocalWindowPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
+        image: <><LocalWindowPreview /><SceneCameraPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
         documents: <LocalDocumentPreview />,
         agenda: <LocalCalendarPreview />,
         tools: <><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
