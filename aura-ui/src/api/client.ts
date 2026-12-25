@@ -836,6 +836,24 @@ export function readConnectedHomeState(deviceId: string, signal: AbortSignal) {
   );
 }
 
+export interface ParametricPrototype {
+  shape: "kutu" | "silindir";
+  parameters_mm: Record<string, number>;
+  material: "ahşap" | "plastik" | "metal" | "mat";
+  display_color: string;
+  vertices_mm: [number, number, number][];
+  triangles: [number, number, number][];
+  physically_validated: false;
+  manufacturing_approved: false;
+}
+
+export function previewParametricObject(command: string, signal: AbortSignal) {
+  if (!allowChatManagedApps()) throw new Error("Parametrik önizleme yalnız yerel AURA oturumunda kullanılabilir.");
+  return request<ParametricPrototype>("/api/runtime/prototype-object", {
+    method: "POST", cache: "no-store", redirect: "error", signal, body: JSON.stringify({ command }),
+  });
+}
+
 export interface PendingApproval {
   approval_id: string; principal_id: string; capability_id: string; operation_id: string;
   resource_scope: string; status: string; version: number;

@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:43:10.471210+00:00",
-  "git_commit": "53616f78ad524b134125f8693ae1e3f9b3d10377",
+  "generated_at": "2026-12-25T06:44:36.914666+00:00",
+  "git_commit": "f2a606494d0be0f250a49fefcbb42946fd00c691",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:789bdba5b1ca6e3ed34d1404cc001522f57b8535eaf8000d7b6b7f6b8ba44c04",
-  "file_count": 654,
+  "release_digest": "sha256:b9c269dc5e4a9190825412dc18d5207bbd3d00fef2819880b4da424d2d21c785",
+  "file_count": 656,
   "files": [
     {
       "path": ".gitattributes",
@@ -114,7 +114,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "4708501cd465c9085b35d6bdb76b4b8ec3f913d0431786c0c8589fc58f84c789"
+      "sha256": "2641e2736bca146ac019c82162f890cd81c6ed153b59ef0a8509bc9954655e1a"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -357,6 +357,10 @@
       "sha256": "2acf0b32d69ed0bcc4021c7dd1a70ed07949ede2c49b9fc1c7c26abb9d0beec2"
     },
     {
+      "path": "aura-ui/src/components/ParametricObjectPreview.tsx",
+      "sha256": "352a5563fd6f55b499a36bcc9f9cc95caee23c8869db3d06b7244b400a12fef5"
+    },
+    {
       "path": "aura-ui/src/components/SceneCameraPreview.tsx",
       "sha256": "6563d6873e352622a0b15e43254556c3de36c467a5f49ff291b1919d00d48e3a"
     },
@@ -474,7 +478,7 @@
     },
     {
       "path": "aura-ui/src/HudOverlay.tsx",
-      "sha256": "d3bc3c86d73b4a7c2b457a4710afc3872005b9f0db189499aac96f7546456971"
+      "sha256": "1a92102bb4cb2baba06ad4c5c8ca2da1c27a4bf9ab39f4ca22f4e3c1bb9d403c"
     },
     {
       "path": "aura-ui/src/image/offlinePhoto.ts",
@@ -646,7 +650,7 @@
     },
     {
       "path": "aura-ui/tests/aura-hud-shell.test.mjs",
-      "sha256": "b0af6b180d28a123c77a951b88b5545fab2097bba3eba2fcce0a8f00ccf3122a"
+      "sha256": "59299422ed5781365d4206d1e0dd56661874bf700aa650eb0dd069dbceab77b4"
     },
     {
       "path": "aura-ui/tests/aura-proxy.test.mjs",
@@ -950,7 +954,7 @@
     },
     {
       "path": "core/src/aura_core/application/composition.py",
-      "sha256": "4ea404ad27f90b57d589948c66be79276d77248861a88db0b60a58fcb3bc45a1"
+      "sha256": "a4183ff447176943fc6af77f2b5110170db68a3b4fa5d7baf3cbd2b124dc6b60"
     },
     {
       "path": "core/src/aura_core/application/connected_home_api.py",
@@ -1167,6 +1171,10 @@
     {
       "path": "core/src/aura_core/application/parametric_mesh.py",
       "sha256": "2f96680de1008d8eddfaffc199958ce24ac7c0e3ae2c961e66a9547e75d6595e"
+    },
+    {
+      "path": "core/src/aura_core/application/parametric_object_api.py",
+      "sha256": "3f202a75c99b5496ef738cb00366b255ae3698f245e6e8604b527b3f12493e8c"
     },
     {
       "path": "core/src/aura_core/application/perception_api.py",

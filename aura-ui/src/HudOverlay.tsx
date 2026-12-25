@@ -7,6 +7,7 @@ import { classifyCreativeScene } from "./components/creativeScenes";
 import HudGameStudio from "./components/HudGameStudio";
 import LocalWindowPreview from "./components/LocalWindowPreview";
 import LocalGlbPreview from "./components/LocalGlbPreview";
+import ParametricObjectPreview from "./components/ParametricObjectPreview";
 import { getContinuousEvolutionStatus, setContinuousEvolution,
   type ContinuousEvolutionStatus } from "./api/client";
 import "./hud.css";
@@ -90,7 +91,7 @@ export default function HudOverlay() {
   const [connected, setConnected] = useState(false);
   const [topic, setTopic] = useState("Porsche 911");
   const [question, setQuestion] = useState("Ekranda hangi nesneler var?");
-  const [showLocalPreview, setShowLocalPreview] = useState<"frame" | "glb" | null>(null);
+  const [showLocalPreview, setShowLocalPreview] = useState<"frame" | "glb" | "prototype" | null>(null);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState("");
   const [continuous, setContinuous] = useState<ContinuousEvolutionStatus | null>(null);
@@ -354,6 +355,11 @@ export default function HudOverlay() {
         {showLocalPreview === "glb" ? "Yerel modeli kapat" : "Kendi 3B modelini aç (.glb)"}
       </button>
       {showLocalPreview === "glb" && <div className="hud-measured-preview"><LocalGlbPreview /></div>}
+      <button type="button" aria-expanded={showLocalPreview === "prototype"}
+        onClick={() => setShowLocalPreview(tab => tab === "prototype" ? null : "prototype")}>
+        {showLocalPreview === "prototype" ? "Parametrik modeli kapat" : "Türkçe komutla 3B model oluştur"}
+      </button>
+      {showLocalPreview === "prototype" && <div className="hud-measured-preview"><ParametricObjectPreview /></div>}
       <button type="button" aria-expanded={showLocalPreview === "frame"}
         onClick={() => setShowLocalPreview(tab => tab === "frame" ? null : "frame")}>
         {showLocalPreview === "frame" ? "Seçili kareyi kapat" : "Ekran veya pencere seç · OCR konumu"}

@@ -1,0 +1,94 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { previewParametricObject, type ParametricPrototype } from "../api/client";
+import { projectLocalPart, type LocalGlbPart } from "../spatial/localGlbPreview";
+
+const dimensionLabels: Record<string, string> = {
+  width_mm: "genişlik", depth_mm: "derinlik", height_mm: "yükseklik", radius_mm: "yarıçap",
+};
+
+function asPart(model: ParametricPrototype): LocalGlbPart {
+  if (!["kutu", "silindir"].includes(model.shape) || model.physically_validated !== false
+      || model.manufacturing_approved !== false || !/^#[0-9a-f]{6}$/i.test(model.display_color)
+      || !Array.isArray(model.vertices_mm) || model.vertices_mm.length > 600
+      || !Array.isArray(model.triangles) || model.triangles.length < 4 || model.triangles.length > 2048
+      || model.vertices_mm.some(point => !Array.isArray(point) || point.length !== 3 ||
+        !point.every(coord => Number.isFinite(coord) && Math.abs(coord) <= 500))) throw new Error("Geçersiz model.");
+  const points = model.triangles.flatMap(face => {
+    if (!Array.isArray(face) || face.length !== 3 ||
+      face.some(index => !Number.isSafeInteger(index) || index < 0 || index >= model.vertices_mm.length)) {
+      throw new Error("Geçersiz model üçgeni.");
+    }
+    return face.map(index => model.vertices_mm[index]);
+  });
+  return { label: model.shape, points, totalTriangles: model.triangles.length };
+}
+
+const sampleBox = "kutu genişlik 30 mm, derinlik 2 cm, yükseklik 15 mm, malzeme ahşap oluştur";
+const sampleCylinder = "silindir yarıçap 12 mm, yükseklik 30 mm, malzeme plastik oluştur";
+
+export default function ParametricObjectPreview() {
+  const [command, setCommand] = useState(sampleBox);
+  const [model, setModel] = useState<ParametricPrototype | null>(null);
+  const [part, setPart] = useState<LocalGlbPart | null>(null);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [yaw, setYaw] = useState(30);
+  const [dims, setDims] = useState<Record<string, string>>({});
+  const active = useRef<AbortController | null>(null);
+  useEffect(() => () => { active.current?.abort(); active.current = null; }, []);
+  const path = useMemo(() => part ? projectLocalPart(part, yaw, 25) : "", [part, yaw]);
+
+  async function generate(value: string) {
+    if (active.current || !value.trim() || document.visibilityState !== "visible") return;
+    const job = new AbortController();
+    active.current = job;
+    setBusy(true);
+    setNotice("");
+    try {
+      const result = await previewParametricObject(value, AbortSignal.any([job.signal, AbortSignal.timeout(10_000)]));
+      if (active.current !== job) return;
+      const shape = asPart(result);
+      setPart(shape);
+      setModel(result);
+      setDims(Object.fromEntries(Object.entries(result.parameters_mm).map(([name, mm]) => [name, String(mm)])));
+    } catch {
+      if (active.current === job) setNotice("Model oluşturulamadı. Kutu için üç boyutu, silindir için yarıçap ve yüksekliği mm veya cm ile belirt; malzemeyi de yaz.");
+    } finally {
+      if (active.current === job) { active.current = null; setBusy(false); }
+    }
+  }
+
+  return <section aria-label="Yerel parametrik model" className="space-y-2">
+    <h3>Türkçe komutla basit 3B model</h3>
+    <p>Katı kutu veya silindir. Malzeme yalnız görünüm rengidir; sağlamlık ve üretim onayı değildir.</p>
+    <button type="button" disabled={busy} onClick={() => setCommand(sampleBox)}>Kutu komutu</button>
+    <button type="button" disabled={busy} onClick={() => setCommand(sampleCylinder)}>Silindir komutu</button>
+    <label className="block">Boyut ve malzeme komutu
+      <textarea className="w-full rounded bg-slate-950 p-2" rows={3} value={command} maxLength={400}
+        disabled={busy} onChange={event => setCommand(event.currentTarget.value)} />
+    </label>
+    <button type="button" disabled={busy || !command.trim()} onClick={() => void generate(command)}>Modeli yerelde oluştur</button>
+    {notice && <p role="status">{notice}</p>}
+    {model && <>
+      <svg viewBox="0 0 320 200" role="img" aria-label="Girilen boyutlarla üretilen 3B tel kafes" className="w-full bg-slate-950">
+        <path d={path} fill="none" stroke={model.display_color} strokeWidth="0.7" />
+      </svg>
+      <label className="block">Döndür: {yaw}°
+        <input type="range" min={-180} max={180} value={yaw} onChange={event => setYaw(Number(event.currentTarget.value))} />
+      </label>
+      <p>{model.shape} · Görünüm: {model.material}</p>
+      {Object.entries(dims).map(([name, value]) => <label className="block" key={name}>
+        {dimensionLabels[name]} (mm)
+        <input type="number" min={0.1} max={500} step={0.001} value={value} disabled={busy}
+          onChange={event => setDims({ ...dims, [name]: event.currentTarget.value })} />
+      </label>)}
+      <button type="button" disabled={busy || Object.values(dims).some(value => !value)}
+        onClick={() => {
+          const updated = model.shape + " " + Object.entries(dims).map(([key, value]) =>
+            dimensionLabels[key] + " " + value + " mm").join(", ") + ", malzeme " + model.material + " oluştur";
+          setCommand(updated);
+          void generate(updated);
+        }}>Boyutları uygula</button>
+    </>}
+  </section>;
+}
