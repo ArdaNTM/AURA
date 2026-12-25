@@ -225,7 +225,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 - [x] **AURA-018 — Çok turlu bağlam.** Muhatap, nesne, tarih, önceki tercih ve son düzeltme korunmalıdır. Eski alıntılar yeni talimat olarak değerlendirilmemelidir.
 
-- [ ] **AURA-019 — Kullanıcı profili yönetimi.** Kullanıcı kendi kayıtlarını görebilmeli ve gerekli yetki altında düzeltebilmeli veya silebilmelidir. Hafıza içeriği işlem yetkisi vermemelidir.
+- [x] **AURA-019 — Kullanıcı profili yönetimi.** Kullanıcı kendi kayıtlarını görebilmeli ve gerekli yetki altında düzeltebilmeli veya silebilmelidir. Hafıza içeriği işlem yetkisi vermemelidir.
 
 **İlgili mevcut bileşenler:** `context_synthesizer.py`, `episodic_memory.py`, `hierarchical_memory.py`, `task_memory.py`, `governed_access.py`.
 
