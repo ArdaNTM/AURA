@@ -417,7 +417,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 - [x] **AURA-068 — Uzman sağlayıcılar ve ajanlar.** Mevcut ajan yönetimi ve çalışma koordinasyonu araştırma, yazılım geliştirme, veri analizi ve diğer desteklenen yeteneklere ürün düzeyinde bağlanmalıdır.
 
-- [ ] **AURA-069 — Güvenli yazılım geliştirme.** İzole geliştirme, mimari analiz, hata düzeltme ve dokümantasyon yetenekleri ortak kullanıcı akışında çalışmalıdır. GitHub yazma, PR açma veya birleştirme ancak mevcut yetki koşullarıyla gerçekleştirilebilir.
+- [x] **AURA-069 — Güvenli yazılım geliştirme.** İzole geliştirme, mimari analiz, hata düzeltme ve dokümantasyon yetenekleri ortak kullanıcı akışında çalışmalıdır. GitHub yazma, PR açma veya birleştirme ancak mevcut yetki koşullarıyla gerçekleştirilebilir.
 
 - [ ] **AURA-070 — Öğrenilebilir iş akışları.** Kullanıcının açıkça belirlediği tekrarlanabilir görevler mevcut beceri ve iş akışı bileşenlerine bağlanmalıdır. AURA kendi yetkilerini veya güvenlik kurallarını değiştirememelidir.
 
