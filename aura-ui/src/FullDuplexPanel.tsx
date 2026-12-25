@@ -118,11 +118,16 @@ export default function FullDuplexPanel({ voice, goal, replayActive = false }: {
                 succeeded: "Tamamlandı", failed: "Başarısız", cancelled: "İptal edildi",
                 timed_out: "Süresi doldu", blocked: "Engellendi",
               };
+              const specialistLabels = new Map([
+                ["coder", "Yazılım"], ["researcher", "Araştırma"],
+                ["analyst", "Veri analizi"], ["generalist", "Genel"],
+              ]);
+              const role = stage.planned_specialist_role && specialistLabels.get(stage.planned_specialist_role);
               const canControl = voice.autonomyState === "running" &&
                 ["pending", "ready", "paused"].includes(stage.state);
               return (
                 <li key={stage.task_id} className="flex items-center justify-between gap-2 text-xs text-cyan-100">
-                  <span>{index + 1}. aşama: {labels[stage.state] ?? "Durum belirsiz"}</span>
+                  <span>{index + 1}. aşama: {labels[stage.state] ?? "Durum belirsiz"}{role && ` · Planlanan uzmanlık: ${role}`}</span>
                   {canControl && <button type="button" disabled={voice.stageBusy}
                     aria-label={`${index + 1}. aşamayı ${stage.state === "paused" ? "sürdür" : "duraklat"}`}
                     onClick={() => void voice.setGoalStageHold(stage, stage.state !== "paused")}

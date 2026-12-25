@@ -185,3 +185,58 @@ def test_loop_propagates_external_cancellation_during_execution():
         assert result.status == "cancelled"
         assert service.cancelled is True
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("role", ["researcher", "coder", "analyst", "generalist"])
+def test_specialist_plan_uses_operator_role_and_current_registry_route(role):
+    from aura_core.application.specialist_selection import SpecialistProfile
+    from aura_core.kernel.capabilities import CapabilityCategory, CapabilityDefinition, CapabilityRegistry, ProviderType
+    from aura_core.kernel.services import ServiceCategory, ServiceDefinition, ServiceRegistry
+
+    async def scenario():
+        services = ServiceRegistry()
+        svc = services.register(ServiceDefinition("analysis-fixture", "1", "aura", ServiceCategory.MCP), object())
+        registry = CapabilityRegistry(services)
+        registry.register(CapabilityDefinition(
+            "analysis.local", "Local summary", "1", "Synthetic grouped summary",
+            svc.service_id, ProviderType.MCP, CapabilityCategory.AUTOMATION, tool_name="summarize", risk_level="low",
+        ))
+        allowed = AllowedOperation("analysis.local", "analysis.local", "summarize", RiskLevel.LOW,
+                                   frozenset({"rows"}), specialist_role=role)
+        provider = Completion({"steps": [{"capability_id": "analysis.local", "operation_id": "analysis.local",
+                                          "tool_name": "summarize", "arguments": {"rows": [1, 2]},
+                                          "role": "coder", "provider_id": "untrusted:choice"}]})
+        planner = CapabilityDrivenPlanner(completion_provider=provider, operations=[allowed],
+            capability_registry=registry, specialist_profiles=(
+                SpecialistProfile("local-analysis", role, "analysis.local", svc.service_id),
+            ))
+        def propose():
+            return planner.propose(goal="summarize counts", principal_id="alice", resource_scope="local_default",
+                                   iteration=1, feedback=())
+        [submission] = await propose()
+        assert submission.specialist.role == role
+        assert submission.specialist.provider_id == svc.service_id
+        assert submission.specialist.authorization_checked is False
+        assert submission.specialist.tool_invoked is False
+        registry.update_health("analysis.local", svc.service_id, available=False, healthy=False)
+        with pytest.raises(LookupError):
+            await propose()
+
+    asyncio.run(scenario())
+
+
+def test_specialist_catalog_requires_explicit_server_configuration(monkeypatch):
+    from aura_core.application.autonomy_composition import _operations_from_env, _specialist_profiles_from_env
+
+    monkeypatch.setenv("AURA_AUTONOMY_OPERATIONS", json.dumps([{
+        "capability_id": "analysis.local", "operation_id": "analysis.local",
+        "tool_name": "summarize", "allowed_argument_keys": ["rows"], "specialist_role": "analyst",
+    }]))
+    monkeypatch.delenv("AURA_AUTONOMY_SPECIALISTS", raising=False)
+    operations = _operations_from_env()
+    assert operations[0].specialist_role == "analyst" and _specialist_profiles_from_env() == ()
+    with pytest.raises(ValueError, match="configured profile"):
+        CapabilityDrivenPlanner(completion_provider=Completion(response()), operations=operations)
+    monkeypatch.setenv("AURA_AUTONOMY_SPECIALISTS", '{"analyst": "fake"}')
+    with pytest.raises(RuntimeError, match="Invalid .* catalog"):
+        _specialist_profiles_from_env()

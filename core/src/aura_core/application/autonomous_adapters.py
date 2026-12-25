@@ -21,7 +21,11 @@ from aura_core.agent.runtime import Plan, PlanStep, Task
 from aura_core.application.governed_autonomous_loop import (
     AutonomousPlanner, PlanSandbox, SandboxReport,
 )
+from aura_core.application.specialist_selection import (
+    SPECIALIST_ROLES, SpecialistProfile, suggest_registered_specialist,
+)
 from aura_core.application.tasks import SubmittedTask
+from aura_core.kernel.capabilities import CapabilityRegistry
 from aura_core.kernel.events import EventBus, KernelEvent
 from aura_core.kernel.permissions import RiskLevel
 
@@ -40,10 +44,15 @@ class AllowedOperation:
     risk_level: RiskLevel
     allowed_argument_keys: frozenset[str]
     max_attempts: int = 1
+    specialist_role: str | None = None
 
     def __post_init__(self) -> None:
         if not all((self.capability_id, self.operation_id, self.tool_name)):
             raise ValueError("Capability operation identifiers are required")
+        if self.specialist_role is not None and (
+            type(self.specialist_role) is not str or self.specialist_role not in SPECIALIST_ROLES
+        ):
+            raise ValueError("Unsupported specialist role in configured operation")
         if self.max_attempts < 1:
             raise ValueError("max_attempts must be positive")
 
@@ -64,11 +73,22 @@ class CapabilityDrivenPlanner:
         operations: Sequence[AllowedOperation], max_steps: int = 8,
         max_output_chars: int = 32_000, max_argument_bytes: int = 16_000,
         timeout_seconds: float = 30.0,
+        capability_registry: CapabilityRegistry | None = None,
+        specialist_profiles: tuple[SpecialistProfile, ...] = (),
     ) -> None:
         if not operations or max_steps < 1 or max_output_chars < 128:
             raise ValueError("Planner requires an operation catalog and positive limits")
         if timeout_seconds <= 0 or max_argument_bytes < 1:
             raise ValueError("Planner time and argument limits must be positive")
+        if specialist_profiles and (capability_registry is None or len(specialist_profiles) > 32):
+            raise ValueError("Specialist profiles require a capability registry and bounded catalog")
+        if any(op.specialist_role and not any(
+            profile.role == op.specialist_role and profile.capability_id == op.capability_id
+            for profile in specialist_profiles
+        ) for op in operations):
+            raise ValueError("Specialist operations require a configured profile for their role and capability")
+        self._capability_registry = capability_registry
+        self._specialist_profiles = specialist_profiles
         self._provider = completion_provider
         self._operations = {
             (op.capability_id, op.operation_id, op.tool_name): op for op in operations
@@ -114,6 +134,7 @@ class CapabilityDrivenPlanner:
 
         goal_id = f"auto-{uuid4().hex}"
         steps: list[PlanStep] = []
+        selections = {}
         for index, raw in enumerate(raw_steps):
             if not isinstance(raw, Mapping):
                 raise ValueError("Each proposed step must be an object")
@@ -136,6 +157,20 @@ class CapabilityDrivenPlanner:
             if not isinstance(depends_on, list) or any(not isinstance(item, str) for item in depends_on):
                 raise ValueError("depends_on must be a list of step IDs")
             step_id = f"step-{index + 1}"
+            if allowed.specialist_role is not None:
+                # The Gateway still authorizes each actual invocation. Select only
+                # from the server-configured role and the registry's current route.
+                if self._capability_registry is None:
+                    raise RuntimeError("Specialist capability registry is unavailable")
+                route = self._capability_registry.resolve(cap).definition
+                profiles = tuple(profile for profile in self._specialist_profiles
+                                 if profile.role == allowed.specialist_role and profile.provider_id == route.provider_id)
+                if route.tool_name not in (None, tool) or not profiles:
+                    raise LookupError("No matching specialist profile on the current provider route")
+                selections[step_id] = suggest_registered_specialist(
+                    registry=self._capability_registry, profiles=profiles,
+                    capability_id=cap, risk_level=allowed.risk_level,
+                )
             steps.append(PlanStep(
                 step_id=step_id, capability_id=cap, operation_id=operation,
                 tool_name=tool, risk_level=allowed.risk_level,
@@ -154,7 +189,8 @@ class CapabilityDrivenPlanner:
             plan = Plan(f"plan-{uuid4().hex}", task_id, (replace(step, depends_on=frozenset()),))
             dependencies = tuple(ids[parent.step_id] for parent in proposal.steps
                                  if parent.step_id in step.depends_on)
-            submissions.append(SubmittedTask(task=task, plan=plan, dependencies=dependencies))
+            submissions.append(SubmittedTask(task=task, plan=plan, dependencies=dependencies,
+                                             specialist=selections.get(step.step_id)))
         return tuple(submissions)
 
 

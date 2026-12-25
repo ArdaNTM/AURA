@@ -9,6 +9,7 @@ from time import monotonic
 from typing import Protocol
 
 from aura_core.agent.runtime import ExecutionResult, Plan, PlanState, Task, _request_id_context
+from aura_core.application.specialist_selection import SpecialistSelection
 from aura_core.application.task_memory import TaskMemoryCoordinator
 from aura_core.application.task_state_machine import TaskState, TaskStateMachine
 from aura_core.enterprise.workflow_store import SQLiteWorkflowStore, WorkflowStatus
@@ -26,6 +27,7 @@ class SubmittedTask:
     plan: Plan
     request_id: str | None = None
     dependencies: tuple[str, ...] = ()
+    specialist: SpecialistSelection | None = None
 
 
 class _DispatchStateChanged(Exception):

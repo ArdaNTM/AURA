@@ -62,6 +62,7 @@ def test_registered_goal_can_pause_but_resume_does_not_reuse_gateway_permission(
         AllowedOperation, BudgetAutonomyGovernor, CapabilityDrivenPlanner, DockerIsolatedSandbox,
     )
     from aura_core.application.governed_autonomous_loop import GovernedAutonomousLoop
+    from aura_core.application.specialist_selection import SpecialistProfile
     from aura_core.kernel.capabilities import CapabilityCategory, CapabilityDefinition, CapabilityRegistry, ProviderType
     from aura_core.kernel.events import EventBus
     from aura_core.kernel.permissions import AuthorizationDecision, AuthorizationLevel, PermissionEngine, PermissionPolicy, RiskLevel
@@ -118,7 +119,10 @@ def test_registered_goal_can_pause_but_resume_does_not_reuse_gateway_permission(
         app.state.task_service = task_service
         app.state.governed_autonomous_loop = GovernedAutonomousLoop(
             planner=CapabilityDrivenPlanner(completion_provider=TwoStepProposal(), operations=[
-                AllowedOperation("test.echo", "test.echo", "echo", RiskLevel.LOW, frozenset({"message"}))]),
+                AllowedOperation("test.echo", "test.echo", "echo", RiskLevel.LOW,
+                                 frozenset({"message"}), specialist_role="researcher")],
+                capability_registry=capabilities, specialist_profiles=(
+                    SpecialistProfile("echo-research-fixture", "researcher", "test.echo", "echo:local"),)),
             sandbox=DockerIsolatedSandbox(), verifier=ExecutionResultVerifier(),
             governor=BudgetAutonomyGovernor(allowed_principals=frozenset({"local_owner"})),
             task_service=task_service, max_iterations=1, overall_timeout_seconds=6,
@@ -135,6 +139,7 @@ def test_registered_goal_can_pause_but_resume_does_not_reuse_gateway_permission(
                 first, second = (await client.get(base + "/progress")).json()["tasks"]
                 assert first["state"] == "running" and second["state"] == "pending"
                 assert second["dependencies"] == [first["task_id"]]
+                assert first["planned_specialist_role"] == second["planned_specialist_role"] == "researcher"
                 control = f'{base}/tasks/{second["task_id"]}/hold'
                 held = await client.put(control, json={"hold": True, "revision": second["revision"]})
                 assert held.status_code == 200 and held.json()["state"] == "paused"

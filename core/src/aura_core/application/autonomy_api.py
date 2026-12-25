@@ -58,12 +58,19 @@ async def start_run(
     run_id = str(uuid4())
     cancel_event = asyncio.Event()
 
+    def record_chain(submissions):
+        record["stage_ids"] = tuple(item.task.task_id for item in submissions)
+        record["stage_specialists"] = {
+            item.task.task_id: item.specialist.role
+            for item in submissions if item.specialist is not None
+        }
+
     async def execute():
         try:
             result = await loop.run(
                 goal=body.goal, principal_id=principal_id,
                 resource_scope=body.resource_scope, cancelled=cancel_event.is_set,
-                on_chain=lambda ids: record.update(stage_ids=ids),
+                on_chain=record_chain,
             )
             record["result"] = asdict(result)
             record["state"] = result.status
@@ -77,7 +84,7 @@ async def start_run(
     record = {
         "run_id": run_id, "principal_id": principal_id,
         "goal": body.goal, "state": "running", "result": None, "error": None,
-        "cancel_event": cancel_event, "task": None, "stage_ids": (),
+        "cancel_event": cancel_event, "task": None, "stage_ids": (), "stage_specialists": {},
     }
     record["task"] = asyncio.create_task(execute(), name=f"aura-autonomy-{run_id}")
     _runs(request)[run_id] = record
@@ -94,7 +101,8 @@ async def get_run(
     record = _runs(request).get(run_id)
     if record is None or record["principal_id"] != principal_id:
         raise HTTPException(status_code=404, detail="Autonomy run not found")
-    return {key: value for key, value in record.items() if key not in {"task", "cancel_event"}}
+    return {key: value for key, value in record.items()
+            if key not in {"task", "cancel_event", "stage_specialists"}}
 
 
 @router.post("/runs/{run_id}/cancel")
@@ -147,7 +155,11 @@ async def stage_progress(run_id: str, request: Request,
     try:
         for task_id in run["stage_ids"]:
             try:
-                records.append(_stage_view(await service.stage_progress(task_id, principal_id=principal_id)))
+                row = _stage_view(await service.stage_progress(task_id, principal_id=principal_id))
+                role = run.get("stage_specialists", {}).get(task_id)
+                if role is not None:
+                    row["planned_specialist_role"] = role
+                records.append(row)
             except KeyError:
                 continue  # The accepted plan can precede ledger creation.
     except RuntimeError as exc:

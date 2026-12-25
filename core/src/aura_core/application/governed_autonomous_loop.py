@@ -105,7 +105,7 @@ class GovernedAutonomousLoop:
 
     async def run(
         self, *, goal: str, principal_id: str, resource_scope: str,
-        cancelled=None, on_chain: Callable[[tuple[str, ...]], None] | None = None,
+        cancelled=None, on_chain: Callable[[tuple[SubmittedTask, ...]], None] | None = None,
     ) -> AutonomousLoopResult:
         if not goal.strip() or not principal_id.strip() or not resource_scope.strip():
             raise ValueError("goal, principal_id and resource_scope are required")
@@ -209,7 +209,7 @@ class GovernedAutonomousLoop:
             execution_started = True
             total_tasks += len(submissions)
             if on_chain is not None:
-                on_chain(tuple(item.task.task_id for item in submissions))
+                on_chain(submissions)
             execution_task = asyncio.create_task(self._task_service.submit_chain(submissions))
             try:
                 while not execution_task.done():

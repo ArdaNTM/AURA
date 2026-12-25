@@ -24,7 +24,7 @@ export type VisionResult = {
   timestamp: string;
 };
 
-type GoalStage = { task_id: string; state: string; revision: number };
+type GoalStage = { task_id: string; state: string; revision: number; planned_specialist_role?: string };
 
 function validatedGoalStages(value: unknown): GoalStage[] {
   if (!Array.isArray(value) || value.length > 32) return [];
@@ -561,7 +561,7 @@ export function useFullDuplexAura(
       const [updated] = validatedGoalStages([await response.json()]);
       if (updated?.task_id !== stage.task_id || activeGoalRun.current !== run) return;
       setGoalStages((rows) => rows.map((row) =>
-        row.task_id === updated.task_id && row.revision < updated.revision ? updated : row));
+        row.task_id === updated.task_id && row.revision < updated.revision ? { ...row, ...updated } : row));
     } catch {
       setStageNotice("Aşamanın durumu doğrulanamadı.");
     } finally {

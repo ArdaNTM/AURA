@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:15:33.480868+00:00",
-  "git_commit": "329b757145884a544c3be17f5393c5ede6f25e22",
+  "generated_at": "2026-12-25T07:20:17.690226+00:00",
+  "git_commit": "0b1150d97c8657861dbdfec70afce8a47687269c",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:cb0859c16f5488da515f0a46f99fcff1774e5b8ce43f9c56566e8101ee1927db",
+  "release_digest": "sha256:65695f167853dd5bcb8ef414ebd9486aeb960c14c4768429ea075bee0eb8f0a2",
   "file_count": 663,
   "files": [
     {
@@ -470,7 +470,7 @@
     },
     {
       "path": "aura-ui/src/FullDuplexPanel.tsx",
-      "sha256": "65a1b96045034cacbf0db6649b15b91f42106fa705ed4361b4e80993b5d61898"
+      "sha256": "2c077dfb0f1476930722c8cf3798c39c0372be8f93f2181a39a5f757ba6901e7"
     },
     {
       "path": "aura-ui/src/hooks/useTaskEvents.ts",
@@ -658,7 +658,7 @@
     },
     {
       "path": "aura-ui/src/voice/useFullDuplexAura.ts",
-      "sha256": "b8625050e5ec2916c71a57b4dc3a78d8818fc86623d577790d0517e5543cfc6c"
+      "sha256": "dd202849af85cdfad1012cacac49b11a2bb8d1910f254f5901f04b407ea13707"
     },
     {
       "path": "aura-ui/src/voice/usePointedPrototypeVoice.ts",
@@ -926,15 +926,15 @@
     },
     {
       "path": "core/src/aura_core/application/autonomous_adapters.py",
-      "sha256": "7212cad9ba119066e68d898e50942cee3e5dd7d18bc2f2c563d01d1d8780d544"
+      "sha256": "af8b7c0132035405b2a1277978eb6152289781c7184545062b9f56075d607332"
     },
     {
       "path": "core/src/aura_core/application/autonomy_api.py",
-      "sha256": "16ca2e22fa69371e23e404938a4bd348052400bc98e982add506065e9126da66"
+      "sha256": "c07dbb18c3723ae8493cd3c81a15603e404bf99f81fb620a99699e14fb3d8ff0"
     },
     {
       "path": "core/src/aura_core/application/autonomy_composition.py",
-      "sha256": "b94d0191adf94df163decc74845654cbbc27c8f9509858eb5dd5640714f03920"
+      "sha256": "305c3f069c7d34da3ed3e95a1a2084eab4c9e67ab8b1cc0404d0e1095ec7999f"
     },
     {
       "path": "core/src/aura_core/application/autonomy_lab.py",
@@ -1078,7 +1078,7 @@
     },
     {
       "path": "core/src/aura_core/application/governed_autonomous_loop.py",
-      "sha256": "43b1635cb038855809aaeb40738d656b18404346afdb42cf42235d9d70bd242d"
+      "sha256": "e082e8fb06546d9e64a0fa0e4215c3fbbff8b58023dce7a290d9f558774650eb"
     },
     {
       "path": "core/src/aura_core/application/governed_command_sequences.py",
@@ -1310,7 +1310,7 @@
     },
     {
       "path": "core/src/aura_core/application/specialist_selection.py",
-      "sha256": "51f65f348570caaf3384e97dda197dce3d32bc3fd2c5f243c646c45f095760e4"
+      "sha256": "7b167309551b21a754441e464774eb64aadd45653e926bf87e13ee5a5f704d01"
     },
     {
       "path": "core/src/aura_core/application/speech_api.py",
@@ -1362,7 +1362,7 @@
     },
     {
       "path": "core/src/aura_core/application/tasks.py",
-      "sha256": "1a04a2d3fa6b496129fd4c1855b7e4b6f06b41905c4888cda1d218f477d94042"
+      "sha256": "d674ee86ca3483e8c18abe837157f47db7a2873a7694bae91c63cad1d14c7298"
     },
     {
       "path": "core/src/aura_core/application/telemetry_daemon.py",
