@@ -429,7 +429,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 - [x] **AURA-073 — İptal ve kurtarma.** Hizmet yeniden başlatma, depo bozulması, geçersiz veya iptal edilmiş oturum ve güvenli geri yükleme davranışları birleşik adayda korunmalıdır.
 
-- [ ] **AURA-074 — Eski yedek sorunu.** İptal geçmişinden bağımsız, yetkili güncellik kaynağı bulunabiliyorsa mevcut kurtarma mekanizmasına bağlanmalıdır. Kaynak bulunamıyorsa operatör kontrollü güvenli duruş korunmalı ve bildirilmemiş eski yedeği otomatik tespit etme özelliği açık kabul edilmelidir.
+- [ ] **AURA-074 — Eski yedek sorunu.** İptal geçmişinden bağımsız, yetkili güncellik kaynağı bulunabiliyorsa mevcut kurtarma mekanizmasına bağlanmalıdır. Kaynak bulunamıyorsa operatör kontrollü güvenli duruş korunmalı ve bildirilmemiş eski yedeği otomatik tespit etme özelliği açık kabul edilmelidir. **İSTİSNA:** Mevcut izinli ortamda yedekten bağımsız, yetkili ve doğrulanmış güncellik kaynağı yok; bildirilen kurtarmada cihaz oturumları kapalı kalır ve eski oturumlar aktarılmaz.
 
 - [ ] **AURA-075 — Birleşik sürüm adayı.** Core, Windows, iPad ve iPhone adaylarının uyumlu sürümleri belirlenmeli. Değişen dosyaların bütünlüğü ve bağımlılıkları kontrol edilmelidir.
 
