@@ -211,7 +211,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 - [x] **AURA-012 — Doğal diyalog ve netleştirme.** AURA kullanıcının istediği soruyu gerçekten sormalı, bilinen seçenekleri korumalı ve gereksiz açıklama eklememelidir.
 
-- [ ] **AURA-013 — Muhakeme ve nicel doğruluk.** Karşılaştırma, oran, yüzde puan, birim dönüşümü, süre ve maliyet hesapları mevcut deterministik motorla bağlanmalıdır. Varsayımlar kullanıcıya açık olmalıdır.
+- [x] **AURA-013 — Muhakeme ve nicel doğruluk.** Karşılaştırma, oran, yüzde puan, birim dönüşümü, süre ve maliyet hesapları mevcut deterministik motorla bağlanmalıdır. Varsayımlar kullanıcıya açık olmalıdır.
 
 - [ ] **AURA-014 — Kaynak sadakati.** Kullanıcı beyanı, araştırma kaynağı, doğrulanmış görev kaydı ve model çıkarımı ayrıştırılmalıdır. Bilinmeyen durum kesin işlem sonucu şeklinde sunulmamalıdır.
 
