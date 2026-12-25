@@ -128,3 +128,65 @@ def test_untrusted_model_text_cannot_be_promoted_to_pointer_or_owner_action(monk
 def test_constructor_rejects_raw_vision_backend_bypass():
     with pytest.raises(TypeError):
         GovernedLocalObjectDetector(object())
+
+
+def test_selected_frame_uses_opt_in_local_http_and_never_shows_a_name(monkeypatch, tmp_path):
+    import base64
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from aura_core.application.composition import create_composed_app
+    from aura_core.config.runtime import RuntimeConfig
+    from test_tesseract_ocr_gateway import _synthetic_ocr_fixture
+
+    requests = []
+    real_client = httpx.AsyncClient
+    def handler(req):
+        requests.append(req)
+        return httpx.Response(200, json={"message": {"content": json.dumps({"objects": [
+            {"label": "person", "box": [0.1, 0.1, 0.3, 0.4]},
+            {"label": "chair", "box": [0.2, 0.2, 0.5, 0.5]},
+            {"label": "Fixture Person", "box": [0.1, 0.1, 0.3, 0.4]},
+        ]})}})
+    def client(*args, **kwargs):
+        return real_client(*args, transport=httpx.MockTransport(handler), **kwargs)
+    monkeypatch.setattr("aura_core.providers.local_vision.httpx.AsyncClient", client)
+    monkeypatch.setenv("AURA_SELECTED_VISION_ENABLED", "1")
+    monkeypatch.setenv("AURA_VISION_BASE_URL", "http://127.0.0.1:11434")
+    monkeypatch.setenv("AURA_PREFETCH_DB", str(tmp_path / "prefetch.sqlite3"))
+    services = ServiceRegistry()
+    caps = CapabilityRegistry(services)
+    providers = ProviderRegistry(services)
+    engine = PermissionEngine(caps)
+    gateway = MCPGateway(caps, providers, engine)
+    kernel = SimpleNamespace(service_registry=services, capability_registry=caps, provider_registry=providers)
+    app = create_composed_app(kernel=kernel, gateway=gateway, permission_engine=engine,
+                              config=RuntimeConfig(model="qwen3-test"), storage_mode="local")
+    app.state.http_bearer_token = "a" * 40
+    app.state.http_principal_id = "local_owner"
+    headers = {"Authorization": "Bearer " + "a" * 40}
+    body = {"image_base64": base64.b64encode(_synthetic_ocr_fixture()).decode(), "confirmed": True}
+    url = "/api/vision/selected-objects"
+    with TestClient(app, client=("192.0.2.10", 50000)) as http:
+        assert http.post(url, json=body, headers=headers).status_code == 403
+    with TestClient(app, client=("127.0.0.1", 50000)) as http:
+        assert http.post(url, json=body).status_code == 401
+        assert http.post(url, json={**body, "confirmed": False}, headers=headers).status_code == 409
+        assert http.post(url, json=body, headers=headers).status_code == 403
+        assert not requests
+        engine.add_policy(PermissionPolicy(
+            policy_id="test.owner.http.vision", policy_version="1.0.0",
+            principal_id="local_owner", capability_id="vision.image.describe",
+            operation_id="vision.image.describe", resource_scope="vision/consented/image",
+            authorization_level=AuthorizationLevel.READ, decision=AuthorizationDecision.ALLOW,
+        ))
+        response = http.post(url, json=body, headers=headers)
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        assert response.json() == {
+            "objects": [{"label": "Sandalye", "certainty": "unverified"},
+                        {"label": "Kişi", "certainty": "unverified"}],
+            "limited_categories": True, "cloud_used": False, "safe_for_automated_input": False,
+        }
+        assert len(requests) == 1
+        assert str(requests[0].url) == "http://127.0.0.1:11434/api/chat"
+        content = json.loads(requests[0].content)["messages"][0]
+        assert len(content["images"]) == 1 and "Never return names" in content["content"]

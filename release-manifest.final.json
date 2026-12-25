@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T05:56:33.928674+00:00",
-  "git_commit": "63ccf736fbdac91704abb0ac65176fa48ac6d0e2",
+  "generated_at": "2026-12-25T05:58:02.582281+00:00",
+  "git_commit": "409f60321c7ba5756101702b75a08c51d277ee84",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:477600040d5cce7863358c23fa992b2e51c715b6890215db6b8bf39715175090",
-  "file_count": 647,
+  "release_digest": "sha256:8c63dc62c267cc7cfa7584e640615c68337242c7248ca7e914eba448adb2d91c",
+  "file_count": 649,
   "files": [
     {
       "path": ".gitattributes",
@@ -114,7 +114,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "587465a36908954e16eee6a9f4deb3c1096398d9c888168b927b0d8111a500db"
+      "sha256": "f78154552e62ad4e681db4f9edbcdc2549dbffa45f8c4ff36134c0016fc6eeff"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -322,7 +322,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalWindowPreview.tsx",
-      "sha256": "46da98139a44f38b491e83041c734c7802adb814f84675fa6902f825e586c024"
+      "sha256": "ab4cd680492f10780623ecc363e134733abc3ee3177487e235feb77f629c877e"
     },
     {
       "path": "aura-ui/src/components/MeetingDraftEditor.tsx",
@@ -346,7 +346,7 @@
     },
     {
       "path": "aura-ui/src/components/SceneCameraPreview.tsx",
-      "sha256": "cc4be590b587ffadc666c9d99abfc44d637213bbf838f0c859ba66bdf692109a"
+      "sha256": "1b0c4de2e8903720e9b926ea5da91c638c4687c29e4fcf7a94e68693841e94d8"
     },
     {
       "path": "aura-ui/src/components/SceneHandModelCheck.tsx",
@@ -355,6 +355,10 @@
     {
       "path": "aura-ui/src/components/ScheduleDraftPreview.tsx",
       "sha256": "ad6a419bd262672cdd495b86a5661076e93cf05e83ffe7234e7e6a22ea96b0b0"
+    },
+    {
+      "path": "aura-ui/src/components/SelectedFrameObjects.tsx",
+      "sha256": "a829d9f1029742c660903d36f434661cefd6c4f88f205e543ecdf5caed2a466f"
     },
     {
       "path": "aura-ui/src/components/SemanticIntentReview.tsx",
@@ -934,7 +938,7 @@
     },
     {
       "path": "core/src/aura_core/application/composition.py",
-      "sha256": "0e013608a9af84b5c916bb4ac85117424b62eda2309e4df7c47d0380d79981a7"
+      "sha256": "1ee5329d6545f07c85e1e08eb969c360aa3a73e6f115ee8bf92741b9793f25fc"
     },
     {
       "path": "core/src/aura_core/application/context_aware_stt.py",
@@ -1106,7 +1110,7 @@
     },
     {
       "path": "core/src/aura_core/application/local_object_detection.py",
-      "sha256": "77c65c22af1ea8f7c70071bc541fb1939298cf8aca985b1c31ac340adf0b4f6f"
+      "sha256": "53767c35a582aee555dc5e9a1e189e9da52e811fe035b7e3f234e57ece4a7b66"
     },
     {
       "path": "core/src/aura_core/application/local_synthesis_mcp.py",
@@ -1223,6 +1227,10 @@
     {
       "path": "core/src/aura_core/application/sandbox_runner.py",
       "sha256": "a597c618e65940d069279301dd057e6cbda7acc0c40dec6b5b9a66a399ed92aa"
+    },
+    {
+      "path": "core/src/aura_core/application/selected_objects_api.py",
+      "sha256": "401643632668dda85af13f7c83b8ff6c04b81995befc8d98f885f18941977e45"
     },
     {
       "path": "core/src/aura_core/application/self_tool_synthesis.py",

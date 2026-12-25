@@ -8,7 +8,6 @@ MCP Gateway-protected model provider.
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import dataclass
 
 from aura_core.providers.ollama_vision_mcp import (
@@ -27,6 +26,22 @@ _PROMPT = (
     "Use concise generic object names, do not infer identities, "
     "feelings, secret data or hidden objects. Empty list when uncertain. "
     "Do not include Markdown or explanations."
+)
+
+
+# Selected-frame UI exposes only this vocabulary, never raw model text,
+# names or model-suggested pointer destinations.
+SELECTED_FRAME_LABELS = {
+    "person": "Kişi", "animal": "Hayvan", "plant": "Bitki", "vehicle": "Araç",
+    "phone": "Telefon", "computer": "Bilgisayar", "screen": "Ekran",
+    "keyboard": "Klavye", "mouse": "Fare", "headphones": "Kulaklık",
+    "book": "Kitap", "paper": "Kâğıt", "cup": "Bardak", "bottle": "Şişe",
+    "lamp": "Lamba", "chair": "Sandalye", "table": "Masa", "bag": "Çanta",
+    "door": "Kapı", "window": "Pencere", "tool": "El aleti",
+}
+_SELECTED_PROMPT = _PROMPT + (
+    " Restrict labels to these exact words: " + ", ".join(SELECTED_FRAME_LABELS)
+    + ". Omit all other categories and omit guesses. Never return names or transcribe text."
 )
 
 
@@ -77,7 +92,7 @@ def _parse_model_boxes(text: str) -> tuple[DetectedObject, ...]:
         coords = item.get("box")
         if (
             not isinstance(coords, list) or len(coords) != 4
-            or any(type(n) not in (int, float) or not math.isfinite(n) or not 0 <= n <= 1
+            or any(type(n) not in (int, float) or not 0 <= n <= 1
                    for n in coords)
         ):
             raise ObjectDetectionUnavailable("Invalid normalized model box")
@@ -107,17 +122,21 @@ class GovernedLocalObjectDetector:
         image: bytes,
         *,
         capture_confirmed: bool,
+        selected_frame: bool = False,
     ) -> ObjectDetectionEvidence:
         # This call independently enforces consent, Core permission,
         # MCP Gateway tool validation and current local-provider dispatch.
         evidence = await self._vision.describe(
-            image, prompt=_PROMPT,
+            image, prompt=_SELECTED_PROMPT if selected_frame else _PROMPT,
             capture_confirmed=capture_confirmed,
         )
         if evidence.trust != "UNTRUSTED_LOCAL_MODEL_OUTPUT":
             raise ObjectDetectionUnavailable("Incorrect upstream image evidence trust")
+        objects = _parse_model_boxes(evidence.description)
+        if selected_frame:
+            objects = tuple(item for item in objects if item.label in SELECTED_FRAME_LABELS)
         return ObjectDetectionEvidence(
-            objects=_parse_model_boxes(evidence.description),
+            objects=objects,
             image_sha256=evidence.image_sha256,
             provider_id=evidence.provider_id,
         )

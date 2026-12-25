@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { readSelectedLocalPng, type LocalOcrResult, type LocalOcrRegion } from "../api/client";
+import SelectedFrameObjects from "./SelectedFrameObjects";
 import { allowSceneCameraOcr } from "../spatial/sceneCameraOcr";
 import { encodeWindowOcr } from "../vision/encodeWindowOcr";
 import { captureWindowPreview, type CaptureSurface } from "../vision/localWindowPreview";
@@ -180,6 +181,10 @@ export default function LocalWindowPreview() {
             width: 100 * selected.width / frame.width + "%", height: 100 * selected.height / frame.height + "%" }} />}
       </div>
       {canReadLocal && <>
+        <SelectedFrameObjects readFrame={() => {
+          if (!canvas.current || drawn.current !== frame) throw new Error("Kare artık gösterilmiyor.");
+          return encodeWindowOcr(canvas.current);
+        }} />
         <label className="block text-xs">Metin okuma dili <select value={language} disabled={readingText}
           onChange={event => {
             const next = event.currentTarget.value;

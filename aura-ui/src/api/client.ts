@@ -568,6 +568,20 @@ export function analyzeLocalVision(body: {
   return request("/api/vision/analyze", { method: "POST", body: JSON.stringify(body) });
 }
 
+export function analyzeSelectedObjects(image_base64: string, signal: AbortSignal): Promise<{
+  objects: { label: string; certainty: "unverified" }[];
+  limited_categories: true; cloud_used: false; safe_for_automated_input: false;
+}> {
+  if (API_BASE || window.location.protocol !== "http:" || window.location.hostname !== "127.0.0.1"
+      || window.top !== window || !window.isSecureContext) {
+    throw new Error("Nesne analizi yalnız güvenli yerel AURA oturumunda kullanılabilir.");
+  }
+  return request("/api/vision/selected-objects", {
+    method: "POST", cache: "no-store", redirect: "error", signal,
+    body: JSON.stringify({ image_base64, confirmed: true }),
+  });
+}
+
 export type LocalOcrRegion = { text: string; x: number; y: number; width: number; height: number };
 export type LocalOcrResult = {
   text: string; language: string; trust: string; cloud_used: false;

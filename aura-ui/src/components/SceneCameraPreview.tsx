@@ -1,4 +1,5 @@
 import { readSelectedLocalPng } from "../api/client";
+import SelectedFrameObjects from "./SelectedFrameObjects";
 import { allowSceneCameraOcr, readSceneCameraFrame } from "../spatial/sceneCameraOcr";
 import { useEffect, useRef, useState } from "react";
 import { openLocalHandInference } from "../spatial/localHandInference";
@@ -177,6 +178,10 @@ export default function SceneCameraPreview({ onGesture, onZoom }: {
         : "Yerel el modeli kullanılamıyor. Kamera önizlemesi etkilenmedi."}</p>}
     </>}
     {localOcr && state === "live" && <>
+      <SelectedFrameObjects readFrame={() => {
+        if (!ref.current?.srcObject) throw new Error("Kamera kapalı.");
+        return readSceneCameraFrame(ref.current);
+      }} />
       <label className="block">Metin okuma dili <select disabled={reading} value={language}
         onChange={event => {
           const value = event.currentTarget.value;

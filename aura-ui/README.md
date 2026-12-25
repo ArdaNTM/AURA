@@ -122,3 +122,7 @@ kare gösterilir, akış hemen kapanır. Analiz ayrı kullanıcı eylemidir.
 
 [Electron: display media istekleri](https://www.electronjs.org/docs/latest/api/session#setdisplaymediarequesthandlerhandler-opts)
 · [Electron: ekran kaynağı seçimi](https://www.electronjs.org/docs/latest/api/desktop-capturer)
+
+### Seçilen karede nesne tahmini
+
+Ekran önizlemesi veya açık kamera, ayrı düğmeye basıldığında yerel modele yalnız bir kare gönderir. Core'da `AURA_SELECTED_VISION_ENABLED=1` ve yerelde kurulu `AURA_VISION_MODEL` gerekir; bu ayar tek başına izin vermez. Yetkili `local_owner` için `vision.image.describe` yeteneğine `vision/consented/image` kapsamında ayrı okuma izni gerekir. Sonuç sınırlı genel kategorilerde model tahminidir; kişi adı, kişi kimliği veya otomasyon koordinatı gösterilmez.
