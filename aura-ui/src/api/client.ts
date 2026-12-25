@@ -30,7 +30,7 @@ export interface MeetingGoal {
   id: "sum" | "date" | "draft";
   start: number;
   end: number;
-  status: "complete" | "waiting" | "blocked";
+  status: "complete" | "waiting" | "blocked" | "failed";
 }
 
 export type GoalConstraint = "prohibited" | "conditional" | "priority" | "withdrawn";

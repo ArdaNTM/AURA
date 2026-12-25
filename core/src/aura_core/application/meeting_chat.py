@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from aura_core.application.chat_dates import parse_explicit_date
 from aura_core.application.goal_planning import GoalStep, plan_goal_steps
 from aura_core.kernel.capabilities import CapabilityCategory, CapabilityDefinition, ProviderType
 from aura_core.kernel.permissions import (
@@ -33,7 +34,6 @@ _START = re.compile(
     rf"{_SEP}(?P<draft>(?:bir\s+)?davet\s+taslağı\s+(?:hazırla|oluştur))[.!]?",
     re.IGNORECASE,
 )
-_DATE = re.compile(r"(?:tarih(?:i)?\s*:\s*)?([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}[./][0-9]{1,2}[./][0-9]{4})")
 _CANCEL = frozenset({"iptal", "iptal et", "vazgeç", "vazgeçtim", "durdur"})
 
 
@@ -41,7 +41,7 @@ class MeetingGoal(BaseModel):
     id: Literal["sum", "date", "draft"]
     start: int
     end: int
-    status: Literal["complete", "waiting", "blocked"]
+    status: Literal["complete", "waiting", "blocked", "failed"]
 
 
 class MeetingRevisionRequest(BaseModel):
@@ -124,20 +124,6 @@ def install_meeting_draft_policy(kernel, principal_id: str) -> None:
     ))
 
 
-def _parse_date(text: str) -> date | None:
-    match = _DATE.fullmatch(text.casefold())
-    if not match:
-        return None
-    raw = match.group(1)
-    try:
-        if "-" in raw:
-            return date.fromisoformat(raw)
-        day, month, year = map(int, re.split(r"[./]", raw))
-        return date(year, month, day)
-    except ValueError:
-        return None
-
-
 _STEPS = (
     GoalStep("sum", "Süreleri hesapla"),
     GoalStep("date", "Toplantı tarihini sor", dependencies=("sum",)),
@@ -145,14 +131,17 @@ _STEPS = (
 )
 
 
-def _goals(pending: _Pending, token: str, *, completed: bool = False) -> list[MeetingGoal]:
-    done = ("sum", "date", "draft") if completed else ("sum",)
+def _goals(
+    pending: _Pending, token: str, *, completed: bool = False, draft_failed: bool = False,
+) -> list[MeetingGoal]:
+    done = ("sum", "date", "draft") if completed else ("sum", "date") if draft_failed else ("sum",)
     # This projection's identity is internal; the actual principal is checked
     # separately on every load and passed unchanged to the Permission Engine.
     projected = plan_goal_steps(_STEPS, principal_id="chat", goal_id=token, claimed_completed=done)
     return [
         MeetingGoal(id=step.step_id, start=span[0], end=span[1],
-                    status=("complete" if step.step_id in done else
+                    status=("failed" if draft_failed and step.step_id == "draft" else
+                            "complete" if step.step_id in done else
                             "waiting" if step.step_id in projected.current_ready_ids else "blocked"))
         for step, span in zip(_STEPS, pending.spans, strict=True)
     ]
@@ -200,15 +189,22 @@ class MeetingChat:
         if text.casefold().rstrip(".!") in _CANCEL:
             del self._pending[token]
             return MeetingTurn(reply="Toplantı taslağı iptal edildi. Hiçbir şey gönderilmedi.")
-        meeting_date = _parse_date(text)
+        meeting_date = parse_explicit_date(text)
         if meeting_date is None:
             return MeetingTurn(
                 reply="Toplantı tarihini gün.ay.yıl biçiminde yazar mısın? İptal etmek için “iptal” yaz.",
                 continuation=token, minutes=pending.minutes, goals=_goals(pending, token),
             )
         del self._pending[token]
-        if not _allowed(engine, owner, token):
-            return _deny()
+        try:
+            allowed = _allowed(engine, owner, token)
+        except (RuntimeError, ValueError):
+            allowed = False  # Permission failure never drops the independent result.
+        if not allowed:
+            return MeetingTurn(
+                reply="Davet taslağı oluşturulamadı. Hesap sonucu korundu; hiçbir şey gönderilmedi.",
+                minutes=pending.minutes, goals=_goals(pending, token, draft_failed=True),
+            )
         return self._publish(
             _Draft(pending, meeting_date, _DEFAULT_BODY),
             "Davet taslağı hazır. Düzenleyebilirsin; hiçbir şey gönderilmedi.",
@@ -239,7 +235,7 @@ class MeetingChat:
             draft = self._drafts.get(body.revision)
             if draft is None or draft.request.owner != owner or draft.request.expires <= monotonic():
                 return MeetingTurn(reply="Bu taslağın düzenleme oturumu artık geçerli değil.")
-            new_date = _parse_date(body.value.strip()) if body.field == "date" else None
+            new_date = parse_explicit_date(body.value.strip()) if body.field == "date" else None
             if body.field == "date" and new_date is None:
                 return MeetingTurn(reply="Geçerli bir tarih gir: gün.ay.yıl.")
             amounts = _REVISED_AMOUNTS.fullmatch(body.value.strip()) if body.field == "amounts" else None

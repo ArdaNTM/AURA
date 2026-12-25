@@ -41,7 +41,7 @@ export default function ChatGoalCards({ goals, activeGoalId, focusComposer }: {
                       value={goal.calculation.value} unit={goal.calculation.unit} />}
                     {goal.kind === "calculation" && !goal.calculation && !goal.constraints.some(scope =>
                       scope === "prohibited" || scope === "conditional" || scope === "withdrawn"
-                    ) && <p className="text-xs text-amber-300">Core bu hesabı doğrulamadı.</p>}
+                    ) && <p className="text-xs text-amber-300">Hesap tamamlanmadı: Core bu sonucu doğrulamadı.</p>}
                     {goal.linked_calculation && (
                       <p className="text-xs text-cyan-300">
                         Taslağa bağlı süre: {goal.linked_calculation.value} {goal.linked_calculation.unit ?? ""}

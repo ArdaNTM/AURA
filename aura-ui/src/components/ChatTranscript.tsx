@@ -55,7 +55,7 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
                   {turn.meetingGoals?.map(goal => (
                     <li key={goal.id}>
                       {goal.source} · {{ complete: "Tamamlandı", waiting: "Tarih bekleniyor",
-                        blocked: "Tarihe bağlı" }[goal.status]}
+                        blocked: "Tarihe bağlı", failed: "Taslak oluşturulamadı" }[goal.status]}
                     </li>
                   ))}
                 </ol>

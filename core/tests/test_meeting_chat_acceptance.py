@@ -61,7 +61,7 @@ def test_single_chat_calculates_once_then_drafts_under_permission(client, monkey
     assert len(calls) == 1
     assert not app.state.permission_engine.audit_records()
 
-    body = {"directive": "27.12.2026", "meeting_continuation": meeting["continuation"]}
+    body = {"directive": "27 Aralık 2026.", "meeting_continuation": meeting["continuation"]}
     assert api.post("/api/tasks/plan", json=body).status_code == 401
     app.state.http_principal_id = "another_owner"
     assert api.post("/api/tasks/plan", headers=_HEADERS, json=body).json()["meeting"]["draft"] is None
@@ -99,7 +99,9 @@ def test_revoked_permission_blocks_draft_and_no_fallback_runs(client):
     assert last["steps"] == []
     assert last["meeting"]["sent"] is False
     assert last["meeting"]["draft"] is None
-    assert "izin yok" in last["meeting"]["reply"]
+    assert "Hesap sonucu korundu" in last["meeting"]["reply"]
+    assert last["meeting"]["minutes"] == "18"
+    assert [g["status"] for g in last["meeting"]["goals"]] == ["complete", "complete", "failed"]
     record, = app.state.permission_engine.audit_records()
     assert record.decision.decision is AuthorizationDecision.DENY
 
@@ -352,3 +354,23 @@ def test_correspondence_drafts_are_editable_data_not_delivery(client):
         "directive": "Mesaj taslağı yaz: Merhaba.",
     }).json()
     assert denied["steps"] == [] and denied["correspondence"]["draft"] is None
+
+
+def test_mixed_failure_does_not_remove_verified_result_or_waiting_draft(client):
+    api, _ = client
+    first = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "18 ve 24 dakikayı topla; 1 / 0 hesapla; bu süreyle toplantı daveti taslağı yaz",
+    }).json()["review"]
+    valid, failed, waiting = first["goals"]
+    assert valid["calculation"]["value"] == "42"
+    assert failed["calculation"] is None
+    assert waiting["missing"] == ["date"]
+    assert waiting["linked_calculation"] == valid["calculation"]
+    assert first["prompt"]["goal_id"] == waiting["id"]
+    last = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "28 Aralık 2026.",
+        "review_continuation": first["continuation"],
+    }).json()["review"]
+    assert last["goals"][0]["calculation"] == valid["calculation"]
+    assert last["goals"][1]["calculation"] is None
+    assert [v["value"] for v in last["goals"][2]["values"]] == ["2026-12-28"]

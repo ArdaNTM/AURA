@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
 import re
 from threading import RLock
 from time import monotonic
@@ -10,6 +9,8 @@ from typing import Literal, TYPE_CHECKING
 from uuid import uuid4
 
 from pydantic import BaseModel
+
+from aura_core.application.chat_dates import parse_explicit_date
 
 if TYPE_CHECKING:
     from aura_core.application.directive_review import DirectiveReview
@@ -22,7 +23,6 @@ _QUESTIONS: dict[FieldKind, str] = {
     "quantity": "Kaç adet?",
     "recipient": "Alıcı kim? E-posta adresini yazabilirsin.",
 }
-_DATE = re.compile(r"(?:[0-9]{1,2}\.[0-9]{1,2}\.[0-9]{4}|[0-9]{4}-[0-9]{2}-[0-9]{2})\Z")
 _TIME = re.compile(r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9]\Z")
 _QUANTITY = re.compile(r"[1-9][0-9]{0,5}(?:\s*adet)?\Z", re.I)
 _RECIPIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,62}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+\Z")
@@ -67,15 +67,8 @@ class _ReviewPending:
 def _validated(kind: FieldKind, raw: str) -> str | None:
     raw = raw.strip()
     if kind == "date":
-        if not _DATE.fullmatch(raw):
-            return None
-        try:
-            if "-" in raw:
-                return date.fromisoformat(raw).isoformat()
-            day, month, year = (int(part) for part in raw.split("."))
-            return date(year, month, day).isoformat()
-        except ValueError:
-            return None
+        parsed = parse_explicit_date(raw)
+        return parsed.isoformat() if parsed else None
     if kind == "time":
         return raw.zfill(5) if _TIME.fullmatch(raw) else None
     if kind == "quantity":
