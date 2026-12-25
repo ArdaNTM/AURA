@@ -351,7 +351,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-053 — Fare ve klavye kontrolü.** Mevcut `windows_screen_driver.py` ve `screen_control_provider.py` sınırları kullanılarak kullanıcı tarafından yetkilendirilmiş işlemler gerçekleştirilebilmelidir.
 
-- [ ] **AURA-054 — Çok adımlı bilgisayar görevleri.** Görev adımlarının sırası, önkoşulları, hata durumları ve gerektiğinde kullanıcı onayı mevcut görev motoruna bağlanmalıdır.
+- [x] **AURA-054 — Çok adımlı bilgisayar görevleri.** Görev adımlarının sırası, önkoşulları, hata durumları ve gerektiğinde kullanıcı onayı mevcut görev motoruna bağlanmalıdır.
 
 - [ ] **AURA-055 — Dış işlem doğrulaması.** Gerçek sağlayıcı makbuzu bulunuyorsa yetkili kullanıcı, görev, adım ve işlemle ilişkilendirilmelidir. Makbuz yoksa işlem doğrulanmamış olarak kalmalıdır.
 
