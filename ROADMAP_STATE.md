@@ -207,7 +207,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 ### 2.1 Genel Türkçe kalitesi
 
-- [ ] **AURA-011 — Talimatların eksiksiz uygulanması.** Birden fazla çıktı, biçim sınırı, koşul ve yasak aynı mesajda korunmalıdır. Güvenilir biçimde bağlanabilen sınırlamalar mevcut Core üzerinden sağlanmalı. Serbest anlatım mevcut model sağlayıcısında kalmalıdır.
+- [x] **AURA-011 — Talimatların eksiksiz uygulanması.** Birden fazla çıktı, biçim sınırı, koşul ve yasak aynı mesajda korunmalıdır. Güvenilir biçimde bağlanabilen sınırlamalar mevcut Core üzerinden sağlanmalı. Serbest anlatım mevcut model sağlayıcısında kalmalıdır.
 
 - [ ] **AURA-012 — Doğal diyalog ve netleştirme.** AURA kullanıcının istediği soruyu gerçekten sormalı, bilinen seçenekleri korumalı ve gereksiz açıklama eklememelidir.
 
