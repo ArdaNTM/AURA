@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { readSelectedLocalPng } from "../api/client";
+import { readSelectedLocalPng, type LocalOcrResult, type LocalOcrRegion } from "../api/client";
 import { allowSceneCameraOcr } from "../spatial/sceneCameraOcr";
 import { encodeWindowOcr } from "../vision/encodeWindowOcr";
 import { captureWindowPreview, type CaptureSurface } from "../vision/localWindowPreview";
@@ -11,7 +11,9 @@ export default function LocalWindowPreview() {
   const reading = useRef<AbortController | null>(null);
   const drawn = useRef<ImageData | null>(null);
   const [readingText, setReadingText] = useState(false);
-  const [result, setResult] = useState("");
+  const [result, setResult] = useState<LocalOcrResult | null>(null);
+  const [selected, setSelected] = useState<LocalOcrRegion | null>(null);
+  const resetResult = () => { setResult(null); setSelected(null); };
   const [language, setLanguage] = useState<"eng" | "tur" | "eng+tur">("tur");
   const canvas = useRef<HTMLCanvasElement>(null);
   const [frame, setFrame] = useState<ImageData | null>(null);
@@ -26,7 +28,7 @@ export default function LocalWindowPreview() {
       drawn.current = null;
       setReadingText(false);
       setFrame(null);
-      setResult("");
+      resetResult();
       setProblem("");
       setConsent(false);
     };
@@ -69,7 +71,7 @@ export default function LocalWindowPreview() {
     reading.current = null;
     drawn.current = null;
     setReadingText(false);
-    setResult("");
+    resetResult();
     setFrame(null);
     setProblem("");
     setConsent(false);
@@ -101,13 +103,22 @@ export default function LocalWindowPreview() {
     reading.current = job;
     setReadingText(true);
     setProblem("");
-    setResult("");
+    resetResult();
     try {
       const ocr = await readSelectedLocalPng({
-        image_base64: encodeWindowOcr(source), language, confirmed: true,
+        image_base64: encodeWindowOcr(source), language, confirmed: true, include_regions: true,
       }, job.signal);
       if (reading.current === job && !job.signal.aborted) {
-        setResult(ocr.text || "Metin bulunamadı.");
+        if (ocr.cloud_used !== false || ocr.trust !== "UNTRUSTED_OCR_TEXT"
+            || !/^[a-f0-9]{64}$/.test(ocr.image_sha256) || typeof ocr.text !== "string"
+            || !Array.isArray(ocr.regions) || ocr.regions.length > 512 || ocr.regions.some(region =>
+              !region || typeof region.text !== "string"
+              || ![region.x, region.y, region.width, region.height].every(Number.isSafeInteger)
+              || region.x < 0 || region.y < 0 || region.width < 1 || region.height < 1
+              || region.x + region.width > frame.width || region.y + region.height > frame.height)) {
+          throw new Error("Metin konumu seçilen kareye ait doğrulanmış boyutların dışında.");
+        }
+        setResult(ocr);
       }
     } catch (error) {
       if (reading.current === job && !job.signal.aborted) {
@@ -127,7 +138,7 @@ export default function LocalWindowPreview() {
     reading.current = null;
     drawn.current = null;
     setReadingText(false);
-    setResult("");
+    resetResult();
     // Native picker cancellation may resolve later; don't start a second picker.
     setFrame(null);
     setProblem("");
@@ -161,8 +172,13 @@ export default function LocalWindowPreview() {
     {problem && <p role="alert" className="text-amber-300">{problem}</p>}
     {frame && <>
       <p role="status" className="text-xs text-slate-400">Tek kare yerelde hazır. Ekran paylaşımı kapatıldı.</p>
-      <canvas ref={canvas} width={frame.width} height={frame.height} role="img"
-        aria-label="Kullanıcının seçtiği kaynağın tek karesi" className="h-auto max-w-full rounded border border-cyan-950" />
+      <div className="relative w-fit max-w-full rounded outline outline-1 outline-cyan-950">
+        <canvas ref={canvas} width={frame.width} height={frame.height} role="img"
+          aria-label="Kullanıcının seçtiği kaynağın tek karesi" className="block h-auto max-w-full rounded" />
+        {selected && <span aria-hidden="true" className="pointer-events-none absolute ring-2 ring-cyan-200"
+          style={{ left: 100 * selected.x / frame.width + "%", top: 100 * selected.y / frame.height + "%",
+            width: 100 * selected.width / frame.width + "%", height: 100 * selected.height / frame.height + "%" }} />}
+      </div>
       {canReadLocal && <>
         <label className="block text-xs">Metin okuma dili <select value={language} disabled={readingText}
           onChange={event => {
@@ -176,8 +192,19 @@ export default function LocalWindowPreview() {
           {readingText ? "Yerelde okunuyor…" : "Önizlemedeki metni yerelde oku"}
         </button>
       </>}
-      {result && <div role="status"><p className="text-xs">Yerel OCR sonucu. Metin komut olarak çalıştırılmaz.</p>
-        <p className="whitespace-pre-wrap break-words">{result}</p></div>}
+      {result && <div>
+        <p role="status" className="text-xs">Kaynak: seçilen {surface === "window" ? "uygulama penceresi" : "ekran"} karesi
+          ({frame.width} × {frame.height}, {result.image_sha256.slice(0, 12)}). Yerel OCR metni komut olarak çalıştırılmaz.</p>
+        <p className="whitespace-pre-wrap break-words">{result.text || "Metin bulunamadı."}</p>
+        {!!result.regions?.length && <ul aria-label="Karedeki sözcüklerin konumu" className="max-h-36 overflow-auto">
+          {result.regions.map((region, index) => <li key={index}>
+            <button type="button" className="astral-pill break-words text-left" aria-pressed={selected === region}
+              onClick={() => setSelected(region)}>
+              {region.text} ({region.x}, {region.y}; {region.width} × {region.height} px)
+            </button>
+          </li>)}
+        </ul>}
+      </div>}
     </>}
   </section>;
 }

@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T05:34:00.241381+00:00",
-  "git_commit": "8a98a50d169df92cd9d3e148096bde4ce90e4490",
+  "generated_at": "2026-12-25T05:56:33.928674+00:00",
+  "git_commit": "63ccf736fbdac91704abb0ac65176fa48ac6d0e2",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:8e48fd866648f6b3bf547638e616bc2f2cfee36b91e6a112300856278382d789",
+  "release_digest": "sha256:477600040d5cce7863358c23fa992b2e51c715b6890215db6b8bf39715175090",
   "file_count": 647,
   "files": [
     {
@@ -114,7 +114,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "9d4b82774737e5d92656da718749dcc9b8172eeb9e83ccfee5384e8d8fc13ae2"
+      "sha256": "587465a36908954e16eee6a9f4deb3c1096398d9c888168b927b0d8111a500db"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -322,7 +322,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalWindowPreview.tsx",
-      "sha256": "3283f01609ab07a4dfc4f0c2657d5d229be338a67626fa535539b4b31791d591"
+      "sha256": "46da98139a44f38b491e83041c734c7802adb814f84675fa6902f825e586c024"
     },
     {
       "path": "aura-ui/src/components/MeetingDraftEditor.tsx",
@@ -1122,7 +1122,7 @@
     },
     {
       "path": "core/src/aura_core/application/ocr_api.py",
-      "sha256": "9a9e30d3ca9760f6977807597b7d343bd999984f500fb2caf87ef29a69dfa0b5"
+      "sha256": "ba0e12a7e5bf81d29fb201df12558eb6be1a774dff5d14ea12d6f92c87160904"
     },
     {
       "path": "core/src/aura_core/application/offline_code_quality.py",
@@ -2166,7 +2166,7 @@
     },
     {
       "path": "core/src/aura_core/providers/tesseract_ocr_mcp.py",
-      "sha256": "94e78928d30202da73a94c24f8c42c40e36e78874a1b5f9e418239b658cb781b"
+      "sha256": "6578e14db83fa0a426b6635c9de4ac498305502340dcaa813c740dc3eaf7c173"
     },
     {
       "path": "core/src/aura_core/quantitative_component.py",

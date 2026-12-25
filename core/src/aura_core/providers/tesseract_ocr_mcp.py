@@ -13,6 +13,7 @@ import base64
 import binascii
 import hashlib
 import math
+import struct
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -39,6 +40,8 @@ _MAX_IMAGE = 8 * 1024 * 1024
 _MAX_BASE64 = ((_MAX_IMAGE + 2) // 3) * 4
 _MAX_TEXT = 32000
 _MAX_STDOUT = 128000
+_MAX_REGIONS = 512
+_TSV_HEADER = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
 _TURKISH_DATA_UNAVAILABLE = "turkish-ocr-data-unavailable"
 _TURKISH_LOAD_ERROR = b"Failed loading language 'tur'"
 
@@ -56,6 +59,56 @@ class OCRTurkishDataUnavailable(OCRUnavailable):
 
 
 @dataclass(frozen=True, slots=True)
+class OCRRegion:
+    text: str
+    x: int
+    y: int
+    width: int
+    height: int
+
+
+def _region(value: object, width: int, height: int) -> OCRRegion:
+    if not isinstance(value, dict) or set(value) != {"text", "x", "y", "width", "height"}:
+        raise OCRUnavailable("Invalid OCR region")
+    text = value["text"]
+    x, y, w, h = (value[key] for key in ("x", "y", "width", "height"))
+    if (not isinstance(text, str) or not text or len(text) > _MAX_TEXT
+            or any(type(v) is not int for v in (x, y, w, h))
+            or not (0 <= x < width and 0 <= y < height and 1 <= w <= width - x and 1 <= h <= height - y)):
+        raise OCRUnavailable("OCR region is outside the selected image")
+    return OCRRegion(text, x, y, w, h)
+
+
+def _read_tsv(output: str, width: int, height: int) -> tuple[str, list[dict[str, object]]]:
+    header, _, rows = output.partition("\n")
+    if header.rstrip("\r") != _TSV_HEADER:
+        raise OCRUnavailable("Invalid Tesseract layout header")
+    regions: list[dict[str, object]] = []
+    lines: dict[tuple[str, ...], list[str]] = {}
+    for raw_row in rows.split("\n"):
+        row = raw_row.rstrip("\r")
+        if not row:
+            continue
+        columns = row.split("\t", 11)
+        if len(columns) != 12 or columns[0] not in {"1", "2", "3", "4", "5"}:
+            raise OCRUnavailable("Invalid Tesseract layout row")
+        if columns[0] != "5" or not columns[11].strip():
+            continue
+        try:
+            x, y, w, h = (int(cell) for cell in columns[6:10])
+        except ValueError as exc:
+            raise OCRUnavailable("Invalid Tesseract layout coordinates") from exc
+        word = columns[11].strip()
+        region = {"text": word, "x": x, "y": y, "width": w, "height": h}
+        _region(region, width, height)
+        if len(regions) == _MAX_REGIONS:
+            raise OCRUnavailable("OCR layout exceeds region limit")
+        regions.append(region)
+        lines.setdefault(tuple(columns[1:5]), []).append(word)
+    return "\n".join(" ".join(line) for line in lines.values()), regions
+
+
+@dataclass(frozen=True, slots=True)
 class OCREvidence:
     text: str
     language: str
@@ -63,6 +116,7 @@ class OCREvidence:
     provider_id: str = _PROVIDER
     trust: str = "UNTRUSTED_OCR_TEXT"
     physical_action: bool = False
+    regions: tuple[OCRRegion, ...] | None = None
 
 
 def _lang(language: str) -> str:
@@ -121,6 +175,7 @@ class LocalTesseractOCRProvider:
                 "properties": {
                     "image_base64": {"type": "string", "minLength": 20, "maxLength": _MAX_BASE64},
                     "language": {"type": "string", "enum": sorted(_ALLOWED_LANGUAGES)},
+                    "include_regions": {"type": "boolean"},
                 },
                 "required": ["image_base64", "language"],
                 "additionalProperties": False,
@@ -130,13 +185,15 @@ class LocalTesseractOCRProvider:
     async def call_tool(
         self, name: str,
         arguments: dict[str, object] | None = None,
-    ) -> dict[str, str]:
+    ) -> dict[str, object]:
         grant = current_dispatch()
         if (grant is None or grant.capability_id != _CAP
                 or grant.tool_name != _TOOL or grant.risk_level != "medium"
                 or name != _TOOL):
             raise OCRDenied("Authorized AURA MCP Gateway dispatch is required")
-        if not isinstance(arguments, dict) or set(arguments) != {"image_base64", "language"}:
+        if (not isinstance(arguments, dict)
+                or set(arguments) not in ({"image_base64", "language"}, {"image_base64", "language", "include_regions"})
+                or type(arguments.get("include_regions", False)) is not bool):
             raise ValueError("Unsupported OCR tool input")
         language = _lang(arguments["language"])
         encoded = arguments["image_base64"]
@@ -147,6 +204,7 @@ class LocalTesseractOCRProvider:
         except (ValueError, binascii.Error) as exc:
             raise ValueError("Invalid OCR image encoding") from exc
         safe_png = normalize_ocr_png(image)
+        include_regions = arguments.get("include_regions") is True
 
         # In mixed mode Tesseract can return English output and exit successfully
         # after a Turkish load error. Never return that as a Turkish OCR result.
@@ -157,6 +215,7 @@ class LocalTesseractOCRProvider:
             proc = await asyncio.create_subprocess_exec(
                 self._executable,
                 "stdin", "stdout", *options, "-l", language, "--psm", "6",
+                *(("tsv",) if include_regions else ()),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE if uses_turkish else asyncio.subprocess.DEVNULL,
@@ -182,7 +241,12 @@ class LocalTesseractOCRProvider:
                 return {"status": _TURKISH_DATA_UNAVAILABLE}
         if proc.returncode != 0 or not isinstance(output, bytes) or len(output) > _MAX_STDOUT:
             raise OCRUnavailable("Local Tesseract OCR failed or returned excessive text")
-        decoded = output.decode("utf-8", errors="replace").replace("\x00", "").strip()
+        decoded = output.decode("utf-8", errors="replace").replace("\x00", "")
+        regions = None
+        if include_regions:
+            decoded, regions = _read_tsv(decoded, *struct.unpack_from(">II", safe_png, 16))
+        else:
+            decoded = decoded.strip()
         if len(decoded) > _MAX_TEXT:
             raise OCRUnavailable("OCR text exceeds configured limit")
         return {
@@ -190,6 +254,7 @@ class LocalTesseractOCRProvider:
             "language": language,
             "image_sha256": hashlib.sha256(image).hexdigest(),
             "trust": "UNTRUSTED_OCR_TEXT",
+            **({"regions": regions} if include_regions else {}),
         }
 
 
@@ -243,11 +308,13 @@ class GovernedOCRReader:
     async def read(
         self,
         image: bytes, *, language: str = "eng",
-        capture_confirmed: bool,
+        capture_confirmed: bool, include_regions: bool = False,
     ) -> OCREvidence:
         if capture_confirmed is not True:
             raise OCRDenied("Explicit image consent is required")
         _validate_image(image)
+        if type(include_regions) is not bool:
+            raise ValueError("Invalid OCR region option")
         language = _lang(language)
         try:
             response = await self._gateway.invoke(MCPGatewayRequest(
@@ -260,6 +327,7 @@ class GovernedOCRReader:
                 arguments={
                     "image_base64": base64.b64encode(image).decode("ascii"),
                     "language": language,
+                    **({"include_regions": True} if include_regions else {}),
                 },
             ))
         except Exception as exc:
@@ -281,7 +349,14 @@ class GovernedOCRReader:
             or response.provider_id != _PROVIDER
         ):
             raise OCRUnavailable("Local OCR result failed validation")
+        regions = None
+        if include_regions:
+            raw = result.get("regions")
+            if not isinstance(raw, list) or len(raw) > _MAX_REGIONS or len(image) < 24:
+                raise OCRUnavailable("Local OCR layout failed validation")
+            width, height = struct.unpack_from(">II", image, 16)
+            regions = tuple(_region(entry, width, height) for entry in raw)
         return OCREvidence(
             text=result["text"], language=language,
-            image_sha256=result["image_sha256"],
+            image_sha256=result["image_sha256"], regions=regions,
         )

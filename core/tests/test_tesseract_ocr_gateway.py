@@ -348,6 +348,18 @@ def test_local_owner_http_ocr_uses_composed_gateway_and_no_default_grant(monkeyp
             response = http.post(url, json=body, headers=headers)
             assert response.status_code == 200
             assert response.json()["text"] == "AURA"
+            assert "regions" not in response.json()
+            positioned = http.post(url, json={**body, "include_regions": True}, headers=headers)
+            assert positioned.status_code == 200
+            evidence = positioned.json()
+            assert evidence["text"] == "AURA" and evidence["cloud_used"] is False
+            assert evidence["image_sha256"] == response.json()["image_sha256"]
+            assert len(evidence["regions"]) == 1
+            region = evidence["regions"][0]
+            assert region["text"] == "AURA"
+            assert 0 < region["x"] < region["x"] + region["width"] < 460
+            assert 0 < region["y"] < region["y"] + region["height"] < 150
+
             assert response.json()["trust"] == "UNTRUSTED_OCR_TEXT"
             assert response.json()["cloud_used"] is False
             assert response.headers["cache-control"] == "no-store"
@@ -478,7 +490,43 @@ def test_opt_in_pinned_turkish_model_reads_diacritics_through_http(monkeypatch, 
         ))
         response = http.post(url, json=body, headers=headers)
         assert response.status_code == 200
+        located = http.post(url, json={**body, "include_regions": True}, headers=headers)
+        assert located.status_code == 200 and located.json()["text"] == "TÜRKÇE SAĞLIK"
+        assert [word["text"] for word in located.json()["regions"]] == ["TÜRKÇE", "SAĞLIK"]
         assert response.json()["text"] == "TÜRKÇE SAĞLIK"
         assert response.json()["language"] == "tur"
         assert response.json()["cloud_used"] is False
         assert response.headers["cache-control"] == "no-store"
+
+
+def test_selected_image_regions_use_fixed_tsv_and_keep_dimensions(monkeypatch):
+    header = b"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+    row = b"5\t1\t1\t1\t1\t1\t0\t0\t1\t1\t90\tA"
+    reader, _, _, calls, *_ = _setup(
+        monkeypatch, decision=AuthorizationDecision.ALLOW, fake_result=header + b"\n" + row + b"\n",
+    )
+    result = _read(reader, include_regions=True)
+    assert result.text == "A"
+    assert [(r.text, r.x, r.y, r.width, r.height) for r in result.regions] == [("A", 0, 0, 1, 1)]
+    assert calls[0][1][-1] == "tsv"
+    assert calls[1] == ("stdin", _PNG)
+
+
+def test_selected_image_rejects_out_of_frame_regions(monkeypatch):
+    header = b"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+    row = b"5\t1\t1\t1\t1\t1\t0\t0\t2\t1\t90\tA"
+    reader, *_ = _setup(
+        monkeypatch, decision=AuthorizationDecision.ALLOW, fake_result=header + b"\n" + row + b"\n",
+    )
+    with pytest.raises(OCRUnavailable):
+        _read(reader, include_regions=True)
+
+
+def test_blank_selected_image_reports_no_regions(monkeypatch):
+    header = b"level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+    page = b"1\t1\t0\t0\t0\t0\t0\t0\t1\t1\t-1\t"
+    reader, *_ = _setup(
+        monkeypatch, decision=AuthorizationDecision.ALLOW, fake_result=header + b"\n" + page + b"\n",
+    )
+    result = _read(reader, include_regions=True)
+    assert result.text == "" and result.regions == ()

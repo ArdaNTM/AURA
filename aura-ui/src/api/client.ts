@@ -568,11 +568,18 @@ export function analyzeLocalVision(body: {
   return request("/api/vision/analyze", { method: "POST", body: JSON.stringify(body) });
 }
 
+export type LocalOcrRegion = { text: string; x: number; y: number; width: number; height: number };
+export type LocalOcrResult = {
+  text: string; language: string; trust: string; cloud_used: false;
+  image_sha256: string; regions?: LocalOcrRegion[];
+};
+
 export async function readSelectedLocalPng(body: {
   image_base64: string;
   language: "tur" | "eng" | "eng+tur";
   confirmed: true;
-}, signal?: AbortSignal): Promise<{ text: string; language: string; trust: string; cloud_used: false }> {
+  include_regions?: true;
+}, signal?: AbortSignal): Promise<LocalOcrResult> {
   // OCR uses only the same-origin loopback UI proxy, never a custom API origin.
   if (API_BASE || window.location.protocol !== "http:" || window.location.hostname !== "127.0.0.1") {
     throw new Error("Yerel OCR yalnızca AURA’nın 127.0.0.1 arayüzünde kullanılabilir.");
