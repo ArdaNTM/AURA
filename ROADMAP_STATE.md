@@ -7,6 +7,8 @@
 
 ## Her geliştirmede bu dosyayı kullan
 
+**Öncelikli kural: Friday, yalnızca aşağıda Aşama 1’den ve 1.1, 1.2 gibi alt bölümlerden başlayan mevcut görev listesini sırayla uygular. Tamamlanma koşulu sağlanan görevin mevcut kutusunu `[ ]` yerine `[x]` yapar; işaretli görevleri tekrarlamaz ve ilk açık görevden devam eder. Arda açıkça istemedikçe bu dosyada tik atmak dışında hiçbir değişiklik yapmaz: yeni kutu, bölüm, durum notu veya puan eklemez; mevcut metni, sırayı ve yapıyı değiştirmez. Bu kural, aşağıdaki ilerleme kayıtlarıyla çelişirse önceliklidir.**
+
 1. **Başlamadan:** İlgili aşamayı oku, bağımlılıkları kontrol et ve sıradaki açık görev kimliğini seç. Aktif görevi `IN_PROGRESS` yap.
 2. **Değişiklikten sonra:** Aynı görevde durumu, kullanıcıya görünür sonucu, kanıtı (gerekirse PR/commit veya aday sonucu) ve kalan adımı güncelle. İlerleme varsa önceki ve güncel **tahmini** puanı ve nedenini yaz. Sırf iş yapıldığı için puan artırma.
 3. **Kapatırken:** Tamamlanma koşulu sağlandıysa `COMPLETED` yaz ve kutuyu işaretle. Kod hazır ama kabul edilmediyse `IMPLEMENTED` ya da `VERIFIED` kullan. Aşama hedefini ölçülmüş puan olarak sunma.
