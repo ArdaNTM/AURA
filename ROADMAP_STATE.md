@@ -335,7 +335,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-046 — Kullanıcı kontrollü ekran yakalama.** Windows'ta mevcut ekran sürücüsü ve güvenli sistem seçicisi üzerinden yalnız kullanıcının seçtiği ekran veya pencere okunmalıdır.
 
-- [ ] **AURA-047 — OCR ve ekran metni.** Mevcut OCR motorunu ekran yakalama yoluna bağla. Seçilen metnin kaynağı ve görsel üzerindeki konumu korunmalıdır.
+- [x] **AURA-047 — OCR ve ekran metni.** Mevcut OCR motorunu ekran yakalama yoluna bağla. Seçilen metnin kaynağı ve görsel üzerindeki konumu korunmalıdır.
 
 - [ ] **AURA-048 — Görsel nesne analizi.** Kamera veya ekran görüntüsündeki nesneler mevcut görsel sağlayıcılarla analiz edilmelidir. Modelin emin olmadığı nesne veya kişi kimliği kesin bilgi olarak sunulmamalıdır.
 
