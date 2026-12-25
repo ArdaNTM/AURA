@@ -215,7 +215,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 - [x] **AURA-014 — Kaynak sadakati.** Kullanıcı beyanı, araştırma kaynağı, doğrulanmış görev kaydı ve model çıkarımı ayrıştırılmalıdır. Bilinmeyen durum kesin işlem sonucu şeklinde sunulmamalıdır.
 
-- [ ] **AURA-015 — Model stratejisi.** Gemma ve C110'un mevcut ölçümleri esas alınarak görev türlerine uygun sağlayıcı kullanılmalıdır. Sonuç vermemiş istem, sıcaklık ve şema deneyleri tekrarlanmayacaktır. Mevcut modeller gerçekten yetersiz kalırsa bu açık belgelenip yeni model veya eğitim ancak ayrı yetki ve kaynak değerlendirmesiyle ele alınacaktır.
+- [x] **AURA-015 — Model stratejisi.** Gemma ve C110'un mevcut ölçümleri esas alınarak görev türlerine uygun sağlayıcı kullanılmalıdır. Sonuç vermemiş istem, sıcaklık ve şema deneyleri tekrarlanmayacaktır. Mevcut modeller gerçekten yetersiz kalırsa bu açık belgelenip yeni model veya eğitim ancak ayrı yetki ve kaynak değerlendirmesiyle ele alınacaktır.
 
 ### 2.2 Hafıza ve konuşma sürekliliği
 
