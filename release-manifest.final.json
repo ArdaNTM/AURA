@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T02:16:51.174447+00:00",
-  "git_commit": "ba8bb1f9e7c60a2ff30616e0a7f0279e4ef381a3",
+  "generated_at": "2026-12-25T02:27:33.916156+00:00",
+  "git_commit": "bce41da35ad078a87e36cf412ef8847a0b0c44e5",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:b6bdd068d40b8aceeaee8c48925795b22e768dc4d9e07bb56a512c48dd64cd44",
-  "file_count": 606,
+  "release_digest": "sha256:ff30960aec4bd3efd257f5eb8469d581cf3da5509eaeb39af501e257694b432c",
+  "file_count": 608,
   "files": [
     {
       "path": ".gitattributes",
@@ -638,7 +638,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "abcb6da6671736f56949d200c145ddad0e37e09397c95eb064a80c05dfb437ea"
+      "sha256": "8b0f9d705aa3c58a2b2a534efeeb03e9cb562d933b66a7a701dc1742e5a68316"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -774,7 +774,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "6f460f4d72f5ce4cfe87a47712cda55fcab40037eb72e896b5445ae06d9015c3"
+      "sha256": "8c7d161cbb90d68fc4b2b1948b5c3d97bf0ec4dc501a912607b3025f65e5b4b7"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -1031,6 +1031,10 @@
     {
       "path": "core/src/aura_core/application/ollama_completion.py",
       "sha256": "00bb962dfeb83861c6ee3dc85671cea3d07207450a95c672b30769b8d18c87a9"
+    },
+    {
+      "path": "core/src/aura_core/application/output_contract.py",
+      "sha256": "e2631ffe950377ddad0394aaffca3ffe46c932066f4ea7772638f433bdeb9c84"
     },
     {
       "path": "core/src/aura_core/application/parametric_mesh.py",
@@ -2110,7 +2114,7 @@
     },
     {
       "path": "core/src/aura_core/runtime/adapter.py",
-      "sha256": "a0ce9f43ed51ab884b30dbf25bd03c03ee88400542e6ccaface74a89ca3eaf0d"
+      "sha256": "efbbbe203fddcd56459a2905e1fd938ce882cd929a38b690c024fe610a6676fa"
     },
     {
       "path": "core/src/aura_core/runtime/backend.py",
@@ -2299,6 +2303,10 @@
     {
       "path": "core/tests/test_audit_broker_vm_executor.py",
       "sha256": "d92079ad752c6b8be34b4362db4621a627fb1083ba0340ae652c391bf9ce220d"
+    },
+    {
+      "path": "core/tests/test_chat_output_contract.py",
+      "sha256": "4d261e81b6112e602b0865f06e5c9f6dd165116b074b8df6fe511fce188e0118"
     },
     {
       "path": "core/tests/test_evolution_multi_provider_stability.py",

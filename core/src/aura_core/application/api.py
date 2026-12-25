@@ -75,6 +75,7 @@ from aura_core.application.meeting_chat import MeetingChat, MeetingRevisionReque
 from aura_core.application.communication_draft import CommunicationTurn, prepare_communication
 from aura_core.application.directive_review import DirectiveReview, review_compound_directive
 from aura_core.application.directive_clarification import DirectiveClarification
+from aura_core.application.output_contract import INVALID_OUTPUT, OutputContract, parse_output_contract
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
@@ -1234,6 +1235,7 @@ def create_api(
         request: AssistantRespondRequest,
         http_request: Request,
         principal_id: str,
+        output_contract: OutputContract | None = None,
     ) -> tuple[InferenceRequest, bool, str]:
         app.state.last_user_activity = time.monotonic()
 
@@ -1364,6 +1366,8 @@ def create_api(
               "and MCPGateway may deny or require independent Owner approval. "
               "Never claim you executed a tool from this list."
         )
+        if output_contract is not None:
+            system_prompt += "\n\n" + output_contract.guidance()
         user_content = synthesized.user_content
 
         inference_request = InferenceRequest(
@@ -1401,6 +1405,12 @@ def create_api(
             + ". Yeni yetenekler yalnızca bağımsız attestasyon ve Owner izniyle açılır."
         )
 
+    def _output_contract(message: str) -> OutputContract | None:
+        try:
+            return parse_output_contract(message)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     @app.post(
         "/api/assistant/respond",
         response_model=AssistantRespondResponse,
@@ -1415,8 +1425,9 @@ def create_api(
             return AssistantRespondResponse(
                 assistant_reply=control, model=config.model, degraded=False,
             )
+        contract = _output_contract(request.message)
         inference_request, memory_enabled, request_id = (
-            await _prepare_assistant_inference(request, http_request, principal_id)
+            await _prepare_assistant_inference(request, http_request, principal_id, contract)
         )
 
         inference_trace = PipelineTrace(request_id)
@@ -1442,6 +1453,8 @@ def create_api(
 
         inference_trace.finish_stage("inference", outcome="success")
         assistant_reply = result.content.strip()
+        if contract is not None and (result.finish_reason == "length" or not contract.accepts(assistant_reply)):
+            raise HTTPException(status_code=422, detail=INVALID_OUTPUT)
 
         logger.info(
             "Inference stage completed",
@@ -1979,8 +1992,9 @@ def create_api(
                 control_stream(), media_type="application/x-ndjson",
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
+        contract = _output_contract(request.message)
         prepared, _, request_id = await _prepare_assistant_inference(
-            request, http_request, principal_id
+            request, http_request, principal_id, contract
         )
         gate = getattr(app.state, "assistant_stream_gate", None)
         if gate is None:
@@ -1994,6 +2008,7 @@ def create_api(
             iterator = None
             total = 0
             completed = False
+            buffered: list[str] = []
             try:
                 async with gate:
                     iterator = application.infer_stream(prepared)
@@ -2015,9 +2030,21 @@ def create_api(
                             total += len(fragment)
                             if total > 24000:
                                 raise ValueError("Inference response exceeded stream budget")
-                            yield json.dumps({"delta": fragment}, ensure_ascii=False) + "\n"
+                            if contract is None:
+                                yield json.dumps({"delta": fragment}, ensure_ascii=False) + "\n"
+                            else:
+                                buffered.append(fragment)
                         if item.get("done") is True:
                             completed = True
+                            if contract is not None:
+                                content = "".join(buffered).strip()
+                                if item.get("finish_reason") == "length" or not contract.accepts(content):
+                                    yield json.dumps({
+                                        "error": "output_contract_failed", "message": INVALID_OUTPUT,
+                                        "request_id": request_id,
+                                    }, ensure_ascii=False) + "\n"
+                                    break
+                                yield json.dumps({"delta": content}, ensure_ascii=False) + "\n"
                             yield json.dumps({
                                 "done": True,
                                 "finish_reason": item.get("finish_reason", "stop"),
@@ -2428,6 +2455,13 @@ def create_api(
             return DirectivePlanResponse(resource_scope="local-chat-draft", steps=[], correspondence=correspondence)
 
         review = review_compound_directive(request.directive)
+        contract = _output_contract(request.directive)
+        if contract is not None and (review is None or all(
+            goal.kind == "review" or "prohibited" in goal.constraints or "withdrawn" in goal.constraints
+            for goal in review.goals
+        )):
+            # An explicit output shape is not permission to plan external actions.
+            return DirectivePlanResponse(resource_scope="local-assistant", steps=[])
         if review is not None:
             review = app.state.directive_clarification.turn(principal_id, review=review)
             return DirectivePlanResponse(resource_scope="local-chat-review", steps=[], review=review)

@@ -1,0 +1,99 @@
+"""AURA-011: configured provider prose is checked, never fabricated by Core."""
+import json
+
+from fastapi.testclient import TestClient
+import pytest
+
+from aura_core.application.api import create_api
+from aura_core.application.output_contract import parse_output_contract
+from aura_core.config.backend import BackendConfig
+from aura_core.config.runtime import RuntimeConfig
+
+_HEADERS = {"Authorization": "Bearer " + "t" * 40}
+_REQUEST = "Özet ve öneri ver; tam iki madde, en fazla 8 kelime kullan. Dışarıya gönderme."
+
+
+def _client(text, finish="stop"):
+    class Transport:
+        def __init__(self):
+            self.payloads = []
+
+        def post_json(self, endpoint, payload, *args, **kwargs):
+            self.payloads.append(payload)
+            return {"message": {"content": text}, "done": True, "done_reason": finish}
+
+        def get_json(self, *args, **kwargs):
+            return {"models": []}
+
+        def post_stream_json(self, endpoint, payload, timeout):
+            self.payloads.append(payload)
+            yield {"message": {"content": text[:8]}, "done": False}
+            yield {"message": {"content": text[8:]}, "done": False}
+            yield {"done": True, "done_reason": finish}
+
+    transport = Transport()
+    app = create_api(RuntimeConfig(runtime="ollama", model="test"),
+                     backend_config=BackendConfig(endpoint="http://127.0.0.1:11434"),
+                     transport=transport)
+    app.state.http_bearer_token = "t" * 40
+    app.state.http_principal_id = "local_owner"
+    return TestClient(app), transport
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_valid_output_preserves_provider_prose_and_original_request(stream):
+    text = "- Özet: Proje hazır.\n- Öneri: Yarın incele."
+    client, transport = _client(text)
+    path = "/api/assistant/respond" + ("/stream" if stream else "")
+    response = client.post(path, headers=_HEADERS, json={"message": _REQUEST})
+    assert response.status_code == 200, response.text
+    if stream:
+        events = [json.loads(line) for line in response.text.splitlines()]
+        assert "".join(event.get("delta", "") for event in events) == text
+        assert events[-1]["done"] is True
+    else:
+        assert response.json()["assistant_reply"] == text
+    assert len(transport.payloads) == 1
+    messages = transport.payloads[0]["messages"]
+    assert "tam 2 madde" in messages[0]["content"] and "en fazla 8 kelime" in messages[0]["content"]
+    assert "Özet ve öneri" in messages[-1]["content"] and "Dışarıya gönderme" in messages[-1]["content"]
+
+
+@pytest.mark.parametrize("text,finish", [("Bunu tek paragrafta yazdım.", "stop"), ("- Özet.\n- Öneri.", "length")])
+def test_invalid_or_truncated_output_never_becomes_a_completed_answer(text, finish):
+    client, _ = _client(text, finish)
+    response = client.post("/api/assistant/respond", headers=_HEADERS, json={"message": _REQUEST})
+    assert response.status_code == 422
+    streamed = client.post("/api/assistant/respond/stream", headers=_HEADERS, json={"message": _REQUEST})
+    events = [json.loads(line) for line in streamed.text.splitlines()]
+    assert events[-1]["error"] == "output_contract_failed"
+    assert all("delta" not in event and "done" not in event for event in events)
+
+
+def test_quote_and_ordinary_single_reply_have_no_format_gate():
+    client, provider = _client("Normal yanıt.")
+    req = "Şu talimatı açıkla: “tam iki madde yaz”."
+    assert parse_output_contract(req) is None
+    response = client.post("/api/assistant/respond", headers=_HEADERS, json={"message": req})
+    assert response.json()["assistant_reply"] == "Normal yanıt."
+    assert "Geçerli kullanıcı mesajındaki açık çıktı biçimi" not in provider.payloads[0]["messages"][0]["content"]
+
+
+def test_conflicting_current_user_limits_do_not_call_the_provider():
+    client, provider = _client("Yetkisiz çıktı.")
+    result = client.post("/api/assistant/respond", headers=_HEADERS,
+                         json={"message": "En az üç madde ve en fazla iki madde yaz."})
+    assert result.status_code == 422
+    assert provider.payloads == []
+
+
+def test_windows_chat_planner_routes_bounded_prose_without_external_execution():
+    client, provider = _client("not used")
+    prose = client.post("/api/tasks/plan", headers=_HEADERS, json={"directive": _REQUEST})
+    assert prose.status_code == 200 and prose.json()["resource_scope"] == "local-assistant"
+    assert prose.json()["steps"] == [] and provider.payloads == []
+    compound = client.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "20 ve 22 dakikayı topla; raporu gönder; tam iki madde yaz.",
+    }).json()
+    assert compound["resource_scope"] == "local-chat-review"
+    assert compound["steps"] == [] and compound["review"]["authorization_granted"] is False
