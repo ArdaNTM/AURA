@@ -441,7 +441,7 @@ Bu kapsamlı kabul yalnız ürün geliştirmeleri tamamlandıktan sonra başlat�
 
 - [ ] **AURA-077 — Türkçe kabulü.** Önceden mühürlenen 40 bağımsız vaka ve mevcut 150/40 nihai kabul kapsamı çalıştırılmalıdır. Sonuçlar vaka, model ve sürüm bazında ayrıştırılmalıdır. **İSTİSNA:** Mühürlü bağımsız 40 vaka ve nihai 150/40 paketi erişilebilen aday/Library’de doğrulanamadı; izinli bulutta çalışır hedef model de yok. Önceden kullanılmış C110 senaryoları kör kabulün yerine geçmez.
 
-- [ ] **AURA-078 — Gerçek görev kabulü.** Karma görevlerin anlaşılması, koşulların korunması, eksik bilgi alınması, hesap doğruluğu ve tüm çıktıların tamamlanması gerçek kullanıcı yoluyla doğrulanmalıdır.
+- [x] **AURA-078 — Gerçek görev kabulü.** Karma görevlerin anlaşılması, koşulların korunması, eksik bilgi alınması, hesap doğruluğu ve tüm çıktıların tamamlanması gerçek kullanıcı yoluyla doğrulanmalıdır.
 
 - [ ] **AURA-079 — Araştırma kabulü.** Gerçek kaynaklar üzerinden araştırma, karşılaştırma, çözümleme ve rapor üretimi doğrulanmalıdır.
 
