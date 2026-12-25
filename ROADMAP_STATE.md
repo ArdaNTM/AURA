@@ -379,7 +379,7 @@ Kullanıcı AURA'ya ekranda ne olduğunu sorabilir, seçilen nesne hakkında ara
 
 - [x] **AURA-058 — Türkçe komuttan parametrik nesne üretimi.** Mevcut `parametric_mesh.py` motoruyla boyut, şekil ve malzeme parametreleri üzerinden düzenlenebilir modeller oluştur.
 
-- [ ] **AURA-059 — İnteraktif model düzenleme.** Kullanıcı nesneye “yüksekliğini artır”, “genişliğini azalt” gibi komutlar verdiğinde ilgili parametre değişmeli ve nesne güncellenmelidir.
+- [x] **AURA-059 — İnteraktif model düzenleme.** Kullanıcı nesneye “yüksekliğini artır”, “genişliğini azalt” gibi komutlar verdiğinde ilgili parametre değişmeli ve nesne güncellenmelidir.
 
 - [ ] **AURA-060 — Yerel dosya yönetimi.** Üretilen 3B modeller izinli yerel alana kaydedilmeli ve uyumlu formatta dışa aktarılabilmelidir. Görsel önizleme için glTF/GLB değerlendirilecektir.
 
