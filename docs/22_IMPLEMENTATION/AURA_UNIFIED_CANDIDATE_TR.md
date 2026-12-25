@@ -1,0 +1,12 @@
+# AURA birleşik aday doğrulaması
+
+Uyumlu aday seti aynı Git kaynak ağacından seçilir: Python 3.13 Core (`core/uv.lock`), kilitli Electron/Vite kullanılan Windows test paketi ve hem iPad hem iPhone hedefi olan Apple Swift Playground kaynak paketi. Sürüm numaralarının eşit olması gerekmez. Mobil sözleşme, eşleştirilmiş cihaz için mevcut `/device/v1` sohbeti, yetenek ve görev durumu uçlarını kullanır.
+
+Temiz aday dalında:
+
+1. Core kilidini ve mevcut regresyonları doğrula.
+2. `aura-ui` altında kilitli bağımlılıklarla `npm run build` çalıştır; `node packaging/prepare-windows-candidate.mjs <boş-mutlak-dizin>` ile yeni test paketi yükünü hazırla.
+3. `python3 apps/ipad/scripts/package_candidate.py <yeni-zip>` ile Apple kaynak paketini oluştur.
+4. `python3 scripts/verify-unified-candidate.py --windows-stage <dizin> --apple-zip <zip> --output <yeni-json>` ile makbuzu dosyaya kaydet. Betik mevcut sürüm kilidini, Windows dosya envanterini ve sürümlerini, Swift arşivindeki her dosyayı ve kaynak ağaç kimliğini denetler. Var olan makbuzu değiştirmez.
+
+Makbuz imza veya dağıtım onayı değildir. Windows'taki NSIS kurulum testi ve iPad/iPhone üzerinde gerçek derleme, kurulum, ses ve ağ kabulü ayrı kanıtlardır. Özellikle iPhone kaynak ZIP'i imzalı uygulama değildir.

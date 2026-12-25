@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:34:29.741346+00:00",
-  "git_commit": "e351a6c1b5a2ce8ac553492907c701190895517e",
+  "generated_at": "2026-12-25T07:35:55.133018+00:00",
+  "git_commit": "c1fd761e2f3555d9f534cfb9b77d9830e3d1dd6b",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:60c29e053d037fffef8b64c1794889878b8b28ab27c46623f3cd5d1d5e8bb594",
+  "release_digest": "sha256:be1cda39297cabd0010c1a7c232288b0b8768097fbdd2ed975e7288bcfb335c7",
   "file_count": 671,
   "files": [
     {
@@ -90,7 +90,7 @@
     },
     {
       "path": "aura-ui/packaging/installed-candidate.cjs",
-      "sha256": "14b3a05a779274f58071969a7abe782c9ef0b8b791e66b59ffb2e14b6462a34f"
+      "sha256": "1d340c14d7da17f0e39506238c2d56f650da0a005bfec81ed3cd4f912ee099e4"
     },
     {
       "path": "aura-ui/packaging/prepare-windows-candidate.mjs",
