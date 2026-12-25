@@ -339,6 +339,11 @@ class SaveTopicPreference(BaseModel):
     expected_revision: int = Field(ge=0, strict=True)
 
 
+class ForgetTopicPreference(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_revision: int = Field(ge=1, strict=True)
+
+
 class AssistantRespondRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -1281,6 +1286,21 @@ def create_api(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @app.delete("/api/memory/preference/{topic}", response_model=TopicPreference)
+    def forget_topic_preference(
+        topic: str, body: ForgetTopicPreference, http_request: Request,
+        principal_id: str = Depends(authenticated_principal),
+    ) -> TopicPreference:
+        require_local_client(http_request)
+        try:
+            return _preference_store().forget_preference(
+                principal_id=principal_id, topic=topic, expected_revision=body.expected_revision,
+            )
+        except PreferenceRevisionError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     async def _prepare_assistant_inference(
         request: AssistantRespondRequest,
         http_request: Request,
@@ -1322,34 +1342,50 @@ def create_api(
         )
 
         preference_context = ""
+        usable_history = request.history
         if memory_enabled:
-            try:
-                memories = await app.state.async_work.run_async(
-                    lambda: app.state.chat_memory.recall(scope=principal_id, query=request.message)
-                )
-                memory_context = "\n".join(item.content for item in memories)[:6000]
-            except Exception:
-                logger.warning("Semantic memory recall unavailable", extra={"request_id": request_id}, exc_info=True)
             try:
                 episodic_store = _preference_store()
                 preferences = await app.state.async_work.run(
-                    lambda: episodic_store.relevant_preferences(principal_id=principal_id, query=request.message)
+                    lambda: episodic_store.preference_boundaries(principal_id=principal_id, query=request.message)
                 )
-                preference_context = "\n".join(f"{p.topic}: {p.value}" for p in preferences)[:2800]
-                episodic_records = await app.state.async_work.run(
-                    lambda: episodic_store.recall_related(
-                        principal_id=principal_id, query=request.message,
-                        kinds=("fact", "episode", "goal", "lesson", "reasoning"), limit=5,
-                    )
-                )
-                episodic_context = "\n".join(
-                    str(item.get("kind", "memory")) + ": " + str(item.get("content", ""))
-                    for item in episodic_records
-                )[:3000]
-                if episodic_context:
-                    memory_context = (memory_context + "\n" + episodic_context)[:8000]
             except Exception:
-                logger.warning("Scoped memory recall unavailable", extra={"request_id": request_id}, exc_info=True)
+                # A missing preference boundary must not revive stale client or vector history.
+                logger.warning("Preference boundary unavailable", extra={"request_id": request_id}, exc_info=True)
+                usable_history = []
+            else:
+                if preferences:
+                    # Older entries for managed topics may contain pre-correction values with
+                    # no reliable link to their revisions. Do not mix them into this turn.
+                    usable_history = []
+                    preference_context = "\n".join(
+                        f"{p.topic}: {p.value}" if not p.deleted else
+                        f"{p.topic}: no current preference; do not infer one from older history"
+                        for p in preferences
+                    )[:2800]
+                else:
+                    try:
+                        memories = await app.state.async_work.run_async(
+                            lambda: app.state.chat_memory.recall(scope=principal_id, query=request.message)
+                        )
+                        memory_context = "\n".join(item.content for item in memories)[:6000]
+                    except Exception:
+                        logger.warning("Semantic memory recall unavailable", extra={"request_id": request_id}, exc_info=True)
+                    try:
+                        episodic_records = await app.state.async_work.run(
+                            lambda: episodic_store.recall_related(
+                                principal_id=principal_id, query=request.message,
+                                kinds=("fact", "episode", "goal", "lesson", "reasoning"), limit=5,
+                            )
+                        )
+                        episodic_context = "\n".join(
+                            str(item.get("kind", "memory")) + ": " + str(item.get("content", ""))
+                            for item in episodic_records
+                        )[:3000]
+                        if episodic_context:
+                            memory_context = (memory_context + "\n" + episodic_context)[:8000]
+                    except Exception:
+                        logger.warning("Scoped memory recall unavailable", extra={"request_id": request_id}, exc_info=True)
         tone = os.getenv("AURA_CHAT_TONE", "adaptive").strip().casefold()
         synthesized = app.state.context_synthesizer.synthesize(
             message=request.message,
@@ -1434,7 +1470,7 @@ def create_api(
         inference_request = InferenceRequest(
             messages=[
                 {"role": "system", "content": system_prompt},
-                *[{"role": item.role, "content": item.content} for item in request.history],
+                *[{"role": item.role, "content": item.content} for item in usable_history],
                 {"role": "user", "content": user_content},
             ],
             model=route.model,

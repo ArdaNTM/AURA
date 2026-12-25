@@ -267,3 +267,44 @@ def test_latest_preferences_stay_with_owner_and_topic_when_vector_recall_fails(t
     assert all(value not in context for value in ("eski-kahve", "eskimiş-istem", "alakasız-tercih", "farklı-kullanıcı"))
     bob_context = bob_provider.payloads[-1]["messages"][-1]["content"]
     assert "farklı-kullanıcı" in bob_context and "güncel-kahve" not in bob_context
+
+
+def test_forgetting_blocks_stale_writes_and_old_context_after_reopen(tmp_path, monkeypatch):
+    class StaleVector:
+        calls = 0
+
+        async def recall(self, **kwargs):
+            from types import SimpleNamespace
+            self.calls += 1
+            return [SimpleNamespace(content="çay: eski-değer")]
+
+        async def remember(self, **kwargs):
+            return False
+
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "1")
+    monkeypatch.setenv("AURA_MEMORY_DB", str(tmp_path / "restart-memory.sqlite3"))
+    first, _ = _client("Yerel yanıt.")
+    saved = first.put("/api/memory/preference", headers=_HEADERS, json={
+        "topic": "çay", "value": "eski-değer", "expected_revision": 0,
+    }).json()
+    forgotten = first.request("DELETE", "/api/memory/preference/çay", headers=_HEADERS,
+                              json={"expected_revision": saved["revision"]}).json()
+    assert forgotten == {"topic": "çay", "value": None, "revision": 2, "deleted": True}
+
+    restarted, provider = _client("Yerel yanıt.")
+    vector = StaleVector()
+    restarted.app.state.chat_memory = vector
+    assert restarted.get("/api/memory/preference/çay", headers=_HEADERS).json() == forgotten
+    assert restarted.put("/api/memory/preference", headers=_HEADERS, json={
+        "topic": "çay", "value": "eski-değer", "expected_revision": 1,
+    }).status_code == 409
+    assert restarted.post("/api/assistant/respond", headers=_HEADERS, json={
+        "message": "Çay için tercihim ne?",
+        "history": [{"role": "user", "content": "çay: eski-değer"}],
+    }).status_code == 200
+    context = str(provider.payloads[-1]["messages"])
+    assert "no current preference" in context and "eski-değer" not in context and vector.calls == 0
+    restored = restarted.put("/api/memory/preference", headers=_HEADERS, json={
+        "topic": "çay", "value": "yeni-değer", "expected_revision": 2,
+    }).json()
+    assert restored["revision"] == 3 and restored["deleted"] is False

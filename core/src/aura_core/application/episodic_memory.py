@@ -50,8 +50,9 @@ class MemoryRecord:
 @dataclass(frozen=True, slots=True)
 class TopicPreference:
     topic: str
-    value: str
+    value: str | None
     revision: int
+    deleted: bool = False
 
 
 class PreferenceRevisionError(ValueError):
@@ -164,10 +165,37 @@ class EpisodicMemoryStore:
                 "SELECT topic,value,revision FROM owner_topic_preferences WHERE principal_id = ? AND topic = ?",
                 (principal_id, topic),
             ).fetchone()
-        return TopicPreference(row["topic"], row["value"], row["revision"]) if row else None
+        return self._topic_preference(row) if row else None
 
-    def relevant_preferences(self, *, principal_id: str, query: str,
-                             limit: int = 5) -> list[TopicPreference]:
+    @staticmethod
+    def _topic_preference(row: sqlite3.Row) -> TopicPreference:
+        # Empty values cannot be saved as preferences; they are durable tombstones.
+        return TopicPreference(row["topic"], row["value"] or None, row["revision"], not row["value"])
+
+    def forget_preference(self, *, principal_id: str, topic: str, expected_revision: int) -> TopicPreference:
+        topic = self._preference_topic(topic)
+        if not principal_id.strip() or type(expected_revision) is not int or expected_revision < 1:
+            raise ValueError("Silmek için geçerli bir konu ve kayıt sürümü gerekli.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT topic,value,revision FROM owner_topic_preferences WHERE principal_id = ? AND topic = ?",
+                (principal_id, topic),
+            ).fetchone()
+            if row is None or row["revision"] != expected_revision:
+                raise PreferenceRevisionError("Tercih güncellendi; son sürümü yeniden oku.")
+            if not row["value"]:
+                return self._topic_preference(row)
+            revision = expected_revision + 1
+            db.execute(
+                "UPDATE owner_topic_preferences SET value='', revision=?, updated_at=?"
+                " WHERE principal_id=? AND topic=?",
+                (revision, datetime.now(UTC).isoformat(), principal_id, topic),
+            )
+        return TopicPreference(topic, None, revision, True)
+
+    def preference_boundaries(self, *, principal_id: str, query: str,
+                              limit: int = 5) -> list[TopicPreference]:
         if not principal_id.strip() or not query.strip() or len(query) > 4000:
             return []
         query_tokens = self._semantic_tokens(query.lower().replace("i\u0307", "i"))
@@ -178,9 +206,14 @@ class EpisodicMemoryStore:
                 "SELECT topic,value,revision FROM owner_topic_preferences WHERE principal_id = ?"
                 " ORDER BY updated_at DESC, topic LIMIT 200", (principal_id,),
             ).fetchall()
-        found = [TopicPreference(row["topic"], row["value"], row["revision"]) for row in rows
+        found = [self._topic_preference(row) for row in rows
                  if set(row["topic"].split()) <= query_tokens]
         return found[:max(1, min(10, limit))]
+
+    def relevant_preferences(self, *, principal_id: str, query: str,
+                             limit: int = 5) -> list[TopicPreference]:
+        return [p for p in self.preference_boundaries(principal_id=principal_id, query=query, limit=limit)
+                if not p.deleted]
 
     @staticmethod
     def _record(row: sqlite3.Row) -> MemoryRecord:
