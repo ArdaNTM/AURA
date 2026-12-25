@@ -97,3 +97,34 @@ def test_windows_chat_planner_routes_bounded_prose_without_external_execution():
     }).json()
     assert compound["resource_scope"] == "local-chat-review"
     assert compound["steps"] == [] and compound["review"]["authorization_granted"] is False
+
+
+def test_explicit_choices_are_asked_instead_of_described_or_guessed():
+    client, provider = _client("Sana şu soruyu sorabilirim.")
+    req = "Bana pazartesi akşamı mı yoksa salı sabahı mı diye sor."
+    plan = client.post("/api/tasks/plan", headers=_HEADERS, json={"directive": req}).json()
+    assert plan == {"resource_scope": "local-assistant", "steps": []}
+    answer = client.post("/api/assistant/respond", headers=_HEADERS, json={"message": req}).json()
+    assert answer["assistant_reply"] == "pazartesi akşamı mı, salı sabahı mı?"
+    assert answer["model"] == "core/clarification"
+    response = client.post("/api/assistant/respond/stream", headers=_HEADERS, json={"message": req})
+    events = [json.loads(line) for line in response.text.splitlines()]
+    assert events[0]["delta"] == answer["assistant_reply"] and events[-1]["done"] is True
+    assert provider.payloads == []
+
+
+def test_multiple_explicit_options_keep_order_and_do_not_weave_in_commands():
+    client, provider = _client("Normal değerlendirme.")
+    result = client.post("/api/assistant/respond", headers=_HEADERS, json={
+        "message": "Hangisini seçtiğimi sor: Berlin, Hamburg, Münih",
+    }).json()
+    assert result["assistant_reply"] == "Hangisini tercih edersin: Berlin, Hamburg yoksa Münih?"
+    times = client.post("/api/assistant/respond", headers=_HEADERS, json={
+        "message": "Hangisini seçtiğimi sor: 14:30 veya 16:00",
+    }).json()
+    assert times["assistant_reply"] == "Hangisini tercih edersin: 14:30 yoksa 16:00?"
+    assert provider.payloads == []
+    r = client.post("/api/assistant/respond", headers=_HEADERS, json={
+        "message": "Pazartesi mi salı mı diye sor; e-postayı gönder.",
+    }).json()
+    assert r["assistant_reply"] == "Normal değerlendirme."

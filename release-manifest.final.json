@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T02:27:33.916156+00:00",
-  "git_commit": "bce41da35ad078a87e36cf412ef8847a0b0c44e5",
+  "generated_at": "2026-12-25T02:28:50.662280+00:00",
+  "git_commit": "f42106aa553a50632a741248107011fb0e6754e2",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:ff30960aec4bd3efd257f5eb8469d581cf3da5509eaeb39af501e257694b432c",
-  "file_count": 608,
+  "release_digest": "sha256:272a8d7a10ba4597c5adee425988006733a8b7677f1515578f1088b317b66710",
+  "file_count": 609,
   "files": [
     {
       "path": ".gitattributes",
@@ -774,7 +774,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "8c7d161cbb90d68fc4b2b1948b5c3d97bf0ec4dc501a912607b3025f65e5b4b7"
+      "sha256": "346eb0ab7aabd11f351dcf043858f54cad8a8e4f25989100afa65c6a16f6924c"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -823,6 +823,10 @@
     {
       "path": "core/src/aura_core/application/chat_dates.py",
       "sha256": "d670db68c885823baeb4d699f51739bbeafe82c3b876d6ecb4cc7baf750fb69b"
+    },
+    {
+      "path": "core/src/aura_core/application/clarifying_question.py",
+      "sha256": "3ba266f0610c3206b34109e641eb880febbd32443bb09e3dc5dd23669732a338"
     },
     {
       "path": "core/src/aura_core/application/code_insight.py",
@@ -2306,7 +2310,7 @@
     },
     {
       "path": "core/tests/test_chat_output_contract.py",
-      "sha256": "4d261e81b6112e602b0865f06e5c9f6dd165116b074b8df6fe511fce188e0118"
+      "sha256": "c619fca49400341eb4c83821fc8e46b0af2903ccb0ab70babbb6b0a0a5274a60"
     },
     {
       "path": "core/tests/test_evolution_multi_provider_stability.py",

@@ -76,6 +76,7 @@ from aura_core.application.communication_draft import CommunicationTurn, prepare
 from aura_core.application.directive_review import DirectiveReview, review_compound_directive
 from aura_core.application.directive_clarification import DirectiveClarification
 from aura_core.application.output_contract import INVALID_OUTPUT, OutputContract, parse_output_contract
+from aura_core.application.clarifying_question import clarify_explicit_options
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
@@ -1425,6 +1426,9 @@ def create_api(
             return AssistantRespondResponse(
                 assistant_reply=control, model=config.model, degraded=False,
             )
+        local_question = clarify_explicit_options(request.message)
+        if local_question is not None:
+            return AssistantRespondResponse(assistant_reply=local_question, model="core/clarification")
         contract = _output_contract(request.message)
         inference_request, memory_enabled, request_id = (
             await _prepare_assistant_inference(request, http_request, principal_id, contract)
@@ -1992,6 +1996,17 @@ def create_api(
                 control_stream(), media_type="application/x-ndjson",
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
+        local_question = clarify_explicit_options(request.message)
+        if local_question is not None:
+            async def clarification_stream():
+                yield json.dumps({"delta": local_question}, ensure_ascii=False) + "\n"
+                yield json.dumps({
+                    "done": True, "finish_reason": "stop", "model": "core/clarification",
+                }) + "\n"
+            return StreamingResponse(
+                clarification_stream(), media_type="application/x-ndjson",
+                headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+            )
         contract = _output_contract(request.message)
         prepared, _, request_id = await _prepare_assistant_inference(
             request, http_request, principal_id, contract
@@ -2454,6 +2469,8 @@ def create_api(
         if correspondence is not None:
             return DirectivePlanResponse(resource_scope="local-chat-draft", steps=[], correspondence=correspondence)
 
+        if clarify_explicit_options(request.directive) is not None:
+            return DirectivePlanResponse(resource_scope="local-assistant", steps=[])
         review = review_compound_directive(request.directive)
         contract = _output_contract(request.directive)
         if contract is not None and (review is None or all(
