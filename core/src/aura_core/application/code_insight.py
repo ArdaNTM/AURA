@@ -151,22 +151,22 @@ def render_python_api_markdown(report: PythonModuleReport) -> str:
     if type(report) is not PythonModuleReport:
         raise ValueError("PythonModuleReport required")
     lines = [
-        f"# Module \`{report.module_id}\`",
+        f"# Module `{report.module_id}`",
         "",
         "> Automatically derived, untrusted static observations. "
         "No code execution or security validation occurred.",
         "",
         "## Imports",
     ]
-    lines.extend(f"- \`{module}\`" for module in report.imports)
+    lines.extend(f"- `{module}`" for module in report.imports)
     lines.extend(["", "## Public API"])
     lines.extend(
-        f"- \`{symbol.signature}\` — {symbol.kind}, line {symbol.line}"
+        f"- `{symbol.signature}` — {symbol.kind}, line {symbol.line}"
         for symbol in report.symbols
     )
     lines.extend(["", "## Calls requiring review"])
     lines.extend(
-        f"- \`{item.review_category}\` at line {item.line} "
+        f"- `{item.review_category}` at line {item.line} "
         "(heuristic; not a security verdict)"
         for item in report.call_findings
     )

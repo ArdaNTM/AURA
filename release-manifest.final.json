@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:20:17.690226+00:00",
-  "git_commit": "0b1150d97c8657861dbdfec70afce8a47687269c",
+  "generated_at": "2026-12-25T07:24:35.024528+00:00",
+  "git_commit": "37bf04fdc2472be87d8f5793aff0d76e61ed8d1d",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:65695f167853dd5bcb8ef414ebd9486aeb960c14c4768429ea075bee0eb8f0a2",
-  "file_count": 663,
+  "release_digest": "sha256:af379145a7089d21d3b3b060a3d5f847e3b8428cc5a67ae1460c24192408b77c",
+  "file_count": 665,
   "files": [
     {
       "path": ".gitattributes",
@@ -130,7 +130,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "65a66c0824187b0f731aa9630021fdf14196da6ad65a44f5eb55254f57cd9f90"
+      "sha256": "7fc53eaaefbb124d6cc679b78326eb1a15d1f045827006c616c18597a0bfc3b7"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -251,6 +251,10 @@
     {
       "path": "aura-ui/src/components/creativeScenes.ts",
       "sha256": "d49b8fb7ceacb8172b8a8b1d9ee3757439e2636fd62dc16398eeeef4e84a1635"
+    },
+    {
+      "path": "aura-ui/src/components/DeveloperWorkbench.tsx",
+      "sha256": "39f93bd07798af867dcd5c6671c36d5f2e0968b90257b6d9de02e5a4790bccf0"
     },
     {
       "path": "aura-ui/src/components/DeviceInventoryPreview.tsx",
@@ -974,7 +978,7 @@
     },
     {
       "path": "core/src/aura_core/application/code_insight.py",
-      "sha256": "a0b01e8700e530edd22af8e0e108d9eb8cdd195ec9fcb74aa847fc3c2cb08d80"
+      "sha256": "74970d2399210dadd60711361e13f9a5b2d1a5c2baf589b0b77a5926b9d07891"
     },
     {
       "path": "core/src/aura_core/application/communication_draft.py",
@@ -982,7 +986,7 @@
     },
     {
       "path": "core/src/aura_core/application/composition.py",
-      "sha256": "a4183ff447176943fc6af77f2b5110170db68a3b4fa5d7baf3cbd2b124dc6b60"
+      "sha256": "b91ab06b938825882e5a8a9fc676dd174011a3ef6d91e8c12a58dedd9e4b8299"
     },
     {
       "path": "core/src/aura_core/application/connected_home_api.py",
@@ -1003,6 +1007,10 @@
     {
       "path": "core/src/aura_core/application/desktop_awareness.py",
       "sha256": "76c18158bb0b54cb7f114d0941bc75d792b8e87ed862743cc601047f1399372a"
+    },
+    {
+      "path": "core/src/aura_core/application/developer_workbench.py",
+      "sha256": "c5a341118e26d0ae163fd3fc6b94968f17bbe2313fb1ff10e6c2fc498406e545"
     },
     {
       "path": "core/src/aura_core/application/device_conversations.py",
