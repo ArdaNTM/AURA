@@ -297,7 +297,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 - [x] **AURA-037 — Türkçe seslendirme.** Mevcut TTS motoruna tam yanıtları doğru sırada ilet. Ses hatası yazılı yanıtı veya sohbet geçmişini silmemelidir.
 
-- [ ] **AURA-038 — Kesilebilir konuşma.** Kullanıcı AURA konuşurken araya girdiğinde seslendirme durmalı ve yeni konuşma alınabilmelidir.
+- [x] **AURA-038 — Kesilebilir konuşma.** Kullanıcı AURA konuşurken araya girdiğinde seslendirme durmalı ve yeni konuşma alınabilmelidir.
 
 - [ ] **AURA-039 — Gerçek ses animasyonları.** Merkezi amblem yalnız gerçek mikrofon, bekleme ve seslendirme durumlarını göstermelidir.
 
