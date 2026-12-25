@@ -10,6 +10,7 @@ import CapabilityWorkbench from "./components/CapabilityWorkbench";
 import CapabilityAndToolCenter from "./components/CapabilityAndToolCenter";
 import ChatTranscript, { type ChatTurn } from "./components/ChatTranscript";
 import ChatDocumentPicker from "./components/ChatDocumentPicker";
+import ChatManagedApp from "./components/ChatManagedApp";
 import type { ChatDocumentResult } from "./documents/chatDocumentAnalysis";
 import EvolutionReviewPanel from "./components/EvolutionReviewPanel";
 import SemanticIntentReview from "./components/SemanticIntentReview";
@@ -246,6 +247,7 @@ export default function App() {
   const reviewRef = useRef<{ token: string; directive: string } | null>(null);
   const meetingRef = useRef<{ token: string; directive: string } | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
+  const [showChatTools, setShowChatTools] = useState(false);
   function showDocumentFindings(result: ChatDocumentResult) {
     setChatHistory(current => [...current, {
       id: makeId(), role: "assistant" as const,
@@ -1131,6 +1133,15 @@ export default function App() {
           <button type="submit" className="astral-pill astral-send" disabled={blocked || !command.trim()}>İlet</button>
         </form>
         <div className="astral-conversation">
+          <button type="button" className="astral-pill" aria-expanded={showChatTools}
+            onClick={() => setShowChatTools(open => !open)}>Dosya ve uygulama işlemleri</button>
+          {showChatTools && <section className="astral-card" aria-label="Sohbetin yerel araçları">
+            <ChatDocumentPicker onResult={showDocumentFindings} />
+            <ChatManagedApp onResult={message => setChatHistory(current => [...current, {
+              id: makeId(), role: "tool" as const, content: message, source: "Yerel uygulama sağlayıcısı",
+              localOnly: true,
+            }].slice(-40))} />
+          </section>}
           <ChatTranscript turns={visibleChatHistory} focusComposer={() => commandInputRef.current?.focus()} />
           {liveReply && <section className="astral-card" aria-label="Canlı yanıt önizlemesi">
             <p role="status">{liveReply.phase === "connecting" ? "AURA’ya bağlanılıyor…"

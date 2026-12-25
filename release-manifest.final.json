@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:01:52.398597+00:00",
-  "git_commit": "82d24bf848be1866ff225715a917470cdfb8676a",
+  "generated_at": "2026-12-25T06:23:39.364984+00:00",
+  "git_commit": "09cb595860efddd84f46b92a486eb81e1c4fd1aa",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:c2aa2bd3a7a3c1b81c7aa6758ac4ecf8562baff1aacc4aed01ae4f01d2b7e65c",
-  "file_count": 649,
+  "release_digest": "sha256:9e4a40cf80f72316998d345517966f6670697c185692720f57918a87adbac24e",
+  "file_count": 652,
   "files": [
     {
       "path": ".gitattributes",
@@ -114,7 +114,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "f78154552e62ad4e681db4f9edbcdc2549dbffa45f8c4ff36134c0016fc6eeff"
+      "sha256": "6a57eb0db252bf6660bd826b9085be485955465432cc19df7486ca556217040e"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -126,7 +126,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "2897b47f8feca47910f2950d7429b1889119a34e7aa9f7f892c52f2254b4b1b5"
+      "sha256": "65a66c0824187b0f731aa9630021fdf14196da6ad65a44f5eb55254f57cd9f90"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -147,6 +147,10 @@
     {
       "path": "aura-ui/src/AuraJarvisBridge.tsx",
       "sha256": "de720a225dee52b417050455fce3c42ad0b270f67836c3f745435247a818f05a"
+    },
+    {
+      "path": "aura-ui/src/automation/chatManagedApp.ts",
+      "sha256": "48aca415abe5ccfb72cb1bdbe4f5e168e0898a8250d3517b4fb81f645d1e5190"
     },
     {
       "path": "aura-ui/src/automation/diskWarning.ts",
@@ -213,6 +217,10 @@
       "sha256": "7b2597b133c58bc1afcb2611c2e8df98db0391f3526b7e5729e1a951d92e25b1"
     },
     {
+      "path": "aura-ui/src/components/ChatDocumentExport.tsx",
+      "sha256": "27b5efbbe6d47632298b41e5511bc7a3d17182d6f352b6985ae53bac8b9de2d8"
+    },
+    {
       "path": "aura-ui/src/components/ChatDocumentPicker.tsx",
       "sha256": "7d7e42eab1e0cca7a15b93a81a288b46264475120829a7573a273c7e1ab9185b"
     },
@@ -221,12 +229,16 @@
       "sha256": "7b9998bad1afe48adfd0f34ad5d930280fae1f02724521bb367de21fdd7bd23e"
     },
     {
+      "path": "aura-ui/src/components/ChatManagedApp.tsx",
+      "sha256": "f5a39a3305330f902f014e09c083a7e8e04a2b4e8cb898db60a2994d02e022e9"
+    },
+    {
       "path": "aura-ui/src/components/ChatResearchExport.tsx",
       "sha256": "d1cdddc4fe8e2069570007878d2868fc8c908853728a3e646fb7857fa9b21b1b"
     },
     {
       "path": "aura-ui/src/components/ChatTranscript.tsx",
-      "sha256": "c22e56eb73373b40871e2cf97272022fa83d20ce81f0e2843a075141492126fd"
+      "sha256": "7ec0e22e63d6ddb3172d10cdbdb9b930c8e97407d760f92d638ebda5dbfc52f7"
     },
     {
       "path": "aura-ui/src/components/creativeGlb.ts",

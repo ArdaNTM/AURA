@@ -130,3 +130,9 @@ Ekran önizlemesi veya açık kamera, ayrı düğmeye basıldığında yerel mod
 Onaylı karedeki ekran bilgisi, HUD'un kullandığı [yerel Electron ekran düzeninden](https://www.electronjs.org/docs/latest/api/screen) alınır. Kaynağın hangi monitörde olduğu yalnızca [sistem açıkça bir eşleşme bildirdiğinde](https://www.electronjs.org/docs/latest/api/structures/desktop-capturer-source) gösterilir. DIP konumu fiziksel piksel veya fare tıklama koordinatı değildir. Ekran düzeni geçicidir ve Core'a gönderilmez.
 
 Şeffaf HUD (Ctrl+Alt+H), ana pencere kapalıyken de mevcut nesne ve bilgi panellerini açar. "Ekran veya pencere seç · OCR konumu" aynı onaylı tek kare akışıdır. Vurgular yalnızca o kare içindeki ölçülmüş OCR sözcük konumlarını gösterir; model tahminleri metin olarak kalır. HUD tekrar tıklama geçişine alındığında açık kare temizlenir.
+
+### Sohbetten izinli dosya ve uygulama işlemleri
+
+Sohbetin **Dosya ve uygulama işlemleri** kartı mevcut yerel belge okuyucusunu açar. Alıntılar kaynak konumuyla yalnız yerel sohbete eklenir; istenirse ayrı bir düz metin dosyası olarak indirilir. Kaynak dosya değiştirilmez; klasör tarama, otomatik üzerine yazma veya silme yoktur.
+
+Uygulama kartı yalnız önceden yapılandırılmış yönetilen uygulama kimliğini kabul eder. Aynı makinedeki Core mevcut MCP Gateway üzerinden ayrı Owner onayı ister. Bağımsız incelemenin ardından kullanıcı ikinci kez düğmeye basar; yürütülebilir dosya, argüman veya izin sohbetten değiştirilemez. Windows için mevcut manifest/NTFS doğrulama sınırı bu kartla değiştirilmez.

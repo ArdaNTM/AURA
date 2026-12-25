@@ -1,4 +1,5 @@
-﻿import type { UIContractResponse, UIErrorEnvelope } from "./contracts";
+﻿import { checkedManagedAppStart, managedAppStartRequest } from "../automation/chatManagedApp";
+import type { UIContractResponse, UIErrorEnvelope } from "./contracts";
 
 export interface TaskStep {
   step_id: string;
@@ -796,6 +797,20 @@ export async function getSelfPatches(): Promise<{ items: SelfPatchReview[] }> {
   const value = await request<{ items: SelfPatchReview[]; authorization_granted: boolean; execution_performed: boolean }>("/api/evolution/self-patches", { cache: "no-store" });
   if (value.authorization_granted !== false || value.execution_performed !== false || !Array.isArray(value.items)) throw new Error("Invalid review-only response");
   return { items: value.items.filter(p => p.authorization_granted === false && p.execution_performed === false && p.tests_passed === false) };
+}
+
+export function allowChatManagedApps(): boolean {
+  return !API_BASE && typeof window !== "undefined" && window.isSecureContext && window.top === window
+    && window.location.protocol === "http:" && window.location.hostname === "127.0.0.1";
+}
+
+export async function chatStartManagedApplication(appId: string, approval: string | null, signal: AbortSignal) {
+  if (!allowChatManagedApps()) throw new Error("Uygulama açma yalnızca yerel AURA oturumunda kullanılabilir.");
+  const operation = managedAppStartRequest(appId, approval);
+  const response = await request<unknown>(operation.path, {
+    method: "POST", cache: "no-store", redirect: "error", signal, body: JSON.stringify(operation.body),
+  });
+  return checkedManagedAppStart(response, appId, approval);
 }
 
 export interface PendingApproval {
