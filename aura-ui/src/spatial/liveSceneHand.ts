@@ -76,13 +76,12 @@ export function createLiveSceneGrab(publish: (change: HandPreview) => void, emit
       const wasGrabbed = !!previous;
       previous = null; filtered = null; raw = null; closeCount = 0;
       if (emitPointer) {
-        const previousPointer = pointer;
-        pointer = pointer && distanceBetween(pointer, hand.index) < MOTION_JUMP ? blend(pointer, hand.index, .35) : hand.index;
+        const estimate = pointer && distanceBetween(pointer, hand.index) < MOTION_JUMP
+          ? blend(pointer, hand.index, .35) : hand.index;
+        if (!pointer || wasGrabbed || distanceBetween(pointer, estimate) >= DEADBAND) pointer = estimate;
         pointerVisible = true;
-        if (wasGrabbed || !previousPointer || distanceBetween(previousPointer, pointer) >= DEADBAND) {
-          publish({ selection: null, pointing: pointer, yaw: 0, pitch: 0, lost: false,
-            ...(wasGrabbed ? { released: true } : {}) });
-        }
+        publish({ selection: null, pointing: pointer, yaw: 0, pitch: 0, lost: false,
+          ...(wasGrabbed ? { released: true } : {}) });
       }
       return;
     }
@@ -90,7 +89,10 @@ export function createLiveSceneGrab(publish: (change: HandPreview) => void, emit
       if (!raw || !filtered || distanceBetween(raw, center) > MOTION_JUMP) { reset(); return; }
       raw = center;
       filtered = blend(filtered, center, .55);
-      if (distanceBetween(previous, filtered) < DEADBAND) return;
+      if (distanceBetween(previous, filtered) < DEADBAND) {
+        if (emitPointer) publish({ selection: null, pointing: previous, yaw: 0, pitch: 0, lost: false });
+        return;
+      }
       const yaw = clamp((filtered.x - previous.x) * 3);
       const pitch = clamp((filtered.y - previous.y) * 3);
       publish({ selection: null, ...(emitPointer ? { pointing: filtered } : {}), yaw, pitch, lost: false });

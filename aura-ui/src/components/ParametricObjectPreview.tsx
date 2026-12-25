@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { previewParametricObject, reviseParametricObject, type ParametricPrototype } from "../api/client";
+import SceneCameraPreview from "./SceneCameraPreview";
+import { usePointedPrototypeVoice } from "../voice/usePointedPrototypeVoice";
+import type { HandPreview } from "../spatial/sceneHandPreview";
 import PrototypeEngineeringReport from "./PrototypeEngineeringReport";
-import { projectLocalPart, type LocalGlbPart } from "../spatial/localGlbPreview";
+import { hitsLocalMesh, localMeshPath, projectLocalPoints, type LocalGlbPart } from "../spatial/localGlbPreview";
 import { encodeParametricGlb, PROTOTYPE_GLB_TYPE } from "../spatial/parametricGlb";
 
 const dimensionLabels: Record<string, string> = {
@@ -31,6 +34,9 @@ const sampleCylinder = "silindir yarıçap 12 mm, yükseklik 30 mm, malzeme plas
 export default function ParametricObjectPreview() {
   const [command, setCommand] = useState(sampleBox);
   const [model, setModel] = useState<ParametricPrototype | null>(null);
+  const voice = usePointedPrototypeVoice(model);
+  const [pointVoice, setPointVoice] = useState(false);
+  const [pointer, setPointer] = useState<HandPreview["pointing"]>(null);
   const [part, setPart] = useState<LocalGlbPart | null>(null);
   const [edit, setEdit] = useState("");
   const [editNotice, setEditNotice] = useState("");
@@ -41,7 +47,20 @@ export default function ParametricObjectPreview() {
   const [dims, setDims] = useState<Record<string, string>>({});
   const active = useRef<AbortController | null>(null);
   useEffect(() => () => { active.current?.abort(); active.current = null; }, []);
-  const path = useMemo(() => part ? projectLocalPart(part, yaw, 25) : "", [part, yaw]);
+  const projected = useMemo(() => part ? projectLocalPoints(part, yaw, 25) : [], [part, yaw]);
+  const path = useMemo(() => localMeshPath(projected), [projected]);
+
+  function observePoint(change: HandPreview) {
+    if (!model || !pointVoice || change.lost) {
+      setPointer(null);
+      voice.observe(false);
+      return;
+    }
+    if (change.pointing === undefined) return;
+    const point = change.pointing;
+    setPointer(point);
+    voice.observe(!!point && hitsLocalMesh(projected, point.x, point.y));
+  }
 
   function applyGeometry(result: ParametricPrototype) {
     const shape = asPart(result);
@@ -70,14 +89,14 @@ export default function ParametricObjectPreview() {
     }
   }
 
-  async function revise() {
-    if (!model || !edit.trim() || active.current || document.visibilityState !== "visible") return;
+  async function revise(value = edit) {
+    if (!model || !value.trim() || active.current || document.visibilityState !== "visible") return;
     const job = new AbortController();
     active.current = job;
     setBusy(true);
     setEditNotice("");
     try {
-      const result = await reviseParametricObject(model, edit, AbortSignal.any([job.signal, AbortSignal.timeout(10_000)]));
+      const result = await reviseParametricObject(model, value, AbortSignal.any([job.signal, AbortSignal.timeout(10_000)]));
       if (active.current !== job) return;
       if (result.status === "needs_amount") {
         setEditNotice(result.message + " Şu an " + result.current_mm + " mm; model değişmedi.");
@@ -126,11 +145,37 @@ export default function ParametricObjectPreview() {
     {model && <>
       <svg viewBox="0 0 320 200" role="img" aria-label="Girilen boyutlarla üretilen 3B tel kafes" className="w-full bg-slate-950">
         <path d={path} fill="none" stroke={model.display_color} strokeWidth="0.7" />
+        {pointer && <circle cx={pointer.x * 320} cy={pointer.y * 200} r={voice.ready ? 5 : 3}
+          fill={voice.ready ? "#fcd34d" : "#6ee7b7"} aria-hidden="true" />}
       </svg>
       <label className="block">Döndür: {yaw}°
         <input type="range" min={-180} max={180} value={yaw} onChange={event => setYaw(Number(event.currentTarget.value))} />
       </label>
       <p>{model.shape} · Görünüm: {model.material}</p>
+      <button type="button" aria-expanded={pointVoice} onClick={() => {
+        voice.clear(); setPointer(null); setPointVoice(value => !value);
+      }}>{pointVoice ? "İşaret ve ses panelini kapat" : "İşaret ederek sesli düzenle"}</button>
+      {pointVoice && <>
+        <p>Yalnız bu sahnedeki modeli işaret et. Kamera, el takibi ve mikrofon ayrı ayrı açılır.</p>
+        <SceneCameraPreview reportPointer onGesture={observePoint} onTrackingStop={() => {
+          voice.clear(); setPointer(null);
+        }} />
+        <button type="button" disabled={!voice.ready || voice.busy || busy} onClick={() => void voice.start()}>
+          İşaret edilen model için sesi kaydet (4 sn)
+        </button>
+        {voice.busy && <button type="button" onClick={() => voice.clear("Ses kaydı iptal edildi.")}>Kaydı iptal et</button>}
+        {voice.draft !== "" && <>
+          <label className="block">Ses taslağını kontrol et
+            <input maxLength={160} value={voice.draft} onChange={event => voice.editDraft(event.currentTarget.value)} />
+          </label>
+          <button type="button" disabled={busy || !voice.ready} onClick={() => {
+            const value = voice.takeReviewedDraft();
+            if (value) void revise(value);
+          }}>Bu modele sesli taslağı uygula</button>
+        </>}
+        {voice.status && <p role="status">{voice.status}</p>}
+      </>}
+
       <label className="block">Bu modeli Türkçe komutla düzenle
         <input value={edit} maxLength={160} disabled={busy} placeholder="yüksekliğini 5 mm artır"
           onChange={event => setEdit(event.currentTarget.value)} />

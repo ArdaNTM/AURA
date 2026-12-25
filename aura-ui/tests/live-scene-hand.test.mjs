@@ -151,7 +151,9 @@ test("real GLB preview uses only scene-local pointer and memoized projection ang
 
 test("jitter does not rotate, low confidence releases, and a discontinuity cannot jump the model", () => {
   const events = [];
-  const ctrl = createLiveSceneGrab(change => events.push(change), true);
+  const ctrl = createLiveSceneGrab(change => {
+    if (change.selection || change.lost || change.yaw || change.pitch) events.push(change);
+  }, true);
   for (let i = 0; i < 3; i++) ctrl.consume([hand(.5)]);
   for (const x of [.503, .497, .504, .495, .501, .503]) ctrl.consume([hand(x)]);
   assert.equal(events.length, 1);
