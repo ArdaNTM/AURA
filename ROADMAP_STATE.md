@@ -391,7 +391,7 @@ Kullanıcı AURA'ya ekranda ne olduğunu sorabilir, seçilen nesne hakkında ara
 
 - [x] **AURA-063 — Temel hareketler.** İşaret etme, seçme, bırakma, döndürme ve yakınlaştırma gibi hareketler 3B görüntüleyicide kullanılabilmelidir.
 
-- [ ] **AURA-064 — Kararlı etkileşim.** Titreme azaltma, düşük güven durumunda bekleme ve hareketin kaybolması halinde güvenli duruş uygulanmalıdır.
+- [x] **AURA-064 — Kararlı etkileşim.** Titreme azaltma, düşük güven durumunda bekleme ve hareketin kaybolması halinde güvenli duruş uygulanmalıdır.
 
 - [ ] **AURA-065 — Jest ve ses birlikteliği.** Kullanıcı bir nesneyi işaret ederek AURA'ya düzenleme isteği verebilmelidir. Nesne kimliği, görsel sahne ve sesli komut aynı güncel bağlama bağlanmalıdır.
 
