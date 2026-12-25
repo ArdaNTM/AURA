@@ -347,7 +347,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 ### 4.3 Bilgisayar işlemleri
 
-- [ ] **AURA-052 — Uygulama ve dosya yönetimi.** Mevcut yetkili sağlayıcılarla dosya okuma, uygulama açma ve izinli dosya işlemleri sohbetten yönetilebilmelidir.
+- [x] **AURA-052 — Uygulama ve dosya yönetimi.** Mevcut yetkili sağlayıcılarla dosya okuma, uygulama açma ve izinli dosya işlemleri sohbetten yönetilebilmelidir.
 
 - [ ] **AURA-053 — Fare ve klavye kontrolü.** Mevcut `windows_screen_driver.py` ve `screen_control_provider.py` sınırları kullanılarak kullanıcı tarafından yetkilendirilmiş işlemler gerçekleştirilebilmelidir.
 
