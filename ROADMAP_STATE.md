@@ -445,7 +445,7 @@ Bu kapsamlı kabul yalnız ürün geliştirmeleri tamamlandıktan sonra başlat�
 
 - [x] **AURA-079 — Araştırma kabulü.** Gerçek kaynaklar üzerinden araştırma, karşılaştırma, çözümleme ve rapor üretimi doğrulanmalıdır.
 
-- [ ] **AURA-080 — Fiziksel cihaz kabulü.** Güncel Windows, iPad ve native iPhone adayları üzerinde sohbet, iptal, yeniden bağlantı, oturum ayrımı ve sesli iletişim ayrı ayrı kabul edilmelidir.
+- [ ] **AURA-080 — Fiziksel cihaz kabulü.** Güncel Windows, iPad ve native iPhone adayları üzerinde sohbet, iptal, yeniden bağlantı, oturum ayrımı ve sesli iletişim ayrı ayrı kabul edilmelidir. **İSTİSNA:** İzinli bulut ortamında fiziksel Windows/iPad/iPhone ve imzalı iPhone adayı yok. CI kurulumu veya kaynak arşivi gerçek cihaz kabulü değildir.
 
 - [ ] **AURA-081 — Görsel ve 3B kabulü.** Gerçek ekran, kamera, nesne analizi, 3B düzenleme ve el hareketi senaryoları tamamlanmalıdır.
 
