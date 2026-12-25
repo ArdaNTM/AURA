@@ -69,9 +69,13 @@ def test_hud_uses_real_task_and_read_only_review_contracts():
     assert 'principal_id: "local_owner"' in app
     assert "generated.resource_scope" in app
     assert "invokeCapabilityTool" not in app
-    assert "respondAsAssistant(" in bridge
-    assert "speechChunks(result.assistant_reply" in bridge
-    assert "LLM OFFLINE / DEGRADED" in bridge
+    committed = bridge.index("onComplete(replyId, result.text, result.evidence)")
+    assert bridge.index("await streamAssistantResponse(") < committed
+    assert committed < bridge.index("speechChunks(result.text")
+    assert "onInterrupted(replyId, message)" in bridge
+    assert "current.filter(turn => turn.id !== id)" in app
+    assert "current.map(turn => turn.id === id ? { ...turn, content: text, evidence } : turn)" in app
+    assert "error instanceof AssistantStreamError && error.degraded" in bridge
     assert "getSelfPatches()" in drawer and "getPendingApprovals()" in drawer
     assert "/decision" not in drawer and "/resolve" not in drawer
     assert "localhost:8766" in drawer
