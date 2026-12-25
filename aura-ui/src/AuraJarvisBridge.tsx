@@ -2,43 +2,8 @@ import { useEffect, useRef } from "react";
 
 import { AssistantStreamError, streamAssistantResponse, synthesizeLocalSpeech, type ChatEvidence } from "./api/client";
 import { OrderedAudioPlayback } from "./voice/orderedAudioPlayback";
-
-/** Speech text is presentation-only; untrusted research/tool evidence is untouched. */
-export function normalizeSpeechText(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/!?\[([^\]]+)\]\(\s*(?:https?:\/\/|www\.)[^)]*\)/gi, "$1")
-    .replace(/(?:https?:\/\/|www\.)[^\s<>{}\[\]"']+/gi, " ")
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/^\s*(?:[-*+]|\d+[.)])\s+/gm, "")
-    .replace(/^\s*>\s*/gm, "")
-    .replace(/\*\*([^*]+)\*\*|__([^_]+)__/g, (_match, a: string, b: string) => a || b)
-    .replace(/(?<!\w)\*([^*\n]+)\*(?!\w)|(?<!\w)_([^_\n]+)_(?!\w)/g, (_match, a: string, b: string) => a || b)
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/<[^>]*>/g, " ")
-    .replace(/\[\^?\d+\]|\[kaynak\s*\d+\]/gi, " ")
-    .replace(/[*#`~_]+/g, " ")
-    .replace(/\s+([,.;:!?])/g, "$1")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** Split only on sentence/whitespace boundaries; never silently drop the tail. */
-export function speechChunks(raw: string, max = 700): string[] {
-  const text = normalizeSpeechText(raw);
-  const result: string[] = [];
-  let rest = text;
-  while (rest.length > max) {
-    const sentence = Math.max(rest.lastIndexOf(". ", max), rest.lastIndexOf("! ", max), rest.lastIndexOf("? ", max));
-    const boundary = sentence >= Math.floor(max / 3) ? sentence + 1 : rest.lastIndexOf(" ", max);
-    const length = boundary > 0 ? boundary : max;
-    const chunk = rest.slice(0, length).trim();
-    if (chunk) result.push(chunk);
-    rest = rest.slice(length).trimStart();
-  }
-  if (rest.trim()) result.push(rest.trim());
-  return result;
-}
+import { playChunksInOrder, speechChunks } from "./voice/replySpeech";
+export { normalizeSpeechText, speechChunks } from "./voice/replySpeech";
 
 type AuraJarvisBridgeProps = {
   directive?: string;
@@ -50,7 +15,7 @@ type AuraJarvisBridgeProps = {
   onInterrupted: (id: string, message: string) => void;
   requestId?: number;
   onStatus?: (
-    status: "processing" | "ready" | "speaking" | "error",
+    status: "processing" | "ready" | "speaking" | "speech-error" | "error",
     errorMessage?: string,
     degraded?: boolean,
   ) => void;
@@ -107,23 +72,24 @@ export default function AuraJarvisBridge({
         inferred = true;
         onComplete(replyId, result.text, result.evidence);
         if (enableSpeech && latest.current.enableSpeech) {
-          for (const segment of speechChunks(result.text, 420)) {
-            if (cancelled) return;
-            if (!latest.current.enableSpeech) break;
+          const segments = speechChunks(result.text, 420);
+          const isActive = () => !cancelled && latest.current.enableSpeech;
+          await playChunksInOrder(segments, isActive, async segment => {
             if (sessionActive && speakThroughSession) {
               if (!await speakThroughSession(segment)) throw new Error("Ses oturumu kapandı.");
             } else {
               const audio = await synthesizeLocalSpeech(segment, abort.signal);
-              if (cancelled) return;
-              if (!latest.current.enableSpeech) break;
+              if (!isActive()) return;
               const bytes = Uint8Array.from(atob(audio.audio_base64), ch => ch.charCodeAt(0));
               await playback.enqueue(new Blob([bytes], { type: audio.mime_type }), () => onStatus?.("speaking"));
             }
-          }
+          });
         }
         if (!cancelled) onStatus?.("ready");
       } catch (error) {
-        if (!cancelled) {
+        if (!cancelled && inferred) {
+          onStatus?.("speech-error", "Seslendirilemedi. Yazılı yanıt duruyor; yeniden seslendirebilirsin.");
+        } else if (!cancelled) {
           const degraded = !inferred && error instanceof AssistantStreamError && error.degraded;
           const message = !inferred && deadline.aborted ? "Yanıt zaman aşımına uğradı; geçmişe eklenmedi."
             : error instanceof Error ? error.message : "AURA yanıtı tamamlanamadı.";

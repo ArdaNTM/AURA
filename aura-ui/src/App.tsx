@@ -350,10 +350,17 @@ export default function App() {
   );
 
   const handleVoiceStatus = useCallback((
-    status: "processing" | "ready" | "speaking" | "error",
+    status: "processing" | "ready" | "speaking" | "speech-error" | "error",
     errorMessage?: string,
     degraded?: boolean,
   ) => {
+    if (status === "speech-error") {
+      setSessionState("idle");
+      setSystemState("idle");
+      setTaskState("YANIT HAZIR");
+      setStreamNotice(errorMessage ?? "Seslendirilemedi. Yazılı yanıt duruyor.");
+      return;
+    }
     if (status === "error") setLlmOffline(Boolean(degraded));
     if (status === "speaking") setLlmOffline(false);
     setSessionState(status === "ready" ? "idle" : status);
