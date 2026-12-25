@@ -327,7 +327,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-043 — Cihazlar arası konuşma bağlamı.** Sunucunun doğruladığı kullanıcı ve konuşma kimliği üzerinden mevcut geçmiş kullanımı genişletilmelidir. Cihaz kimliği doğrudan konuşma kimliği olarak kabul edilmemelidir.
 
-- [ ] **AURA-044 — Bilgisayardan bağımsız erişim.** Windows kapalıyken mobil istemciler sunucudaki desteklenen sohbet ve görev yeteneklerine erişebilmelidir. Bilgisayara özel donanım işlemlerinde cihaz çevrimdışıysa açık durum gösterilmelidir.
+- [x] **AURA-044 — Bilgisayardan bağımsız erişim.** Windows kapalıyken mobil istemciler sunucudaki desteklenen sohbet ve görev yeteneklerine erişebilmelidir. Bilgisayara özel donanım işlemlerinde cihaz çevrimdışıysa açık durum gösterilmelidir.
 
 - [ ] **AURA-045 — Kaynak ve gecikme yönetimi.** Mevcut model tutma, bağlam bütçesi, toplam süre sınırı ve akış mekanizmasını birleştir. Hız uğruna doğruluk, güvenlik veya eksiksizlikten ödün verilmemelidir.
 
