@@ -273,7 +273,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 - [x] **AURA-030 — Windows ile ortak kullanım deneyimi.** Hesap, kaynak, taslak, görev durumu ve sohbet bileşenlerinin iPad'e uygun görünümlerini geliştir. Yalnız gerçekten desteklenen API işlevleri gösterilmelidir.
 
-- [ ] **AURA-031 — iPad düzeni ve etkileşim.** Yatay, dikey ve bölünmüş ekranlarda düzgün yerleşim, erişilebilirlik, klavye odak yönetimi ve sohbet alanı sağlanmalıdır.
+- [x] **AURA-031 — iPad düzeni ve etkileşim.** Yatay, dikey ve bölünmüş ekranlarda düzgün yerleşim, erişilebilirlik, klavye odak yönetimi ve sohbet alanı sağlanmalıdır.
 
 - [ ] **AURA-032 — Güvenli oturum sürekliliği.** Ağ kesintisinde taslak korunmalı. İptal edilen veya eski oturuma ait yanıtlar yeni sohbete karışmamalıdır.
 
