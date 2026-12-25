@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:55:26.689555+00:00",
-  "git_commit": "b1068f40168c4913b68e52116b45217ea7d3fc0b",
+  "generated_at": "2026-12-25T06:56:27.486036+00:00",
+  "git_commit": "a189f480dc7446a962be8cb36877d49e1f313839",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:431cd8f66247872d0c8f458db5a5956630429fa8f365a2f389cb004250f5b075",
+  "release_digest": "sha256:3be48349c4dc6990d7182cc394eb4538b3824117915bbfa21040ab7740f2d0b1",
   "file_count": 659,
   "files": [
     {
@@ -294,7 +294,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalGlbPreview.tsx",
-      "sha256": "048d9fb81777c1fd24710f6744e57fb761531a8dd792eba6931a0fa829817083"
+      "sha256": "9accc0edd5bc62a299784f0beb580252435f0cfdcdbb592b34978c336d4fb282"
     },
     {
       "path": "aura-ui/src/components/LocalMailReview.tsx",
@@ -370,7 +370,7 @@
     },
     {
       "path": "aura-ui/src/components/SceneCameraPreview.tsx",
-      "sha256": "6563d6873e352622a0b15e43254556c3de36c467a5f49ff291b1919d00d48e3a"
+      "sha256": "67365ea044f0264616f03c37ceea658eba030e1938c509001be40ce7d5c172ea"
     },
     {
       "path": "aura-ui/src/components/SceneHandModelCheck.tsx",
@@ -546,7 +546,7 @@
     },
     {
       "path": "aura-ui/src/spatial/liveSceneHand.ts",
-      "sha256": "980ec9e960d074b2661a6ddd27a10a4a00cfaed0f41eab5c3c2da97826528c59"
+      "sha256": "e7c760213980e9f200824c1e47ad41e985bc826e72fe7c8d81855cf7f93698a2"
     },
     {
       "path": "aura-ui/src/spatial/localGlbPreview.ts",
@@ -586,7 +586,7 @@
     },
     {
       "path": "aura-ui/src/spatial/sceneHandPreview.ts",
-      "sha256": "13a8b8eef57ff371764ed8b52b732f7b0efe9484f9151218af3065e00cd6feab"
+      "sha256": "67f1d892ab267ebff0fe40ad19a7525829f13d0a8b6fac397f9c0d2246ca22e8"
     },
     {
       "path": "aura-ui/src/vision/encodeWindowOcr.ts",

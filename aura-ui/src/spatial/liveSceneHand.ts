@@ -45,10 +45,15 @@ export function sampleGestureFrame(
 }
 
 /** Produces only one-shot 3D deltas. A missing or ambiguous hand drops a grab. */
-export function createLiveSceneGrab(publish: (change: HandPreview) => void) {
+export function createLiveSceneGrab(publish: (change: HandPreview) => void, emitPointer = false) {
   let previous: { x: number; y: number } | null = null;
   let closeCount = 0;
-  function reset() { previous = null; closeCount = 0; }
+  let pointerVisible = false;
+  function reset() {
+    const active = previous || pointerVisible;
+    previous = null; closeCount = 0; pointerVisible = false;
+    if (emitPointer && active) publish({ selection: null, pointing: null, yaw: 0, pitch: 0, lost: true, released: true });
+  }
   function consume(hands: readonly HandFrame[]) {
     const hand = hands.length === 1 ? hands[0] : null;
     if (!healthyHand(hand)) {
@@ -58,7 +63,16 @@ export function createLiveSceneGrab(publish: (change: HandPreview) => void) {
     const distance = Math.hypot(hand.index.x - hand.thumb.x, hand.index.y - hand.thumb.y);
     // The local preview is not mirrored. Its coordinates use the scene's natural orientation.
     const center = centerOf(hand);
-    if (distance >= .085) { reset(); return; }
+    if (distance >= .085) {
+      const wasGrabbed = !!previous;
+      previous = null; closeCount = 0;
+      if (emitPointer) {
+        pointerVisible = true;
+        publish({ selection: null, pointing: hand.index, yaw: 0, pitch: 0, lost: false,
+          ...(wasGrabbed ? { released: true } : {}) });
+      }
+      return;
+    }
     if (previous) {
       const yaw = clamp((center.x - previous.x) * 3);
       const pitch = clamp((center.y - previous.y) * 3);
@@ -68,7 +82,7 @@ export function createLiveSceneGrab(publish: (change: HandPreview) => void) {
       closeCount = distance <= .055 ? closeCount + 1 : 0;
       if (closeCount >= 3) {
         previous = center;
-        publish({ selection: center, yaw: 0, pitch: 0, lost: false });
+        publish({ selection: center, ...(emitPointer ? { pointing: center } : {}), yaw: 0, pitch: 0, lost: false });
       }
     }
   }

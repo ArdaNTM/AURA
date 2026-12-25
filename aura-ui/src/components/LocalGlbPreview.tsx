@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import SceneCameraPreview from "./SceneCameraPreview";
+import type { HandPreview } from "../spatial/sceneHandPreview";
 import { MAX_LOCAL_GLB_BYTES, projectLocalPart, readLocalGlbModel, type LocalGlbModel } from "../spatial/localGlbPreview";
 
 export default function LocalGlbPreview() {
   const request = useRef(0);
   const [sourceName, setSourceName] = useState("");
+  const [handControls, setHandControls] = useState(false);
+  const [pointer, setPointer] = useState<HandPreview["pointing"]>(null);
+  const [grabbed, setGrabbed] = useState(false);
+  const activeGrab = useRef(false);
   const [picked, setPicked] = useState<File | null>(null);
   const [model, setModel] = useState<LocalGlbModel | null>(null);
   const [selected, setSelected] = useState(-1);
@@ -14,7 +20,28 @@ export default function LocalGlbPreview() {
   const [error, setError] = useState("");
   useEffect(() => () => { request.current++; }, []);
 
+  const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
+  function clearGesture() {
+    activeGrab.current = false;
+    setGrabbed(false);
+    setPointer(null);
+  }
+
+  function handleGesture(change: HandPreview) {
+    if (!handControls || !part) return;
+    if (change.lost) { clearGesture(); return; }
+    if (change.released) { activeGrab.current = false; setGrabbed(false); }
+    if (change.pointing !== undefined) setPointer(change.pointing);
+    if (change.selection) { activeGrab.current = true; setGrabbed(true); }
+    if (!activeGrab.current) return;
+    const degrees = 180 / Math.PI;
+    if (Number.isFinite(change.yaw) && change.yaw) setYaw(value => clamp(value + change.yaw * degrees, -180, 180));
+    if (Number.isFinite(change.pitch) && change.pitch) setPitch(value => clamp(value + change.pitch * degrees, -90, 90));
+  }
+
   function reset(file: File | null) {
+    setHandControls(false);
+    clearGesture();
     request.current++;
     setPicked(file);
     setSourceName("");
@@ -74,7 +101,11 @@ export default function LocalGlbPreview() {
     {part && <>
       <p className="text-xs">Kaynak: senin seçtiğin yerel model · <bdi>{sourceName}</bdi></p>
       <label className="block text-sm">Görünüm
-        <select className="ml-2 max-w-full" value={selected} onChange={event => setSelected(Number(event.currentTarget.value))}>
+        <select className="ml-2 max-w-full" value={selected} onChange={event => {
+          clearGesture();
+          setHandControls(false);
+          setSelected(Number(event.currentTarget.value));
+        }}>
           {model?.assembly && <option value={-1}>Birleşik sahne</option>}
           {model?.parts.map(({ label }, i) => <option key={i} value={i}>{label}</option>)}
         </select>
@@ -82,6 +113,8 @@ export default function LocalGlbPreview() {
       <svg viewBox="0 0 320 200" role="img" aria-label="Seçilen parçanın döndürülebilir tel kafes görünümü"
         className="w-full rounded bg-slate-950 text-cyan-300">
         <path d={path} fill="none" stroke="currentColor" strokeWidth="0.65" />
+        {pointer && <circle cx={pointer.x * 320} cy={pointer.y * 200} r={grabbed ? 5 : 3}
+          fill={grabbed ? "#fcd34d" : "#6ee7b7"} aria-hidden="true" />}
       </svg>
       <label className="block text-sm">Yatay döndürme: {yaw}°
         <input type="range" min={-180} max={180} value={yaw} className="ml-2"
@@ -98,6 +131,16 @@ export default function LocalGlbPreview() {
       <button type="button" className="astral-pill" onClick={() => { setYaw(30); setPitch(20); setZoom(1); }}>
         Görünümü sıfırla
       </button>
+      <button type="button" className="astral-pill" aria-expanded={handControls}
+        onClick={() => { clearGesture(); setHandControls(value => !value); }}>
+        {handControls ? "El kontrolünü kapat" : "Bu modeli el hareketleriyle incele"}
+      </button>
+      {handControls && <>
+        <p>İşaretçi yalnız bu önizlemede görünür. Sıkıştır ve hareket ettir; parmaklarını açınca modeli bırakır.</p>
+        <p aria-live="polite">{grabbed ? "Seçili görünüm tutuluyor." : "Seçili görünüm serbest."}</p>
+        <SceneCameraPreview onGesture={handleGesture} reportPointer onTrackingStop={clearGesture}
+          onZoom={delta => { if (Number.isFinite(delta)) setZoom(value => clamp(value - delta, 0.5, 2.5)); }} />
+      </>}
       <p className="text-xs text-slate-400">
         {part.points.length / 3} / {part.totalTriangles} üçgen çiziliyor. Karmaşık parçalar örneklenir.
       </p>

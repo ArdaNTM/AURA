@@ -120,3 +120,31 @@ test("synthetic detector results drive scene zoom only during an active session"
   await session.submit(frame(), 600);
   assert.deepEqual(commands, [-.18]);
 });
+
+test("the viewer opt-in emits a cursor without selecting until pinch, then releases explicitly", () => {
+  const events = [];
+  const control = createLiveSceneGrab(change => events.push(change), true);
+  control.consume([hand(.4, .14)]);
+  assert.ok(Math.abs(events[0].pointing.x - .47) < 1e-10);
+  assert.equal(events[0].selection, null);
+  for (let i = 0; i < 3; i++) control.consume([hand(.4)]);
+  assert.deepEqual(events[1].selection, { x: .4, y: .5 });
+  control.consume([hand(.43)]);
+  assert.ok(events[2].yaw > 0);
+  control.consume([hand(.43, .14)]);
+  assert.equal(events[3].released, true);
+  assert.equal(events[3].lost, false);
+  control.consume([]);
+  assert.equal(events[4].lost, true);
+  assert.equal(events[4].pointing, null);
+  assert.equal(events[4].yaw, 0);
+});
+
+test("real GLB preview uses only scene-local pointer and memoized projection angles", () => {
+  const source = readFileSync(new URL("../src/components/LocalGlbPreview.tsx", import.meta.url), "utf8");
+  assert.match(source, /<SceneCameraPreview onGesture=\{handleGesture\} reportPointer onTrackingStop=\{clearGesture\}/);
+  assert.match(source, /if \(!activeGrab\.current\) return/);
+  assert.match(source, /pointer\.x \* 320/);
+  assert.match(source, /onZoom=\{delta/);
+  assert.doesNotMatch(source, /screenX|ipcRenderer|sendInput|executeTool/);
+});
