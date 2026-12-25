@@ -59,7 +59,7 @@ import {
 } from "./voice/sessionState";
 
 import VoiceTranscriptReview from "./components/VoiceTranscriptReview";
-import { stageVoiceReview, type ReviewedTranscript, type VoiceCaptureSource, type VoiceHudShortcut } from "./voice/reviewTranscript";
+import { appendReviewedTranscript, stageVoiceReview, type ReviewedTranscript, type VoiceCaptureSource, type VoiceHudShortcut } from "./voice/reviewTranscript";
 import { useSpeechReplay } from "./voice/useSpeechReplay";
 import { useAuraVoice } from "./voice/useAuraVoice";
 import { useContinuousAuraVoice } from "./voice/useContinuousAuraVoice";
@@ -949,8 +949,9 @@ export default function App() {
 
   function insertVoiceReview() {
     if (!voiceReview || blocked) return;
-    const text = voiceReview.text;
-    setCommand(current => current.trim() ? current.trimEnd() + " " + text : text);
+    const updated = appendReviewedTranscript(command, voiceReview.text);
+    if (updated === null) return;
+    setCommand(updated);
     setVoiceReview(null);
     commandInputRef.current?.focus();
   }
@@ -1053,8 +1054,8 @@ export default function App() {
                 onClick={() => replay.play(latestReply.content, replayRate)}>Son yanıtı seslendir</button>}
           {replay.message && <span role={replay.state === "error" ? "alert" : "status"} className="text-xs">{replay.message}</span>}
         </div>}
-        {voiceReview && <VoiceTranscriptReview pending={voiceReview} hasDraft={Boolean(command.trim())} blocked={blocked}
-          onInsert={insertVoiceReview} onDiscard={() => setVoiceReview(null)} onShortcut={applyVoiceHudShortcut} />}
+        {voiceReview && <VoiceTranscriptReview pending={voiceReview} draft={command} blocked={blocked}
+          onEdit={text => setVoiceReview(current => current ? { ...current, text } : null)} onInsert={insertVoiceReview} onDiscard={() => setVoiceReview(null)} onShortcut={applyVoiceHudShortcut} />}
 
         {visibleSessionState === "awaiting_approval" && <div className="astral-chips"><button type="button" className="astral-pill" onClick={() => showDrawer()}>Bağımsız Owner onayı gerekiyor · İncele</button><button type="button" className="astral-pill" onClick={() => { setSessionState("idle"); setTaskId(null); setTaskState("BEKLEMEDE"); }}>Yeni komut (onayı değiştirmez)</button></div>}
         <div className="astral-chips">{quick.map(value => <button type="button" className="astral-pill" key={value} disabled={blocked} onClick={() => { void executeDirective(value); setCommand(""); }}>{value}</button>)}<button type="button" className="astral-pill" onClick={() => showDrawer()}>Sistem ve MCP durumu</button><button type="button" className="astral-pill" onClick={() => showDrawer("evolution")}>Yeni evrim önerileri</button></div>

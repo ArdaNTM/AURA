@@ -29,3 +29,13 @@ export function stageVoiceReview(
   const text = transcript.trim();
   return pending ?? (text ? { text, source } : null);
 }
+
+
+/** Apply explicitly reviewed text without replacing an existing typed draft. */
+export function appendReviewedTranscript(draft: string, transcript: string): string | null {
+  const spoken = transcript.trim();
+  if (!spoken) return null;
+  const separator = draft && !/\s$/u.test(draft) ? " " : "";
+  const updated = draft + separator + spoken;
+  return Array.from(updated).length <= 4000 ? updated : null;
+}
