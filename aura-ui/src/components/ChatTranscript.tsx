@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import type { DirectiveGoal, EditableMeetingDraft, GoalField, MeetingGoal } from "../api/client";
+import type { DirectiveGoal, EditableMeetingDraft, MeetingGoal } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
+import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
 export type ChatTurn = {
   id: string;
@@ -10,13 +11,11 @@ export type ChatTurn = {
   approvalId?: string | null;
   reviewAvailable?: boolean;
   meetingDraft?: string;
+  meetingMinutes?: string;
+  activeGoalId?: string;
   editableMeeting?: EditableMeetingDraft;
   directiveGoals?: (DirectiveGoal & { source: string })[];
   meetingGoals?: (MeetingGoal & { source: string })[];
-};
-
-const FIELD_LABELS: Record<GoalField, string> = {
-  date: "Tarih", time: "Saat", location: "Konum", quantity: "Miktar", recipient: "Alıcı",
 };
 
 function MarkdownContent({ text }: { text: string }): ReactNode {
@@ -31,7 +30,7 @@ function MarkdownContent({ text }: { text: string }): ReactNode {
   });
 }
 
-export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
+export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTurn[]; focusComposer?: () => void }) {
   return (
     <section aria-label="Asistan sohbet geçmişi" className="mt-8 w-full max-w-3xl rounded-xl border border-cyan-950/80 bg-slate-950/70 p-4">
       <h2 className="mb-3 text-[10px] font-bold tracking-widest text-cyan-400">AURA · SOHBET</h2>
@@ -45,52 +44,9 @@ export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
             <div className="text-left text-[13px] leading-6 text-slate-200">
               <MarkdownContent text={turn.content || "Yanıt hazırlanıyor…"} />
             </div>
-            {turn.directiveGoals && (
-              <ol aria-label="Düzenlenebilir istek adımları" className="mt-3 space-y-3">
-                {turn.directiveGoals.map((goal, index) => (
-                  <li key={goal.id}>
-                    <label className="block text-xs text-slate-300">
-                      {index + 1}. {{ calculation: "Hesaplama", draft: "Taslak",
-                        clarification: "Netleştirme", external: "Dış işlem (çalıştırılmadı)",
-                        review: "İncelenecek ifade" }[goal.kind]}
-                      {goal.constraints.length > 0 && (
-                        <span className="ml-2 text-amber-300">{goal.constraints.map(scope => ({
-                          prohibited: "Yapılmasın",
-                          conditional: "Koşullu",
-                          priority: "Sıra belirtildi",
-                          withdrawn: "Geri çekildi",
-                        }[scope])).join(" · ")}</span>
-                      )}
-                      <textarea rows={2} defaultValue={goal.source}
-                        className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
-                    </label>
-                    {goal.calculation && (
-                      <p className="text-xs text-cyan-300">
-                        Core sonucu: {goal.calculation.value}{goal.calculation.unit ? ` ${goal.calculation.unit}` : ""} · AURA Decimal
-                      </p>
-                    )}
-                    {goal.kind === "calculation" && !goal.calculation && !goal.constraints.some(scope =>
-                      scope === "prohibited" || scope === "conditional" || scope === "withdrawn"
-                    ) && <p className="text-xs text-amber-300">Core bu hesabı doğrulamadı.</p>}
-                    {goal.linked_calculation && (
-                      <p className="text-xs text-cyan-300">
-                        Taslağa bağlı süre: {goal.linked_calculation.value} {goal.linked_calculation.unit ?? ""}
-                      </p>
-                    )}
-                    {goal.duration_unresolved && <p className="text-xs text-amber-300">Taslağa bağlanacak süre belirsiz.</p>}
-                    {goal.kind === "draft" && goal.missing.includes("date") && (
-                      <p className="text-xs text-amber-300">Yalnız bu taslak tarih bekliyor.</p>
-                    )}
-                    {goal.values.map(field => (
-                      <p key={field.field} className="text-xs text-slate-400">{FIELD_LABELS[field.field]}: {field.value}</p>
-                    ))}
-                    {goal.missing.length > 0 && (
-                      <p className="text-xs text-amber-300">Eksik: {goal.missing.map(field => FIELD_LABELS[field]).join(", ")}</p>
-                    )}
-                  </li>
-                ))}
-              </ol>
-            )}
+            {turn.meetingMinutes && <ChatCalculationPanel value={turn.meetingMinutes} unit="dakika" />}
+            {turn.directiveGoals && <ChatGoalCards goals={turn.directiveGoals}
+              activeGoalId={turn.activeGoalId} focusComposer={focusComposer} />}
             {Boolean(turn.meetingGoals?.length) && (
               <details className="mt-2 text-xs text-slate-400">
                 <summary>İstekteki adımlar</summary>

@@ -88,6 +88,7 @@ export interface GeneratedPlan {
     reply: string;
     continuation: string | null;
     draft: string | null;
+    minutes: string | null;
     editable: EditableMeetingDraft | null;
     goals: MeetingGoal[];
     sent: false;

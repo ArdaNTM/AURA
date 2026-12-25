@@ -419,7 +419,10 @@ export default function App() {
     setAssistantHistory(chatHistory.filter((turn) =>
       (turn.role === "user" || turn.role === "assistant") && turn.content.trim()
     ).slice(-8).map((turn) => ({ role: turn.role as "user" | "assistant", content: turn.content.slice(0, 4000) })));
-    setChatHistory((current) => [...current, { id: makeId(), role: "user" as const, content: text }].slice(-40));
+    setChatHistory((current) => [
+      ...current.map(turn => turn.activeGoalId ? { ...turn, activeGoalId: undefined } : turn),
+      { id: makeId(), role: "user" as const, content: text },
+    ].slice(-40));
     setError(null);
     setSessionState("processing");
     setSystemState("thinking");
@@ -448,6 +451,7 @@ export default function App() {
           content: meeting.reply,
           source: "AURA Core · yerel toplantı akışı",
           meetingDraft: meeting.draft ?? undefined,
+          meetingMinutes: meeting.minutes ?? undefined,
           editableMeeting: meeting.editable ?? undefined,
           meetingGoals: meeting.goals.map(goal => ({
             ...goal,
@@ -473,6 +477,7 @@ export default function App() {
           content: review.notice ?? review.prompt?.question
             ?? "İsteğini ayrı adımlara böldüm. Hiçbir işlem başlatılmadı.",
           source: "AURA Core · kaynak aralıklı önizleme",
+          activeGoalId: review.prompt?.goal_id,
           directiveGoals: review.goals.map(goal => ({
             ...goal,
             source: source.slice(goal.start, goal.end).join(""),
@@ -979,7 +984,7 @@ export default function App() {
           <button type="button" className="astral-pill" aria-pressed={announcements.enabled}
             disabled={!speechEnabled} onClick={announcements.toggle}>{announcements.enabled ? "Bildirimleri sustur" : "Sesli bildirimleri aç"}</button>
           {announcements.feedback && <p role="status">{announcements.feedback}</p>}
-        </section><ChatTranscript turns={chatHistory} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
+        </section><ChatTranscript turns={chatHistory} focusComposer={() => commandInputRef.current?.focus()} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
         evolution: <><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
         image: <><LocalWindowPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
         documents: <LocalDocumentPreview />,

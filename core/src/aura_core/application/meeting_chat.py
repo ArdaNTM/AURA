@@ -62,6 +62,7 @@ class MeetingTurn(BaseModel):
     reply: str
     continuation: str | None = None
     draft: str | None = None
+    minutes: str | None = None
     goals: list[MeetingGoal] = Field(default_factory=list)
     sent: Literal[False] = False
     editable: MeetingDraftState | None = None
@@ -189,7 +190,7 @@ class MeetingChat:
             self._pending[token] = pending
             return MeetingTurn(
                 reply=f"Toplam {minutes} dakika. Toplantı hangi tarihte?",
-                continuation=token, goals=_goals(pending, token),
+                continuation=token, minutes=pending.minutes, goals=_goals(pending, token),
             )
 
     def _resume(self, text: str, owner: str, token: str, engine) -> MeetingTurn:
@@ -203,7 +204,7 @@ class MeetingChat:
         if meeting_date is None:
             return MeetingTurn(
                 reply="Toplantı tarihini gün.ay.yıl biçiminde yazar mısın? İptal etmek için “iptal” yaz.",
-                continuation=token, goals=_goals(pending, token),
+                continuation=token, minutes=pending.minutes, goals=_goals(pending, token),
             )
         del self._pending[token]
         if not _allowed(engine, owner, token):
