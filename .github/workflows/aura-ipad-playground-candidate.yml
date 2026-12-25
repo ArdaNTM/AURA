@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   source-package:
-    runs-on: macos-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -20,9 +20,9 @@ jobs:
         run: |
           set -euo pipefail
           for source in apps/ipad/AURA.swiftpm/*.swift; do
-            xcrun swiftc -frontend -parse "$source"
+            swiftc -frontend -parse "$source"
           done
-          xcrun swiftc apps/ipad/AURA.swiftpm/PilotReply.swift apps/ipad/tests/PilotReplyTests.swift -o "$RUNNER_TEMP/AURA-PilotReplyTests"
+          swiftc apps/ipad/AURA.swiftpm/PilotReply.swift apps/ipad/tests/PilotReplyTests.swift -o "$RUNNER_TEMP/AURA-PilotReplyTests"
           "$RUNNER_TEMP/AURA-PilotReplyTests"
           python3 apps/ipad/scripts/package_candidate.py "$RUNNER_TEMP/AURA-iPad-candidate.zip"
           python3 apps/ipad/scripts/package_candidate.py "$RUNNER_TEMP/AURA-iPad-repeat.zip"
