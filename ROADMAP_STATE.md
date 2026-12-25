@@ -151,7 +151,7 @@ Bu aşamanın amacı AURA'nın birbirinden bağımsız veya birbirine bağlı is
 
 ### 1.1 Çok parçalı Türkçe istekleri ayırma
 
-- [ ] **AURA-001 — Mevcut Intent ve TaskPlan yolunu sohbetle birleştir.** Hesaplama, taslak hazırlama, netleştirme ve dış işlem taleplerini ayrı hedefler olarak ele al. Mevcut kaynak aralıklı önizlemeyi kullan. Tamamlanma koşulu, kullanıcının aynı mesajındaki hedeflerin kaybolmadan düzenlenebilir biçimde görünmesidir.
+- [x] **AURA-001 — Mevcut Intent ve TaskPlan yolunu sohbetle birleştir.** Hesaplama, taslak hazırlama, netleştirme ve dış işlem taleplerini ayrı hedefler olarak ele al. Mevcut kaynak aralıklı önizlemeyi kullan. Tamamlanma koşulu, kullanıcının aynı mesajındaki hedeflerin kaybolmadan düzenlenebilir biçimde görünmesidir.
 
 - [ ] **AURA-002 — İstek kapsamını koru.** Olumsuz talimatlar, koşullar, öncelik sırası ve geri çekilmiş istekler ayrı tutulmalıdır. Modelin önerisi kullanıcı onayı veya yürütme yetkisi vermemelidir.
 
