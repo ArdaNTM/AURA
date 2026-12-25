@@ -33,11 +33,15 @@ export interface MeetingGoal {
   status: "complete" | "waiting" | "blocked";
 }
 
+export type GoalConstraint = "prohibited" | "conditional" | "priority" | "withdrawn";
+
 export interface DirectiveGoal {
   id: string;
   kind: "calculation" | "draft" | "clarification" | "external" | "review";
   start: number;
   end: number;
+  constraints: GoalConstraint[];
+  follows: string | null;
 }
 
 export interface GeneratedPlan {

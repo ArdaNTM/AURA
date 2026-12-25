@@ -47,6 +47,14 @@ export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
                       {index + 1}. {{ calculation: "Hesaplama", draft: "Taslak",
                         clarification: "Netleştirme", external: "Dış işlem (çalıştırılmadı)",
                         review: "İncelenecek ifade" }[goal.kind]}
+                      {goal.constraints.length > 0 && (
+                        <span className="ml-2 text-amber-300">{goal.constraints.map(scope => ({
+                          prohibited: "Yapılmasın",
+                          conditional: "Koşullu",
+                          priority: "Sıra belirtildi",
+                          withdrawn: "Geri çekildi",
+                        }[scope])).join(" · ")}</span>
+                      )}
                       <textarea rows={2} defaultValue={goal.source}
                         className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
                     </label>

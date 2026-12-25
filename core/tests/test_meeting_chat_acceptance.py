@@ -133,3 +133,33 @@ def test_compound_chat_keeps_unknown_phrase_and_source_order(client):
     assert [text[g["start"]:g["end"]] for g in goals] == [
         "Taslağı hazırla", "bağlamı göz önünde bulundur", "1,5 ve 2,5 saati topla",
     ]
+
+
+def test_scope_is_visible_but_never_turns_into_authority(client):
+    api, app = client
+    text = (
+        "Önce rapor taslağını hazırla; sonra onay verirsem Deniz'e gönder; "
+        "asla dosyaları silme; raporu göndermekten vazgeçtim"
+    )
+    response = api.post("/api/tasks/plan", headers=_HEADERS, json={"directive": text})
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    assert plan["steps"] == []
+    assert plan["review"]["authorization_granted"] is False
+    first, second, third, fourth = plan["review"]["goals"]
+    assert first["constraints"] == ["priority"]
+    assert second["constraints"] == ["conditional", "priority"]
+    assert second["follows"] == first["id"]
+    assert third["constraints"] == ["prohibited"]
+    assert fourth["constraints"] == ["withdrawn"]
+    assert not app.state.permission_engine.audit_records()
+
+
+def test_single_denial_does_not_fall_through_to_model_selection(client, monkeypatch):
+    api, app = client
+    monkeypatch.setenv("AURA_ASSISTANT_AUTO_TOOLS_ENABLED", "1")
+    response = api.post("/api/tasks/plan", headers=_HEADERS, json={"directive": "Dosyayı gönderme"})
+    assert response.status_code == 200, response.text
+    assert response.json()["steps"] == []
+    assert response.json()["review"]["goals"][0]["constraints"] == ["prohibited"]
+    assert not app.state.permission_engine.audit_records()

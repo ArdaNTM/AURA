@@ -20,6 +20,21 @@ _CALCULATE = re.compile(
     r"\b(?:topla\w*|hesapla\w*|çıkar\w*|böl\w*|çarp\w*|dönüştür\w*|çevir\w*)\b"
 )
 _WORDS = re.compile(r"\S")
+ScopeKind = Literal["prohibited", "conditional", "priority", "withdrawn"]
+_WITHDRAWAL = re.compile(r"\b(?:vazgeç(?:tim|tik)?|iptal et(?:tim)?|geri al(?:dım)?|artık istemiyorum)\b")
+_NEGATION = re.compile(
+    r"\b(?:gönderme(?:yin)?|paylaşma(?:yın)?|yollama|silme(?:yin)?|yükleme|indirme|"
+    r"araştırma|yayımlama|hazırlama|oluşturma|hesaplama|toplama|yazma|ekleme|çıkarma|"
+    r"satın alma|yapma|istemiyorum)(?=\s*[.!?]*\s*$)|\b(?:asla|sakın)\b"
+)
+_CONDITION = re.compile(
+    r"\b(?:eğer|(?:verir|ister|yetkilendirir|belirtir)(?:sem|sen|se|sek)|"
+    r"(?:olur|var|yok|gelir|yeterli)(?:sa|se)|(?:izin|onay)\s+(?:varsa|gelince))\b"
+)
+_PRIORITY = re.compile(r"\b(?:ilk önce|önce|öncelikle|ilk olarak|en son|son olarak)\b")
+_ORDER_CONNECTOR = re.compile(r"\b(?:ardından|sonra)\b", re.IGNORECASE)
+_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"|“[^”]*”')
+
 
 
 class DirectiveGoal(BaseModel):
@@ -27,6 +42,8 @@ class DirectiveGoal(BaseModel):
     kind: GoalKind
     start: int
     end: int
+    constraints: list[ScopeKind]
+    follows: str | None = None
 
 
 class DirectiveReview(BaseModel):
@@ -45,6 +62,18 @@ def _kind(raw: str) -> GoalKind:
     if _CALCULATE.search(text) and any(ch.isdecimal() for ch in text):
         return "calculation"
     return "review"
+
+
+def _constraints(raw: str) -> list[ScopeKind]:
+    text = _QUOTED.sub(" ", raw).lower().replace("i\u0307", "i")
+    constraints: list[ScopeKind] = []
+    for pattern, kind in (
+        (_WITHDRAWAL, "withdrawn"), (_NEGATION, "prohibited"),
+        (_CONDITION, "conditional"), (_PRIORITY, "priority"),
+    ):
+        if pattern.search(text):
+            constraints.append(kind)
+    return constraints
 
 
 def _segments(text: str) -> list[tuple[int, int]]:
@@ -92,14 +121,32 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
                 spans.pop()
                 start = previous_start
         spans.append((start, end, kind))
-    if sum(kind != "review" for _, _, kind in spans) < 2:
+    prepared = [(start, end, kind, _constraints(text[start:end])) for start, end, kind in spans]
+    if sum(kind != "review" for _, _, kind, _ in prepared) < 2 and not any(
+        scope in {"prohibited", "withdrawn"} or (kind != "review" and scope == "conditional")
+        for _, _, kind, constraints in prepared for scope in constraints
+    ):
         return None
-    goals = [DirectiveGoal(id=f"goal-{index:02d}", kind=kind, start=start, end=end)
-             for index, (start, end, kind) in enumerate(spans, 1)]
-    if len(goals) > 40:
+    if len(prepared) > 40:
         # Keep the entire request visible rather than silently dropping goals.
-        return DirectiveReview(goals=[DirectiveGoal(id="goal-01", kind="review", start=0, end=len(text))])
-    steps = tuple(GoalStep(g.id, g.kind, priority=0) for g in goals)
+        return DirectiveReview(goals=[DirectiveGoal(
+            id="goal-01", kind="review", start=0, end=len(text), constraints=_constraints(text),
+        )])
+
+    goals: list[DirectiveGoal] = []
+    for index, (start, end, kind, constraints) in enumerate(prepared, 1):
+        previous = goals[-1] if goals else None
+        follows = (previous.id if previous is not None
+                   and _ORDER_CONNECTOR.search(text[previous.end:start]) else None)
+        if follows and "priority" not in constraints:
+            constraints.append("priority")
+        goals.append(DirectiveGoal(
+            id=f"goal-{index:02d}", kind=kind, start=start, end=end,
+            constraints=constraints, follows=follows,
+        ))
+    steps = tuple(GoalStep(g.id, g.kind, dependencies=(g.follows,) if g.follows else ()) for g in goals)
     projection = plan_goal_steps(steps, principal_id="chat", goal_id="intent-review")
-    by_id = {goal.id: goal for goal in goals}
-    return DirectiveReview(goals=[by_id[step_id] for step_id in projection.ordered_step_ids])
+    # Dependencies are planning data only; the display remains in exact source order.
+    if len(projection.ordered_step_ids) != len(goals):
+        raise RuntimeError("Compound preview lost a goal")
+    return DirectiveReview(goals=goals)
