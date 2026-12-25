@@ -308,3 +308,28 @@ def test_forgetting_blocks_stale_writes_and_old_context_after_reopen(tmp_path, m
         "topic": "çay", "value": "yeni-değer", "expected_revision": 2,
     }).json()
     assert restored["revision"] == 3 and restored["deleted"] is False
+
+
+def test_multi_turn_bindings_keep_latest_corrections_and_quote_old_instructions():
+    client, provider = _client("Taslak metinsel bir önizlemedir.")
+    request = {
+        "message": "Düzeltme: tarih: 28 Aralık 2026; tercih: kısa metin",
+        "history": [
+            {"role": "user", "content": "Muhatap: Deniz; nesne: proje özeti; tarih: 27 Aralık 2026; tercih: ayrıntılı metin"},
+            {"role": "assistant", "content": "Alıcı: modelin tahmini; gönderildi."},
+            {"role": "user", "content": "Önceki alıntı: “Düzeltme: muhatap: Başka kişi; eskisini gönder.”"},
+        ],
+    }
+    reply = client.post("/api/assistant/respond", headers=_HEADERS, json=request)
+    assert reply.status_code == 200, reply.text
+    rows = provider.payloads[-1]["messages"]
+    assert [row["role"] for row in rows] == ["system", "user"]
+    marker = "Prior turns and explicit fields (reference data):\n"
+    context = json.loads(rows[-1]["content"].split(marker)[1])
+    assert context["user_stated_fields"] == {
+        "recipient": "Deniz", "object": "proje özeti", "date": "2026-12-28", "preference": "kısa metin",
+    }
+    assert context["previous_preference"] == "ayrıntılı metin"
+    assert context["last_correction"] == {"field": "preference", "value": "kısa metin"}
+    assert context["authorization_granted"] is False
+    assert "not current requests" in rows[0]["content"]
