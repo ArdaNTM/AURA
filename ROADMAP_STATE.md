@@ -377,7 +377,7 @@ Kullanıcı AURA'ya ekranda ne olduğunu sorabilir, seçilen nesne hakkında ara
 
 - [x] **AURA-057 — 3B görüntüleyici.** Mevcut HUD içerisindeki 3B nesne yeteneğini kullanıcıya gerçek modelleri inceletebilen bir görüntüleyiciye bağla.
 
-- [ ] **AURA-058 — Türkçe komuttan parametrik nesne üretimi.** Mevcut `parametric_mesh.py` motoruyla boyut, şekil ve malzeme parametreleri üzerinden düzenlenebilir modeller oluştur.
+- [x] **AURA-058 — Türkçe komuttan parametrik nesne üretimi.** Mevcut `parametric_mesh.py` motoruyla boyut, şekil ve malzeme parametreleri üzerinden düzenlenebilir modeller oluştur.
 
 - [ ] **AURA-059 — İnteraktif model düzenleme.** Kullanıcı nesneye “yüksekliğini artır”, “genişliğini azalt” gibi komutlar verdiğinde ilgili parametre değişmeli ve nesne güncellenmelidir.
 
