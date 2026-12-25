@@ -279,7 +279,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 ### 3.3 Native iPhone uygulaması
 
-- [ ] **AURA-033 — SwiftUI iPhone görünümü.** Mevcut mobil kaynak kodunu yeniden kullanarak küçük ekran, klavye ve tek elle kullanım düzeni geliştir.
+- [x] **AURA-033 — SwiftUI iPhone görünümü.** Mevcut mobil kaynak kodunu yeniden kullanarak küçük ekran, klavye ve tek elle kullanım düzeni geliştir.
 
 - [ ] **AURA-034 — Ortak cihaz sözleşmesi.** iPhone ve iPad aynı API sözleşmesini kullanmalı ancak ayrı cihaz oturumlarına sahip olmalıdır.
 
