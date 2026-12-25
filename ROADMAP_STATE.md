@@ -415,7 +415,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 - [x] **AURA-067 — Uzun süreli görev yönetimi.** Mevcut görev planlama, hedef yönetimi ve koordinasyon bileşenleri çok aşamalı görevlerin ilerlemesini, duraklatılmasını ve güvenli devamını sağlamalıdır.
 
-- [ ] **AURA-068 — Uzman sağlayıcılar ve ajanlar.** Mevcut ajan yönetimi ve çalışma koordinasyonu araştırma, yazılım geliştirme, veri analizi ve diğer desteklenen yeteneklere ürün düzeyinde bağlanmalıdır.
+- [x] **AURA-068 — Uzman sağlayıcılar ve ajanlar.** Mevcut ajan yönetimi ve çalışma koordinasyonu araştırma, yazılım geliştirme, veri analizi ve diğer desteklenen yeteneklere ürün düzeyinde bağlanmalıdır.
 
 - [ ] **AURA-069 — Güvenli yazılım geliştirme.** İzole geliştirme, mimari analiz, hata düzeltme ve dokümantasyon yetenekleri ortak kullanıcı akışında çalışmalıdır. GitHub yazma, PR açma veya birleştirme ancak mevcut yetki koşullarıyla gerçekleştirilebilir.
 
