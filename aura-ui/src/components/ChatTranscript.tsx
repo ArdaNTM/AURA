@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { ChatDocumentResult } from "../documents/chatDocumentAnalysis";
 import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, EditableResearchReport, MeetingGoal, ResearchComparison, ResearchSource, UnsentCorrespondence } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
 import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
@@ -8,6 +9,8 @@ export type ChatTurn = {
   role: "user" | "assistant" | "tool";
   content: string;
   source?: string;
+  localDocument?: ChatDocumentResult;
+  localOnly?: boolean;
   evidence?: ChatEvidence;
   researchSources?: ResearchSource[];
   researchComparison?: ResearchComparison;
@@ -98,6 +101,19 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
                 <textarea rows={7} defaultValue={turn.meetingDraft}
                   className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
               </label>
+            )}
+            {turn.localDocument && (
+              <section aria-label="Yerel belge kaynakları" className="mt-2 text-xs">
+                <p>{turn.localDocument.name} · Cihazda işlendi</p>
+                {turn.localDocument.limited && <p>Sonuçlar okunan bölüm ve en fazla beş alıntıyla sınırlı.</p>}
+                <ol className="mt-1 list-decimal space-y-2 pl-4">
+                  {turn.localDocument.findings.map((item, index) => (
+                    <li key={item.citation + index}><strong>{item.citation}</strong>
+                      <blockquote className="whitespace-pre-wrap break-words">{item.excerpt}</blockquote>
+                    </li>
+                  ))}
+                </ol>
+              </section>
             )}
             {turn.editableResearchReport && (
               <label className="mt-3 block text-xs text-slate-300">

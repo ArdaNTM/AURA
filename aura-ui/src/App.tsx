@@ -9,6 +9,8 @@ import { isCreativeModel } from "./components/creativeScenes";
 import CapabilityWorkbench from "./components/CapabilityWorkbench";
 import CapabilityAndToolCenter from "./components/CapabilityAndToolCenter";
 import ChatTranscript, { type ChatTurn } from "./components/ChatTranscript";
+import ChatDocumentPicker from "./components/ChatDocumentPicker";
+import type { ChatDocumentResult } from "./documents/chatDocumentAnalysis";
 import EvolutionReviewPanel from "./components/EvolutionReviewPanel";
 import SemanticIntentReview from "./components/SemanticIntentReview";
 import { parseLocalPanelIntent } from "./components/localPanelIntent";
@@ -221,6 +223,17 @@ export default function App() {
   const reviewRef = useRef<{ token: string; directive: string } | null>(null);
   const meetingRef = useRef<{ token: string; directive: string } | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
+  function showDocumentFindings(result: ChatDocumentResult) {
+    setChatHistory(current => [...current, {
+      id: makeId(), role: "assistant" as const,
+      content: result.findings.length
+        ? `“${result.query}” için ${result.findings.length} kaynak konumu bulundu.`
+        : `“${result.query}” aranan belge bölümünde bulunamadı.`,
+      source: "Yerel belge incelemesi",
+      localDocument: result,
+      localOnly: true,
+    }].slice(-40));
+  }
   const [assistantHistory, setAssistantHistory] = useState<Array<{role: "user" | "assistant"; content: string}>>([]);
   const activeReplyId = useRef<string | null>(null);
   const handleAssistantDelta = useCallback((delta: string) => {
@@ -428,7 +441,7 @@ export default function App() {
     setLocalSceneStatus("");
     setHologramTarget("");
     setAssistantHistory(chatHistory.filter((turn) =>
-      (turn.role === "user" || turn.role === "assistant") && turn.content.trim()
+      !turn.localOnly && (turn.role === "user" || turn.role === "assistant") && turn.content.trim()
     ).slice(-8).map((turn) => ({ role: turn.role as "user" | "assistant", content: turn.content.slice(0, 4000) })));
     setChatHistory((current) => [
       ...current.map(turn => turn.activeGoalId ? { ...turn, activeGoalId: undefined } : turn),
@@ -1016,6 +1029,7 @@ export default function App() {
           <button type="button" className="astral-pill" aria-pressed={continuousVoice.active} disabled={blocked || fullDuplex.active || micCapturing || replay.active} onClick={() => continuousVoice.active ? continuousVoice.stop() : void continuousVoice.start()}>{continuousVoice.active ? "Dinlemeyi kapat" : "Sürekli dinle"}</button>
           <button type="submit" className="astral-pill astral-send" disabled={blocked || !command.trim()}>İlet</button>
         </form>
+        <button type="button" className="astral-pill" onClick={() => showDrawer("voice")}>Belge incele</button>
         {voice.state !== "idle" && voice.state !== "unavailable" && <div role={voice.state === "error" ? "alert" : "status"} className="astral-status">{voice.message}</div>}
         <div className="astral-status">{sessionStateLabel(visibleSessionState)} · {eventsConnected ? "GÜVENLİ OLAY BAĞLANTISI" : taskState}{continuousVoice.active ? " · " + continuousVoice.message : ""}</div>
       </footer>
@@ -1051,7 +1065,7 @@ export default function App() {
           <button type="button" className="astral-pill" aria-pressed={announcements.enabled}
             disabled={!speechEnabled} onClick={announcements.toggle}>{announcements.enabled ? "Bildirimleri sustur" : "Sesli bildirimleri aç"}</button>
           {announcements.feedback && <p role="status">{announcements.feedback}</p>}
-        </section><ChatTranscript turns={chatHistory} focusComposer={() => commandInputRef.current?.focus()} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
+        </section><ChatDocumentPicker onResult={showDocumentFindings} /><ChatTranscript turns={chatHistory} focusComposer={() => commandInputRef.current?.focus()} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
         evolution: <><OwnerPreferencePanel /><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
         image: <><LocalWindowPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
         documents: <LocalDocumentPreview />,
