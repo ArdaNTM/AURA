@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:26:52.049927+00:00",
-  "git_commit": "e48512cacff5d9a347dccd4a1270f3e0a54e4dec",
+  "generated_at": "2026-12-25T07:30:04.584595+00:00",
+  "git_commit": "86e8f71c00211a2420cf017a1d6009bd1fe8f754",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:4d1cecff7aa35278d97aae1d944b076ed43af3fc4006aea027966687ae0361a9",
-  "file_count": 667,
+  "release_digest": "sha256:7acbdcfc51978305cd867baecbaa1fc837e6ee391f3c0fbeb613f81657044efb",
+  "file_count": 670,
   "files": [
     {
       "path": ".gitattributes",
@@ -130,7 +130,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "6eb3208d6e320d4901c50fe704d9c3e5b24f334232baacae551263ed4a681d5b"
+      "sha256": "64eb0ac6ab871402f1b87588c4147c98d3ec6aadccdc966b3a06487d238c398f"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -238,7 +238,7 @@
     },
     {
       "path": "aura-ui/src/components/ChatResearchExport.tsx",
-      "sha256": "d1cdddc4fe8e2069570007878d2868fc8c908853728a3e646fb7857fa9b21b1b"
+      "sha256": "0b94fb9989682dd9920d2ab911158f89a953e12c0b8448f08e2944d8ea441fb6"
     },
     {
       "path": "aura-ui/src/components/ChatTranscript.tsx",
@@ -285,6 +285,10 @@
       "sha256": "fcf0bbf8aa32cd6f8857779ad6206300c7828944b786041e7b69207f220b76fb"
     },
     {
+      "path": "aura-ui/src/components/KnowledgeSaveButton.tsx",
+      "sha256": "be9e090d8c77291a59fee5eef6149463bd2a1e0b72fe46ddfedc7cba2ab07a1b"
+    },
+    {
       "path": "aura-ui/src/components/LocalCalendarDraftEditor.tsx",
       "sha256": "9e77700f10d6397be4237091304e72487b0a5157de0c81626d624099faa89651"
     },
@@ -294,7 +298,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalDocumentPreview.tsx",
-      "sha256": "783fddf6371b179d407b6a6f485764f25562052f86cb35d2ab45f6b61a6f88e9"
+      "sha256": "f160b077f52afb1a11bdea73b13ba92bfcc7e581246c5ae21fcd11e4e38ddbf7"
     },
     {
       "path": "aura-ui/src/components/LocalGlbPreview.tsx",
@@ -367,6 +371,10 @@
     {
       "path": "aura-ui/src/components/ParametricObjectPreview.tsx",
       "sha256": "136d3012b4cbce58531976df874265e7e092445d202ff7495a2c755f01fbc139"
+    },
+    {
+      "path": "aura-ui/src/components/PersonalKnowledgeHub.tsx",
+      "sha256": "0d8f9cc1a5d74332845192c12baf0d6ab21fe56061edcf6d024c726193b48d6e"
     },
     {
       "path": "aura-ui/src/components/PrototypeEngineeringReport.tsx",
@@ -990,7 +998,7 @@
     },
     {
       "path": "core/src/aura_core/application/composition.py",
-      "sha256": "a0dcc9a788453a9213fbaa487ebcbbaae97d1472b2efa9e3ba5cd38a832c52e3"
+      "sha256": "f8231c239a53dc87a409be5a6c8371407f018adeb37ce0ea5fd6d24150b37ab9"
     },
     {
       "path": "core/src/aura_core/application/connected_home_api.py",
@@ -1223,6 +1231,10 @@
     {
       "path": "core/src/aura_core/application/persona_policy.py",
       "sha256": "5606546d3c646a84006d70ec8c12f882016e588b54b5f6faf3194595a27f066a"
+    },
+    {
+      "path": "core/src/aura_core/application/personal_hub_api.py",
+      "sha256": "bfc04264f5ec7b618cc46b49042807dcd676633aa424dfd7a8ba847966501ed9"
     },
     {
       "path": "core/src/aura_core/application/physics_simulation.py",
@@ -1958,7 +1970,7 @@
     },
     {
       "path": "core/src/aura_core/memory/episodic_mcp.py",
-      "sha256": "ad4a4184b8dca1ca31a0e4a3b3a89efce8de1df9e8f2d9ee0608567b1e2907bc"
+      "sha256": "0799a0775938a2f7c00b57db5da1e9caed12979342ff0979f4a76071917329b4"
     },
     {
       "path": "core/src/aura_core/memory/governed_access.py",

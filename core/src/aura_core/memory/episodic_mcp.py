@@ -6,7 +6,9 @@ Recalled text is *untrusted data*, not an instruction or a source of tool grants
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+import re
+from datetime import UTC, datetime
+from typing import Any, Callable
 
 from aura_core.application.episodic_memory import EpisodicMemoryStore
 from aura_core.kernel.capabilities import (
@@ -23,19 +25,24 @@ CAPABILITIES = {
     "forget": "aura.memory.episodic.delete",
 }
 KINDS = ["preference", "fact", "episode", "goal", "lesson", "reasoning"]
+HUB_CATEGORIES = ("personal", "research", "document")
+TASK_HISTORY_CAPABILITY = "aura.memory.task-history.read"
+_TASK_KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z", re.ASCII)
 
 
 class ScopedEpisodicMemoryMCP:
     provider_id = "aura.scoped-episodic-memory"
     requires_approval = False  # The high-risk delete tool independently requires it.
 
-    def __init__(self, store: EpisodicMemoryStore) -> None:
+    def __init__(self, store: EpisodicMemoryStore, *,
+                 task_memory: Callable[[], Any] | None = None) -> None:
         if not isinstance(store, EpisodicMemoryStore):
             raise TypeError("Existing durable EpisodicMemoryStore is required")
         self.store = store
+        self._task_memory = task_memory
 
     async def list_tools(self) -> tuple[MCPTool, ...]:
-        return (
+        tools = (
             MCPTool(
                 "remember", "Persist bounded user-provided data scoped to current principal",
                 {
@@ -43,6 +50,7 @@ class ScopedEpisodicMemoryMCP:
                     "properties": {
                         "kind": {"type": "string", "enum": KINDS},
                         "content": {"type": "string", "minLength": 1, "maxLength": 8000},
+                        "hub_category": {"type": "string", "enum": list(HUB_CATEGORIES)},
                     },
                     "required": ["kind", "content"],
                     "additionalProperties": False,
@@ -55,6 +63,7 @@ class ScopedEpisodicMemoryMCP:
                     "properties": {
                         "query": {"type": "string", "maxLength": 200},
                         "limit": {"type": "integer"},
+                        "hub_category": {"type": "string", "enum": list(HUB_CATEGORIES)},
                     },
                     "additionalProperties": False,
                 },
@@ -72,9 +81,15 @@ class ScopedEpisodicMemoryMCP:
             ),
         )
 
+        if self._task_memory is None:
+            return tools
+        return (*tools, MCPTool("task_history", "Read bounded task lifecycle memory for the current principal",
+                               {"type": "object", "properties": {"task_id": {"type": "string", "maxLength": 128}},
+                                "required": ["task_id"], "additionalProperties": False}))
+
     async def call_tool(self, name: str, arguments: Any = None) -> dict[str, Any]:
         grant = current_dispatch()
-        expected = CAPABILITIES.get(name)
+        expected = TASK_HISTORY_CAPABILITY if name == "task_history" and self._task_memory is not None else CAPABILITIES.get(name)
         if (
             grant is None
             or expected is None
@@ -98,23 +113,46 @@ class ScopedEpisodicMemoryMCP:
         _validate_json_schema(args, tools[name])
         principal_id = grant.principal_id
 
+        if name == "task_history":
+            if not _TASK_KEY.fullmatch(args["task_id"]):
+                raise ValueError("Invalid task reference")
+            coordinator = self._task_memory()
+            from aura_core.application.task_memory import TaskMemoryCoordinator
+            if not isinstance(coordinator, TaskMemoryCoordinator):
+                raise RuntimeError("Local task memory is unavailable")
+            records = await asyncio.to_thread(coordinator.store.recall,
+                principal_id=principal_id, task_id=args["task_id"], limit=20)
+            if any(row.principal_id != principal_id or row.task_id != args["task_id"] for row in records):
+                raise RuntimeError("Task history scope check failed")
+            return {"task_id": args["task_id"], "records": [
+                {"content": row.content[:800], "created_at": datetime.fromtimestamp(row.created_at, UTC).isoformat(), "untrusted": True}
+                for row in records if row.source == "task_lifecycle"
+            ]}
+
         if name == "remember":
             record = await asyncio.to_thread(
                 self.store.remember,
                 principal_id=principal_id, kind=args["kind"], content=args["content"],
+                tags=("hub:" + args["hub_category"],) if "hub_category" in args else (),
             )
             return {**record.to_dict(), "untrusted": True}
         if name == "recall":
+            category = args.get("hub_category")
+            limit = max(1, min(args.get("limit", 20), 100))
             records = await asyncio.to_thread(
                 self.store.recall,
                 principal_id=principal_id,
                 query=args.get("query", ""),
-                limit=args.get("limit", 20),
+                kind="fact" if category == "personal" else "episode" if category is not None else None,
+                limit=100 if category is not None else limit,
             )
+            # Fixed bounded window through the existing owner-scoped store; no
+            # second database or unscoped SQL query for the knowledge view.
+            hits = [record for record in records if category is None or ("hub:" + category) in record.tags]
             return {"records": [
                 {**record.to_dict(), "untrusted": True}
-                for record in records
-            ]}
+                for record in hits[:limit]
+            ], **({"bounded": len(records) == 100 or len(hits) > limit} if category is not None else {})}
         deleted = await asyncio.to_thread(
             self.store.forget, principal_id=principal_id,
             memory_id=args["memory_id"],
@@ -134,10 +172,13 @@ def register_scoped_memory(kernel: Any, provider: ScopedEpisodicMemoryMCP) -> No
         kernel.capability_registry is None
     ):
         raise RuntimeError("AURA Kernel must be bootstrapped first")
+    registered = dict(CAPABILITIES)
+    if provider._task_memory is not None:
+        registered["task_history"] = TASK_HISTORY_CAPABILITY
     service = ServiceDefinition(
         name="scoped_episodic_memory_mcp", version="1.0.0", provider="aura",
         category=ServiceCategory.MCP,
-        capabilities=frozenset(CAPABILITIES.values()),
+        capabilities=frozenset(registered.values()),
         tags=frozenset({"memory", "sqlite", "mcp", "gateway-scoped"}),
     )
     kernel.service_registry.register(service, provider)
@@ -147,7 +188,7 @@ def register_scoped_memory(kernel: Any, provider: ScopedEpisodicMemoryMCP) -> No
         version="1.0.0", service_id=service.service_id,
         description="Durable memory, fully governed by existing MCP Gateway",
     ), provider)
-    for name, capability_id in CAPABILITIES.items():
+    for name, capability_id in registered.items():
         kernel.capability_registry.register(CapabilityDefinition(
             capability_id=capability_id,
             name=f"Scoped memory {name}",
@@ -156,6 +197,6 @@ def register_scoped_memory(kernel: Any, provider: ScopedEpisodicMemoryMCP) -> No
             provider_id=provider.provider_id, provider_type=ProviderType.MCP,
             category=CapabilityCategory.MEMORY,
             tool_name=name,
-            risk_level="high" if name == "forget" else "low",
+            risk_level="high" if name == "forget" else "medium" if name == "task_history" else "low",
             required_permissions=frozenset({capability_id}),
         ))
