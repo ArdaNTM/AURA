@@ -329,7 +329,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-044 — Bilgisayardan bağımsız erişim.** Windows kapalıyken mobil istemciler sunucudaki desteklenen sohbet ve görev yeteneklerine erişebilmelidir. Bilgisayara özel donanım işlemlerinde cihaz çevrimdışıysa açık durum gösterilmelidir.
 
-- [ ] **AURA-045 — Kaynak ve gecikme yönetimi.** Mevcut model tutma, bağlam bütçesi, toplam süre sınırı ve akış mekanizmasını birleştir. Hız uğruna doğruluk, güvenlik veya eksiksizlikten ödün verilmemelidir.
+- [x] **AURA-045 — Kaynak ve gecikme yönetimi.** Mevcut model tutma, bağlam bütçesi, toplam süre sınırı ve akış mekanizmasını birleştir. Hız uğruna doğruluk, güvenlik veya eksiksizlikten ödün verilmemelidir.
 
 ### 4.2 Ekranı görme ve anlama
 
