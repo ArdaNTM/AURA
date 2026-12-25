@@ -1,7 +1,21 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { once } from "node:events";
-import { createServer as createViteServer } from "vite";
+import { createServer as createViteServer, preview } from "vite";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+if (!process.argv.includes("--mode")) {
+  const { spawnSync } = await import("node:child_process");
+  for (const mode of ["development", "candidate"]) {
+    const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--mode", mode], { stdio: "inherit" });
+    if (run.error) throw run.error;
+    if (run.status !== 0) process.exit(run.status || 1);
+  }
+  process.exit(0);
+}
 
 const token = "test-only-AURA-bearer-" + "Q".repeat(48);
 let upstreamAuthorized = 0;
@@ -28,11 +42,24 @@ Object.assign(process.env, {
   AURA_CORE_PORT: String(corePort),
   AURA_UI_PORT: String(uiPort),
 });
+const candidate = process.argv.includes("candidate");
+const output = candidate ? await mkdtemp(path.join(tmpdir(), "aura-preview-")) : null;
 let vite;
 try {
-  vite = await createViteServer({ configFile: "./vite.config.ts" });
-  await vite.listen();
+  if (output) {
+    await writeFile(path.join(output, "index.html"), "AURA candidate");
+    vite = await preview({ configFile: "./vite.config.ts", build: { outDir: output } });
+  } else {
+    vite = await createViteServer({ configFile: "./vite.config.ts" });
+    await vite.listen();
+  }
   const base = `http://127.0.0.1:${uiPort}`;
+  if (output) {
+    const html = await fetch(base + "/");
+    assert.equal(await html.text(), "AURA candidate");
+  }
+  const crossSite = await fetch(base + "/api/tasks", { headers: { "sec-fetch-site": "cross-site" } });
+  assert.equal(crossSite.status, 403, "Reject cross-site requests to the governed proxy");
   const good = await fetch(base + "/api/speech/transcribe", {
     method: "POST",
     headers: { origin: base, "content-type": "application/json" },
@@ -63,8 +90,16 @@ try {
   });
   assert.equal(badHost, 403, "Reject DNS-rebinding host");
   assert.equal(upstreamAuthorized, 2, "Only the two approved requests reach Core");
-  console.log("PASS: AURA authenticated loopback proxy");
+  console.log(`PASS: AURA authenticated loopback proxy (${candidate ? "built candidate" : "development"})`);
 } finally {
-  if (vite) await vite.close();
+  if (output) {
+    if (vite) {
+      vite.httpServer.closeAllConnections();
+      await new Promise(resolve => vite.httpServer.close(resolve));
+    }
+    await rm(output, { recursive: true, force: true });
+  } else if (vite) {
+    await vite.close();
+  }
   await new Promise((resolve) => backend.close(resolve));
 }

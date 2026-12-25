@@ -142,6 +142,8 @@ def files_to_hash() -> list[Path]:
         ROOT / "aura-ui" / "public" / "aura-recovery.css",
         ROOT / "aura-ui" / "tests" / "recovery-shell.test.mjs",
         ROOT / "aura-ui" / "electron-main.cjs",
+        ROOT / "aura-ui" / "scripts" / "windows-candidate.mjs",
+        ROOT / "aura-ui" / "tests" / "aura-proxy.test.mjs",
         ROOT / "aura-ui" / "electron-preload.cjs",
         # Offline chat acceptance and the exact standalone Decimal build inputs.
         ROOT / "core" / "hatch_build.py",

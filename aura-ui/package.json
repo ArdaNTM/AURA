@@ -10,6 +10,7 @@
         "desktop": "concurrently \"vite\" \"wait-on http://localhost:5173 && electron .\"",
         "build": "tsc -b && vite build",
         "preview": "vite preview",
+        "desktop:candidate": "node scripts/windows-candidate.mjs",
         "desktop:local": "npm run build && cross-env AURA_DESKTOP_MODE=production electron ."
     },
     "dependencies": {

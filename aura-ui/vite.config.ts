@@ -57,6 +57,24 @@ export default defineConfig(({ mode }) => {
     "/metrics": governedProxy(),
   };
 
+  function installLoopbackGuard(server: import("vite").ViteDevServer | import("vite").PreviewServer) {
+    server.middlewares.use((req, res, next) => {
+      // Do not let another local website or DNS rebinding use the
+      // privileged proxy. Header checks never replace Core auth.
+      const host = req.headers.host;
+      const origin = req.headers.origin;
+      const fetchSite = req.headers["sec-fetch-site"];
+      if (host !== `127.0.0.1:${uiPort}` ||
+          (origin && origin !== allowedOrigin) ||
+          fetchSite === "cross-site") {
+        res.statusCode = 403;
+        res.end("AURA local application origin required");
+        return;
+      }
+      next();
+    });
+  }
+
   return {
     plugins: [
       react(),
@@ -64,23 +82,8 @@ export default defineConfig(({ mode }) => {
       auraLocalHandRuntime(uiPort, process.env.AURA_HAND_WORKER_ASSET_DIR),
       {
         name: "aura-loopback-api-guard",
-        configureServer(server: import("vite").ViteDevServer) {
-          server.middlewares.use((req, res, next) => {
-            // Do not let another local website or DNS rebinding use the
-            // privileged proxy. Header checks never replace Core auth.
-            const host = req.headers.host;
-            const origin = req.headers.origin;
-            const fetchSite = req.headers["sec-fetch-site"];
-            if (host !== `127.0.0.1:${uiPort}` ||
-                (origin && origin !== allowedOrigin) ||
-                fetchSite === "cross-site") {
-              res.statusCode = 403;
-              res.end("AURA local application origin required");
-              return;
-            }
-            next();
-          });
-        },
+        configureServer: installLoopbackGuard,
+        configurePreviewServer: installLoopbackGuard,
       },
     ],
     build: {
