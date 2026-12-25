@@ -343,7 +343,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-050 — Canlı kamera deneyimi.** Kullanıcı kamerayı açmalı, görüntüyü görmeli ve analizi başlatabilmelidir. Kameranın ne zaman aktif olduğu görünür olmalı ve kayıt varsayılan olarak kapalı kalmalıdır.
 
-- [ ] **AURA-051 — Görsel HUD.** Ana arayüz kapalıyken istenen nesne, bilgi ve analiz sonucu şeffaf HUD üzerinde gösterilmelidir. Vurgu kutuları gerçek algılama verilerine dayanmalıdır.
+- [x] **AURA-051 — Görsel HUD.** Ana arayüz kapalıyken istenen nesne, bilgi ve analiz sonucu şeffaf HUD üzerinde gösterilmelidir. Vurgu kutuları gerçek algılama verilerine dayanmalıdır.
 
 ### 4.3 Bilgisayar işlemleri
 
