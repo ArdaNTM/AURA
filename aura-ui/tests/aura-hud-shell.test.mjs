@@ -53,7 +53,8 @@ assert.match(hud, /showLocalPreview === "prototype" && <div className="hud-measu
 const prototypePreview = readFileSync(new URL("../src/components/ParametricObjectPreview.tsx", import.meta.url), "utf8");
 assert.match(prototypePreview, /previewParametricObject\(value,/);
 assert.match(prototypePreview, /physically_validated !== false/);
-assert.doesNotMatch(prototypePreview, /createObjectURL|navigator\.mediaDevices|localStorage|fetch\(/);
+assert.doesNotMatch(prototypePreview, /navigator\.mediaDevices|localStorage|fetch\(/);
+assert.match(prototypePreview, /onClick=\{saveModel\}/);
 assert.match(hud, /!scene\?\.interactive \|\| !scene\.primary\) setShowLocalPreview\(null\)/);
 const measured = readFileSync(new URL("../src/components/LocalWindowPreview.tsx", import.meta.url), "utf8");
 assert.match(measured, /include_regions: true/);

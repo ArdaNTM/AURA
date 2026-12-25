@@ -144,3 +144,5 @@ Sağlayıcının işlem sonucunu bildirmesi ile dış etkisinin doğrulanması a
 HUD'daki **Kendi 3B modelini aç (.glb)**, kullanıcının seçtiği gömülü geometrili GLB'yi yerelde açar. Asıl model geometrisi tel kafes olarak, birleşik sahne ya da tek parça halinde döndürülebilir ve yakınlaştırılabilir. Bu görüntü temsilî hologramdan ayrıdır; dış kaynaklar, dokular veya animasyonlar çalıştırılmaz. HUD tıklama geçişine döndüğünde model önizlemesi kapanır.
 
 HUD'da **Türkçe komutla 3B model oluştur** seçeneği, örneğin `kutu genişlik 30 mm, derinlik 2 cm, yükseklik 15 mm, malzeme ahşap oluştur` komutuyla kapalı bir geometri üretir. Kutu ve katı silindir desteklenir. Ölçüler önizlemede düzenlenebilir. Malzeme yalnız rengi temsil eder; yapısal değerlendirme, üretim onayı veya cihaz işlemi yapılmaz.
+
+Geçerli prototip yalnız **Bu modeli yerel GLB olarak indir** düğmesiyle dışa aktarılır. [glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) dosyası metre ölçeğinde, tek dosyalı ve dış kaynaksızdır; aynı HUD görüntüleyicisinde tekrar açılabilir. Kaydetme konumu ve varsa dosya değiştirme onayı tarayıcıya aittir.

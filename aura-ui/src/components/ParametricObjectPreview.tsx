@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { previewParametricObject, reviseParametricObject, type ParametricPrototype } from "../api/client";
 import { projectLocalPart, type LocalGlbPart } from "../spatial/localGlbPreview";
+import { encodeParametricGlb, PROTOTYPE_GLB_TYPE } from "../spatial/parametricGlb";
 
 const dimensionLabels: Record<string, string> = {
   width_mm: "genişlik", depth_mm: "derinlik", height_mm: "yükseklik", radius_mm: "yarıçap",
@@ -32,6 +33,7 @@ export default function ParametricObjectPreview() {
   const [part, setPart] = useState<LocalGlbPart | null>(null);
   const [edit, setEdit] = useState("");
   const [editNotice, setEditNotice] = useState("");
+  const [saveNotice, setSaveNotice] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [yaw, setYaw] = useState(30);
@@ -42,9 +44,29 @@ export default function ParametricObjectPreview() {
 
   function applyGeometry(result: ParametricPrototype) {
     const shape = asPart(result);
+    setSaveNotice("");
     setPart(shape);
     setModel(result);
     setDims(Object.fromEntries(Object.entries(result.parameters_mm).map(([name, mm]) => [name, String(mm)])));
+  }
+
+  function saveModel() {
+    if (!model || active.current || document.visibilityState !== "visible") return;
+    try {
+      const file = encodeParametricGlb(model);
+      const url = URL.createObjectURL(new Blob([file], { type: PROTOTYPE_GLB_TYPE }));
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = model.shape === "kutu" ? "aura-kutu.glb" : "aura-silindir.glb";
+        link.click();
+        setSaveNotice("Tarayıcıya yerel GLB indirme isteği verildi.");
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch {
+      setSaveNotice("GLB dışa aktarılamadı.");
+    }
   }
 
   async function revise() {
@@ -114,6 +136,8 @@ export default function ParametricObjectPreview() {
       </label>
       <button type="button" disabled={busy || !edit.trim()} onClick={() => void revise()}>Düzenlemeyi uygula</button>
       {editNotice && <p role="status">{editNotice}</p>}
+      <button type="button" disabled={busy} onClick={saveModel}>Bu modeli yerel GLB olarak indir</button>
+      {saveNotice && <p role="status">{saveNotice}</p>}
 
       {Object.entries(dims).map(([name, value]) => <label className="block" key={name}>
         {dimensionLabels[name]} (mm)

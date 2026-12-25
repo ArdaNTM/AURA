@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:45:32.226810+00:00",
-  "git_commit": "4b7eec273982bc999d203694e0641e232eacc21c",
+  "generated_at": "2026-12-25T06:46:25.355497+00:00",
+  "git_commit": "8bdeb83769691c6ae623a4b61ba4ab96e40f9b62",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:4547e88f3e98bb1814fba8932a69df45d52de869fc4e031303be3a7b450d5802",
-  "file_count": 656,
+  "release_digest": "sha256:214ce9ebf7699bc6abcbb6ac79a6daff429d6147030d0001c168f1774652f2b4",
+  "file_count": 657,
   "files": [
     {
       "path": ".gitattributes",
@@ -358,7 +358,7 @@
     },
     {
       "path": "aura-ui/src/components/ParametricObjectPreview.tsx",
-      "sha256": "55cb2d208e371a4f1344f1d0bac2ade498ca9fc547f3555b0c2d703097635f17"
+      "sha256": "3cee9b992265f7f0554709b86ee9b681200345bb9291d6acb599ce731fb839e1"
     },
     {
       "path": "aura-ui/src/components/SceneCameraPreview.tsx",
@@ -553,6 +553,10 @@
       "sha256": "e7ee47e5f6401a40d39967be7ac9e60b4862f1b8702e4c95b2d240127709e06a"
     },
     {
+      "path": "aura-ui/src/spatial/parametricGlb.ts",
+      "sha256": "53c5db05aac8e7b149cb111b557b592ce8d277b643a0130e39ad92b25f82fc49"
+    },
+    {
       "path": "aura-ui/src/spatial/sceneCameraOcr.ts",
       "sha256": "69d1abb30ecfe67649a49d158603dba3093d54e5cf6a6c2e1fdbac817ec2f31a"
     },
@@ -650,7 +654,7 @@
     },
     {
       "path": "aura-ui/tests/aura-hud-shell.test.mjs",
-      "sha256": "59299422ed5781365d4206d1e0dd56661874bf700aa650eb0dd069dbceab77b4"
+      "sha256": "e4a7f3a7ae374c07170ea0bf032c7c79dffd448d80fd7e83d50f58e4022285f1"
     },
     {
       "path": "aura-ui/tests/aura-proxy.test.mjs",
