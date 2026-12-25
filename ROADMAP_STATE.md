@@ -419,7 +419,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 - [x] **AURA-069 — Güvenli yazılım geliştirme.** İzole geliştirme, mimari analiz, hata düzeltme ve dokümantasyon yetenekleri ortak kullanıcı akışında çalışmalıdır. GitHub yazma, PR açma veya birleştirme ancak mevcut yetki koşullarıyla gerçekleştirilebilir.
 
-- [ ] **AURA-070 — Öğrenilebilir iş akışları.** Kullanıcının açıkça belirlediği tekrarlanabilir görevler mevcut beceri ve iş akışı bileşenlerine bağlanmalıdır. AURA kendi yetkilerini veya güvenlik kurallarını değiştirememelidir.
+- [x] **AURA-070 — Öğrenilebilir iş akışları.** Kullanıcının açıkça belirlediği tekrarlanabilir görevler mevcut beceri ve iş akışı bileşenlerine bağlanmalıdır. AURA kendi yetkilerini veya güvenlik kurallarını değiştirememelidir.
 
 - [ ] **AURA-071 — Kişisel bilgi merkezi.** Görev geçmişi, kullanıcı tarafından izin verilen kişisel bilgiler, araştırmalar ve oluşturulan belgeler mevcut güvenli hafıza üzerinden erişilebilir olmalıdır.
 
