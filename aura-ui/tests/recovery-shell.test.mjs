@@ -18,6 +18,7 @@ test("recovery HTML stands on its own with no script, remote asset, or permissio
 function launch(overrides, inspect) {
   const trace = [];
   let ready, options, openHandler;
+  let pickerCalls = 0;
   const handlers = {};
   const app = {
     whenReady: () => ({ then: fn => { ready = fn; } }),
@@ -28,6 +29,7 @@ function launch(overrides, inspect) {
     constructor(opts) {
       options = opts;
       this.webContents = {
+        session: {},
         setWindowOpenHandler(fn) { openHandler = fn; },
         on(name, fn) { handlers[name] = fn; },
       };
@@ -43,6 +45,7 @@ function launch(overrides, inspect) {
     child_process: { spawn: () => { trace.push("subprocess"); return { on() {} }; } },
     path,
     crypto: { randomUUID() {} },
+    "./desktop-source-picker.cjs": { installDesktopSourcePicker() { pickerCalls++; } },
   };
   runInNewContext(read("../electron-main.cjs"), {
     require: name => modules[name],
@@ -50,16 +53,17 @@ function launch(overrides, inspect) {
     __dirname: path.resolve("aura-ui-fixture"),
   });
   ready();
-  inspect({ trace, options, handlers, openHandler });
+  inspect({ trace, options, handlers, openHandler, pickerCalls });
 }
 
 test("desktop recovery wins over HUD and launches only a sandboxed local page without preload", () => {
   for (const [mode, dir] of [["dev", "public"], ["production", "dist"]]) {
-    launch({ AURA_UI_RECOVERY: "1", AURA_HUD_MODE: "1", AURA_DESKTOP_MODE: mode }, ({trace, options, handlers, openHandler}) => {
+    launch({ AURA_UI_RECOVERY: "1", AURA_HUD_MODE: "1", AURA_DESKTOP_MODE: mode }, ({trace, options, handlers, openHandler, pickerCalls}) => {
       assert.deepEqual(trace.map(p => p.split(path.sep).slice(-2).join("/")), [dir + "/recovery.html"]);
       assert.equal(options.webPreferences.sandbox, true);
       assert.equal(options.webPreferences.nodeIntegration, false);
       assert.equal(options.webPreferences.preload, undefined);
+      assert.equal(pickerCalls, 0);
       assert.equal(openHandler().action, "deny");
       let blocked = false;
       handlers["will-navigate"]({ preventDefault() { blocked = true; } });
@@ -72,8 +76,9 @@ test("desktop recovery wins over HUD and launches only a sandboxed local page wi
 
 test("normal launch remains unchanged when recovery is omitted or set to 0", () => {
   for (const env of [{}, { AURA_UI_RECOVERY: "0" }]) {
-    launch(env, ({ trace, options }) => {
+    launch(env, ({ trace, options, pickerCalls }) => {
       assert.deepEqual(trace, ["subprocess", "http://127.0.0.1:5173"]);
+      assert.equal(pickerCalls, 1);
       assert.match(options.webPreferences.preload, /electron-preload\.cjs$/);
     });
   }

@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:31:13.649948+00:00",
-  "git_commit": "f5ee4bc016ea363d5203f636db8525b3ec694bbb",
+  "generated_at": "2026-12-25T06:35:02.678690+00:00",
+  "git_commit": "5cfd52b3bc9e53c3ec3ca143d3319ee55d34f09b",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:85b82e37c1f042b44a083330c5a17b15fdc355a8d888d1861238201654f54b8a",
+  "release_digest": "sha256:035c8f6c380b2d242cb6078285e5445e01f9d0cc9c243bbf5d30d66177d41aa7",
   "file_count": 654,
   "files": [
     {
@@ -78,11 +78,11 @@
     },
     {
       "path": "aura-ui/package-lock.json",
-      "sha256": "87c7fc9c3794273cb21d2b0a340eef22c771920641019cfe2704200678af21e9"
+      "sha256": "4d23a85580864c9dd3abede041d0498418a5efdccc0936ea152609f3f1545046"
     },
     {
       "path": "aura-ui/package.json",
-      "sha256": "945bda09c58e39c4825a524b4d9b6c92159e70c21400155081f0382200490124"
+      "sha256": "35b7d2a3472a88b2e30d9106a2c509386c189eedc7f17c0ddda6e52bbfa237dc"
     },
     {
       "path": "aura-ui/packaging/installed-candidate.cjs",
@@ -662,7 +662,7 @@
     },
     {
       "path": "aura-ui/tests/recovery-shell.test.mjs",
-      "sha256": "61aabef6e79b896e18c58634c4efa86fa53a9dd1edf153dc8f73dd08fa44160b"
+      "sha256": "aa6148e27f13ba8787538571a4bf8a59c6362cf316970076cb4626845ca0b178"
     },
     {
       "path": "aura-ui/vite.config.ts",
