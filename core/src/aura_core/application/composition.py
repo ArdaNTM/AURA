@@ -84,7 +84,8 @@ def create_composed_app(
     app.state.mcp_gateway = gateway
     app.state.permission_engine = permission_engine
     local = (storage_mode or storage_mode_from_environment()) == StorageMode.LOCAL
-    if local and kernel is not None and isinstance(gateway, MCPGateway):
+    if (os.getenv("AURA_WORKBENCH_SYNTAX_ENABLED", "0") == "1" and local
+            and kernel is not None and isinstance(gateway, MCPGateway)):
         register_workbench_syntax(kernel)
     app.state.personal_hub_enabled = False
     if (os.getenv("AURA_PERSONAL_HUB_ENABLED", "0") == "1" and local

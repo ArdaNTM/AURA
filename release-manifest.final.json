@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:37:06.322294+00:00",
-  "git_commit": "3aae28975226f526f897f528180e32396b69cebe",
+  "generated_at": "2026-12-25T07:46:31.000034+00:00",
+  "git_commit": "9892a0dcdb958e4db762661ccfdb73db0073f16a",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:e6fdb9c797c79f89a78dfc99890c4038e0fa4e72279ce5cab2a48799200d3643",
+  "release_digest": "sha256:dafa015cbed2d8a2618ab4b84ba741e4d24fed3335fa47cc66beadd6e26ed91f",
   "file_count": 675,
   "files": [
     {
@@ -1006,7 +1006,7 @@
     },
     {
       "path": "core/src/aura_core/application/composition.py",
-      "sha256": "3a234b6c97fd1a4f03576ac98fcf360e18976268bb3d4460abe7913cab366214"
+      "sha256": "8b2696a063103262c0accbfedc1121dfdd4a7783507bfb7871a8d9c64f380c41"
     },
     {
       "path": "core/src/aura_core/application/connected_home_api.py",
