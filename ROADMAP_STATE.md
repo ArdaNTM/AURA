@@ -223,7 +223,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 - [x] **AURA-017 — Düzeltme ve unutma.** Kullanıcının sildiği veya değiştirdiği bilgiler yeniden başlatma, eski yazma ve eski konuşma nedeniyle geri gelmemelidir.
 
-- [ ] **AURA-018 — Çok turlu bağlam.** Muhatap, nesne, tarih, önceki tercih ve son düzeltme korunmalıdır. Eski alıntılar yeni talimat olarak değerlendirilmemelidir.
+- [x] **AURA-018 — Çok turlu bağlam.** Muhatap, nesne, tarih, önceki tercih ve son düzeltme korunmalıdır. Eski alıntılar yeni talimat olarak değerlendirilmemelidir.
 
 - [ ] **AURA-019 — Kullanıcı profili yönetimi.** Kullanıcı kendi kayıtlarını görebilmeli ve gerekli yetki altında düzeltebilmeli veya silebilmelidir. Hafıza içeriği işlem yetkisi vermemelidir.
 
