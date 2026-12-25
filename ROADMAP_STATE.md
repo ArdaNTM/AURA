@@ -173,7 +173,7 @@ Bu aşamanın amacı AURA'nın birbirinden bağımsız veya birbirine bağlı is
 
 - [x] **AURA-009 — Düzenlenebilir gerçek çıktı sun.** E-posta, toplantı daveti ve mesaj taslakları oluşturulabilmeli. Taslak üretimi, dış hizmete gönderimden ayrı tutulmalıdır.
 
-- [ ] **AURA-010 — Kısmi hata durumlarını koru.** Bir hedef başarısız olduğunda bağımsız tamamlanmış sonuçlar kaybolmamalı. Bekleyen ve başarısız hedefler açıkça görünmelidir.
+- [x] **AURA-010 — Kısmi hata durumlarını koru.** Bir hedef başarısız olduğunda bağımsız tamamlanmış sonuçlar kaybolmamalı. Bekleyen ve başarısız hedefler açıkça görünmelidir.
 
 **İlgili mevcut bileşenler:** Intent, TaskPlan, AgentExecutor, Decimal API, `task_state_machine.py`, `goal_planning.py`, `live_task_panel.py` ve Windows görev/sohbet arayüzü.
 
