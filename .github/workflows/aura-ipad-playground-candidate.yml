@@ -1,0 +1,27 @@
+name: AURA iPad Playground candidate
+on:
+  pull_request:
+    paths:
+      - "apps/ipad/**"
+      - ".github/workflows/aura-ipad-playground-candidate.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-package:
+    runs-on: macos-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse Swift sources and validate deterministic Playground archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          for source in apps/ipad/AURA.swiftpm/*.swift; do
+            xcrun swiftc -frontend -parse "$source"
+          done
+          python3 apps/ipad/scripts/package_candidate.py "$RUNNER_TEMP/AURA-iPad-candidate.zip"
+          python3 apps/ipad/scripts/package_candidate.py "$RUNNER_TEMP/AURA-iPad-repeat.zip"
+          cmp "$RUNNER_TEMP/AURA-iPad-candidate.zip" "$RUNNER_TEMP/AURA-iPad-repeat.zip"
