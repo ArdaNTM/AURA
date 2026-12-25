@@ -3018,6 +3018,7 @@ def create_api(
             raise HTTPException(404, "Task not found") from exc
 
     configure_device_sessions(app, os.getenv("AURA_DEVICE_SESSIONS_DB", "").strip(),
+                              declared_recovery=os.getenv("AURA_DEVICE_SESSIONS_RECOVERY", "").strip() not in {"", "off"},
                               reply=paired_reply, task_state=paired_task_state if task_service is not None else None)
     app.include_router(continuous_router)
     app.include_router(jarvis_router)

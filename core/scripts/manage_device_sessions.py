@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
+from aura_core.security.device_recovery import restore_device_history
 from aura_core.security.device_sessions import DeviceSessionStore, initialize_device_store, prepare_device_history, require_private_device_directory
 
 
@@ -13,6 +14,9 @@ def main() -> None:
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("initialize")
     sub.add_parser("prepare-history")
+    restore = sub.add_parser("restore-history")
+    restore.add_argument("--snapshot", required=True, type=Path)
+    restore.add_argument("--confirm-no-sessions", required=True, action="store_true")
     issue = sub.add_parser("issue")
     issue.add_argument("--device")
     issue.add_argument("--ttl", default=3600, type=int)
@@ -27,6 +31,10 @@ def main() -> None:
         prepare_device_history(args.db)
         return
     owner = os.environ.get("AURA_API_PRINCIPAL_ID", "local_owner")
+    if args.action == "restore-history":
+        count = restore_device_history(snapshot=args.snapshot, destination=args.db, owner_id=owner)
+        print(f"conversations_restored={count} sessions_restored=0")
+        return
     store = DeviceSessionStore(args.db)
     if args.action == "revoke":
         store.revoke(owner_id=owner, device_id=args.device)

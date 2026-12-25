@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:32:37.503981+00:00",
-  "git_commit": "d99784f64e367f47fb5b621c79155783d6af2377",
+  "generated_at": "2026-12-25T07:34:29.741346+00:00",
+  "git_commit": "e351a6c1b5a2ce8ac553492907c701190895517e",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:f12e190b2ad3e742abe0e621c34008cc83ada7f442f294648412e3c5d7a818d1",
-  "file_count": 670,
+  "release_digest": "sha256:60c29e053d037fffef8b64c1794889878b8b28ab27c46623f3cd5d1d5e8bb594",
+  "file_count": 671,
   "files": [
     {
       "path": ".gitattributes",
@@ -734,7 +734,7 @@
     },
     {
       "path": "core/deployment/a1-candidate/DEVICE_SESSIONS.md",
-      "sha256": "a222b88cfdd40ef71c501fb7e8f62015ea137f1461c8f9c54edf7b8bab994dbe"
+      "sha256": "a49a0556f7b1a3932ddfc4bb2dded2ee6b531e2529fd14963e87631036af4cb2"
     },
     {
       "path": "core/deployment/a1-candidate/preflight.py",
@@ -810,7 +810,7 @@
     },
     {
       "path": "core/scripts/manage_device_sessions.py",
-      "sha256": "84ebfa5e59d64b737f48150faddd1f9eeab8cfda5098c29d98cc4f00a75ed52e"
+      "sha256": "ccb39f8fa5849ba8bf8e0e36c41a0f8cd226f8574fabae98c63c11341493f16f"
     },
     {
       "path": "core/scripts/osworld_gateway_support.py",
@@ -930,7 +930,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "5279a8f3ec1ffca6b834df9bd7f9b23c1dcb1fc533c9ba974ea179874d45ad68"
+      "sha256": "b646681f2dcec6758a89bced67c0bd98e82483cd947fb7cbf03269953c876dfa"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -1030,7 +1030,7 @@
     },
     {
       "path": "core/src/aura_core/application/device_session_api.py",
-      "sha256": "82a8295ce5c2cef956c7edec39b16da66a55a66e4479c385f2482c1f8197e71c"
+      "sha256": "6ee0a68ae6c4951fe7d03e015633969f833b883d263234667f175ab02c3ccfce"
     },
     {
       "path": "core/src/aura_core/application/diagnostics_api.py",
@@ -2395,6 +2395,10 @@
     {
       "path": "core/src/aura_core/security/auth.py",
       "sha256": "d536c1bb564d40e0d357e834fa5364b53466f10467b4b6a62f5cb425b5238e35"
+    },
+    {
+      "path": "core/src/aura_core/security/device_recovery.py",
+      "sha256": "bce55b071536132ee2ff5afbc784643ee2eff5c648b2f05c343e51aa78c47a8c"
     },
     {
       "path": "core/src/aura_core/security/device_sessions.py",

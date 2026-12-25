@@ -14,6 +14,8 @@ from aura_core.security.local_only import require_local_http_request
 
 def require_paired_device(request: Request) -> DeviceSession:
     require_local_http_request(request)
+    if getattr(request.app.state, "device_sessions_recovery", False) is True:
+        raise HTTPException(503, "Device sessions paused for declared recovery")
     store = getattr(request.app.state, "device_sessions", None)
     if not isinstance(store, DeviceSessionStore):
         raise HTTPException(503, "Device sessions unavailable")
@@ -40,11 +42,13 @@ def configure_device_sessions(
     app, path: str, *,
     reply: Callable[[Request, str, str, list[dict[str, str]]], Awaitable[dict[str, object]]] | None = None,
     task_state: Callable[[str, str], str] | None = None,
+    declared_recovery: bool = False,
 ) -> None:
     """No route by default. Never provision or expose an owner/management route."""
     if not path:
         return
-    app.state.device_sessions = DeviceSessionStore(Path(path))
+    app.state.device_sessions_recovery = declared_recovery
+    app.state.device_sessions = None if declared_recovery else DeviceSessionStore(Path(path))
     router = APIRouter(prefix="/device/v1", tags=["device-session"])
 
     @router.get("/session")
