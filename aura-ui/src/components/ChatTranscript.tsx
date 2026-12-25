@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
-import type { DirectiveGoal, EditableMeetingDraft, MeetingGoal, UnsentCorrespondence } from "../api/client";
+import type { ChatDocumentResult } from "../documents/chatDocumentAnalysis";
+import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, EditableResearchReport, MeetingGoal, ResearchComparison, ResearchSource, UnsentCorrespondence } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
+import ChatResearchExport from "./ChatResearchExport";
 import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
 export type ChatTurn = {
@@ -8,6 +10,12 @@ export type ChatTurn = {
   role: "user" | "assistant" | "tool";
   content: string;
   source?: string;
+  localDocument?: ChatDocumentResult;
+  localOnly?: boolean;
+  evidence?: ChatEvidence;
+  researchSources?: ResearchSource[];
+  researchComparison?: ResearchComparison;
+  editableResearchReport?: EditableResearchReport;
   approvalId?: string | null;
   reviewAvailable?: boolean;
   meetingDraft?: string;
@@ -18,6 +26,17 @@ export type ChatTurn = {
   directiveGoals?: (DirectiveGoal & { source: string })[];
   meetingGoals?: (MeetingGoal & { source: string })[];
 };
+
+function safeReferenceUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
+    if (url.port || !url.hostname.includes(".") || /(?:^|\.)(?:localhost|local|internal)$/i.test(url.hostname)) return;
+    return url.href;
+  } catch {
+    return;
+  }
+}
 
 function MarkdownContent({ text }: { text: string }): ReactNode {
   const fence = String.fromCharCode(96).repeat(3);
@@ -83,6 +102,75 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
                 <textarea rows={7} defaultValue={turn.meetingDraft}
                   className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
               </label>
+            )}
+            {turn.localDocument && (
+              <section aria-label="Yerel belge kaynakları" className="mt-2 text-xs">
+                <p>{turn.localDocument.name} · Cihazda işlendi</p>
+                {turn.localDocument.limited && <p>Sonuçlar okunan bölüm ve en fazla beş alıntıyla sınırlı.</p>}
+                <ol className="mt-1 list-decimal space-y-2 pl-4">
+                  {turn.localDocument.findings.map((item, index) => (
+                    <li key={item.citation + index}><strong>{item.citation}</strong>
+                      <blockquote className="whitespace-pre-wrap break-words">{item.excerpt}</blockquote>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            )}
+            {turn.researchSources && turn.researchSources.length > 0
+              ? <ChatResearchExport sources={turn.researchSources}
+                  initialText={turn.editableResearchReport?.text ?? turn.content} />
+              : turn.editableResearchReport && (
+                <label className="mt-3 block text-xs text-slate-300">
+                  Düzenlenebilir araştırma raporu
+                  <textarea rows={12} defaultValue={turn.editableResearchReport.text}
+                    className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
+                </label>
+              )}
+            {turn.researchSources && (
+              <details open className="mt-3 rounded border border-cyan-900 p-2 text-xs">
+                <summary>Web araştırması kaynakları</summary>
+                <p>Arama motoru alıntıları. Sayfalar ayrıca doğrulanmadı.</p>
+                <ol className="mt-2 list-decimal space-y-2 pl-4">
+                  {turn.researchSources.map(source => {
+                    const url = safeReferenceUrl(source.url);
+                    return <li key={source.source_ref}>
+                      {url ? <a href={url} target="_blank" rel="noopener noreferrer"
+                        className="text-cyan-300">{source.title || source.host}</a> : <strong>{source.title || source.host}</strong>}
+                      <small className="ml-1">{source.host} · {source.published_on
+                        ? `Bildirilen yayın tarihi: ${source.published_on}` : "Yayın tarihi bilinmiyor"}</small>
+                      {source.excerpt && <p>{source.excerpt}</p>}
+                    </li>;
+                  })}
+                </ol>
+              </details>
+            )}
+            {turn.researchComparison && turn.researchComparison.source_count > 1 && (
+              <details className="mt-2 rounded border border-amber-900 p-2 text-xs">
+                <summary>Kaynak karşılaştırması</summary>
+                {turn.researchComparison.differences.length === 0
+                  ? <p>Alıntılar karşılaştırılabilir bir fark göstermiyor. Bu, kaynakların uzlaştığını kanıtlamaz.</p>
+                  : <><p>Aynı kapsam için farklı değerler bildirildi. Hangisinin doğru olduğu doğrulanmadı.</p>
+                    <ul>{turn.researchComparison.differences.map((difference, index) => (
+                      <li key={index}><strong>{difference.subject} · {difference.metric} · {difference.scope}</strong>
+                        <ul>{difference.reports.map(report => (
+                          <li key={report.source_ref + report.value}>{report.host}: {report.value} {difference.unit}
+                            {report.published_on && ` · ${report.published_on}`}</li>
+                        ))}</ul>
+                      </li>
+                    ))}</ul></>}
+              </details>
+            )}
+            {turn.evidence && (
+              <details className="mt-2 text-xs text-slate-400">
+                <summary>Yanıtın dayanakları</summary>
+                <p>Kullanıcı mesajı: kendi beyanın.</p>
+                {turn.evidence.research && <p>Araştırma: doğrulanmamış kaynak içeriği.</p>}
+                {turn.evidence.task && <p>Görev kaydı: {{
+                  pending: "bekliyor", running: "çalışıyor", succeeded: "tamamlandı",
+                  failed: "başarısız", cancelled: "iptal edildi", unknown: "doğrulanamadı",
+                }[turn.evidence.task]}. Dış teslimat doğrulanmadı.</p>}
+                <p>{turn.evidence.reply === "model_inference" ? "Yanıt: model çıkarımı." : "Yanıt: Core’un görev kaydı kontrolü."}</p>
+              </details>
             )}
             {turn.source && <div className="mt-2 break-words text-[10px] text-slate-500">Kaynak / araç: {turn.source}</div>}
             {turn.reviewAvailable && (

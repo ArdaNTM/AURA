@@ -238,7 +238,7 @@ def test_independent_calculation_is_verified_before_waiting_for_other_goal(clien
     calculation = first["goals"][0]["calculation"]
     assert calculation == {
         "value": "0,3", "unit": "dakika", "operands": ["0,1", "0,2"],
-        "operation": "+", "source": "aura-decimal",
+        "operation": "+", "source": "aura-decimal", "details": [],
     }
     assert calls == ["+"]
     assert first["prompt"]["field"] == "date"

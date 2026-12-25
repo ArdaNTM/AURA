@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { AuraApiError, respondAsAssistant, synthesizeLocalSpeech } from "./api/client";
+import { AuraApiError, respondAsAssistant, synthesizeLocalSpeech, type ChatEvidence } from "./api/client";
 import { OrderedAudioPlayback } from "./voice/orderedAudioPlayback";
 
 /** Speech text is presentation-only; untrusted research/tool evidence is untouched. */
@@ -43,6 +43,8 @@ export function speechChunks(raw: string, max = 700): string[] {
 type AuraJarvisBridgeProps = {
   directive?: string;
   researchOutput?: unknown;
+  taskEvidenceId?: string;
+  onEvidence?: (evidence: ChatEvidence) => void;
   requestId?: number;
   onStatus?: (
     status: "processing" | "ready" | "speaking" | "error",
@@ -59,6 +61,8 @@ type AuraJarvisBridgeProps = {
 export default function AuraJarvisBridge({
   directive,
   researchOutput,
+  taskEvidenceId,
+  onEvidence,
   requestId = 0,
   onStatus,
   speakThroughSession,
@@ -67,10 +71,10 @@ export default function AuraJarvisBridge({
   history = [],
   onDelta,
 }: AuraJarvisBridgeProps) {
-  const latest = useRef({ directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta });
-  latest.current = { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta };
+  const latest = useRef({ directive, researchOutput, taskEvidenceId, onEvidence, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta });
+  latest.current = { directive, researchOutput, taskEvidenceId, onEvidence, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta };
   useEffect(() => {
-    const { directive, researchOutput, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta } = latest.current;
+    const { directive, researchOutput, taskEvidenceId, onEvidence, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta } = latest.current;
     if (requestId <= 0 || !directive?.trim()) return;
 
     const abort = new AbortController();
@@ -89,7 +93,7 @@ export default function AuraJarvisBridge({
       onStatus?.("processing");
       let inferred = false;
       try {
-        const result = await respondAsAssistant(directive.trim(), researchOutput, history, abort.signal);
+        const result = await respondAsAssistant(directive.trim(), researchOutput, history, abort.signal, taskEvidenceId);
         if (cancelled) return;
         if (result.degraded) {
           onStatus?.("error", "LLM OFFLINE / DEGRADED", true);
@@ -98,6 +102,7 @@ export default function AuraJarvisBridge({
         if (!result.assistant_reply?.trim()) throw new Error("Yerel model boş yanıt üretti.");
         inferred = true;
         onDelta?.(result.assistant_reply);
+        if (result.evidence) onEvidence?.(result.evidence);
         if (enableSpeech && latest.current.enableSpeech) {
           for (const segment of speechChunks(result.assistant_reply, 420)) {
             if (cancelled) return;

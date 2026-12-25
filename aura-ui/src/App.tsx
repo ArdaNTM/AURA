@@ -9,6 +9,8 @@ import { isCreativeModel } from "./components/creativeScenes";
 import CapabilityWorkbench from "./components/CapabilityWorkbench";
 import CapabilityAndToolCenter from "./components/CapabilityAndToolCenter";
 import ChatTranscript, { type ChatTurn } from "./components/ChatTranscript";
+import ChatDocumentPicker from "./components/ChatDocumentPicker";
+import type { ChatDocumentResult } from "./documents/chatDocumentAnalysis";
 import EvolutionReviewPanel from "./components/EvolutionReviewPanel";
 import SemanticIntentReview from "./components/SemanticIntentReview";
 import { parseLocalPanelIntent } from "./components/localPanelIntent";
@@ -23,6 +25,7 @@ import LocalCalendarPreview from "./components/LocalCalendarPreview";
 import LocalMailReview from "./components/LocalMailReview";
 import LocalReplyPreview from "./components/LocalReplyPreview";
 import LocalTaskPreview from "./components/LocalTaskPreview";
+import OwnerPreferencePanel from "./components/OwnerPreferencePanel";
 import DuckingPreview from "./components/DuckingPreview";
 import LocalRoutePreview from "./components/LocalRoutePreview";
 import LocalModelReadiness from "./components/LocalModelReadiness";
@@ -38,6 +41,7 @@ import {
   AuraApiError,
   createTask,
   generateTaskPlan,
+  type ChatEvidence,
   getHealth,
   getTask,
   getUIContract,
@@ -219,12 +223,30 @@ export default function App() {
   const reviewRef = useRef<{ token: string; directive: string } | null>(null);
   const meetingRef = useRef<{ token: string; directive: string } | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
+  function showDocumentFindings(result: ChatDocumentResult) {
+    setChatHistory(current => [...current, {
+      id: makeId(), role: "assistant" as const,
+      content: result.findings.length
+        ? `“${result.query}” için ${result.findings.length} kaynak konumu bulundu.`
+        : `“${result.query}” aranan belge bölümünde bulunamadı.`,
+      source: "Yerel belge incelemesi",
+      localDocument: result,
+      localOnly: true,
+    }].slice(-40));
+  }
   const [assistantHistory, setAssistantHistory] = useState<Array<{role: "user" | "assistant"; content: string}>>([]);
   const activeReplyId = useRef<string | null>(null);
   const handleAssistantDelta = useCallback((delta: string) => {
     setLlmOffline(false);
     setChatHistory((current) => current.map((turn) =>
       turn.id === activeReplyId.current ? { ...turn, content: turn.content + delta } : turn
+    ));
+  }, []);
+  const [assistantTaskEvidenceId, setAssistantTaskEvidenceId] = useState<string>();
+  const lastReportedTaskId = useRef<string>();
+  const handleAssistantEvidence = useCallback((evidence: ChatEvidence) => {
+    setChatHistory(current => current.map(turn =>
+      turn.id === activeReplyId.current ? { ...turn, evidence } : turn
     ));
   }, []);
   const [researchOutput, setResearchOutput] =
@@ -414,10 +436,12 @@ export default function App() {
 
     if (!text || executionRef.current || sessionBusy || systemState !== "idle") return;
     executionRef.current = true;
+    setAssistantTaskEvidenceId(/^(?:(?:bu|son)\s+)?görev(?:in)?\s+(?:durumu|tamamlandı|başarılı|bitti|bitmiş)/i.test(text)
+      ? lastReportedTaskId.current : undefined);
     setLocalSceneStatus("");
     setHologramTarget("");
     setAssistantHistory(chatHistory.filter((turn) =>
-      (turn.role === "user" || turn.role === "assistant") && turn.content.trim()
+      !turn.localOnly && (turn.role === "user" || turn.role === "assistant") && turn.content.trim()
     ).slice(-8).map((turn) => ({ role: turn.role as "user" | "assistant", content: turn.content.slice(0, 4000) })));
     setChatHistory((current) => [
       ...current.map(turn => turn.activeGoalId ? { ...turn, activeGoalId: undefined } : turn),
@@ -706,6 +730,7 @@ export default function App() {
 
       // Read authoritative persisted task state; events are observation only.
       const result = await getTask(submitted.task_id);
+      lastReportedTaskId.current = result.task_id;
       setTaskId(result.task_id);
       setTaskState(durumMetni(result.state).toLocaleUpperCase("tr-TR"));
       const nextSessionState = operationToSessionState(result.state);
@@ -726,6 +751,26 @@ export default function App() {
           approvalId: result.steps.find((step) => step.approval_id)?.approval_id ?? null,
         }].slice(-40));
         pushTelemetry("YÜRÜTME ENGELLENDİ — AÇIK ONAY GEREKLİ");
+        return;
+      }
+
+      if (submitted.task_id === result.task_id && submitted.research_report) {
+        const report = submitted.research_report;
+        setSystemState("idle");
+        setSessionState("idle");
+        setResearchOutput(null);
+        setTaskState(report.complete ? "RAPOR HAZIR" : "KISMİ ARAŞTIRMA RAPORU");
+        setChatHistory(current => [...current, {
+          id: makeId(),
+          role: "assistant" as const,
+          content: report.complete
+            ? "Alt araştırmaları tek taslakta topladım. Metni düzenleyebilirsin."
+            : "Araştırmanın bir bölümü tamamlanamadı; alınan kaynaklar taslakta duruyor.",
+          source: "MCP Gateway · derin araştırma",
+          researchSources: submitted.research_sources?.length ? submitted.research_sources : undefined,
+          researchComparison: submitted.research_comparison,
+          editableResearchReport: report,
+        }].slice(-40));
         return;
       }
 
@@ -754,12 +799,30 @@ export default function App() {
           setHologramTarget(projection.target);
           setHologramModelId(projection.model);
         }
-        setResearchOutput(result.steps);
+        const research = generated.steps.some(step => step.capability_id === "internet.search");
+        const sources = research && submitted.task_id === result.task_id && submitted.state === "succeeded"
+          ? submitted.research_sources ?? [] : [];
+        if (research && sources.length === 0) {
+          setResearchOutput(null);
+          setChatHistory(current => [...current, {
+            id: makeId(), role: "assistant" as const,
+            content: "Araştırma sağlayıcısı gösterilebilir kaynak döndürmedi.",
+            source: "MCP Gateway · web araştırması",
+          }].slice(-40));
+          setTaskState("KAYNAK BULUNAMADI");
+          setSessionState("idle");
+          return;
+        }
+        const comparison = sources.length ? submitted.research_comparison : undefined;
+        setResearchOutput(research ? { sources, comparison, source_verified: false } : result.steps);
+        setAssistantTaskEvidenceId(result.task_id);
         const replyId = makeId();
         activeReplyId.current = replyId;
         setChatHistory((current) => [...current, {
           id: replyId, role: "assistant" as const, content: "",
           source: "MCP Gateway · " + generated.steps.map((step) => step.capability_id).join(", "),
+          researchSources: sources.length ? sources : undefined,
+          researchComparison: comparison,
         }].slice(-40));
         setAssistantDirective(projection ? text + " — Araştırma sonuçlarına dayanarak açıkla. 3B model temsili ve ölçeksizdir; doğrulanmış CAD ya da termal ölçüm değildir. Kullanıcıya hangi bölümü incelemek istediğini sor." : text);
         setAssistantRequestId(
@@ -966,6 +1029,7 @@ export default function App() {
           <button type="button" className="astral-pill" aria-pressed={continuousVoice.active} disabled={blocked || fullDuplex.active || micCapturing || replay.active} onClick={() => continuousVoice.active ? continuousVoice.stop() : void continuousVoice.start()}>{continuousVoice.active ? "Dinlemeyi kapat" : "Sürekli dinle"}</button>
           <button type="submit" className="astral-pill astral-send" disabled={blocked || !command.trim()}>İlet</button>
         </form>
+        <button type="button" className="astral-pill" onClick={() => showDrawer("voice")}>Belge incele</button>
         {voice.state !== "idle" && voice.state !== "unavailable" && <div role={voice.state === "error" ? "alert" : "status"} className="astral-status">{voice.message}</div>}
         <div className="astral-status">{sessionStateLabel(visibleSessionState)} · {eventsConnected ? "GÜVENLİ OLAY BAĞLANTISI" : taskState}{continuousVoice.active ? " · " + continuousVoice.message : ""}</div>
       </footer>
@@ -1001,14 +1065,14 @@ export default function App() {
           <button type="button" className="astral-pill" aria-pressed={announcements.enabled}
             disabled={!speechEnabled} onClick={announcements.toggle}>{announcements.enabled ? "Bildirimleri sustur" : "Sesli bildirimleri aç"}</button>
           {announcements.feedback && <p role="status">{announcements.feedback}</p>}
-        </section><ChatTranscript turns={chatHistory} focusComposer={() => commandInputRef.current?.focus()} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
-        evolution: <><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
+        </section><ChatDocumentPicker onResult={showDocumentFindings} /><ChatTranscript turns={chatHistory} focusComposer={() => commandInputRef.current?.focus()} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
+        evolution: <><OwnerPreferencePanel /><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
         image: <><LocalWindowPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
         documents: <LocalDocumentPreview />,
         agenda: <LocalCalendarPreview />,
         tools: <><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
       }} />
     </div>
-    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speak} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} onDelta={handleAssistantDelta} />
+    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} taskEvidenceId={assistantTaskEvidenceId} onEvidence={handleAssistantEvidence} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speak} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} onDelta={handleAssistantDelta} />
   </>;
 }

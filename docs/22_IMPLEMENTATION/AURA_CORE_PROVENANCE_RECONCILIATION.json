@@ -207,8 +207,8 @@
     },
     {
       "path": "core/src/aura_core/application/episodic_memory.py",
-      "unified_blob_sha": "7bb9e321b9369c910567d315272ac9e8aeebc447",
-      "canonical": "PR #66 scoped conflict-detection method integrated with PR #117 baseline",
+      "unified_blob_sha": "b8bb6d886aa198f7b2b7f91d1a2722d9788558f9",
+      "canonical": "PR #66 scoped conflict-detection method integrated with PR #117 baseline PR #1115 adds explicit, authenticated topic preferences with revision checks. Exact-head CI is required; no production activation is implied.",
       "variants": [
         {
           "pr": 117,
@@ -230,6 +230,27 @@
           "blob": "7bb9e321b9369c910567d315272ac9e8aeebc447",
           "ancestry": "diverged",
           "assessment": "EXACT_FILE_MATCH_AFTER_SURGICAL_CHERRY_PICK"
+        },
+        {
+          "pr": 1115,
+          "ref": "refs/heads/feature/aura-stage2-language",
+          "blob": "7beb8888868220fa10fafb4519faab68a498a416",
+          "ancestry": "current_branch",
+          "assessment": "AUTHENTICATED_TOPIC_PREFERENCE_SOURCE_PIN;EXACT_HEAD_CI_REQUIRED"
+        },
+        {
+          "pr": 1115,
+          "ref": "refs/heads/feature/aura-stage2-language",
+          "blob": "eca97eb1ee249ad901a8a781c643054e66d2f3a8",
+          "ancestry": "current_branch",
+          "assessment": "PREFERENCE_REVISION_AND_TOMBSTONE_PIN;EXACT_HEAD_CI_REQUIRED"
+        },
+        {
+          "pr": 1115,
+          "ref": "refs/heads/feature/aura-stage2-language",
+          "blob": "b8bb6d886aa198f7b2b7f91d1a2722d9788558f9",
+          "ancestry": "current_branch",
+          "assessment": "AUTHENTICATED_OWNER_PROFILE_INVENTORY_PIN;EXACT_HEAD_CI_REQUIRED"
         }
       ]
     },

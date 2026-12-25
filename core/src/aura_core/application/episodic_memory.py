@@ -47,6 +47,18 @@ class MemoryRecord:
         }
 
 
+@dataclass(frozen=True, slots=True)
+class TopicPreference:
+    topic: str
+    value: str | None
+    revision: int
+    deleted: bool = False
+
+
+class PreferenceRevisionError(ValueError):
+    """The owner is editing an older revision."""
+
+
 class EpisodicMemoryStore:
     """SQLite-backed memory with principal isolation and explicit deletion."""
 
@@ -96,6 +108,122 @@ class EpisodicMemoryStore:
                 "CREATE INDEX IF NOT EXISTS idx_memory_scope_kind "
                 "ON episodic_memory(principal_id, kind)"
             )
+
+            db.execute("""
+                CREATE TABLE IF NOT EXISTS owner_topic_preferences (
+                    principal_id TEXT NOT NULL,
+                    topic TEXT NOT NULL,
+                    value TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (principal_id, topic)
+                )
+            """)
+
+    @staticmethod
+    def _preference_topic(topic: str) -> str:
+        value = " ".join(unicodedata.normalize("NFKC", topic).lower().replace("i\u0307", "i").split())
+        if not 2 <= len(value) <= 64 or not re.fullmatch(r"[a-zçğıöşü0-9]+(?: [a-zçğıöşü0-9]+){0,4}", value):
+            raise ValueError("Geçerli, kısa bir tercih konusu gerekli.")
+        return value
+
+    def save_preference(self, *, principal_id: str, topic: str, value: str,
+                        expected_revision: int) -> TopicPreference:
+        topic = self._preference_topic(topic)
+        value = value.strip()
+        if (not principal_id.strip() or not 1 <= len(value) <= 500
+                or type(expected_revision) is not int or expected_revision < 0
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)):
+            raise ValueError("Geçerli bir kullanıcı tercihi ve sürüm gerekli.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT revision FROM owner_topic_preferences WHERE principal_id = ? AND topic = ?",
+                (principal_id, topic),
+            ).fetchone()
+            revision = int(row["revision"]) if row else 0
+            if revision != expected_revision:
+                raise PreferenceRevisionError("Tercih güncellendi; son sürümü yeniden oku.")
+            if row is None:
+                count = db.execute(
+                    "SELECT count(*) FROM owner_topic_preferences WHERE principal_id = ?", (principal_id,),
+                ).fetchone()[0]
+                if count >= 200:
+                    raise ValueError("Tercih kayıt sınırına ulaşıldı.")
+            db.execute(
+                "INSERT INTO owner_topic_preferences (principal_id, topic, value, revision, updated_at)"
+                " VALUES (?, ?, ?, ?, ?) ON CONFLICT(principal_id, topic) DO UPDATE SET"
+                " value=excluded.value, revision=excluded.revision, updated_at=excluded.updated_at",
+                (principal_id, topic, value, revision + 1, datetime.now(UTC).isoformat()),
+            )
+        return TopicPreference(topic, value, revision + 1)
+
+    def get_topic_preference(self, *, principal_id: str, topic: str) -> TopicPreference | None:
+        topic = self._preference_topic(topic)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT topic,value,revision FROM owner_topic_preferences WHERE principal_id = ? AND topic = ?",
+                (principal_id, topic),
+            ).fetchone()
+        return self._topic_preference(row) if row else None
+
+    @staticmethod
+    def _topic_preference(row: sqlite3.Row) -> TopicPreference:
+        # Empty values cannot be saved as preferences; they are durable tombstones.
+        return TopicPreference(row["topic"], row["value"] or None, row["revision"], not row["value"])
+
+    def forget_preference(self, *, principal_id: str, topic: str, expected_revision: int) -> TopicPreference:
+        topic = self._preference_topic(topic)
+        if not principal_id.strip() or type(expected_revision) is not int or expected_revision < 1:
+            raise ValueError("Silmek için geçerli bir konu ve kayıt sürümü gerekli.")
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT topic,value,revision FROM owner_topic_preferences WHERE principal_id = ? AND topic = ?",
+                (principal_id, topic),
+            ).fetchone()
+            if row is None or row["revision"] != expected_revision:
+                raise PreferenceRevisionError("Tercih güncellendi; son sürümü yeniden oku.")
+            if not row["value"]:
+                return self._topic_preference(row)
+            revision = expected_revision + 1
+            db.execute(
+                "UPDATE owner_topic_preferences SET value='', revision=?, updated_at=?"
+                " WHERE principal_id=? AND topic=?",
+                (revision, datetime.now(UTC).isoformat(), principal_id, topic),
+            )
+        return TopicPreference(topic, None, revision, True)
+
+    def list_topic_preferences(self, *, principal_id: str) -> list[TopicPreference]:
+        if not principal_id.strip():
+            raise ValueError("principal_id is required")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT topic,value,revision FROM owner_topic_preferences"
+                " WHERE principal_id = ? ORDER BY topic LIMIT 200", (principal_id,),
+            ).fetchall()
+        return [self._topic_preference(row) for row in rows]
+
+    def preference_boundaries(self, *, principal_id: str, query: str,
+                              limit: int = 5) -> list[TopicPreference]:
+        if not principal_id.strip() or not query.strip() or len(query) > 4000:
+            return []
+        query_tokens = self._semantic_tokens(query.lower().replace("i\u0307", "i"))
+        if not query_tokens:
+            return []
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT topic,value,revision FROM owner_topic_preferences WHERE principal_id = ?"
+                " ORDER BY updated_at DESC, topic LIMIT 200", (principal_id,),
+            ).fetchall()
+        found = [self._topic_preference(row) for row in rows
+                 if set(row["topic"].split()) <= query_tokens]
+        return found[:max(1, min(10, limit))]
+
+    def relevant_preferences(self, *, principal_id: str, query: str,
+                             limit: int = 5) -> list[TopicPreference]:
+        return [p for p in self.preference_boundaries(principal_id=principal_id, query=query, limit=limit)
+                if not p.deleted]
 
     @staticmethod
     def _record(row: sqlite3.Row) -> MemoryRecord:

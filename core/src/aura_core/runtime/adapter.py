@@ -97,8 +97,9 @@ class AdapterBackend(InferenceBackend):
                 "Inference backend returned an invalid response"
             )
 
+        reason = response.get("done_reason")
         finish_reason = (
-            "stop"
+            ("length" if reason == "length" else "stop")
             if response.get("done") is True
             else None
         )

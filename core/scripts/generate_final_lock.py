@@ -146,6 +146,7 @@ def files_to_hash() -> list[Path]:
         # Offline chat acceptance and the exact standalone Decimal build inputs.
         ROOT / "core" / "hatch_build.py",
         ROOT / "core" / "tests" / "test_meeting_chat_acceptance.py",
+        ROOT / "core" / "tests" / "test_chat_output_contract.py",
         ROOT / "components" / "aura-decimal" / "quantitative_reasoning.py",
         ROOT / "components" / "aura-decimal" / "LICENSE",
         ROOT / "core" / "pyproject.toml",

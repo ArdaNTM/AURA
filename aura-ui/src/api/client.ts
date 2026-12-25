@@ -41,6 +41,7 @@ export interface VerifiedCalculation {
   value: string;
   unit: string | null;
   source: "aura-decimal";
+  details: string[];
 }
 
 export interface DirectiveGoal {
@@ -112,11 +113,61 @@ export interface TaskStepResult {
   result?: unknown;
 }
 
+export interface ResearchSource {
+  source_ref: string;
+  url: string;
+  host: string;
+  title: string;
+  excerpt: string;
+  published_on: string | null;
+  untrusted: true;
+  page_retrieved: false;
+  source_verified: false;
+}
+
+export interface ResearchComparison {
+  source_count: number;
+  status: "reported_differences" | "no_comparable_difference_verified";
+  differences: {
+    subject: string; metric: string; scope: string; unit: string;
+    reports: { source_ref: string; host: string; value: string; published_on: string }[];
+  }[];
+  facts_verified: false;
+}
+
+export interface EditableResearchReport {
+  text: string;
+  sections: { topic: string; status: "sources" | "no_sources" | "not_completed"; source_refs: string[] }[];
+  complete: boolean;
+  facts_verified: false;
+}
+
+export type ResearchExportFormat = "markdown" | "csv" | "docx" | "html";
+
+export async function exportChatResearch(format: ResearchExportFormat, report: string, sources: ResearchSource[]) {
+  const response = await fetch(`${API_BASE}/api/research/chat-export`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      format, report,
+      sources: sources.slice(0, 10).map(source => ({
+        title: source.title, url: source.url, snippet: source.excerpt, published_at: source.published_on,
+      })),
+    }),
+  });
+  if (!response.ok) throw new Error(`Araştırma dosyası oluşturulamadı (HTTP ${response.status}).`);
+  return response.blob();
+}
+
 export interface TaskResponse {
   task_id: string;
   plan_id: string;
   state: string;
   steps: TaskStepResult[];
+  research_sources?: ResearchSource[];
+  research_comparison?: ResearchComparison;
+  research_report?: EditableResearchReport;
 }
 
 export interface HealthComponent {
@@ -289,10 +340,44 @@ export interface AssistantRespondRequest {
   research_output?: unknown;
 }
 
+export interface OwnerPreference {
+  topic: string;
+  value: string | null;
+  revision: number;
+  deleted: boolean;
+}
+
+export function listOwnerPreferences(signal?: AbortSignal): Promise<OwnerPreference[]> {
+  return request("/api/memory/preferences", { signal });
+}
+
+export function saveOwnerPreference(topic: string, value: string, revision: number): Promise<OwnerPreference> {
+  return request("/api/memory/preference", {
+    method: "PUT",
+    body: JSON.stringify({ topic, value, expected_revision: revision }),
+  });
+}
+
+export function forgetOwnerPreference(topic: string, revision: number): Promise<OwnerPreference> {
+  return request(`/api/memory/preference/${encodeURIComponent(topic)}`, {
+    method: "DELETE",
+    body: JSON.stringify({ expected_revision: revision }),
+  });
+}
+
+export interface ChatEvidence {
+  user_message: "user_statement";
+  research: "unverified_reference" | null;
+  task: "pending" | "running" | "succeeded" | "failed" | "cancelled" | "unknown" | null;
+  reply: "model_inference" | "verified_task_status";
+  external_delivery_verified: false;
+}
+
 export interface AssistantRespondResponse {
   assistant_reply: string;
   model: string;
   degraded: boolean;
+  evidence?: ChatEvidence;
 }
 
 export function respondAsAssistant(
@@ -300,6 +385,7 @@ export function respondAsAssistant(
   researchOutput?: unknown,
   history: Array<{ role: "user" | "assistant"; content: string }> = [],
   signal?: AbortSignal,
+  taskEvidenceId?: string,
 ): Promise<AssistantRespondResponse> {
   return request<AssistantRespondResponse>(
     "/api/assistant/respond",
@@ -309,6 +395,7 @@ export function respondAsAssistant(
         message,
         research_output: researchOutput ?? null,
         history,
+        task_evidence_id: taskEvidenceId,
       }),
       signal,
     },

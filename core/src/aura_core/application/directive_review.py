@@ -78,7 +78,7 @@ def _kind(raw: str) -> GoalKind:
         return "draft"
     if _CLARIFY.search(text):
         return "clarification"
-    if _CALCULATE.search(text) and any(ch.isdecimal() for ch in text):
+    if calculation_clause(raw) or (_CALCULATE.search(text) and any(ch.isdecimal() for ch in text)):
         return "calculation"
     return "review"
 
@@ -130,7 +130,7 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
         start += len(original) - len(original.lstrip())
         end = start + len(text[start:end].rstrip())
         kind = _kind(text[start:end])
-        if kind == "calculation" and spans:
+        if spans and kind in {"calculation", "review"}:
             previous_start, previous_end, previous_kind = spans[-1]
             # Do not mistake “12 ve 8 dakikayı topla” for two goals.
             if (previous_kind == "review"
@@ -138,6 +138,7 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
                     and calculation_clause(text[previous_start:end])):
                 spans.pop()
                 start = previous_start
+                kind = "calculation"
         spans.append((start, end, kind))
     prepared = []
     for start, end, kind in spans:

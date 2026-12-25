@@ -37,8 +37,12 @@ export default function ChatGoalCards({ goals, activeGoalId, focusComposer }: {
                       <textarea rows={2} defaultValue={goal.source}
                         className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
                     </label>
-                    {goal.calculation && <ChatCalculationPanel
-                      value={goal.calculation.value} unit={goal.calculation.unit} />}
+                    {goal.calculation && <>
+                      <ChatCalculationPanel value={goal.calculation.value} unit={goal.calculation.unit} />
+                      {goal.calculation.details.length > 0 && <ul className="space-y-1 text-xs text-slate-400">
+                        {goal.calculation.details.map(detail => <li key={detail}>{detail}</li>)}
+                      </ul>}
+                    </>}
                     {goal.kind === "calculation" && !goal.calculation && !goal.constraints.some(scope =>
                       scope === "prohibited" || scope === "conditional" || scope === "withdrawn"
                     ) && <p className="text-xs text-amber-300">Hesap tamamlanmadı: Core bu sonucu doğrulamadı.</p>}

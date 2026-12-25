@@ -106,3 +106,23 @@ def test_denied_gateway_result_never_exposes_provenance():
     ))
     assert response.decision is AuthorizationDecision.DENY
     assert evidence == ()
+
+
+def test_reported_conflicts_require_same_scope_and_never_promote_source_claims():
+    from aura_core.research.source_comparison import compare_search_evidence
+
+    scope = {"subject": "Rota A", "metric": "uzunluk", "scope": "2026 şehir sınırı", "unit": "km"}
+    sources = list(collect_search_evidence({"results": [
+        {"url": "https://first.example/a", "date": "2026-07-01", "snippet": "Birinci alıntı",
+         "claims": [{**scope, "value": "14"}]},
+        {"url": "https://second.example/a", "published_at": "2026-07-02", "snippet": "İkinci alıntı",
+         "claims": [{**scope, "value": "17"}, {**scope, "scope": "2025 şehir sınırı", "value": "10"}]},
+        {"url": "https://third.example/a", "date": "2026-02-31", "snippet": "Kanıtsız başka bir sayı: 55."},
+    ]}))
+    summary = compare_search_evidence(sources)
+    assert [s["published_on"] for s in sources] == ["2026-07-01", "2026-07-02", None]
+    assert summary["facts_verified"] is False
+    assert summary["status"] == "reported_differences"
+    difference, = summary["differences"]
+    assert {row["value"] for row in difference["reports"]} == {"14", "17"}
+    assert compare_search_evidence(sources[-1:])["status"] == "no_comparable_difference_verified"

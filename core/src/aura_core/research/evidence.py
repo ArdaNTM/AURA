@@ -13,6 +13,8 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
+from aura_core.research.source_comparison import reported_claims, reported_publication_date
+
 
 def _canonical_source_url(value: object) -> tuple[str, str] | None:
     if not isinstance(value, str) or not value or len(value) > 2048:
@@ -106,6 +108,8 @@ def collect_search_evidence(result: Any, *, limit: int = 10) -> tuple[dict[str, 
                 snippet[:2000].encode("utf-8")
             ).hexdigest(),
             "excerpt": snippet[:240],
+            "published_on": reported_publication_date(raw.get("published_at") or raw.get("date")),
+            "reported_claims": reported_claims(raw.get("claims")),
             "untrusted": True,
             "page_retrieved": False,
             "source_verified": False,
