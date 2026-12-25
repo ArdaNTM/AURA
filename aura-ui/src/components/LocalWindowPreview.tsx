@@ -3,7 +3,7 @@ import { readSelectedLocalPng, type LocalOcrResult, type LocalOcrRegion } from "
 import SelectedFrameObjects from "./SelectedFrameObjects";
 import { allowSceneCameraOcr } from "../spatial/sceneCameraOcr";
 import { encodeWindowOcr } from "../vision/encodeWindowOcr";
-import { captureWindowPreview, type CaptureSurface } from "../vision/localWindowPreview";
+import { captureWindowPreview, type CaptureSurface, type ChosenTopology } from "../vision/localWindowPreview";
 
 export default function LocalWindowPreview() {
   const panel = useRef<HTMLElement | null>(null);
@@ -17,6 +17,7 @@ export default function LocalWindowPreview() {
   const resetResult = () => { setResult(null); setSelected(null); };
   const [language, setLanguage] = useState<"eng" | "tur" | "eng+tur">("tur");
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [topology, setTopology] = useState<ChosenTopology | null>(null);
   const [frame, setFrame] = useState<ImageData | null>(null);
   const [working, setWorking] = useState(false);
   const [consent, setConsent] = useState(false);
@@ -29,6 +30,7 @@ export default function LocalWindowPreview() {
       drawn.current = null;
       setReadingText(false);
       setFrame(null);
+      setTopology(null);
       resetResult();
       setProblem("");
       setConsent(false);
@@ -74,14 +76,22 @@ export default function LocalWindowPreview() {
     setReadingText(false);
     resetResult();
     setFrame(null);
+    setTopology(null);
     setProblem("");
     setConsent(false);
+    const chosen: { value?: ChosenTopology } = {};
+    const unsubscribe = window.auraDesktop?.onSelectedSourceTopology?.(value => {
+      if (!operation.signal.aborted && value?.surface === surface) chosen.value = value;
+    });
     try {
       // Call the browser picker in the explicit click gesture; no auto capture.
       const result = await captureWindowPreview(
         options => navigator.mediaDevices.getDisplayMedia(options), operation.signal, undefined, surface,
       );
-      if (!operation.signal.aborted && !panel.current?.closest("[hidden]")) setFrame(result);
+      if (!operation.signal.aborted && !panel.current?.closest("[hidden]")) {
+        setFrame(result);
+        setTopology(chosen.value ?? null);
+      }
     } catch (error) {
       if (!operation.signal.aborted) {
         const denied = error instanceof DOMException;
@@ -89,6 +99,7 @@ export default function LocalWindowPreview() {
           : error instanceof Error ? error.message : "Pencere önizlemesi alınamadı.");
       }
     } finally {
+      unsubscribe?.();
       if (active.current === operation) {
         active.current = null;
         setWorking(false);
@@ -142,6 +153,7 @@ export default function LocalWindowPreview() {
     resetResult();
     // Native picker cancellation may resolve later; don't start a second picker.
     setFrame(null);
+    setTopology(null);
     setProblem("");
     setConsent(false);
   }
@@ -173,6 +185,18 @@ export default function LocalWindowPreview() {
     {problem && <p role="alert" className="text-amber-300">{problem}</p>}
     {frame && <>
       <p role="status" className="text-xs text-slate-400">Tek kare yerelde hazır. Ekran paylaşımı kapatıldı.</p>
+      {topology ? <details className="text-xs">
+        <summary>Seçilen kaynak ve ekran düzeni</summary>
+        <p>Seçilen {surface === "window" ? "pencere" : "ekran"}: {topology.title}</p>
+        <p>AURA’nın etkin ekranı: {topology.activeMonitor ?? "belirlenemedi"}.
+          Kaynağın ekranı: {topology.selectedMonitor ?? "sistem bildirmedi"}.</p>
+        <ul aria-label="Kare alındığı andaki monitör düzeni">
+          {topology.monitors.map(m => <li key={m.number}>
+            Ekran {m.number}{m.primary ? " (birincil)" : ""}: {m.width} × {m.height} DIP,
+            başlangıç ({m.x}, {m.y}), ölçek {m.scaleFactor}×
+          </li>)}
+        </ul>
+      </details> : <p className="text-xs">Bu kare için sistem ekran düzeni bilgisi alınamadı.</p>}
       <div className="relative w-fit max-w-full rounded outline outline-1 outline-cyan-950">
         <canvas ref={canvas} width={frame.width} height={frame.height} role="img"
           aria-label="Kullanıcının seçtiği kaynağın tek karesi" className="block h-auto max-w-full rounded" />

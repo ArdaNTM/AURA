@@ -3,14 +3,47 @@
 const MAX_CHOICES = 8;
 const MAX_SOURCES = 64;
 
+function safeTitle(name) {
+  return String(name || "").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ")
+    .replaceAll("&", "＆").trim().slice(0, 100) || "Adsız";
+}
+
 function label(source, index) {
-  const title = String(source.name || "").replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, " ")
-    .replaceAll("&", "＆").trim().slice(0, 100);
-  return `${index + 1}. ${source.id.startsWith("screen:") ? "Ekran" : "Pencere"}: ${title || "Adsız"}`;
+  return `${index + 1}. ${source.id.startsWith("screen:") ? "Ekran" : "Pencere"}: ${safeTitle(source.name)}`;
+}
+
+/** Project the same native DIP topology used by the HUD. No EDID or HWND leaves main. */
+function projectChosenTopology(source, { displays, primaryId, activeId }) {
+  const surface = source.id.startsWith("screen:") ? "monitor" : "window";
+  const result = { surface, title: safeTitle(source.name), monitors: [],
+    activeMonitor: null, selectedMonitor: null };
+  if (!Array.isArray(displays) || displays.length < 1 || displays.length > 8) return result;
+  const ids = new Set();
+  for (const display of displays) {
+    const { id, bounds, scaleFactor } = display;
+    if (!Number.isSafeInteger(id) || ids.has(id) || !bounds || typeof scaleFactor !== "number"
+        || !Number.isFinite(scaleFactor) || scaleFactor < 0.5 || scaleFactor > 4
+        || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isSafeInteger)
+        || Math.abs(bounds.x) > 100000 || Math.abs(bounds.y) > 100000
+        || bounds.width < 1 || bounds.height < 1 || bounds.width > 16384 || bounds.height > 16384) return result;
+    ids.add(id);
+  }
+  if (!ids.has(primaryId)) return result;
+  const ordered = displays.slice().sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y || a.id - b.id);
+  result.monitors = ordered.map(({ id, bounds: { x, y, width, height }, scaleFactor }, index) =>
+    ({ number: index + 1, x, y, width, height, scaleFactor, primary: id === primaryId }));
+  const indexFor = predicate => {
+    const index = ordered.findIndex(predicate);
+    return index < 0 ? null : index + 1;
+  };
+  result.activeMonitor = indexFor(display => display.id === activeId);
+  result.selectedMonitor = source.display_id
+    ? indexFor(display => String(display.id) === source.display_id) : null;
+  return result;
 }
 
 /** Electron grants only the explicitly chosen source, never the default or all screens. */
-function installDesktopSourcePicker(session, { window, capturer, dialog, origin }) {
+function installDesktopSourcePicker(session, { window, capturer, dialog, origin, topology }) {
   let choosing = false;
   const eligible = request => !window.isDestroyed() && window.isVisible() &&
     request.frame === window.webContents.mainFrame && request.securityOrigin === origin &&
@@ -46,10 +79,17 @@ function installDesktopSourcePicker(session, { window, capturer, dialog, origin 
       } finally {
         const accepted = selected && eligible(request);
         choosing = false;
+        if (accepted && topology) {
+          try {
+            request.frame.send("aura-selected-source-topology", projectChosenTopology(selected, topology()));
+          } catch {
+            // Metadata unavailable does not create an alternate capture source.
+          }
+        }
         callback(accepted ? { video: selected } : {});
       }
     })();
   });
 }
 
-module.exports = { installDesktopSourcePicker };
+module.exports = { installDesktopSourcePicker, projectChosenTopology };

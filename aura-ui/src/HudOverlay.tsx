@@ -37,6 +37,7 @@ type HUDDesktop = {
 };
 declare global {
   interface Window { auraDesktop?: HUDDesktop & {
+    onSelectedSourceTopology?: (listener: (data: import("./vision/localWindowPreview").ChosenTopology) => void) => () => void;
     minimize?: () => Promise<void>; maximize?: () => Promise<void>; close?: () => Promise<void>;
   }; }
 }

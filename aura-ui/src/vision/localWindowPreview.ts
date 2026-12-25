@@ -53,6 +53,12 @@ async function sampleFrame(stream: MediaStream, signal: AbortSignal): Promise<Im
   }
 }
 
+export type ChosenTopology = {
+  surface: "monitor" | "window"; title: string;
+  activeMonitor: number | null; selectedMonitor: number | null;
+  monitors: { number: number; x: number; y: number; width: number; height: number; scaleFactor: number; primary: boolean }[];
+};
+
 export type CaptureSurface = "window" | "monitor";
 
 /** Only the intended and verified display surface yields one picture. */

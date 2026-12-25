@@ -145,7 +145,15 @@ function createWindow() {
 
   if (process.platform === "win32" && (WINDOWS_CANDIDATE || process.env.AURA_DESKTOP_MODE !== "production")) {
     const origin = WINDOWS_CANDIDATE ? new URL(candidateUrl).origin : "http://127.0.0.1:5173";
-    installDesktopSourcePicker(mainWindow.webContents.session, { window: mainWindow, capturer: desktopCapturer, dialog, origin });
+    const selectionWindow = mainWindow;
+    installDesktopSourcePicker(mainWindow.webContents.session, {
+      window: selectionWindow, capturer: desktopCapturer, dialog, origin,
+      topology: () => ({
+        displays: displays(),
+        primaryId: screen.getPrimaryDisplay().id,
+        activeId: screen.getDisplayMatching(selectionWindow.getBounds()).id,
+      }),
+    });
   }
 
   if (WINDOWS_CANDIDATE) {
