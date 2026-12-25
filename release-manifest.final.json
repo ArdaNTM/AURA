@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T02:38:24.043682+00:00",
-  "git_commit": "8a049d3b065383abf377d9ac9cf95092d4addec7",
+  "generated_at": "2026-12-25T02:39:50.830366+00:00",
+  "git_commit": "5e843dde665b3a3dc072bee52af10a8cef325250",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:1fa5d92edb68ffb9f43de96b39821b0724d5255cc83ee264a56c4e37afb9b8af",
+  "release_digest": "sha256:da0b3218e7fa415ce7aecb96c79dd1193a3bd41d7cfe0ed7fc5b41c439c0e4f7",
   "file_count": 613,
   "files": [
     {
@@ -86,7 +86,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "3640fd2158e7df703d5171464daae0c6a26b83ae101417a4a543fba41aeaff28"
+      "sha256": "4f5fb9511c68e0b107577c85cc3ec638d326fb1d16bed3a63b9cb07bb097d019"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -98,7 +98,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "8ee56989245987603b6cb99e6cb0649a4b9c04fbdf1f901e511071b472435bdc"
+      "sha256": "864e677f07fbd31909b46f54804eeacd27901e652463cd7fd8f3f6480e3583fc"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -190,7 +190,7 @@
     },
     {
       "path": "aura-ui/src/components/ChatTranscript.tsx",
-      "sha256": "68031fca2eb651e88224366e18f6eb1f55dddc6a550f2ddadfc72b5d09ce75b0"
+      "sha256": "7922890680abc38ca0e8ce2ae47b5618da44a64743278f81a3b3111d8cd3017d"
     },
     {
       "path": "aura-ui/src/components/creativeGlb.ts",
@@ -778,7 +778,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "13e464f089bed81870c24edfd9ec393c034e2b44820ca9442bb1d9513bb09120"
+      "sha256": "5779ac16e4e91c1edf31109f123b867ffb0a72819b46c50668fda33c4cfbcdc2"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -2326,7 +2326,7 @@
     },
     {
       "path": "core/tests/test_chat_output_contract.py",
-      "sha256": "9184109ef07fedb618f993e3b888152a729d64c44d0291852500ec0c21c60b9d"
+      "sha256": "147916e18513def18c620fc049c83a00e4fe9e3f7d6013df3d28c74b58cf0bf6"
     },
     {
       "path": "core/tests/test_evolution_multi_provider_stability.py",

@@ -113,11 +113,23 @@ export interface TaskStepResult {
   result?: unknown;
 }
 
+export interface ResearchSource {
+  source_ref: string;
+  url: string;
+  host: string;
+  title: string;
+  excerpt: string;
+  untrusted: true;
+  page_retrieved: false;
+  source_verified: false;
+}
+
 export interface TaskResponse {
   task_id: string;
   plan_id: string;
   state: string;
   steps: TaskStepResult[];
+  research_sources?: ResearchSource[];
 }
 
 export interface HealthComponent {

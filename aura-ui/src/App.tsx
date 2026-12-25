@@ -766,13 +766,28 @@ export default function App() {
           setHologramTarget(projection.target);
           setHologramModelId(projection.model);
         }
-        setResearchOutput(result.steps);
+        const research = generated.steps.some(step => step.capability_id === "internet.search");
+        const sources = research && submitted.task_id === result.task_id && submitted.state === "succeeded"
+          ? submitted.research_sources ?? [] : [];
+        if (research && sources.length === 0) {
+          setResearchOutput(null);
+          setChatHistory(current => [...current, {
+            id: makeId(), role: "assistant" as const,
+            content: "Araştırma sağlayıcısı gösterilebilir kaynak döndürmedi.",
+            source: "MCP Gateway · web araştırması",
+          }].slice(-40));
+          setTaskState("KAYNAK BULUNAMADI");
+          setSessionState("idle");
+          return;
+        }
+        setResearchOutput(research ? { sources, source_verified: false } : result.steps);
         setAssistantTaskEvidenceId(result.task_id);
         const replyId = makeId();
         activeReplyId.current = replyId;
         setChatHistory((current) => [...current, {
           id: replyId, role: "assistant" as const, content: "",
           source: "MCP Gateway · " + generated.steps.map((step) => step.capability_id).join(", "),
+          researchSources: sources.length ? sources : undefined,
         }].slice(-40));
         setAssistantDirective(projection ? text + " — Araştırma sonuçlarına dayanarak açıkla. 3B model temsili ve ölçeksizdir; doğrulanmış CAD ya da termal ölçüm değildir. Kullanıcıya hangi bölümü incelemek istediğini sor." : text);
         setAssistantRequestId(

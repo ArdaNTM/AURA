@@ -350,3 +350,47 @@ def test_profile_inventory_is_current_and_only_visible_to_its_owner(tmp_path, mo
     assert visitor.request("DELETE", "/api/memory/preference/masa", headers=_HEADERS,
                            json={"expected_revision": item["revision"]}).status_code == 409
     assert owner.get("/api/memory/preferences", headers=_HEADERS).json() == [item]
+
+
+def test_turkish_search_task_returns_unverified_sources_only_after_success():
+    from aura_core.agent.runtime import ExecutionResult, PlanState, StepResult, StepState
+    from aura_core.application.tasks import AgentTaskService
+
+    class ResearchRuntime:
+        seen = []
+
+        async def execute(self, task, plan, cancelled=None):
+            step = plan.steps[0]
+            self.seen.append((task.principal_id, task.resource_scope, step.arguments))
+            allowed = task.task_id != "denied-search"
+            return ExecutionResult(
+                plan.plan_id, PlanState.SUCCEEDED if allowed else PlanState.FAILED,
+                (StepResult(step.step_id, StepState.SUCCEEDED if allowed else StepState.FAILED, 1, {
+                    "results": [
+                        {"url": "https://example.test/guide#duplicate", "title": "Arama sonucu", "snippet": "Kısa Türkçe alıntı"},
+                        {"url": "https://example.test/guide", "title": "Kopya"},
+                        {"url": "http://127.0.0.1/private", "title": "Atlanmalı"},
+                    ]
+                }),), 0.01,
+            )
+
+    runtime = ResearchRuntime()
+    client, provider = _client("Model yanıtı.", task_service=AgentTaskService(runtime))
+    message = "İstanbul bisiklet yollarını araştır"
+    plan = client.post("/api/tasks/plan", headers=_HEADERS, json={"directive": message}).json()
+    assert plan["resource_scope"] == "public-web"
+    data = {"task_id": "valid-search", "title": message, "principal_id": "not-the-owner", **plan}
+    done = client.post("/api/tasks", headers=_HEADERS, json=data)
+    assert done.status_code == 200, done.text
+    sources = done.json()["research_sources"]
+    assert len(sources) == 1 and sources[0]["url"] == "https://example.test/guide"
+    assert sources[0]["excerpt"] == "Kısa Türkçe alıntı"
+    assert sources[0]["source_verified"] is False and sources[0]["page_retrieved"] is False
+    assert runtime.seen[0][:2] == ("local_owner", "public-web")
+    assert client.post("/api/tasks", headers=_HEADERS,
+                       json={**data, "task_id": "denied-search"}).json()["research_sources"] == []
+    summary = client.post("/api/assistant/respond", headers=_HEADERS, json={
+        "message": message, "task_evidence_id": "valid-search", "research_output": {"sources": sources},
+    })
+    assert summary.json()["evidence"]["research"] == "unverified_reference"
+    assert "Kısa Türkçe alıntı" in provider.payloads[-1]["messages"][-1]["content"]

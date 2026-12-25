@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, MeetingGoal, UnsentCorrespondence } from "../api/client";
+import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, MeetingGoal, ResearchSource, UnsentCorrespondence } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
 import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
@@ -9,6 +9,7 @@ export type ChatTurn = {
   content: string;
   source?: string;
   evidence?: ChatEvidence;
+  researchSources?: ResearchSource[];
   approvalId?: string | null;
   reviewAvailable?: boolean;
   meetingDraft?: string;
@@ -19,6 +20,17 @@ export type ChatTurn = {
   directiveGoals?: (DirectiveGoal & { source: string })[];
   meetingGoals?: (MeetingGoal & { source: string })[];
 };
+
+function safeReferenceUrl(value: string): string | undefined {
+  try {
+    const url = new URL(value);
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) return;
+    if (url.port || !url.hostname.includes(".") || /(?:^|\.)(?:localhost|local|internal)$/i.test(url.hostname)) return;
+    return url.href;
+  } catch {
+    return;
+  }
+}
 
 function MarkdownContent({ text }: { text: string }): ReactNode {
   const fence = String.fromCharCode(96).repeat(3);
@@ -84,6 +96,23 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
                 <textarea rows={7} defaultValue={turn.meetingDraft}
                   className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
               </label>
+            )}
+            {turn.researchSources && (
+              <details open className="mt-3 rounded border border-cyan-900 p-2 text-xs">
+                <summary>Web araştırması kaynakları</summary>
+                <p>Arama motoru alıntıları. Sayfalar ayrıca doğrulanmadı.</p>
+                <ol className="mt-2 list-decimal space-y-2 pl-4">
+                  {turn.researchSources.map(source => {
+                    const url = safeReferenceUrl(source.url);
+                    return <li key={source.source_ref}>
+                      {url ? <a href={url} target="_blank" rel="noopener noreferrer"
+                        className="text-cyan-300">{source.title || source.host}</a> : <strong>{source.title || source.host}</strong>}
+                      <small className="ml-1">{source.host}</small>
+                      {source.excerpt && <p>{source.excerpt}</p>}
+                    </li>;
+                  })}
+                </ol>
+              </details>
             )}
             {turn.evidence && (
               <details className="mt-2 text-xs text-slate-400">

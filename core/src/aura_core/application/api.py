@@ -48,6 +48,7 @@ from aura_core.application.task_memory import TaskMemoryCoordinator
 from aura_core.application.ollama_completion import OllamaJSONCompletionProvider
 from aura_core.application.semantic_intent_review import advisory_intent, numeric_loopback_base
 from aura_core.application.research_notices import ResearchCompletionNotices
+from aura_core.research.evidence import collect_search_evidence
 from aura_core.application.self_tool_synthesis import ToolCandidate
 from aura_core.application.persona_policy import PersonaPolicy
 from aura_core.application.reflexion import ExperimentBudget, ProceduralSkillLibrary, ReflexionExperimentLoop
@@ -457,6 +458,7 @@ class TaskResponse(BaseModel):
     plan_id: str
     state: str
     steps: list[dict[str, object]]
+    research_sources: list[dict[str, object]] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 def create_api(
@@ -2719,10 +2721,26 @@ def create_api(
                 detail=str(exc),
             ) from exc
 
+        research_ids = {step.step_id for step in plan.steps
+                        if step.capability_id == "internet.search" and step.operation_id == "internet.search"}
+        research_sources: list[dict[str, object]] | None = None
+        if task.resource_scope == "public-web" and research_ids:
+            research_sources = []
+            seen_sources: set[str] = set()
+            for step in result.steps:
+                if step.step_id not in research_ids or step.state != "succeeded":
+                    continue
+                for source in collect_search_evidence(step.result, limit=10):
+                    if source["url"] in seen_sources or len(research_sources) >= 10:
+                        continue
+                    seen_sources.add(source["url"])
+                    research_sources.append(source)
+
         return TaskResponse(
             task_id=task.task_id,
             plan_id=result.plan_id,
             state=result.state,
+            research_sources=research_sources,
             steps=[
                 {
                     "step_id": step.step_id,
