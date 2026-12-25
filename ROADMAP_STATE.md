@@ -439,7 +439,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 Bu kapsamlı kabul yalnız ürün geliştirmeleri tamamlandıktan sonra başlatılacaktır.
 
-- [ ] **AURA-077 — Türkçe kabulü.** Önceden mühürlenen 40 bağımsız vaka ve mevcut 150/40 nihai kabul kapsamı çalıştırılmalıdır. Sonuçlar vaka, model ve sürüm bazında ayrıştırılmalıdır.
+- [ ] **AURA-077 — Türkçe kabulü.** Önceden mühürlenen 40 bağımsız vaka ve mevcut 150/40 nihai kabul kapsamı çalıştırılmalıdır. Sonuçlar vaka, model ve sürüm bazında ayrıştırılmalıdır. **İSTİSNA:** Mühürlü bağımsız 40 vaka ve nihai 150/40 paketi erişilebilen aday/Library’de doğrulanamadı; izinli bulutta çalışır hedef model de yok. Önceden kullanılmış C110 senaryoları kör kabulün yerine geçmez.
 
 - [ ] **AURA-078 — Gerçek görev kabulü.** Karma görevlerin anlaşılması, koşulların korunması, eksik bilgi alınması, hesap doğruluğu ve tüm çıktıların tamamlanması gerçek kullanıcı yoluyla doğrulanmalıdır.
 
