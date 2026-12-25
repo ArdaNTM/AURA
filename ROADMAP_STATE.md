@@ -341,7 +341,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-049 — Çoklu ekran farkındalığı.** AURA aktif ekranı, seçilen pencereyi ve monitör düzenini mevcut topoloji bileşeni üzerinden anlayabilmelidir.
 
-- [ ] **AURA-050 — Canlı kamera deneyimi.** Kullanıcı kamerayı açmalı, görüntüyü görmeli ve analizi başlatabilmelidir. Kameranın ne zaman aktif olduğu görünür olmalı ve kayıt varsayılan olarak kapalı kalmalıdır.
+- [x] **AURA-050 — Canlı kamera deneyimi.** Kullanıcı kamerayı açmalı, görüntüyü görmeli ve analizi başlatabilmelidir. Kameranın ne zaman aktif olduğu görünür olmalı ve kayıt varsayılan olarak kapalı kalmalıdır.
 
 - [ ] **AURA-051 — Görsel HUD.** Ana arayüz kapalıyken istenen nesne, bilgi ve analiz sonucu şeffaf HUD üzerinde gösterilmelidir. Vurgu kutuları gerçek algılama verilerine dayanmalıdır.
 
