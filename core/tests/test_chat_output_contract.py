@@ -203,3 +203,31 @@ def test_model_explanation_is_tagged_separately_from_research_and_records():
     instructions = provider.payloads[0]["messages"][0]["content"]
     assert "No server-verified task outcome is available" in instructions
     assert "unverified references" in instructions
+
+
+def test_opt_in_gemma_is_used_only_for_simple_local_prose(monkeypatch):
+    client, provider = _client("Yerel yanıt.")
+    req = {"message": "Bir merhaba de."}
+    plain = client.post("/api/assistant/respond", headers=_HEADERS, json=req).json()
+    assert plain["model"] == "test"
+    monkeypatch.setenv("AURA_CHAT_GEMMA_MODEL", "gemma4:e2b")
+    opted_in = client.post("/api/assistant/respond", headers=_HEADERS, json=req).json()
+    assert opted_in["model"] == "gemma4:e2b"
+    assert provider.payloads[-1]["model"] == "gemma4:e2b"
+    assert client.post("/api/assistant/respond", headers=_HEADERS,
+                       json={**req, "research_output": {"item": 1}}).json()["model"] == "test"
+    assert client.post("/api/assistant/respond", headers=_HEADERS,
+                       json={**req, "history": [{"role": "user", "content": "Önceki konu"}]}).json()["model"] == "test"
+    count = len(provider.payloads)
+    math = client.post("/api/assistant/respond", headers=_HEADERS,
+                       json={"message": "20 / 4 hesapla"}).json()
+    assert math["model"] == "core/decimal" and len(provider.payloads) == count
+
+
+def test_gemma_choice_cannot_select_nonloopback_or_bypass_output_contract():
+    from aura_core.models.chat_strategy import choose_chat_model
+    attrs = dict(configured_model="c110:local", runtime="ollama",
+                 qualified_gemma="gemma4:e2b", has_history=False, has_research=False,
+                 has_task_record=False)
+    assert choose_chat_model(**attrs, endpoint="https://example.test:11434", constrained=False).model == "c110:local"
+    assert choose_chat_model(**attrs, endpoint="http://127.0.0.1:11434", constrained=True).model == "c110:local"

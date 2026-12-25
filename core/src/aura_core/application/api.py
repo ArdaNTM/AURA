@@ -80,6 +80,7 @@ from aura_core.application.clarifying_question import clarify_explicit_options
 from aura_core.application.directive_decimal import quantitative_reply
 from aura_core.application.chat_evidence import ChatEvidence, evidence_status, source_guidance, task_status_reply
 from aura_core.mcp.mcp_provider import MCPProvider
+from aura_core.models.chat_strategy import choose_chat_model
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
 from aura_core.contracts.messages import InferenceRequest, InferenceResponse
@@ -1378,13 +1379,22 @@ def create_api(
             system_prompt += "\n\n" + output_contract.guidance()
         user_content = synthesized.user_content
 
+        route = choose_chat_model(
+            configured_model=config.model, runtime=config.runtime,
+            endpoint=resolved_backend_config.endpoint,
+            qualified_gemma=os.getenv("AURA_CHAT_GEMMA_MODEL", "").strip() or None,
+            constrained=output_contract is not None,
+            has_history=bool(request.history) or bool(memory_context),
+            has_research=request.research_output is not None,
+            has_task_record=request.task_evidence_id is not None,
+        )
         inference_request = InferenceRequest(
             messages=[
                 {"role": "system", "content": system_prompt},
                 *[{"role": item.role, "content": item.content} for item in request.history],
                 {"role": "user", "content": user_content},
             ],
-            model=config.model,
+            model=route.model,
             temperature=config.temperature,
             max_tokens=config.max_tokens,
         )
