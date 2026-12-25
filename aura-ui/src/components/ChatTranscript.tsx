@@ -62,6 +62,14 @@ export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
                       <textarea rows={2} defaultValue={goal.source}
                         className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
                     </label>
+                    {goal.calculation && (
+                      <p className="text-xs text-cyan-300">
+                        Core sonucu: {goal.calculation.value}{goal.calculation.unit ? ` ${goal.calculation.unit}` : ""} · AURA Decimal
+                      </p>
+                    )}
+                    {goal.kind === "calculation" && !goal.calculation && !goal.constraints.some(scope =>
+                      scope === "prohibited" || scope === "conditional" || scope === "withdrawn"
+                    ) && <p className="text-xs text-amber-300">Core bu hesabı doğrulamadı.</p>}
                     {goal.values.map(field => (
                       <p key={field.field} className="text-xs text-slate-400">{FIELD_LABELS[field.field]}: {field.value}</p>
                     ))}

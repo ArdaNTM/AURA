@@ -216,3 +216,47 @@ def test_review_targets_only_the_relevant_kind_of_missing_information(client, di
     plan = result.json()
     assert plan["steps"] == []
     assert plan["review"]["prompt"]["field"] == missing
+
+
+def test_independent_calculation_is_verified_before_waiting_for_other_goal(client, monkeypatch):
+    api, _ = client
+    calls = []
+    actual = decimal_engine.calculate_decimal
+
+    def counted(left, operation, right):
+        calls.append(operation)
+        return actual(left, operation, right)
+
+    monkeypatch.setattr(decimal_engine, "calculate_decimal", counted)
+    first = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "0,1 ve 0,2 dakikayı topla; toplantıyı planla",
+    }).json()["review"]
+    calculation = first["goals"][0]["calculation"]
+    assert calculation == {
+        "value": "0,3", "unit": "dakika", "operands": ["0,1", "0,2"],
+        "operation": "+", "source": "aura-decimal",
+    }
+    assert calls == ["+"]
+    assert first["prompt"]["field"] == "date"
+    follow = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "27.12.2026", "review_continuation": first["continuation"],
+    }).json()["review"]
+    assert follow["goals"][0]["calculation"] == calculation
+    assert follow["prompt"]["field"] == "time"
+    assert calls == ["+"]
+
+
+@pytest.mark.parametrize(("directive", "expected"), [
+    ("2 saati dakikaya dönüştür", "120"),
+    ("20 / 4 hesapla", "5"),
+    ("20 / 0 hesapla", None),
+    ("2 saati kilograma dönüştür", None),
+])
+def test_only_decimal_result_is_exposed_and_bad_math_fails_closed(client, directive, expected):
+    api, _ = client
+    response = api.post("/api/tasks/plan", headers=_HEADERS, json={"directive": directive})
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    assert plan["steps"] == []
+    result = plan["review"]["goals"][0]["calculation"]
+    assert (result["value"] if result else None) == expected

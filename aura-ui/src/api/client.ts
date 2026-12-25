@@ -45,6 +45,7 @@ export interface DirectiveGoal {
   constraints: GoalConstraint[];
   follows: string | null;
   missing: GoalField[];
+  calculation: { value: string; unit: string | null; source: "aura-decimal" } | null;
   values: { field: GoalField; value: string; source: "directive" | "follow_up" }[];
 }
 

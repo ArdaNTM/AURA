@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from aura_core.application.directive_clarification import (
     ClarificationPrompt, ClarificationValue, FieldKind, slots_for_clause,
 )
+from aura_core.application.directive_decimal import VerifiedCalculation, calculation_clause, verify_calculation
 from aura_core.application.goal_planning import GoalStep, plan_goal_steps
 
 GoalKind = Literal["calculation", "draft", "clarification", "external", "review"]
@@ -49,6 +50,7 @@ class DirectiveGoal(BaseModel):
     follows: str | None = None
     missing: list[FieldKind] = Field(default_factory=list)
     values: list[ClarificationValue] = Field(default_factory=list)
+    calculation: VerifiedCalculation | None = None
 
 
 class DirectiveReview(BaseModel):
@@ -123,9 +125,8 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
             previous_start, previous_end, previous_kind = spans[-1]
             # Do not mistake “12 ve 8 dakikayı topla” for two goals.
             if (previous_kind == "review"
-                    and re.fullmatch(r"(?:[^\w\s]+\s+)?[+-]?[0-9]+(?:[.,][0-9]+)?(?:\s+dakika)?",
-                                     text[previous_start:previous_end], re.IGNORECASE)
-                    and re.fullmatch(r"\s*ve\s*", text[previous_end:start], re.IGNORECASE)):
+                    and re.fullmatch(r"\s*ve\s*", text[previous_end:start], re.IGNORECASE)
+                    and calculation_clause(text[previous_start:end])):
                 spans.pop()
                 start = previous_start
         spans.append((start, end, kind))
@@ -133,15 +134,18 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
     for start, end, kind in spans:
         clause = text[start:end]
         constraints = _constraints(clause)
-        missing, values = ([], []) if set(constraints) & {"prohibited", "withdrawn", "conditional"} else slots_for_clause(clause)
+        blocked = bool(set(constraints) & {"prohibited", "withdrawn", "conditional"})
+        missing, values = ([], []) if blocked else slots_for_clause(clause)
+        calculation = verify_calculation(clause) if kind == "calculation" and not blocked else None
         if kind == "review" and (missing or values):
             kind = "external"
-        prepared.append((start, end, kind, constraints, missing, values))
-    if (sum(kind != "review" for _, _, kind, _, _, _ in prepared) < 2
-            and not any(missing for _, _, _, _, missing, _ in prepared)
+        prepared.append((start, end, kind, constraints, missing, values, calculation))
+    if (sum(kind != "review" for _, _, kind, _, _, _, _ in prepared) < 2
+            and not any(missing or (kind == "calculation" and calculation_clause(text[start:end]))
+                        for start, end, kind, _, missing, _, _ in prepared)
             and not any(
                 scope in {"prohibited", "withdrawn"} or (kind != "review" and scope == "conditional")
-                for _, _, kind, constraints, _, _ in prepared for scope in constraints
+                for _, _, kind, constraints, _, _, _ in prepared for scope in constraints
             )):
         return None
     if len(prepared) > 40:
@@ -151,7 +155,7 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
         )])
 
     goals: list[DirectiveGoal] = []
-    for index, (start, end, kind, constraints, missing, values) in enumerate(prepared, 1):
+    for index, (start, end, kind, constraints, missing, values, calculation) in enumerate(prepared, 1):
         previous = goals[-1] if goals else None
         follows = (previous.id if previous is not None
                    and _ORDER_CONNECTOR.search(text[previous.end:start]) else None)
@@ -159,7 +163,7 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
             constraints.append("priority")
         goals.append(DirectiveGoal(
             id=f"goal-{index:02d}", kind=kind, start=start, end=end,
-            constraints=constraints, follows=follows, missing=missing, values=values,
+            constraints=constraints, follows=follows, missing=missing, values=values, calculation=calculation,
         ))
     steps = tuple(GoalStep(g.id, g.kind, dependencies=(g.follows,) if g.follows else ()) for g in goals)
     projection = plan_goal_steps(steps, principal_id="chat", goal_id="intent-review")
