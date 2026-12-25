@@ -337,7 +337,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-047 — OCR ve ekran metni.** Mevcut OCR motorunu ekran yakalama yoluna bağla. Seçilen metnin kaynağı ve görsel üzerindeki konumu korunmalıdır.
 
-- [ ] **AURA-048 — Görsel nesne analizi.** Kamera veya ekran görüntüsündeki nesneler mevcut görsel sağlayıcılarla analiz edilmelidir. Modelin emin olmadığı nesne veya kişi kimliği kesin bilgi olarak sunulmamalıdır.
+- [x] **AURA-048 — Görsel nesne analizi.** Kamera veya ekran görüntüsündeki nesneler mevcut görsel sağlayıcılarla analiz edilmelidir. Modelin emin olmadığı nesne veya kişi kimliği kesin bilgi olarak sunulmamalıdır.
 
 - [ ] **AURA-049 — Çoklu ekran farkındalığı.** AURA aktif ekranı, seçilen pencereyi ve monitör düzenini mevcut topoloji bileşeni üzerinden anlayabilmelidir.
 
