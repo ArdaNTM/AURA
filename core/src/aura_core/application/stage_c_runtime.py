@@ -23,6 +23,7 @@ from langgraph.graph import END, START, StateGraph
 from aura_core.kernel.permissions import AuthorizationDecision, RiskLevel
 from aura_core.mcp.gateway import MCPGatewayRequest
 from aura_core.mcp.screen_control_provider import validate_screen_action
+from aura_core.mcp.provider_receipt import BoundProviderReceipt, bind_provider_response
 
 MAX_ACTIONS = 8
 TIMEOUT_SECONDS = 120
@@ -102,6 +103,11 @@ class StageCLedger:
             step_no INTEGER NOT NULL, state TEXT NOT NULL,
             UNIQUE(run_id, step_no)
         )""")
+        self._db.execute("""CREATE TABLE IF NOT EXISTS stage_c_provider_receipts (
+            action_key TEXT PRIMARY KEY, run_id TEXT NOT NULL, principal TEXT NOT NULL,
+            step_no INTEGER NOT NULL, operation TEXT NOT NULL,
+            provider TEXT NOT NULL, reference TEXT NOT NULL, UNIQUE(provider, reference)
+        )""")
         self._db.execute("CREATE TABLE IF NOT EXISTS flags (name TEXT PRIMARY KEY, value INTEGER NOT NULL)")
         self._db.execute("INSERT OR IGNORE INTO flags VALUES ('stopped', 0)")
         self._db.commit()
@@ -150,8 +156,14 @@ class StageCLedger:
         numbers = {step["step_id"]: index + 1 for index, step in enumerate(steps) if "step_id" in step}
         result = {key: row[key] for key in
                   ("run_id", "state", "cursor", "used", "deadline", "approval_id", "error")}
+        with self._lock:
+            receipts = {number: {"status": "provider_acknowledged", "operation_id": operation,
+                                 "provider_id": provider, "provider_reference": reference}
+                        for number, operation, provider, reference in self._db.execute(
+                            """SELECT step_no,operation,provider,reference FROM stage_c_provider_receipts
+                               WHERE run_id=? AND principal=?""", (run_id, principal))}
         result["steps"] = [
-            {"number": index + 1, "capability": step["capability"],
+            {"number": index + 1, "external_verification": receipts.get(index, {"status": "unverified"}), "capability": step["capability"],
              "requires": [numbers[dep] for dep in step.get("depends_on", ()) if dep in numbers],
              "state": "succeeded" if index < row["cursor"] else
                       row["state"] if index == row["cursor"] else
@@ -214,11 +226,12 @@ class StageCLedger:
         return reservation
 
     def complete(self, run_id: str, principal: str, key: str, status: str,
-                 *, approval_id: str | None = None, error: str = "") -> None:
+                 *, approval_id: str | None = None, error: str = "",
+                 provider_receipt: BoundProviderReceipt | None = None) -> None:
         if status not in {"approved_pending", "succeeded", "denied", "needs_review"}:
             raise ValueError("Unexpected action outcome")
         def op(db):
-            row = db.execute("SELECT state,active_key,plan,cursor FROM runs WHERE run_id=? AND principal=?",
+            row = db.execute("SELECT state,active_key,plan,cursor,scope FROM runs WHERE run_id=? AND principal=?",
                              (run_id, principal)).fetchone()
             if row is None or row[0] != "in_flight" or row[1] != key:
                 raise StageCError("Stale or mismatched completion")
@@ -231,8 +244,22 @@ class StageCLedger:
                 db.execute("UPDATE runs SET state='awaiting_approval',approval_id=? WHERE run_id=?",
                            (approval_id, run_id))
             elif status == "succeeded":
-                next_index = row[3] + 1
-                terminal = "succeeded" if next_index == len(json.loads(row[2])) else "ready"
+                steps = json.loads(row[2])
+                step_no = row[3]
+                step = steps[step_no]
+                if (type(provider_receipt) is BoundProviderReceipt
+                        and provider_receipt.principal_id == principal and provider_receipt.task_id == run_id
+                        and provider_receipt.step_id == step.get("step_id", f"step-{step_no + 1}")
+                        and provider_receipt.operation_id == step["operation"]
+                        and provider_receipt.resource_scope == row[4] and provider_receipt.request_id == key):
+                    # An acknowledgement already assigned to another action is
+                    # not a second proof. Keep the second action unverified.
+                    db.execute("""INSERT OR IGNORE INTO stage_c_provider_receipts
+                               VALUES (?,?,?,?,?,?,?)""",
+                               (key, run_id, principal, step_no, provider_receipt.operation_id,
+                                provider_receipt.provider_id, provider_receipt.provider_reference))
+                next_index = step_no + 1
+                terminal = "succeeded" if next_index == len(steps) else "ready"
                 db.execute("""UPDATE runs SET cursor=?,state=?,approval_id=NULL,active_key=NULL
                               WHERE run_id=?""", (next_index, terminal, run_id))
             else:
@@ -356,9 +383,11 @@ class StageCController:
             self.ledger.complete(run_id, principal, key, "approved_pending",
                                  approval_id=response.approval_id)
         elif response.decision is AuthorizationDecision.ALLOW:
-            accepted = _provider_confirmed_step(step, response.result)
-            if accepted:
-                self.ledger.complete(run_id, principal, key, "succeeded")
+            output, receipt = bind_provider_response(
+                request, response, step_id=step.get("step_id", f"step-{row['cursor'] + 1}"),
+            )
+            if _provider_confirmed_step(step, output):
+                self.ledger.complete(run_id, principal, key, "succeeded", provider_receipt=receipt)
             else:
                 self.ledger.complete(run_id, principal, key, "needs_review", error="Tool outcome unconfirmed; stopped")
         else:

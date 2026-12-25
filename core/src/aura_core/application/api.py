@@ -2860,7 +2860,8 @@ def create_api(
                     "state": step.state,
                     "attempts": step.attempts,
                     "reason": step.reason,
-                        "approval_id": step.approval_id,
+                    "approval_id": step.approval_id,
+                    "external_verification": step.outside_evidence(),
                     "result": step.result,
                 }
                 for step in result.steps
@@ -2900,7 +2901,8 @@ def create_api(
                     "state": step.state,
                     "attempts": step.attempts,
                     "reason": step.reason,
-                        "approval_id": step.approval_id,
+                    "approval_id": step.approval_id,
+                    "external_verification": step.outside_evidence(),
                 }
                 for step in result.steps
             ],

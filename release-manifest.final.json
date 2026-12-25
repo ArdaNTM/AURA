@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:26:25.486698+00:00",
-  "git_commit": "e0fdb71d018dfefc8802e3919b4d4d468ef8f4c1",
+  "generated_at": "2026-12-25T06:29:12.320763+00:00",
+  "git_commit": "f0bd3c422c1db015e70f5338721351bf147fce25",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:8f35516330338030fd08d4792aa9ce022db57ad7d929e5a4382dd88ebf60567c",
-  "file_count": 652,
+  "release_digest": "sha256:d7eb4f10e1ab28889315bea8fd46c4ecd7b6c092677234f713b8558fd08de449",
+  "file_count": 653,
   "files": [
     {
       "path": ".gitattributes",
@@ -378,7 +378,7 @@
     },
     {
       "path": "aura-ui/src/components/StageCControlPanel.tsx",
-      "sha256": "770143420fea46e3e3ff6d9a57627257de20f8418541d07a2ecf9eef138e75b8"
+      "sha256": "b260ce8562bacb4a0d23dc31db649a8f79fb3cebc681d2c604e62ecd84798e53"
     },
     {
       "path": "aura-ui/src/components/SystemDrawer.tsx",
@@ -850,7 +850,7 @@
     },
     {
       "path": "core/src/aura_core/agent/runtime.py",
-      "sha256": "54265e9da36816429e6c22693d8db9522178781254b35230d453be91b0a27316"
+      "sha256": "ff64da7e21d56b654e9b9ac6d62a8dfa0d7be15892bf48e131e320a91216a0f0"
     },
     {
       "path": "core/src/aura_core/application/__init__.py",
@@ -882,7 +882,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "43ca2287e65c49093829c24074a52e1ec447722ff50409163951d7f1043c0eb3"
+      "sha256": "4adc7304e5c51fae61f1d602ff357b6a8baf2e0eaff1c9179d8e185bb96bb659"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -1282,7 +1282,7 @@
     },
     {
       "path": "core/src/aura_core/application/stage_c_runtime.py",
-      "sha256": "cb0fbec741a4e2117ac6cb935a5cc966e12772b855ac77dde4e2c9725d3f0858"
+      "sha256": "79db2279eb696710d82b774c935b54606523b2f892c42c836303a5b558a2410a"
     },
     {
       "path": "core/src/aura_core/application/streaming_speech.py",
@@ -1863,6 +1863,10 @@
     {
       "path": "core/src/aura_core/mcp/provider.py",
       "sha256": "f2ff6b97e355a1ba0a068c3d5e7b3c9f9df138de92d8147abad937f483138ea1"
+    },
+    {
+      "path": "core/src/aura_core/mcp/provider_receipt.py",
+      "sha256": "ffaaffdf6610e7782f0101d4add96efb88195931d5512eee75e286c6e7831533"
     },
     {
       "path": "core/src/aura_core/mcp/screen_control_provider.py",

@@ -136,3 +136,5 @@ Onaylı karedeki ekran bilgisi, HUD'un kullandığı [yerel Electron ekran düze
 Sohbetin **Dosya ve uygulama işlemleri** kartı mevcut yerel belge okuyucusunu açar. Alıntılar kaynak konumuyla yalnız yerel sohbete eklenir; istenirse ayrı bir düz metin dosyası olarak indirilir. Kaynak dosya değiştirilmez; klasör tarama, otomatik üzerine yazma veya silme yoktur.
 
 Uygulama kartı yalnız önceden yapılandırılmış yönetilen uygulama kimliğini kabul eder. Aynı makinedeki Core mevcut MCP Gateway üzerinden ayrı Owner onayı ister. Bağımsız incelemenin ardından kullanıcı ikinci kez düğmeye basar; yürütülebilir dosya, argüman veya izin sohbetten değiştirilemez. Windows için mevcut manifest/NTFS doğrulama sınırı bu kartla değiştirilmez.
+
+Sağlayıcının işlem sonucunu bildirmesi ile dış etkisinin doğrulanması ayrı durumlardır. Görev yanıtındaki `external_verification` alanı kullanılmalıdır; araç cevabı içindeki serbest metin veya benzer adlı JSON bir makbuz değildir. Sağlayıcı makbuzu yoksa durum doğrulanmamış kalır. Makbuz alınsa bile bu yalnız sağlayıcının kabulünü bildirir, e-posta teslimi veya fiziksel hareketi kanıtlamaz.

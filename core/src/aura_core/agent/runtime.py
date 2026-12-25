@@ -22,6 +22,7 @@ from aura_core.kernel.events import EventBus, KernelEvent
 from aura_core.memory.hierarchical_memory import ContextItem
 from aura_core.kernel.permissions import AuthorizationDecision, RiskLevel
 from aura_core.mcp.gateway import MCPGateway, MCPGatewayRequest
+from aura_core.mcp.provider_receipt import BoundProviderReceipt, bind_provider_response
 from aura_core.enterprise.runtime_controls import ExecutionBudget
 
 
@@ -178,6 +179,13 @@ class StepResult:
     result: Any | None = None
     reason: str = ""
     approval_id: str | None = None
+    provider_receipt: BoundProviderReceipt | None = None
+
+    def outside_evidence(self) -> dict[str, str]:
+        if self.provider_receipt is not None:
+            return self.provider_receipt.owner_view()
+        return {"status": "unverified"}
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -399,23 +407,22 @@ class AgentExecutor:
             if budget is not None:
                 budget.check(cancelled=cancelled() if cancelled is not None else False)
                 budget.consume_tool_call()
-            response = await self._gateway.invoke(MCPGatewayRequest(
+            request = MCPGatewayRequest(
                 request_id=f"{plan.plan_id}:{step.step_id}:{attempt}", principal_id=task.principal_id,
                 capability_id=step.capability_id, operation_id=step.operation_id,
                 resource_scope=task.resource_scope, risk_level=step.risk_level,
                 tool_name=step.tool_name, arguments=step.arguments, task_id=task.task_id,
                 approval_id=step.approval_id,
-            ))
+            )
+            response = await self._gateway.invoke(request)
             if response.decision is AuthorizationDecision.ALLOW:
-                if _mcp_result_is_error(response.result):
+                output, receipt = bind_provider_response(request, response, step_id=step.step_id)
+                if _mcp_result_is_error(output):
                     return StepResult(
-                        step.step_id,
-                        StepState.FAILED,
-                        attempt,
-                        result=response.result,
+                        step.step_id, StepState.FAILED, attempt, result=output,
                         reason="MCP tool returned an error result",
                     )
-                return StepResult(step.step_id, StepState.SUCCEEDED, attempt, response.result)
+                return StepResult(step.step_id, StepState.SUCCEEDED, attempt, output, provider_receipt=receipt)
             return StepResult(step.step_id, StepState.FAILED, attempt, reason=response.reason, approval_id=response.approval_id)
         raise RuntimeError("Unreachable execution state")
 

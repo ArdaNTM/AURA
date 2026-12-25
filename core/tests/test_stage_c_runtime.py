@@ -273,3 +273,31 @@ def test_expired_prerequisite_work_is_not_replayed_after_approval(ledger):
         assert len(gateway.calls) == 1
 
     asyncio.run(run())
+
+
+def test_receipt_requires_same_owner_run_step_operation_and_is_not_reused(ledger):
+    from dataclasses import replace
+    from aura_core.mcp.provider_receipt import BoundProviderReceipt
+
+    run_id = ledger.create("alice", "fixture", "local_default")
+    ledger.set_plan(run_id, "alice", [
+        {"capability": "ScreenControl", "operation": "ScreenControl", "tool": "screen_control",
+         "arguments": {"action": "key", "key": "tab"}, "step_id": ident, "depends_on": []}
+        for ident in ("no-proof", "one", "two")
+    ])
+    _, key, _ = ledger.reserve(run_id, "alice")
+    forged = BoundProviderReceipt("other-owner", run_id, "no-proof", "ScreenControl",
+                                  "local_default", "fixture.provider", "ack-1", key)
+    ledger.complete(run_id, "alice", key, "succeeded", provider_receipt=forged)
+    _, key, _ = ledger.reserve(run_id, "alice")
+    valid = replace(forged, principal_id="alice", request_id=key, step_id="one")
+    ledger.complete(run_id, "alice", key, "succeeded", provider_receipt=valid)
+    _, key, _ = ledger.reserve(run_id, "alice")
+    duplicate = replace(valid, request_id=key, step_id="two")
+    ledger.complete(run_id, "alice", key, "succeeded", provider_receipt=duplicate)
+    new_ledger = StageCLedger(Path(ledger._db.execute("PRAGMA database_list").fetchone()[2]))
+    assert [step["external_verification"]["status"] for step in new_ledger.public(run_id, "alice")["steps"]] == [
+        "unverified", "provider_acknowledged", "unverified",
+    ]
+    with pytest.raises(KeyError):
+        new_ledger.public(run_id, "other-owner")
