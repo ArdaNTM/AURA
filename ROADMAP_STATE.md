@@ -433,7 +433,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 - [x] **AURA-075 — Birleşik sürüm adayı.** Core, Windows, iPad ve iPhone adaylarının uyumlu sürümleri belirlenmeli. Değişen dosyaların bütünlüğü ve bağımlılıkları kontrol edilmelidir.
 
-- [ ] **AURA-076 — Sürüm yönetişimi.** `release-manifest.final.json` ve özellik takip kaydı yalnız yetkili süreçle güncellenmelidir. Mühürlü F2.7 güvenlik bileşenleri değiştirilmemelidir.
+- [x] **AURA-076 — Sürüm yönetişimi.** `release-manifest.final.json` ve özellik takip kaydı yalnız yetkili süreçle güncellenmelidir. Mühürlü F2.7 güvenlik bileşenleri değiştirilmemelidir.
 
 ### 6.3 Son ürün kabulü
 
