@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:30:04.584595+00:00",
-  "git_commit": "86e8f71c00211a2420cf017a1d6009bd1fe8f754",
+  "generated_at": "2026-12-25T07:32:37.503981+00:00",
+  "git_commit": "d99784f64e367f47fb5b621c79155783d6af2377",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:7acbdcfc51978305cd867baecbaa1fc837e6ee391f3c0fbeb613f81657044efb",
+  "release_digest": "sha256:f12e190b2ad3e742abe0e621c34008cc83ada7f442f294648412e3c5d7a818d1",
   "file_count": 670,
   "files": [
     {
@@ -930,7 +930,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "4adc7304e5c51fae61f1d602ff357b6a8baf2e0eaff1c9179d8e185bb96bb659"
+      "sha256": "5279a8f3ec1ffca6b834df9bd7f9b23c1dcb1fc533c9ba974ea179874d45ad68"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -998,7 +998,7 @@
     },
     {
       "path": "core/src/aura_core/application/composition.py",
-      "sha256": "f8231c239a53dc87a409be5a6c8371407f018adeb37ce0ea5fd6d24150b37ab9"
+      "sha256": "3a234b6c97fd1a4f03576ac98fcf360e18976268bb3d4460abe7913cab366214"
     },
     {
       "path": "core/src/aura_core/application/connected_home_api.py",
@@ -1022,7 +1022,7 @@
     },
     {
       "path": "core/src/aura_core/application/developer_workbench.py",
-      "sha256": "c5a341118e26d0ae163fd3fc6b94968f17bbe2313fb1ff10e6c2fc498406e545"
+      "sha256": "10e2d68845d1077506f54ef23b89bf8a16e6ecbbde2fa943780a6174b2d0640a"
     },
     {
       "path": "core/src/aura_core/application/device_conversations.py",
@@ -1226,7 +1226,7 @@
     },
     {
       "path": "core/src/aura_core/application/perception_api.py",
-      "sha256": "4e652d5449976aed73c574e03f5518d1e947e66d664a205885bca521dc808bff"
+      "sha256": "f30c6fbb783c6a7888b842f80c540496d43d1ecf896c014b7a17be91cf031f6f"
     },
     {
       "path": "core/src/aura_core/application/persona_policy.py",

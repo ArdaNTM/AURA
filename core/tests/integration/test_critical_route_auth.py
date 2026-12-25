@@ -160,3 +160,14 @@ def test_speech_transcription_rejects_missing_bearer() -> None:
     assert response.status_code == 401
     assert response.headers["www-authenticate"] == "Bearer"
 
+
+
+def test_retired_direct_runners_cannot_reach_permission_engine_with_local_bearer():
+    client = _client()
+    class Sentinel:
+        def authorize(self, *_args, **_kwargs):
+            raise AssertionError("Retired API must not reach direct execution")
+    client.app.state.permission_engine = Sentinel()
+    for path in ("/api/autonomy/python", "/api/autonomy/reflexion"):
+        response = client.post(path, headers={"Authorization": "Bearer " + "t" * 40}, json={"source": "x = 1"})
+        assert response.status_code == 410

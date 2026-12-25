@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import asyncio
 from dataclasses import asdict
 from uuid import uuid4
 
@@ -12,9 +13,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from aura_core.application.code_insight import analyze_python_repository, inspect_python_source, render_python_api_markdown
 from aura_core.application.offline_code_quality import review_static_python
 from aura_core.application.sandbox_contract import SandboxJob, SandboxPolicy
-from aura_core.application.sandbox_runner import DockerPythonRunner, SandboxAuthorizationError, SandboxUnavailable
+from aura_core.application.sandbox_runner import DockerPythonRunner, SandboxUnavailable
 from aura_core.application.text_change_preview import TextPatchRequest, preview_text_transaction
-from aura_core.kernel.permissions import AuthorizationDecision, AuthorizationRequest, RiskLevel
+from aura_core.kernel.capabilities import CapabilityCategory, CapabilityDefinition, ProviderType
+from aura_core.kernel.permissions import AuthorizationDecision, RiskLevel
+from aura_core.kernel.services import ServiceCategory, ServiceDefinition
+from aura_core.mcp.dispatch_context import current_dispatch
+from aura_core.mcp.gateway import MCPGateway, MCPGatewayRequest
+from aura_core.mcp.mcp_provider import MCPTool
+from aura_core.mcp.provider import ProviderDefinition
 from aura_core.security.http_auth import authenticated_principal
 
 router = APIRouter(prefix="/api/developer/workbench", tags=["local developer workbench"])
@@ -32,6 +39,62 @@ except SyntaxError as exc:
 else:
     print(json.dumps({"syntax": True, "line": None}))
 """
+
+
+_SYNTAX_CAPABILITY = "sandbox.python.syntax"
+_SYNTAX_TOOL = "check_python_syntax"
+_SYNTAX_SCOPE = "local-sandbox/syntax"
+
+
+class WorkbenchSyntaxMCP:
+    provider_id = "aura.workbench-syntax"
+
+    async def list_tools(self):
+        return (MCPTool(_SYNTAX_TOOL, "Compile explicit Python source without executing it", {
+            "type": "object", "properties": {"source": {"type": "string", "minLength": 1, "maxLength": 40000}},
+            "required": ["source"], "additionalProperties": False,
+        }),)
+
+    async def call_tool(self, name, arguments=None):
+        grant = current_dispatch()
+        if (grant is None or grant.capability_id != _SYNTAX_CAPABILITY or grant.tool_name != _SYNTAX_TOOL
+                or name != _SYNTAX_TOOL or grant.risk_level != "high"):
+            raise PermissionError("Exact Gateway authorization is required")
+        if type(arguments) is not dict or set(arguments) != {"source"} or type(arguments["source"]) is not str:
+            raise ValueError("Invalid probe input")
+        job = SandboxJob("syntax:" + uuid4().hex, grant.principal_id, "docker", _COMPILE_PROBE,
+                         json.dumps(arguments, ensure_ascii=False, allow_nan=False), "governed-syntax-dispatch")
+
+        def authorized(candidate: SandboxJob) -> bool:
+            return candidate == job and current_dispatch() == grant
+
+        runner = DockerPythonRunner(policy=_VERIFY_POLICY, authorizer=authorized)
+        result = await asyncio.to_thread(runner.run, job)
+        if result.job_id != job.job_id or result.status != "completed" or result.return_code != 0:
+            raise SandboxUnavailable("Isolated syntax check did not complete")
+        probe = json.loads(result.stdout)
+        if type(probe) is not dict or set(probe) != {"syntax", "line"} or type(probe["syntax"]) is not bool:
+            raise ValueError("Invalid probe output")
+        if probe["line"] is not None and (probe["syntax"] or type(probe["line"]) is not int or probe["line"] < 1):
+            raise ValueError("Invalid probe line")
+        return probe
+
+
+def register_workbench_syntax(kernel) -> None:
+    service = kernel.service_registry.register(ServiceDefinition(
+        "workbench-syntax", "1.0.0", "aura", ServiceCategory.MCP,
+        capabilities=frozenset({_SYNTAX_CAPABILITY}),
+    ), object())
+    provider = WorkbenchSyntaxMCP()
+    kernel.provider_registry.register(ProviderDefinition(
+        provider.provider_id, "Fixed Python syntax probe", "1.0.0", service.service_id,
+    ), provider)
+    kernel.capability_registry.register(CapabilityDefinition(
+        _SYNTAX_CAPABILITY, "Python syntax verification", "1.0.0",
+        "Compile supplied source without executing it in isolated Docker",
+        provider.provider_id, ProviderType.MCP, CapabilityCategory.CODING,
+        tool_name=_SYNTAX_TOOL, risk_level="high",
+    ))
 
 
 class _StrictBody(BaseModel):
@@ -102,7 +165,7 @@ def inspect_snapshot(body: InspectBody, request: Request,
 
 
 @router.post("/verify")
-def verify_snapshot(body: VerifyBody, request: Request,
+async def verify_snapshot(body: VerifyBody, request: Request,
                     principal: str = Depends(authenticated_principal)):
     _local(request)
     if not body.confirmed:
@@ -116,36 +179,24 @@ def verify_snapshot(body: VerifyBody, request: Request,
         raise HTTPException(422, "Kaynak doğrulama sınırını aşıyor.") from exc
     if digest != body.expected_sha256:
         raise HTTPException(409, "Kaynak önizlemeden sonra değişmiş.")
-    engine = getattr(request.app.state, "permission_engine", None)
-    if engine is None:
-        raise HTTPException(503, "İzin denetimi kullanılamıyor.")
+    gateway = getattr(request.app.state, "mcp_gateway", None)
+    if not isinstance(gateway, MCPGateway):
+        raise HTTPException(503, "İzinli doğrulama geçidi kullanılamıyor.")
     job_id = "workbench:" + uuid4().hex
-    authorization = AuthorizationRequest(
-        request_id="authorize:" + job_id, principal_id=principal,
-        capability_id="sandbox.python.execute", operation_id="sandbox.python.execute",
-        resource_scope="local-sandbox", risk_level=RiskLevel.HIGH, task_id=job_id,
-    )
-    job = SandboxJob(job_id, principal, "docker", _COMPILE_PROBE, payload, authorization.request_id)
-
-    def authorized(candidate: SandboxJob) -> bool:
-        return candidate == job and engine.authorize(authorization).decision is AuthorizationDecision.ALLOW
-
     try:
-        result = DockerPythonRunner(policy=_VERIFY_POLICY, authorizer=authorized).run(job)
-    except SandboxAuthorizationError as exc:
-        raise HTTPException(403, "Mevcut yalıtılmış Python izni gerekli.") from exc
-    except (SandboxUnavailable, OSError) as exc:
-        raise HTTPException(503, "Yalıtılmış çalışma ortamı kullanılamıyor.") from exc
-    if result.job_id != job_id or result.status != "completed" or result.return_code != 0:
-        raise HTTPException(503, "Yalıtılmış sözdizimi denetimi tamamlanmadı.")
-    try:
-        probe = json.loads(result.stdout)
-        if type(probe) is not dict or set(probe) != {"syntax", "line"} or type(probe["syntax"]) is not bool:
-            raise ValueError("invalid probe output")
-        if probe["line"] is not None and (probe["syntax"] or type(probe["line"]) is not int or probe["line"] < 1):
-            raise ValueError("invalid probe line")
-    except ValueError as exc:
-        raise HTTPException(503, "Sözdizimi sonucu doğrulanamadı.") from exc
+        result = await gateway.invoke(MCPGatewayRequest(
+            request_id="authorize:" + job_id, principal_id=principal,
+            capability_id=_SYNTAX_CAPABILITY, operation_id=_SYNTAX_CAPABILITY, resource_scope=_SYNTAX_SCOPE,
+            risk_level=RiskLevel.HIGH, tool_name=_SYNTAX_TOOL, task_id=job_id, arguments={"source": body.source},
+        ))
+    except Exception as exc:
+        raise HTTPException(503, "Yalıtılmış sözdizimi denetimi tamamlanmadı.") from exc
+    if result.decision is not AuthorizationDecision.ALLOW:
+        raise HTTPException(403, "Mevcut yalıtılmış sözdizimi izni gerekli.")
+    probe = result.result
+    if (result.provider_id != WorkbenchSyntaxMCP.provider_id or type(probe) is not dict
+            or set(probe) != {"syntax", "line"} or type(probe["syntax"]) is not bool):
+        raise HTTPException(503, "Sözdizimi sonucu doğrulanamadı.")
     return {"source_sha256": digest, "syntax": probe["syntax"], "line": probe["line"],
             "source_executed": False, "tests_executed": False, "filesystem_changed": False,
             "github_changed": False, "isolation": "docker_no_network_no_host_mounts"}

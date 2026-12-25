@@ -5,14 +5,19 @@ import json
 import os
 import subprocess
 import sys
-from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from aura_core.application import developer_workbench as workbench
 from aura_core.application.sandbox_runner import SandboxAuthorizationError, SandboxResult, SandboxUnavailable
-from aura_core.kernel.permissions import AuthorizationDecision
+from aura_core.config.backend import BackendConfig
+from aura_core.config.kernel import KernelConfig
+from aura_core.config.logging import LoggingConfig
+from aura_core.config.runtime import RuntimeConfig
+from aura_core.kernel.permissions import AuthorizationDecision, AuthorizationLevel, PermissionPolicy
+from aura_core.kernel.runtime import AuraKernel
+from aura_core.mcp.gateway import MCPGateway
 
 
 def _app():
@@ -21,6 +26,25 @@ def _app():
     app.state.http_bearer_token = "test-token"
     app.state.http_principal_id = "local_owner"
     return app
+
+
+def _gateway(app):
+    kernel = AuraKernel(KernelConfig(
+        runtime=RuntimeConfig(model="Test", runtime="mock"), backend=BackendConfig(), logging=LoggingConfig(),
+    ))
+    kernel.bootstrap()
+    kernel.start()
+    workbench.register_workbench_syntax(kernel)
+    app.state.mcp_gateway = MCPGateway(kernel.capability_registry, kernel.provider_registry,
+                                      kernel.permission_engine, event_bus=kernel.event_bus)
+    return kernel
+
+
+def _allow(kernel):
+    kernel.permission_engine.add_policy(PermissionPolicy(
+        "owner.syntax", "1", "local_owner", "sandbox.python.syntax", "sandbox.python.syntax",
+        "local-sandbox/syntax", AuthorizationLevel.EXECUTE, AuthorizationDecision.ALLOW,
+    ))
 
 
 TOKEN = {"Authorization": "Bearer test-token"}
@@ -54,14 +78,8 @@ def test_read_only_snapshot_graph_documentation_and_exact_repair_preview(tmp_pat
 
 def test_probe_needs_explicit_consent_fresh_scope_and_bound_snapshot(monkeypatch, tmp_path):
     app = _app()
-    permissions = []
     calls = []
-
-    def authorize(auth):
-        permissions.append(auth)
-        return SimpleNamespace(decision=AuthorizationDecision.ALLOW if len(permissions) > 1 else AuthorizationDecision.DENY)
-
-    app.state.permission_engine = SimpleNamespace(authorize=authorize)
+    kernel = _gateway(app)
     marker = tmp_path / "must-not-run"
     source = f"open({str(marker)!r}, 'w').write('not permitted to run')\n"
     data = {"source": source, "expected_sha256": hashlib.sha256(source.encode()).hexdigest(), "confirmed": True}
@@ -88,9 +106,10 @@ def test_probe_needs_explicit_consent_fresh_scope_and_bound_snapshot(monkeypatch
     with TestClient(app) as client:
         assert client.post(BASE + "/verify", headers=TOKEN, json={**data, "confirmed": False}).status_code == 409
         assert client.post(BASE + "/verify", headers=TOKEN, json={**data, "expected_sha256": "0" * 64}).status_code == 409
-        assert not permissions and not calls
+        assert not kernel.permission_engine.audit_records() and not calls
         denied = client.post(BASE + "/verify", headers=TOKEN, json=data)
         assert denied.status_code == 403 and not calls
+        _allow(kernel)
         verified = client.post(BASE + "/verify", headers=TOKEN, json=data)
         assert verified.status_code == 200 and verified.json()["syntax"] is True
         assert verified.json()["source_executed"] is False
@@ -100,14 +119,20 @@ def test_probe_needs_explicit_consent_fresh_scope_and_bound_snapshot(monkeypatch
             **data, "source": bad_code, "expected_sha256": hashlib.sha256(bad_code.encode()).hexdigest(),
         })
         assert syntax.status_code == 200 and syntax.json()["syntax"] is False and syntax.json()["line"] == 1
-        assert all(x.principal_id == "local_owner" and x.resource_scope == "local-sandbox" for x in permissions)
+        permissions = [record.request for record in kernel.permission_engine.audit_records()]
+        assert all(x.principal_id == "local_owner" and x.resource_scope == "local-sandbox/syntax" for x in permissions)
         assert len({x.task_id for x in permissions}) == 3
+        kernel.permission_engine.revoke_policy("owner.syntax")
+        assert client.post(BASE + "/verify", headers=TOKEN, json=data).status_code == 403
+        assert len(calls) == 2
+    kernel.stop()
     assert not marker.exists()
 
 
 def test_unavailable_isolation_never_falls_back_to_host(monkeypatch):
     app = _app()
-    app.state.permission_engine = SimpleNamespace(authorize=lambda _: SimpleNamespace(decision=AuthorizationDecision.ALLOW))
+    kernel = _gateway(app)
+    _allow(kernel)
 
     class MissingDocker:
         def __init__(self, **_kwargs):
@@ -124,3 +149,15 @@ def test_unavailable_isolation_never_falls_back_to_host(monkeypatch):
         })
         assert response.status_code == 503
         assert "fixture" not in response.text
+    kernel.stop()
+
+
+def test_direct_syntax_provider_is_inert_without_gateway_dispatch():
+    import asyncio
+
+    try:
+        asyncio.run(workbench.WorkbenchSyntaxMCP().call_tool("check_python_syntax", {"source": "x = 1"}))
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("Provider called without scoped dispatch")

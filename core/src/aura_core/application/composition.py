@@ -20,7 +20,7 @@ from aura_core.application.ws_api import router as ws_router
 from aura_core.application.diagnostics_api import router as provider_diagnostics_router
 from aura_core.application.jarvis_api import router as jarvis_router
 from aura_core.application.autonomy_api import router as autonomy_router
-from aura_core.application.developer_workbench import router as developer_workbench_router
+from aura_core.application.developer_workbench import register_workbench_syntax, router as developer_workbench_router
 from aura_core.application.personal_hub_api import router as personal_hub_router
 from aura_core.application.episodic_memory import EpisodicMemoryStore
 from aura_core.config.storage import StorageMode, storage_mode_from_environment
@@ -83,9 +83,11 @@ def create_composed_app(
     app.state.kernel = kernel
     app.state.mcp_gateway = gateway
     app.state.permission_engine = permission_engine
+    local = (storage_mode or storage_mode_from_environment()) == StorageMode.LOCAL
+    if local and kernel is not None and isinstance(gateway, MCPGateway):
+        register_workbench_syntax(kernel)
     app.state.personal_hub_enabled = False
-    if (os.getenv("AURA_PERSONAL_HUB_ENABLED", "0") == "1"
-            and (storage_mode or storage_mode_from_environment()) == StorageMode.LOCAL
+    if (os.getenv("AURA_PERSONAL_HUB_ENABLED", "0") == "1" and local
             and kernel is not None and isinstance(gateway, MCPGateway)):
         memory = getattr(app.state, "episodic_memory", None) or EpisodicMemoryStore.from_environment()
         register_scoped_memory(kernel, ScopedEpisodicMemoryMCP(
