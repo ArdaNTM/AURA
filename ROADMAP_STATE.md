@@ -259,7 +259,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 ### 3.1 Windows uygulaması
 
-- [ ] **AURA-025 — Birleşik Windows sürümü.** Son sohbet, görev kartı, hesap, taslak, iptal ve geçmiş iyileştirmelerini tek izole dağıtım adayında birleştir.
+- [x] **AURA-025 — Birleşik Windows sürümü.** Son sohbet, görev kartı, hesap, taslak, iptal ve geçmiş iyileştirmelerini tek izole dağıtım adayında birleştir.
 
 - [ ] **AURA-026 — Modern AURA arayüzü.** Merkezi AURA amblemini, yazılı ve sesli sohbeti, açılır araçları, açık/koyu temayı ve gerektiğinde görünen HUD'u tutarlı bir tasarımda birleştir.
 
