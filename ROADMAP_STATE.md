@@ -325,7 +325,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-042 — Cihaz eşleştirme.** Her cihaz için ayrı süreli ve iptal edilebilir oturum kullanılmalıdır. Anahtarlar ve yönetim uç noktaları istemcilere açılmamalıdır.
 
-- [ ] **AURA-043 — Cihazlar arası konuşma bağlamı.** Sunucunun doğruladığı kullanıcı ve konuşma kimliği üzerinden mevcut geçmiş kullanımı genişletilmelidir. Cihaz kimliği doğrudan konuşma kimliği olarak kabul edilmemelidir.
+- [x] **AURA-043 — Cihazlar arası konuşma bağlamı.** Sunucunun doğruladığı kullanıcı ve konuşma kimliği üzerinden mevcut geçmiş kullanımı genişletilmelidir. Cihaz kimliği doğrudan konuşma kimliği olarak kabul edilmemelidir.
 
 - [ ] **AURA-044 — Bilgisayardan bağımsız erişim.** Windows kapalıyken mobil istemciler sunucudaki desteklenen sohbet ve görev yeteneklerine erişebilmelidir. Bilgisayara özel donanım işlemlerinde cihaz çevrimdışıysa açık durum gösterilmelidir.
 
