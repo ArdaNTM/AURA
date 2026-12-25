@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from time import monotonic
-from typing import Protocol, Sequence
+from typing import Callable, Protocol, Sequence
 
 from aura_core.application.tasks import AgentTaskService, SubmittedTask
 from aura_core.kernel.events import EventBus, KernelEvent
@@ -105,7 +105,7 @@ class GovernedAutonomousLoop:
 
     async def run(
         self, *, goal: str, principal_id: str, resource_scope: str,
-        cancelled=None,
+        cancelled=None, on_chain: Callable[[tuple[str, ...]], None] | None = None,
     ) -> AutonomousLoopResult:
         if not goal.strip() or not principal_id.strip() or not resource_scope.strip():
             raise ValueError("goal, principal_id and resource_scope are required")
@@ -208,7 +208,8 @@ class GovernedAutonomousLoop:
                        {"task_count": len(submissions)})
             execution_started = True
             total_tasks += len(submissions)
-            remaining = self._remaining(started)
+            if on_chain is not None:
+                on_chain(tuple(item.task.task_id for item in submissions))
             execution_task = asyncio.create_task(self._task_service.submit_chain(submissions))
             try:
                 while not execution_task.done():

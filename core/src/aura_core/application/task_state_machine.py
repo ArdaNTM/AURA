@@ -23,6 +23,7 @@ class TaskState(StrEnum):
     PENDING = "pending"
     READY = "ready"
     RUNNING = "running"
+    PAUSED = "paused"
     COMPENSATING = "compensating"
     SUCCEEDED = "succeeded"
     FAILED = "failed"
@@ -39,8 +40,9 @@ TERMINAL_STATES = {
     TaskState.BLOCKED,
 }
 _ALLOWED_TRANSITIONS = {
-    TaskState.PENDING: {TaskState.READY, TaskState.CANCELLED, TaskState.TIMED_OUT, TaskState.BLOCKED},
-    TaskState.READY: {TaskState.RUNNING, TaskState.CANCELLED, TaskState.TIMED_OUT, TaskState.BLOCKED},
+    TaskState.PENDING: {TaskState.PAUSED, TaskState.READY, TaskState.CANCELLED, TaskState.TIMED_OUT, TaskState.BLOCKED},
+    TaskState.READY: {TaskState.PAUSED, TaskState.RUNNING, TaskState.CANCELLED, TaskState.TIMED_OUT, TaskState.BLOCKED},
+    TaskState.PAUSED: {TaskState.READY, TaskState.CANCELLED, TaskState.TIMED_OUT, TaskState.BLOCKED},
     TaskState.RUNNING: {TaskState.SUCCEEDED, TaskState.FAILED, TaskState.CANCELLED, TaskState.TIMED_OUT, TaskState.COMPENSATING},
     TaskState.COMPENSATING: {TaskState.READY, TaskState.FAILED, TaskState.CANCELLED, TaskState.TIMED_OUT},
     TaskState.SUCCEEDED: set(),
@@ -319,6 +321,7 @@ class TaskStateMachine:
         target: TaskState,
         result_summary: str | None = None,
         error: str | None = None,
+        expected_revision: int | None = None,
     ) -> TaskStateRecord:
         with self._lock:
             self._connection.execute("BEGIN IMMEDIATE")
@@ -330,11 +333,23 @@ class TaskStateMachine:
                 if row is None:
                     raise KeyError(f"Unknown task: {task_id}")
                 current = TaskState(row["state"])
+                if expected_revision is not None and (type(expected_revision) is not int or row["revision"] != expected_revision):
+                    raise ValueError("Stale task revision")
+                if target is TaskState.PAUSED or (
+                    current is TaskState.PAUSED and target is TaskState.READY
+                ):
+                    if type(expected_revision) is not int:
+                        raise ValueError("Pause/resume requires the observed task revision")
                 if target not in _ALLOWED_TRANSITIONS[current]:
                     raise ValueError(f"Invalid task transition: {current.value} -> {target.value}")
                 if target == TaskState.READY and not self._dependencies_succeeded(row):
                     raise ValueError("task dependencies are not all succeeded")
                 now = _now()
+                deadline = _parse_time(row["deadline"])
+                if target in {TaskState.READY, TaskState.RUNNING} and (
+                    row["cancellation_requested"] or (deadline is not None and deadline <= now)
+                ):
+                    raise ValueError("Task is cancelled or its deadline expired")
                 self._connection.execute(
                     """UPDATE orchestration_tasks
                     SET state = ?, updated_at = ?, result_summary = ?, error = ?, revision = revision + 1
@@ -354,6 +369,19 @@ class TaskStateMachine:
         if target in {TaskState.FAILED, TaskState.CANCELLED, TaskState.TIMED_OUT, TaskState.BLOCKED}:
             self._block_dependents(record)
         return record
+
+    def pause(self, task_id: str, *, principal_id: str, expected_revision: int) -> TaskStateRecord:
+        """Hold an undispatched task. Never pretend that an in-flight call paused."""
+        return self.transition(task_id, principal_id=principal_id, target=TaskState.PAUSED,
+                               expected_revision=expected_revision)
+
+    def resume(self, task_id: str, *, principal_id: str, expected_revision: int) -> TaskStateRecord:
+        """Release a hold; no runtime call or cached authority is granted here."""
+        record = self.get(task_id, principal_id=principal_id)
+        if record.state is not TaskState.PAUSED:
+            raise ValueError("Task is not paused")
+        return self.transition(task_id, principal_id=principal_id, target=TaskState.READY,
+                               expected_revision=expected_revision)
 
     def request_cancel(self, task_id: str, *, principal_id: str) -> TaskStateRecord:
         record = self.get(task_id, principal_id=principal_id)
@@ -381,9 +409,9 @@ class TaskStateMachine:
             rows = self._connection.execute(
                 """SELECT task_id, principal_id FROM orchestration_tasks
                 WHERE deadline IS NOT NULL AND deadline <= ?
-                AND state IN (?, ?, ?)""",
+                AND state IN (?, ?, ?, ?)""",
                 (current_time.isoformat(), TaskState.PENDING.value,
-                 TaskState.READY.value, TaskState.RUNNING.value),
+                 TaskState.READY.value, TaskState.RUNNING.value, TaskState.PAUSED.value),
             ).fetchall()
         expired: list[TaskStateRecord] = []
         for row in rows:
@@ -420,16 +448,20 @@ class TaskStateMachine:
                 self.get(dependency_id, principal_id=completed.principal_id).state == TaskState.SUCCEEDED
                 for dependency_id in json.loads(row["dependencies_json"])
             ):
-                self.transition(
-                    row["task_id"], principal_id=completed.principal_id,
-                    target=TaskState.READY,
-                )
+                try:
+                    self.transition(
+                        row["task_id"], principal_id=completed.principal_id,
+                        target=TaskState.READY, expected_revision=row["revision"],
+                    )
+                except ValueError:
+                    # An owner hold, cancellation or expiry won the transition.
+                    continue
 
     def _block_dependents(self, failed: TaskStateRecord) -> None:
         with self._lock:
             rows = self._connection.execute(
-                "SELECT * FROM orchestration_tasks WHERE principal_id = ? AND state IN (?, ?)",
-                (failed.principal_id, TaskState.PENDING.value, TaskState.READY.value),
+                "SELECT * FROM orchestration_tasks WHERE principal_id = ? AND state IN (?, ?, ?)",
+                (failed.principal_id, TaskState.PENDING.value, TaskState.READY.value, TaskState.PAUSED.value),
             ).fetchall()
         for row in rows:
             if failed.task_id in json.loads(row["dependencies_json"]):

@@ -147,7 +147,8 @@ class PostgreSQLTaskStateMachine:
         return tuple(self._record(row) for row in rows)
 
     async def transition(self, task_id: str, *, principal_id: str, target: TaskState,
-                         result_summary: str | None = None, error: str | None = None) -> TaskStateRecord:
+                         result_summary: str | None = None, error: str | None = None,
+                         expected_revision: int | None = None) -> TaskStateRecord:
         async with self._engine.begin() as conn:
             result = await conn.execute(text("""
                 SELECT * FROM aura_orchestration_tasks WHERE task_id=:id AND principal_id=:principal FOR UPDATE
@@ -156,6 +157,13 @@ class PostgreSQLTaskStateMachine:
             if row is None:
                 raise KeyError(f"Unknown task: {task_id}")
             current = TaskState(row["state"])
+            if expected_revision is not None and (type(expected_revision) is not int or row["revision"] != expected_revision):
+                raise ValueError("Stale task revision")
+            if target is TaskState.PAUSED or (
+                current is TaskState.PAUSED and target is TaskState.READY
+            ):
+                if type(expected_revision) is not int:
+                    raise ValueError("Pause/resume requires the observed task revision")
             if target not in _ALLOWED_TRANSITIONS[current]:
                 raise ValueError(f"Invalid task transition: {current.value} -> {target.value}")
             deps = row["dependencies_json"]
@@ -167,10 +175,13 @@ class PostgreSQLTaskStateMachine:
                         SELECT state FROM aura_orchestration_tasks
                         WHERE task_id=:id AND principal_id=:principal
                     """), {"id": dep_id, "principal": principal_id})
-                    dep_state = dep_result.scalar_one_or_none()
-                    if dep_state != TaskState.SUCCEEDED.value:
+                    if dep_result.scalar_one_or_none() != TaskState.SUCCEEDED.value:
                         raise ValueError("task dependencies are not all succeeded")
             now = datetime.now(UTC)
+            if target in {TaskState.READY, TaskState.RUNNING} and (
+                row["cancellation_requested"] or (row["deadline"] is not None and row["deadline"] <= now)
+            ):
+                raise ValueError("Task is cancelled or its deadline expired")
             result = await conn.execute(text("""
                 UPDATE aura_orchestration_tasks SET state=:state, updated_at=:now,
                     result_summary=:summary, error=:error, revision=revision+1
@@ -197,12 +208,12 @@ class PostgreSQLTaskStateMachine:
                 await conn.execute(text("""
                     WITH RECURSIVE descendants(task_id) AS (
                         SELECT task_id FROM aura_orchestration_tasks
-                        WHERE principal_id=:principal AND state IN ('pending','ready')
+                        WHERE principal_id=:principal AND state IN ('pending','ready','paused')
                           AND dependencies_json ? :failed_id
                         UNION
                         SELECT child.task_id FROM aura_orchestration_tasks AS child
                         JOIN descendants AS parent ON child.dependencies_json ? parent.task_id
-                        WHERE child.principal_id=:principal AND child.state IN ('pending','ready')
+                        WHERE child.principal_id=:principal AND child.state IN ('pending','ready','paused')
                     )
                     UPDATE aura_orchestration_tasks
                     SET state='blocked', updated_at=:now, revision=revision+1, error=:failure_error
@@ -211,6 +222,17 @@ class PostgreSQLTaskStateMachine:
                        "failure_error": f"Dependency {task_id} ended as {target.value}"})
         self._emit("TaskStateChanged", record, extra={"previous_state": current.value})
         return record
+
+    async def pause(self, task_id: str, *, principal_id: str, expected_revision: int) -> TaskStateRecord:
+        return await self.transition(task_id, principal_id=principal_id, target=TaskState.PAUSED,
+                                     expected_revision=expected_revision)
+
+    async def resume(self, task_id: str, *, principal_id: str, expected_revision: int) -> TaskStateRecord:
+        record = await self.get(task_id, principal_id=principal_id)
+        if record.state is not TaskState.PAUSED:
+            raise ValueError("Task is not paused")
+        return await self.transition(task_id, principal_id=principal_id, target=TaskState.READY,
+                                     expected_revision=expected_revision)
 
     async def request_cancel(self, task_id: str, *, principal_id: str) -> TaskStateRecord:
         record = await self.get(task_id, principal_id=principal_id)
@@ -232,7 +254,7 @@ class PostgreSQLTaskStateMachine:
             result = await conn.execute(text("""
                 SELECT task_id, principal_id FROM aura_orchestration_tasks
                 WHERE deadline IS NOT NULL AND deadline <= :now
-                AND state IN ('pending','ready','running')
+                AND state IN ('pending','ready','running','paused')
             """), {"now": now or datetime.now(UTC)})
             rows = result.mappings().all()
         expired = []
@@ -254,7 +276,7 @@ class PostgreSQLTaskStateMachine:
 
     async def _block_dependents(self, failed: TaskStateRecord) -> None:
         for record in await self.list_tasks(principal_id=failed.principal_id):
-            if record.state in {TaskState.PENDING, TaskState.READY} and failed.task_id in record.dependencies:
+            if record.state in {TaskState.PENDING, TaskState.READY, TaskState.PAUSED} and failed.task_id in record.dependencies:
                 await self.transition(record.task_id, principal_id=record.principal_id,
                     target=TaskState.BLOCKED, error=f"Dependency {failed.task_id} ended as {failed.state.value}")
 

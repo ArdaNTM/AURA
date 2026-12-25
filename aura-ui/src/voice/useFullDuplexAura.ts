@@ -24,6 +24,17 @@ export type VisionResult = {
   timestamp: string;
 };
 
+type GoalStage = { task_id: string; state: string; revision: number };
+
+function validatedGoalStages(value: unknown): GoalStage[] {
+  if (!Array.isArray(value) || value.length > 32) return [];
+  return value.filter((row): row is GoalStage => (
+    row !== null && typeof row === "object" && typeof row.task_id === "string" &&
+    /^[A-Za-z0-9._:-]{1,128}$/.test(row.task_id) && typeof row.state === "string" &&
+    Number.isSafeInteger(row.revision) && row.revision >= 0
+  ));
+}
+
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
 
 async function postJson<T>(path: string, body: unknown): Promise<T> {
@@ -73,6 +84,11 @@ export function useFullDuplexAura(
   const [busy, setBusy] = useState(false);
   const [autonomyState, setAutonomyState] = useState("idle");
   const [autonomyResult, setAutonomyResult] = useState("");
+  const [goalStages, setGoalStages] = useState<GoalStage[]>([]);
+  const [stageBusy, setStageBusy] = useState(false);
+  const [stageNotice, setStageNotice] = useState("");
+  const activeGoalRun = useRef<string | null>(null);
+  const stageActionBusy = useRef(false);
 
   const sessionIdRef = useRef<string | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -524,10 +540,42 @@ export function useFullDuplexAura(
     return () => document.removeEventListener("visibilitychange", hide);
   }, [stop]);
 
+  const setGoalStageHold = useCallback(async (stage: GoalStage, hold: boolean) => {
+    const run = activeGoalRun.current;
+    if (!run || stageActionBusy.current) return;
+    stageActionBusy.current = true;
+    setStageBusy(true);
+    setStageNotice("");
+    try {
+      const response = await fetch(
+        `${API_BASE}/api/autonomy/runs/${encodeURIComponent(run)}/tasks/${encodeURIComponent(stage.task_id)}/hold`,
+        { method: "PUT", headers: { "Content-Type": "application/json" }, credentials: "same-origin",
+          body: JSON.stringify({ hold, revision: stage.revision }) },
+      );
+      if (!response.ok) {
+        setStageNotice(response.status === 409
+          ? "Aşama değişmiş veya önkoşulları henüz tamamlanmamış olabilir."
+          : "Aşamanın durumu değiştirilemedi.");
+        return;
+      }
+      const [updated] = validatedGoalStages([await response.json()]);
+      if (updated?.task_id !== stage.task_id || activeGoalRun.current !== run) return;
+      setGoalStages((rows) => rows.map((row) =>
+        row.task_id === updated.task_id && row.revision < updated.revision ? updated : row));
+    } catch {
+      setStageNotice("Aşamanın durumu doğrulanamadı.");
+    } finally {
+      stageActionBusy.current = false;
+      setStageBusy(false);
+    }
+  }, []);
+
   const runGovernedGoal = useCallback(async (goal: string) => {
     if (!goal.trim()) return;
     setAutonomyState("starting");
     setAutonomyResult("");
+    setGoalStages([]);
+    setStageNotice("");
     setMessage("GOVERNOR ÜZERİNDEN GÖREV BAŞLATILIYOR — AÇIK KULLANICI ONAYI VERİLDİ");
     try {
       const started = await postJson<{ run_id: string; state: string }>("/api/autonomy/runs", {
@@ -536,6 +584,7 @@ export function useFullDuplexAura(
         resource_scope: "local_default",
         confirmed: true,
       });
+      activeGoalRun.current = started.run_id;
       setAutonomyState("running");
       let finalRecord: { state: string; result?: unknown; error?: string } | null = null;
       for (let attempt = 0; attempt < 180; attempt += 1) {
@@ -547,6 +596,25 @@ export function useFullDuplexAura(
         if (!response.ok) throw new Error(`Görev durumu alınamadı (HTTP ${response.status})`);
         const record = await response.json() as { state: string; result?: unknown; error?: string };
         finalRecord = record;
+        try {
+          const progress = await fetch(
+            `${API_BASE}/api/autonomy/runs/${encodeURIComponent(started.run_id)}/progress`,
+            { credentials: "same-origin", signal: AbortSignal.timeout(1500) },
+          );
+          if (progress.ok) {
+            const snapshot = await progress.json() as { tasks?: unknown };
+            const next = validatedGoalStages(snapshot.tasks);
+            setGoalStages((previous) => {
+              const known = new Map(previous.map((stage) => [stage.task_id, stage]));
+              return next.map((stage) => {
+                const earlier = known.get(stage.task_id);
+                return earlier && earlier.revision > stage.revision ? earlier : stage;
+              });
+            });
+          }
+        } catch {
+          // Existing run status remains usable when the optional ledger view is unavailable.
+        }
         if (!["running", "cancellation_requested", "starting"].includes(String(record.state).toLowerCase())) break;
       }
       if (!finalRecord || ["running", "cancellation_requested", "starting"].includes(String(finalRecord.state).toLowerCase())) {
@@ -571,6 +639,8 @@ export function useFullDuplexAura(
     } catch (error) {
       setAutonomyState("error");
       setMessage(error instanceof Error ? `GOVERNED RUN BAŞARISIZ: ${error.message}` : "GOVERNED RUN BAŞARISIZ");
+    } finally {
+      activeGoalRun.current = null;
     }
   }, [speak]);
 
@@ -612,6 +682,6 @@ export function useFullDuplexAura(
   return {
     active, busy, eventConnected, message, notices, sessionId, speaking, amplitudeRef, wakeDetected, operationalNotice,
     transcript, vision, start, stop, speak, speakNotice, describeScreen, interrupt,
-    autonomyState, autonomyResult, runGovernedGoal,
+    autonomyState, autonomyResult, runGovernedGoal, goalStages, stageBusy, stageNotice, setGoalStageHold,
   };
 }

@@ -110,3 +110,49 @@ def test_unknown_dependencies_and_invalid_timeouts_are_rejected(tmp_path) -> Non
             principal_id="alice", task_id="bad-timeout", goal="invalid", timeout_seconds=0
         )
     machine.close()
+
+
+def test_hold_survives_reopen_and_ignores_progress_until_release(tmp_path):
+    path = tmp_path / "holds.sqlite"
+    ledger = TaskStateMachine(path)
+    ledger.create_task(principal_id="alice", task_id="a", goal="long goal")
+    ledger.create_task(principal_id="alice", task_id="b", goal="long goal", dependencies=("a",))
+    held = ledger.pause("b", principal_id="alice", expected_revision=0)
+    ledger.close()
+    ledger = TaskStateMachine(path)
+    try:
+        ledger.transition("a", principal_id="alice", target=TaskState.RUNNING)
+        ledger.transition("a", principal_id="alice", target=TaskState.SUCCEEDED)
+        assert ledger.goal_progress(principal_id="alice", goal="long goal")["percent_complete"] == 50
+        assert ledger.get("b", principal_id="alice").state is TaskState.PAUSED
+        with pytest.raises(KeyError):
+            ledger.resume("b", principal_id="bob", expected_revision=held.revision)
+        with pytest.raises(ValueError, match="Stale"):
+            ledger.resume("b", principal_id="alice", expected_revision=0)
+        released = ledger.resume("b", principal_id="alice", expected_revision=held.revision)
+        assert released.state is TaskState.READY
+        assert released.revision == held.revision + 1
+        with pytest.raises(ValueError, match="not paused"):
+            ledger.resume("b", principal_id="alice", expected_revision=held.revision)
+    finally:
+        ledger.close()
+
+
+def test_hold_does_not_make_in_flight_or_failed_prerequisites_resumable(tmp_path):
+    ledger = TaskStateMachine(tmp_path / "holds.sqlite")
+    try:
+        ledger.create_task(principal_id="alice", task_id="a", goal="long goal")
+        ledger.create_task(principal_id="alice", task_id="b", goal="long goal", dependencies=("a",))
+        ledger.transition("a", principal_id="alice", target=TaskState.RUNNING)
+        with pytest.raises(ValueError, match="running -> paused"):
+            ledger.pause("a", principal_id="alice", expected_revision=1)
+        held = ledger.pause("b", principal_id="alice", expected_revision=0)
+        with pytest.raises(ValueError, match="dependencies are not all succeeded"):
+            ledger.resume("b", principal_id="alice", expected_revision=held.revision)
+        assert ledger.get("b", principal_id="alice").state is TaskState.PAUSED
+        ledger.transition("a", principal_id="alice", target=TaskState.FAILED)
+        assert ledger.get("b", principal_id="alice").state is TaskState.BLOCKED
+        with pytest.raises(ValueError, match="not paused"):
+            ledger.resume("b", principal_id="alice", expected_revision=held.revision)
+    finally:
+        ledger.close()
