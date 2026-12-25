@@ -209,7 +209,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 - [x] **AURA-011 — Talimatların eksiksiz uygulanması.** Birden fazla çıktı, biçim sınırı, koşul ve yasak aynı mesajda korunmalıdır. Güvenilir biçimde bağlanabilen sınırlamalar mevcut Core üzerinden sağlanmalı. Serbest anlatım mevcut model sağlayıcısında kalmalıdır.
 
-- [ ] **AURA-012 — Doğal diyalog ve netleştirme.** AURA kullanıcının istediği soruyu gerçekten sormalı, bilinen seçenekleri korumalı ve gereksiz açıklama eklememelidir.
+- [x] **AURA-012 — Doğal diyalog ve netleştirme.** AURA kullanıcının istediği soruyu gerçekten sormalı, bilinen seçenekleri korumalı ve gereksiz açıklama eklememelidir.
 
 - [ ] **AURA-013 — Muhakeme ve nicel doğruluk.** Karşılaştırma, oran, yüzde puan, birim dönüşümü, süre ve maliyet hesapları mevcut deterministik motorla bağlanmalıdır. Varsayımlar kullanıcıya açık olmalıdır.
 
