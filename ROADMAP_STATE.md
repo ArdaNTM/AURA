@@ -25,8 +25,6 @@
 5. **Ücretsiz kaynak kilidi:** A10 ve ücretli kaynaklara dokunma. Yerel Ollama, Qwen3, faster-whisper ve SQLite gibi mevcut seçenekleri kullan; üretimi veya ana dalı onaysız değiştirme.
 6. **Önce ürün, sonda kabul:** Birleştirilmemiş parçaları tamamlanmış sayma veya puanlama. Her geliştirme aşamasını baştan sona çalışan bir bütün yap.
 
-### Aktif tek hedef: Aşama 1
-
 - Kullanıcı “18 ve 24 dakikayı topla, toplantının tarihini sor ve davet taslağı hazırla” dediğinde `aura-decimal` ile 42 dakikayı hesapla ve aynı sohbette göster.
 - Toplantı tarihi eksikse ayrı panel açmadan yalnız tarihi sor.
 - Kullanıcı tarihi verdiğinde hesabı tekrarlamadan, Permission Engine onayına tabi düzenlenebilir davet taslağı üret. Hiçbir şeyi kendiliğinden gönderme.
