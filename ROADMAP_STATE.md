@@ -447,7 +447,7 @@ Bu kapsamlı kabul yalnız ürün geliştirmeleri tamamlandıktan sonra başlat�
 
 - [ ] **AURA-080 — Fiziksel cihaz kabulü.** Güncel Windows, iPad ve native iPhone adayları üzerinde sohbet, iptal, yeniden bağlantı, oturum ayrımı ve sesli iletişim ayrı ayrı kabul edilmelidir. **İSTİSNA:** İzinli bulut ortamında fiziksel Windows/iPad/iPhone ve imzalı iPhone adayı yok. CI kurulumu veya kaynak arşivi gerçek cihaz kabulü değildir.
 
-- [ ] **AURA-081 — Görsel ve 3B kabulü.** Gerçek ekran, kamera, nesne analizi, 3B düzenleme ve el hareketi senaryoları tamamlanmalıdır.
+- [ ] **AURA-081 — Görsel ve 3B kabulü.** Gerçek ekran, kamera, nesne analizi, 3B düzenleme ve el hareketi senaryoları tamamlanmalıdır. **İSTİSNA:** İzinli bulutta fiziksel kamera, ekran ve el hareketi donanımı yok. Yerel GLB ve sentetik jest doğrulamaları gerçek görsel kabulün yerine geçmez.
 
 - [ ] **AURA-082 — Performans ve güvenlik kabulü.** ARM64 kaynak tüketimi, uzun kullanım, bağlantı kesintisi, gecikme ve güvenlik sınırları birleşik sürümde değerlendirilmelidir. Kısa sıcak sohbetlerde mevcut 5 saniyelik medyan hedefi izlenmelidir.
 
