@@ -163,7 +163,7 @@ Bu aşamanın amacı AURA'nın birbirinden bağımsız veya birbirine bağlı is
 
 - [x] **AURA-005 — Bağlı çıktıları yönet.** Hesap tamamlandığında değer ve birim korunmalı. Bir taslak tarih bilgisine ihtiyaç duyuyorsa hesap sonucu gösterilmeli ve yalnız taslak beklemelidir.
 
-- [ ] **AURA-006 — Aynı sohbetten devam et.** Kullanıcının sonraki yanıtı bekleyen hedefe bağlanmalı. Kullanıcı tamamlanmış hesabı yeniden vermek zorunda kalmamalıdır.
+- [x] **AURA-006 — Aynı sohbetten devam et.** Kullanıcının sonraki yanıtı bekleyen hedefe bağlanmalı. Kullanıcı tamamlanmış hesabı yeniden vermek zorunda kalmamalıdır.
 
 - [ ] **AURA-007 — Kısmi düzeltmeleri destekle.** Kullanıcı yalnız tarihi veya davet metnini değiştirdiğinde yalnız ilgili taslak geçersiz kılınmalı. Hesap girdileri değişirse eski hesap ve ona bağlı taslak temizlenmelidir.
 
