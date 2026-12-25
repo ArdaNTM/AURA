@@ -57,17 +57,18 @@ export default function AstralCore({ state, amplitude, docked }: Props) {
       const dt = Math.min(.05, Math.max(0, (now - (previous || now)) / 1000));
       previous = now;
       if (document.hidden) return;
-      if (!reduced.matches) elapsed += dt;
-      const t = elapsed;
       const { state, amplitude } = input.current;
       const listening = state === "listening";
       const speaking = state === "speaking";
       const working = state === "processing" || state === "responding";
       const live = listening || speaking;
+      if (!reduced.matches && (live || working)) elapsed += dt;
+      const t = elapsed;
       const target = live ? clamp(amplitude) : 0;
-      energy += (target - energy) * (1 - Math.exp(-dt * (target > energy ? 20 : 6)));
+      if (!live) energy = 0;
+      else energy += (target - energy) * (1 - Math.exp(-dt * (target > energy ? 20 : 6)));
       const r = width * .39;
-      const pulse = reduced.matches ? 0 : Math.sin(t * 1.7) * .022;
+      const pulse = reduced.matches || (!live && !working) ? 0 : Math.sin(t * 1.7) * .022;
       const scale = 1 + pulse + energy * .065;
       const cyan = working ? "#f8c46b" : "#62f4ff";
       ctx.clearRect(0, 0, width, width);
@@ -160,7 +161,7 @@ export default function AstralCore({ state, amplitude, docked }: Props) {
     };
   }, []);
   const labels: Record<string, string> = { idle: "STANDBY", listening: "DİNLİYOR", speaking: "KONUŞUYOR", processing: "İŞLİYOR", responding: "YANITLIYOR", awaiting_approval: "ONAY BEKLİYOR", error: "DEGRADED" };
-  return <div className={"astral-core" + (docked ? " astral-docked" : "")} data-state={state} role="img" aria-label={"AURA çekirdek durumu: " + state}>
+  return <div className={"astral-core" + (docked ? " astral-docked" : "")} data-state={state} role="img" aria-label={"AURA çekirdek durumu: " + (labels[state] ?? state)}>
     <canvas ref={canvas} aria-hidden="true" />
     <div className="astral-nucleus"><small>{labels[state] ?? state.toUpperCase()}</small><strong>AURA</strong><span>ASTRAL // CORE</span></div>
   </div>;

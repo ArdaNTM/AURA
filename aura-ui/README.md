@@ -73,3 +73,40 @@ export default defineConfig([
 ])
 
 ```
+
+## Birleşik Windows test adayı (AURA-025)
+
+Bu aday mevcut sohbeti, görev kartlarını, hesap sonucunu, düzenlenebilir taslağı,
+iptali ve sohbet geçmişini aynı derlenmiş Electron arayüzünde açar. Normal AURA
+kurulumunu değiştirmez ve NTFS ayarları, başlangıç kaydı veya harici servis kurmaz.
+
+- Ayrı bir AURA Core test sürecini yalnızca IPv4 loopback üzerinde, kendi test
+  verisi ve bearer yetkisiyle başlat. Çalışan üretim Core'u kullanma.
+- Bu çalışma kopyasının `aura-ui` dizininde kilitli bağımlılıkları `npm ci` ile
+  yükle, ardından `npm run build` çalıştır. Harici API taban adresi ayarlama.
+- Aynı terminalin işlem ortamında izole Core'un
+  `AURA_API_BEARER_TOKEN` değerini tanımla. Anahtarı komut argümanı, Vite
+  değişkeni veya kaynak dosyası yapma.
+- Örnek: `npm run desktop:candidate -- D:\AURA-test\profiles 15173 18000`.
+  Son iki argüman ayrı, boş arayüz portu ve çalışan izole Core portudur.
+  Her açılış belirtilen dizinde yeni bir Electron profili oluşturur. Pencere
+  kapatılınca aday arayüz sunucusu durur; önceden başlatılmış Core'a dokunulmaz.
+
+Aday, NSIS yükleyicisi veya sürüm onayı değildir. Fiziksel Windows kabulü ve
+yükleyici doğrulaması ayrı aşama kayıtlarıdır.
+
+## NSIS test yükleyicisi (AURA-028)
+
+Repo, Electron Builder 26.18.0 ile x64, imzasız ve kullanıcı bazlı ayrı bir
+test paketi tanımlar. Windows CI temiz kurulum, bağımsız manifest, bozuk/eksik
+dosyada güvenli duruş, kaldırma ve yeniden kurulum için geçici klasör kullanır.
+
+Kurulu test adayını yalnız ayrı bir test Core ile çalıştır. Boş, ayrı bir profil
+üst dizinini `AURA_CANDIDATE_ROOT`, iki ayrı yerel portu `AURA_UI_PORT` ve
+`AURA_CORE_PORT`, test Core'un yetkisini süreç ortamındaki
+`AURA_API_BEARER_TOKEN` üzerinden ver. Kurulum paketine gizli bilgi konmaz.
+Yükleyici ayrı kimlik kullanır, mevcut AURA veya Core'u başlatmaz, oturum
+verilerini kaldırma sırasında silmez. Fiziksel bilgisayarda test edilecekse
+ayrı D: dizini kullanılır; paket imzalı bir üretim dağıtımı değildir.
+
+Paketleme biçimi: [Electron Builder NSIS](https://www.electron.build/v26/docs/nsis/).

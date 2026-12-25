@@ -121,3 +121,39 @@
 .astral-engine-transport select { background:#0b2836; color:#d3f0f5; border:1px solid #367383; border-radius:4px; }
 .astral-engine-legend { flex:1 0 100%; color:#91c7d7; }
 @media(max-width:720px) { .astral-engine-workbench { grid-template-columns:minmax(0,1fr); } .astral-engine-workbench .astral-hologram-viewport { height:clamp(245px,44vh,450px); } }
+
+/* Conversation, controls and tools share the same shell in both palettes.
+   The separate transparent HUD continues to open only through its own controls. */
+.astral-theme-control { display:inline-flex; align-items:center; gap:7px; font-size:12px; }
+.astral-tool-menu { position:relative; }
+.astral-tool-menu > summary { cursor:pointer; padding:9px 15px; }
+.astral-tool-menu > nav { position:absolute; inset:calc(100% + 6px) 0 auto auto; z-index:12; width:min(240px,calc(100vw - 32px)); padding:8px; display:grid; gap:6px; border:1px solid #47717e; border-radius:12px; background:#0b1b2b; box-shadow:0 12px 32px #0007; }
+.astral-tool-menu nav :is(a,button) { text-align:left; }
+.astral-tool-menu summary:focus-visible, .astral-theme-control select:focus-visible { outline:2px solid currentColor; outline-offset:3px; }
+.astral-conversation > section { margin:0; max-width:none; }
+.astral-conversation [role="log"] { scrollbar-color:#67858e transparent; }
+#root .astral-dashboard[data-theme="light"] {
+  color-scheme:light;
+  --astral-line:#9bb9c0;
+  color:#142f3c;
+  background:radial-gradient(ellipse at 50% 30%,#f0fcff 0%,#e0edf3 65%,#ccdce8 100%);
+}
+.astral-dashboard[data-theme="light"] .astral-atmosphere { opacity:.28; }
+.astral-dashboard[data-theme="light"] :is(.astral-brand,.astral-subtitle,.astral-command,.astral-card,.astral-drawer) {
+  background:linear-gradient(135deg,#fff,#edf6fa);
+  color:#142f3c; border-color:#9bb9c0;
+  box-shadow:0 8px 26px #2b576322;
+}
+.astral-dashboard[data-theme="light"] :is(.astral-brand b,.astral-brand small,.astral-stage-caption,.astral-stage-caption span,.astral-stage-caption strong,.astral-subtitle small,.astral-status,.astral-card small,.astral-drawer-heading small,.astral-card h3) { color:#234a5b; }
+.astral-dashboard[data-theme="light"] .astral-core :is(strong,small,span) { color:#163d50; text-shadow:0 0 7px #ecfeff; }
+.astral-dashboard[data-theme="light"] .astral-tool-menu > nav { background:#f7fdff; box-shadow:0 8px 24px #2b576333; }
+#root .astral-dashboard[data-theme="light"] :is(.astral-pill,.astral-drawer button) { color:#173d4e; background:#f4fafc; border-color:#8fadb7; }
+#root .astral-dashboard[data-theme="light"] :is(.astral-send,.astral-pill[aria-pressed=true],.astral-drawer-nav button[aria-pressed=true]) { color:#fff; background:#126474; border-color:#126474; }
+#root .astral-dashboard[data-theme="light"] .astral-command input { color:#142f3c!important; }
+#root .astral-dashboard[data-theme="light"] :is(button,input,a,select,summary):focus-visible { outline:2px solid #126474; outline-offset:3px; }
+.astral-dashboard[data-theme="light"] .astral-degraded { color:#923900; }
+.astral-dashboard[data-theme="light"] .astral-drawer a { color:#105365; }
+.astral-dashboard[data-theme="light"] .astral-conversation > section { background:#f6fcff; border-color:#9bb9c0; }
+.astral-dashboard[data-theme="light"] .astral-conversation [role="log"] > article { background:#e9f4f8; border-color:#a6c1ca; color:#142f3c; }
+.astral-dashboard[data-theme="light"] .astral-conversation [role="log"] > article > :is(div,details,label),.astral-dashboard[data-theme="light"] .astral-conversation > section > h2 { color:#234a5b; }
+.astral-dashboard[data-theme="light"] .astral-conversation :is(input,textarea) { background:#fff; color:#142f3c; border-color:#8fadb7; }

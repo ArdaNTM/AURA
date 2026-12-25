@@ -1,0 +1,35 @@
+name: AURA iPad Playground candidate
+on:
+  pull_request:
+    paths:
+      - "apps/ipad/**"
+      - ".github/workflows/aura-ipad-playground-candidate.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Parse Swift sources and validate deterministic Playground archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          for source in apps/ipad/AURA.swiftpm/*.swift; do
+            swiftc -frontend -parse "$source"
+          done
+          swiftc apps/ipad/AURA.swiftpm/PilotReply.swift apps/ipad/tests/PilotReplyTests.swift -o "$RUNNER_TEMP/AURA-PilotReplyTests"
+          "$RUNNER_TEMP/AURA-PilotReplyTests"
+          swiftc apps/ipad/AURA.swiftpm/ConversationLayout.swift apps/ipad/tests/ConversationLayoutTests.swift -o "$RUNNER_TEMP/AURA-ConversationLayoutTests"
+          "$RUNNER_TEMP/AURA-ConversationLayoutTests"
+          swiftc apps/ipad/AURA.swiftpm/MobileRequestScope.swift apps/ipad/tests/MobileRequestScopeTests.swift -o "$RUNNER_TEMP/AURA-MobileRequestScopeTests"
+          "$RUNNER_TEMP/AURA-MobileRequestScopeTests"
+          swiftc apps/ipad/AURA.swiftpm/MobileChatContract.swift apps/ipad/tests/MobileChatContractTests.swift -o "$RUNNER_TEMP/AURA-MobileChatContractTests"
+          "$RUNNER_TEMP/AURA-MobileChatContractTests"
+          python3 apps/ipad/scripts/package_candidate.py "$RUNNER_TEMP/AURA-iPad-candidate.zip"
+          python3 apps/ipad/scripts/package_candidate.py "$RUNNER_TEMP/AURA-iPad-repeat.zip"
+          cmp "$RUNNER_TEMP/AURA-iPad-candidate.zip" "$RUNNER_TEMP/AURA-iPad-repeat.zip"

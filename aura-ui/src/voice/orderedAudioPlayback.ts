@@ -1,10 +1,14 @@
 import { createSpectrumPublisher } from "./audioSpectrum";
+import { PLAYBACK_ACTIVITY_EVENT } from "./voiceVisualState";
+
+let activityId = 0;
 /** Cancellable, ordered Web Audio playback for generated local speech chunks. */
 export class OrderedAudioPlayback {
   private context: AudioContext | null = null;
   private tail: Promise<void> = Promise.resolve();
   private generation = 0;
   private current: AudioBufferSourceNode | null = null;
+  private endCurrentVisualSignal: (() => void) | null = null;
 
   private async audioContext(): Promise<AudioContext> {
     if (!this.context || this.context.state === "closed") this.context = new AudioContext();
@@ -25,6 +29,14 @@ export class OrderedAudioPlayback {
       await new Promise<void>((resolve, reject) => {
         const source = context.createBufferSource();
         this.current = source;
+        const id = ++activityId;
+        let active = false;
+        const endSignal = () => {
+          if (!active) return;
+          active = false;
+          window.dispatchEvent(new CustomEvent(PLAYBACK_ACTIVITY_EVENT, { detail: { id, active: false } }));
+        };
+        this.endCurrentVisualSignal = endSignal;
         source.buffer = decoded;
         source.playbackRate.value = Number.isFinite(rate) ? Math.min(1.25, Math.max(0.75, rate)) : 1;
         const analyser = context.createAnalyser();
@@ -45,11 +57,29 @@ export class OrderedAudioPlayback {
         source.onended = () => {
           cancelAnimationFrame(frame);
           source.disconnect(); analyser.disconnect();
-          if (this.current === source) this.current = null;
-          window.dispatchEvent(new CustomEvent("aura:audio-energy", { detail: 0 }));
+          if (this.current === source) {
+            this.current = null;
+            this.endCurrentVisualSignal = null;
+            window.dispatchEvent(new CustomEvent("aura:audio-energy", { detail: 0 }));
+          }
+          endSignal();
           resolve();
         };
-        try { onStart?.(); source.start(); level(); } catch (error) { source.onended = null; source.disconnect(); analyser.disconnect(); this.current = null; reject(error); }
+        try {
+          source.start();
+          active = true;
+          window.dispatchEvent(new CustomEvent(PLAYBACK_ACTIVITY_EVENT, { detail: { id, active: true } }));
+          onStart?.();
+          level();
+        } catch (error) {
+          source.onended = null;
+          try { source.stop(); } catch { /* start failed */ }
+          source.disconnect(); analyser.disconnect();
+          this.current = null;
+          this.endCurrentVisualSignal = null;
+          endSignal();
+          reject(error);
+        }
       });
     };
     this.tail = this.tail.then(job, job);
@@ -58,6 +88,8 @@ export class OrderedAudioPlayback {
 
   cancel(): void {
     this.generation += 1;
+    this.endCurrentVisualSignal?.();
+    this.endCurrentVisualSignal = null;
     if (this.current) {
       try { this.current.stop(); } catch { /* already stopped */ }
       this.current = null;

@@ -29,8 +29,24 @@ let hudDragTimer = null;
 let hudSequence = 0;
 const RECOVERY_MODE = process.env.AURA_UI_RECOVERY === "1";
 const HUD_MODE = !RECOVERY_MODE && process.env.AURA_HUD_MODE === "1";
+const WINDOWS_CANDIDATE = process.env.AURA_DESKTOP_MODE === "windows-candidate";
+let candidateUrl;
+if (WINDOWS_CANDIDATE) {
+  const uiPort = Number(process.env.AURA_UI_PORT);
+  const stateRoot = process.env.AURA_CANDIDATE_PROFILE;
+  if (!Number.isInteger(uiPort) || uiPort < 1024 || uiPort > 65535 ||
+      !stateRoot || !path.isAbsolute(stateRoot) || HUD_MODE || RECOVERY_MODE) {
+    throw new Error("Invalid isolated AURA candidate configuration");
+  }
+  if (app.getPath("userData") !== stateRoot) app.setPath("userData", stateRoot);
+  const sessionRoot = path.join(stateRoot, "session");
+  if (app.getPath("sessionData") !== sessionRoot) app.setPath("sessionData", sessionRoot);
+  candidateUrl = `http://127.0.0.1:${uiPort}/`;
+}
+
 
 function startBackend() {
+  if (WINDOWS_CANDIDATE) return;
   if (backend && !backend.killed) {
     return;
   }
@@ -124,7 +140,12 @@ function createWindow() {
     },
   });
 
-  if (
+  if (WINDOWS_CANDIDATE) {
+    mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    mainWindow.webContents.on("will-navigate", (event) => event.preventDefault());
+    mainWindow.webContents.on("will-redirect", (event) => event.preventDefault());
+    mainWindow.loadURL(candidateUrl).catch(() => app.exit(1));
+  } else if (
     process.env.AURA_DESKTOP_MODE ===
     "production"
   ) {
@@ -434,7 +455,7 @@ app.whenReady().then(() => {
     if (!RECOVERY_MODE) startBackend();
     createWindow();
   }
-  if (!RECOVERY_MODE) createTray();
+  if (!RECOVERY_MODE && !WINDOWS_CANDIDATE) createTray();
 });
 
 app.on("before-quit", () => {
@@ -444,6 +465,7 @@ app.on("before-quit", () => {
 });
 
 app.on("window-all-closed", (event) => {
+  if (WINDOWS_CANDIDATE) { app.quit(); return; }
   event.preventDefault();
 });
 

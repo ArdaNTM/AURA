@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { stageVoiceReview, voiceHudShortcut } from "../src/voice/reviewTranscript.ts";
+import { appendReviewedTranscript, stageVoiceReview, voiceHudShortcut } from "../src/voice/reviewTranscript.ts";
 
 test("local voice shortcuts match whole Turkish phrases only", () => {
   assert.equal(voiceHudShortcut(" AURA, SİSTEM DURUMUNU GÖSTER! "), "status");
@@ -28,4 +28,16 @@ test("each capture source stages a review and shortcuts stay on the HUD", () => 
   const callback = app.slice(app.indexOf("function applyVoiceHudShortcut"), app.indexOf("  const quick"));
   assert.match(callback, /setMainView\("capabilities"\)/);
   assert.doesNotMatch(callback, /executeDirective|fetch\(|runGovernedGoal|setCommand\(/);
+});
+
+test("only explicit edited transcription is added; the typed draft survives", () => {
+  const original = "Notlar:\n";
+  assert.equal(appendReviewedTranscript(original, "  Yanlış değil, düzeltilen Türkçe.  "), original + "Yanlış değil, düzeltilen Türkçe.");
+  assert.equal(appendReviewedTranscript("İlk cümle.", "İkinci cümle."), "İlk cümle. İkinci cümle.");
+  assert.equal(appendReviewedTranscript(original, " "), null);
+  assert.equal(appendReviewedTranscript("ş".repeat(3999), "29"), null);
+  const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+  const insert = app.slice(app.indexOf("function insertVoiceReview"), app.indexOf("function applyVoiceHudShortcut"));
+  assert.match(insert, /appendReviewedTranscript\(command, voiceReview.text\)/);
+  assert.doesNotMatch(insert, /executeDirective|handleSubmit|fetch\(/);
 });

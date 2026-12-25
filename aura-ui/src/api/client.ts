@@ -402,76 +402,107 @@ export function respondAsAssistant(
   );
 }
 
-/** Incremental local inference; the existing authenticated loopback proxy injects bearer auth. */
+export class AssistantStreamError extends Error {
+  readonly kind: "connection" | "protocol" | "provider" | "length";
+  readonly degraded: boolean;
+  constructor(kind: AssistantStreamError["kind"], message: string, degraded = false) {
+    super(message);
+    this.kind = kind;
+    this.degraded = degraded;
+  }
+}
+
 export async function streamAssistantResponse(
   message: string,
-  researchOutput: unknown,
-  onDelta: (text: string) => void,
-  signal?: AbortSignal,
-  history: Array<{ role: "user" | "assistant"; content: string }> = [],
-): Promise<{ model: string; finish_reason: string }> {
-  const response = await fetch(`${API_BASE}/api/assistant/respond/stream`, {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { Accept: "application/x-ndjson", "Content-Type": "application/json" },
-    body: JSON.stringify({ message, research_output: researchOutput ?? null, history }),
-    signal,
-  });
-  if (!response.ok || !response.body) {
-    throw new Error(`Local assistant streaming unavailable (HTTP ${response.status})`);
-  }
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffered = "";
-  let completed: { model: string; finish_reason: string } | null = null;
-  let total = 0;
-  const consume = (line: string) => {
-    if (!line.trim()) return;
-    const event = JSON.parse(line) as {
-      delta?: string; done?: boolean; finish_reason?: string; model?: string; error?: string; message?: string; request_id?: string; status?: string;
-    };
-    if (event.error) {
-      const hint = typeof event.message === "string" && event.message.length <= 500
-        ? event.message : "Yerel model akışı başarısız oldu.";
-      const requestId = event.request_id ? " (istek: " + event.request_id + ")" : "";
-      throw new Error(hint + requestId);
-    }
-    // Heartbeat/waiting events are not visible text.
-    if (typeof event.delta === "string") {
-      total += event.delta.length;
-      if (total > 24000) throw new Error("Yanıt izin verilen uzunluğu aştı.");
-      onDelta(event.delta);
-    }
-    if (event.done) {
-      completed = { model: event.model ?? "", finish_reason: event.finish_reason ?? "stop" };
-    }
-  };
+  options: {
+    researchOutput?: unknown;
+    taskEvidenceId?: string;
+    history?: Array<{ role: "user" | "assistant"; content: string }>;
+    signal: AbortSignal;
+    onDelta: (text: string) => void;
+    onWaiting?: () => void;
+  },
+): Promise<{ text: string; evidence?: ChatEvidence }> {
+  const { signal, onDelta, onWaiting } = options;
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+  let committed = false;
+  const malformed = () => new AssistantStreamError("protocol", "AURA yanıtı doğrulanamadı; geçmişe eklenmedi.");
   try {
+    const response = await fetch(`${API_BASE}/api/assistant/respond/stream`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { Accept: "application/x-ndjson", "Content-Type": "application/json" },
+      body: JSON.stringify({ message, research_output: options.researchOutput ?? null,
+        history: options.history ?? [], task_evidence_id: options.taskEvidenceId }),
+      signal,
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new AssistantStreamError("provider", `AURA yanıt veremedi (HTTP ${response.status}).`, response.status === 503);
+    }
+    reader = response.body?.getReader();
+    if (!reader || !response.headers.get("content-type")?.startsWith("application/x-ndjson")) throw malformed();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let buffered = "";
+    let text = "";
+    let evidence: ChatEvidence | undefined;
+    let terminal = false;
+    function consume(line: string) {
+      if (!line.trim()) return;
+      signal.throwIfAborted();
+      if (terminal || line.length > 70000) throw malformed();
+      let event: Record<string, unknown>;
+      try { event = JSON.parse(line); } catch { throw malformed(); }
+      if (!event || typeof event !== "object" || Array.isArray(event)) throw malformed();
+      if (typeof event.error === "string") {
+        throw new AssistantStreamError("provider",
+          event.error === "output_contract_failed" ? "Yanıt istenen biçime uymadı; geçmişe eklenmedi."
+            : "Yerel modelin yanıtı kesildi; yeniden deneyebilirsin.",
+          event.error === "ollama_unavailable");
+      }
+      if (event.done === true && !("delta" in event)) {
+        if (event.finish_reason === "length") {
+          throw new AssistantStreamError("length", "Yanıt uzunluk sınırında kesildi; geçmişe eklenmedi.");
+        }
+        if (event.finish_reason !== "stop" || !text.trim() ||
+            typeof event.model !== "string" || !event.model.trim()) throw malformed();
+        evidence = event.evidence as ChatEvidence | undefined;
+        terminal = true;
+        return;
+      }
+      if (event.status === "waiting" && !("delta" in event) && !("done" in event)) {
+        onWaiting?.();
+      } else if (typeof event.delta === "string" && !("done" in event) && !("status" in event)) {
+        text += event.delta;
+        if (text.length > 24000) throw malformed();
+        if (event.delta) onDelta(event.delta);
+      } else {
+        throw malformed();
+      }
+    }
     while (true) {
       const { value, done } = await reader.read();
-      buffered += decoder.decode(value, { stream: !done });
-      if (buffered.length > 70000) throw new Error("Model akışı geçersiz boyutta.");
-      let newline = buffered.indexOf("\n");
-      while (newline !== -1) {
-        consume(buffered.slice(0, newline));
-        buffered = buffered.slice(newline + 1);
-        newline = buffered.indexOf("\n");
-      }
+      signal.throwIfAborted();
+      try { buffered += decoder.decode(value, { stream: !done }); } catch { throw malformed(); }
+      const lines = buffered.split("\n");
+      buffered = lines.pop() ?? "";
+      if (buffered.length > 70000) throw malformed();
+      for (const line of lines) consume(line);
       if (done) {
         if (buffered.trim()) consume(buffered);
         break;
       }
     }
-    // The NDJSON callback mutates this variable; assert the union here
-    // so TypeScript retains the event-driven narrowing.
-    const finalEvent = completed as { model: string; finish_reason: string } | null;
-    if (!finalEvent) throw new Error("Model yanıtı tamamlanmadan akış kapandı.");
-    if (finalEvent.finish_reason === "length") {
-      throw new Error("Model yanıtı token sınırında kesildi. AURA_MAX_TOKENS değerini artırın.");
-    }
-    return finalEvent;
+    if (!terminal) throw new AssistantStreamError("connection", "Bağlantı yanıt tamamlanmadan kesildi.");
+    committed = true;
+    return { text, evidence };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (error instanceof AssistantStreamError) throw error;
+    throw new AssistantStreamError("connection", "AURA bağlantısı kesildi. Yeniden bağlandıktan sonra isteğini tekrar gönderebilirsin.");
   } finally {
-    reader.releaseLock();
+    if (!committed) void reader?.cancel().catch(() => undefined);
+    reader?.releaseLock();
   }
 }
 

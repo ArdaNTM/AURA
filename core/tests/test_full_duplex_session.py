@@ -369,3 +369,64 @@ def test_benchmark_model_lookup_is_offline_and_requires_tokenizer(monkeypatch, t
     (model_dir / "tokenizer.json").write_text("{}")
     checker._load_model("cpu", "int8", local_files_only=True)
     assert called[-1] == ("load", str(model_dir))
+
+
+def test_tagged_audio_preserves_session_and_request_binding():
+    from aura_core.application.full_duplex_session import EventBusAudioPlayer
+
+    async def scenario():
+        events = []
+
+        class Collector:
+            def publish(self, event):
+                events.append(event)
+
+        class StructuredSynthesizer:
+            async def synthesize(self, text, *, session_id):
+                assert session_id == "session-1"
+                return {"audio_base64": "Zml4dHVyZQ==", "mime_type": "audio/wav"}
+
+        manager = FullDuplexSessionManager(
+            recognizer=Recognizer(), synthesizer=StructuredSynthesizer(),
+            player=EventBusAudioPlayer(Collector()),
+        )
+        await manager.start("session-1")
+        await manager.speak("Tam cevap", playback_id="12345678-1234-1234-1234-123456789abc")
+        assert len(events) == 1
+        assert events[0].event_type == "SpeechAudioReady"
+        assert events[0].payload["session_id"] == "session-1"
+        assert events[0].payload["playback_id"] == "12345678-1234-1234-1234-123456789abc"
+        await manager.interrupt()
+        assert events[-1].event_type == "SpeechAudioStop"
+        assert events[-1].payload["session_id"] == "session-1"
+
+    asyncio.run(scenario())
+
+
+def test_explicit_wake_mode_filters_speech_then_passes_one_reviewable_transcript():
+    from aura_core.kernel.events import EventBus
+
+    async def scenario():
+        class Scripted:
+            def __init__(self):
+                self.lines = iter(["Arka plan sesi", "Hey AURA!", "Toplantı taslağı", "Normal konuşma"])
+
+            async def transcribe(self, audio, *, session_id):
+                assert audio == b"fixture"
+                return next(self.lines)
+
+        bus = EventBus()
+        manager = FullDuplexSessionManager(
+            recognizer=Scripted(), synthesizer=Synthesizer(),
+            player=Player(), event_bus=bus,
+        )
+        await manager.start("consented", wake_confirmed=True)
+        assert await manager.ingest_audio_result(b"fixture") == ("", False, True)
+        assert await manager.ingest_audio_result(b"fixture") == ("", True, False)
+        assert await manager.ingest_audio_result(b"fixture") == ("Toplantı taslağı", False, False)
+        await manager.close()
+        await manager.start("ordinary")
+        assert await manager.ingest_audio_result(b"fixture") == ("Normal konuşma", False, False)
+        await manager.close()
+
+    asyncio.run(scenario())

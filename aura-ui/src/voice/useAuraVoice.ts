@@ -38,6 +38,7 @@ export function useAuraVoice(onDirective: (value: string) => void) {
   const streamRef = useRef<MediaStream | null>(null);
   const recognitionRef = useRef<Recognition | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
+  const openingMicrophone = useRef(false);
   const [state, setState] = useState<VoiceState>(() =>
     typeof navigator !== "undefined" && navigator.mediaDevices?.getUserMedia
       ? "idle"
@@ -103,12 +104,14 @@ export function useAuraVoice(onDirective: (value: string) => void) {
   }, []);
 
   const start = useCallback(() => {
+    if (openingMicrophone.current || recorderRef.current || recognitionRef.current) return;
     if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia ||
         typeof MediaRecorder === "undefined") {
       startBrowserFallback();
       return;
     }
 
+    openingMicrophone.current = true;
     void navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
       streamRef.current = stream;
       chunksRef.current = [];
@@ -165,7 +168,7 @@ export function useAuraVoice(onDirective: (value: string) => void) {
     }).catch((cause: unknown) => {
       setState("error");
       setMessage(cause instanceof Error ? `MİKROFON HATASI: ${cause.message}` : "MİKROFONA ERİŞİLEMEDİ");
-    });
+    }).finally(() => { openingMicrophone.current = false; });
   }, [onDirective, startBrowserFallback]);
 
   useEffect(() => {

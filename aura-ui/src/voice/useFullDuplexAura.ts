@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getVoiceReadiness, respondAsAssistant } from "../api/client";
 import { normalizeSpeechText } from "../AuraJarvisBridge";
 import { OrderedAudioPlayback } from "./orderedAudioPlayback";
+import { VoicePlaybackGate } from "./voicePlaybackGate";
 import { parseOperationalNotice, type OperationalNotice } from "./eventAnnouncements";
 
 type UIEvent = {
@@ -77,6 +78,9 @@ export function useFullDuplexAura(
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const pcmModeRef = useRef(false);
+  const wakeTimer = useRef<number | null>(null);
+  const [wakeDeadline, setWakeDeadline] = useState(false);
+  const openingSession = useRef(false);
   const pcmNodeRef = useRef<AudioWorkletNode | null>(null);
   const pcmGainRef = useRef<GainNode | null>(null);
   const pcmQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -91,6 +95,8 @@ export function useFullDuplexAura(
   const processingRef = useRef(false);
   const speakingRef = useRef(false);
   const playerRef = useRef<HTMLAudioElement | null>(null);
+  const eventGate = useRef(new VoicePlaybackGate());
+  const playbackEpoch = useRef(0);
   const orderedPlaybackRef = useRef<OrderedAudioPlayback | null>(null);
   const onTranscriptRef = useRef(onTranscript);
   const onSpeechStateRef = useRef(onSpeechState);
@@ -99,6 +105,8 @@ export function useFullDuplexAura(
   onSpeechStateRef.current = onSpeechState;
 
   const stopPlayer = useCallback(() => {
+    playbackEpoch.current += 1;
+    eventGate.current.clear();
     orderedPlaybackRef.current?.cancel();
     const player = playerRef.current;
     if (player) {
@@ -115,13 +123,22 @@ export function useFullDuplexAura(
   const speak = useCallback(async (text: string): Promise<boolean> => {
     const id = sessionIdRef.current;
     if (!id || !text.trim()) return false;
-    await postJson("/api/speech/sessions/speak", {
-      session_id: id,
-      text: text.trim().slice(0, 8000),
-      confirmed: true,
-    });
-    // Playback itself begins when the allow-listed SpeechAudioReady event arrives.
-    return true;
+    const playbackId = crypto.randomUUID();
+    const epoch = playbackEpoch.current;
+    eventGate.current.allow(id, playbackId);
+    try {
+      await postJson("/api/speech/sessions/speak", {
+        session_id: id,
+        playback_id: playbackId,
+        text: text.trim().slice(0, 8000),
+        confirmed: true,
+      });
+      // Only a matching SpeechAudioReady event can start playback.
+      return epoch === playbackEpoch.current && id === sessionIdRef.current;
+    } catch (error) {
+      eventGate.current.reject(playbackId);
+      throw error;
+    }
   }, []);
 
   const interrupt = useCallback(async (cancelInference = true) => {
@@ -163,7 +180,9 @@ export function useFullDuplexAura(
       const data = event.data ?? {};
       if (event.event === "SpeechAudioReady") {
         const encoded = data.audio_base64;
-        if (typeof encoded !== "string") return;
+        if (typeof encoded !== "string" ||
+            !eventGate.current.take(sessionIdRef.current, data.session_id, data.playback_id)) return;
+        const epoch = playbackEpoch.current;
         const mimeType = typeof data.mime_type === "string" ? data.mime_type : "audio/wav";
         const playback = orderedPlaybackRef.current ?? new OrderedAudioPlayback();
         orderedPlaybackRef.current = playback;
@@ -175,15 +194,17 @@ export function useFullDuplexAura(
           const id = sessionIdRef.current;
           if (id) void postJson("/api/speech/sessions/latency", { session_id: id, confirmed: true, stage: "browser_first_audio", milliseconds: performance.now() - receivedAt }).catch(() => undefined);
         }).then(() => {
+          if (epoch !== playbackEpoch.current) return;
           speakingRef.current = false;
           setSpeaking(false);
           onSpeechStateRef.current?.("listening");
         }).catch((error: unknown) => {
+          if (epoch !== playbackEpoch.current) return;
           setMessage(error instanceof Error ? `SES OYNATMA İZNİ: ${error.message}` : "SES OYNATMA ENGELLENDİ");
           onSpeechStateRef.current?.("error");
         });
       } else if (event.event === "SpeechAudioStop") {
-        stopPlayer();
+        if (sessionIdRef.current && data.session_id === sessionIdRef.current) stopPlayer();
       } else if (event.event === "AURAOperationalWarning") {
         const warning = parseOperationalNotice(data.code, event.timestamp);
         if (warning) setOperationalNotice(warning);
@@ -206,30 +227,32 @@ export function useFullDuplexAura(
     };
   }, [stopPlayer]);
 
-  const start = useCallback(async (allowWake = false) => {
-    if (sessionIdRef.current) return;
+  const start = useCallback(async (allowWake = false, textWake = false) => {
+    if (sessionIdRef.current || openingSession.current || (textWake && (!allowWake || document.hidden))) return;
     let createdSessionId: string | null = null;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setMessage("FULL-DUPLEX SES İÇİN MEDİADEVICES VE MEDIARRECORDER GEREKLİ");
       return;
     }
     let stream: MediaStream | null = null;
+    openingSession.current = true;
     try {
       const health = await getVoiceReadiness();
-      if (health.sherpa_onnx.enabled && !health.sherpa_onnx.available) {
+      if (!textWake && health.sherpa_onnx.enabled && !health.sherpa_onnx.available) {
         throw new Error("Yerel uyandırma sağlayıcısı hazır değil.");
       }
-      if (health.sherpa_onnx.available && !allowWake) {
+      if (!textWake && health.sherpa_onnx.available && !allowWake) {
         throw new Error("Bu kurulum uyandırma modu için ayrı mikrofon onayı istiyor.");
       }
-      pcmModeRef.current = health.sherpa_onnx.available;
+      pcmModeRef.current = !textWake && health.sherpa_onnx.available;
       setWakeDetected(false);
       const id = crypto.randomUUID();
       createdSessionId = id;
-      await postJson("/api/speech/sessions", { session_id: id, confirmed: true });
+      await postJson("/api/speech/sessions", { session_id: id, confirmed: true, wake_confirmed: textWake });
       stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
       });
+      if (textWake && document.hidden) throw new Error("Hey AURA yalnız görünür oturumda çalışır.");
       // Explicitly require 16 kHz in PCM mode; never mislabel device PCM as 16k.
       const context = pcmModeRef.current ? new AudioContext({ sampleRate: 16000 }) : new AudioContext();
       if (pcmModeRef.current && context.sampleRate !== 16000) {
@@ -292,7 +315,11 @@ export function useFullDuplexAura(
       audioContextRef.current = context;
       analyserRef.current = analyser;
       setActive(true);
-      setMessage("MİKROFON ETKİN — KONUŞMA ALGILANDIĞINDA TTS ANINDA KESİLİR");
+      setMessage(textWake ? "MİKROFON ETKİN — ÖNCE “HEY AURA” DE; 45 SANİYE SONRA KAPANIR."
+        : "MİKROFON ETKİN — KONUŞMA ALGILANDIĞINDA TTS ANINDA KESİLİR");
+      if (textWake) {
+        wakeTimer.current = window.setTimeout(() => setWakeDeadline(true), 45_000);
+      }
       onSpeechStateRef.current?.("listening");
 
       const samples = new Float32Array(analyser.fftSize);
@@ -343,23 +370,37 @@ export function useFullDuplexAura(
                     for (let offset = 0; offset < bytes.length; offset += step) {
                       binary += String.fromCharCode(...bytes.subarray(offset, offset + step));
                     }
-                    return postJson<{ transcript: string }>("/api/speech/sessions/audio", {
-                      session_id: sessionIdRef.current,
+                    if (sessionIdRef.current !== id) return null;
+                    return postJson<{ transcript: string; wake_detected?: boolean; wake_waiting?: boolean }>("/api/speech/sessions/audio", {
+                      session_id: id,
                       audio_base64: btoa(binary),
                       confirmed: true,
                     });
                   }).then((result) => {
+                    if (!result || sessionIdRef.current !== id || (textWake && document.hidden)) return;
+                    if (result.wake_detected) {
+                      setWakeDetected(true);
+                      setMessage("HEY AURA ALGILANDI — İSTEĞİNİ SÖYLE; OTOMATİK GÖNDERİM YOK.");
+                      return;
+                    }
+                    if (result.wake_waiting) {
+                      setMessage("MİKROFON ETKİN — “HEY AURA” BEKLENİYOR.");
+                      return;
+                    }
                     const value = result.transcript.trim();
                     setTranscript(value);
                     if (value) {
                       onTranscriptRef.current(value);
+                      if (textWake) setWakeDeadline(true);
                       setMessage("TRANSKRİPSİYON HAZIR — GÖREVİ BAŞLATMAK İÇİN AÇIK ONAY GEREKLİ");
                     } else {
                       setMessage("KONUŞMA METNE DÖNÜŞMEDİ");
                     }
                   }).catch((error: unknown) => {
+                    if (sessionIdRef.current !== id) return;
                     setMessage(error instanceof Error ? `STT HATASI: ${error.message}` : "STT HATASI");
                   }).finally(() => {
+                    if (sessionIdRef.current !== id) return;
                     processingRef.current = false;
                     setBusy(false);
                     speechStartedAtRef.current = null;
@@ -422,10 +463,16 @@ export function useFullDuplexAura(
       }
       setMessage(error instanceof Error ? `OTURUM BAŞLATILAMADI: ${error.message}` : "OTURUM BAŞLATILAMADI");
       onSpeechStateRef.current?.("error");
-    }
+    } finally { openingSession.current = false; }
   }, [interrupt]);
 
   const stop = useCallback(async () => {
+    const id = sessionIdRef.current;
+    sessionIdRef.current = null; // Reject late microphone or audio results before releasing resources.
+    if (id) openingSession.current = true;
+    if (wakeTimer.current !== null) window.clearTimeout(wakeTimer.current);
+    wakeTimer.current = null;
+    setWakeDeadline(false);
     pcmNodeRef.current?.port.close();
     pcmNodeRef.current?.disconnect();
     pcmGainRef.current?.disconnect();
@@ -447,8 +494,6 @@ export function useFullDuplexAura(
     amplitudeRef.current = 0;
     await audioContextRef.current?.close().catch(() => undefined);
     audioContextRef.current = null;
-    const id = sessionIdRef.current;
-    sessionIdRef.current = null;
     setSessionId(null);
     setActive(false);
     setBusy(false);
@@ -465,9 +510,19 @@ export function useFullDuplexAura(
         // Local resources are already released even if shutdown notification fails.
       }
     }
+    if (id) openingSession.current = false;
     setMessage("FULL-DUPLEX OTURUM KAPANDI — MİKROFON SERBEST BIRAKILDI");
     onSpeechStateRef.current?.("idle");
   }, [stopPlayer]);
+
+  useEffect(() => {
+    if (wakeDeadline) void stop();
+  }, [wakeDeadline, stop]);
+  useEffect(() => {
+    const hide = () => { if (document.hidden && wakeTimer.current !== null) void stop(); };
+    document.addEventListener("visibilitychange", hide);
+    return () => document.removeEventListener("visibilitychange", hide);
+  }, [stop]);
 
   const runGovernedGoal = useCallback(async (goal: string) => {
     if (!goal.trim()) return;

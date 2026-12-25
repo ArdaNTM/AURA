@@ -17,6 +17,7 @@ from datetime import datetime, time
 from typing import Any, Callable, Mapping, Protocol
 from uuid import uuid4
 
+from aura_core.application.wake_word_gate import ConsentedWakeWordGate
 from aura_core.kernel.events import EventBus, KernelEvent
 from aura_core.mcp.gateway import MCPGateway, MCPGatewayRequest
 from aura_core.kernel.permissions import AuthorizationDecision, RiskLevel
@@ -299,6 +300,9 @@ class EventBusAudioPlayer:
         self._events = event_bus
 
     async def play(self, audio: Any, *, session_id: str) -> None:
+        await self.play_tagged(audio, session_id=session_id, playback_id=None)
+
+    async def play_tagged(self, audio: Any, *, session_id: str, playback_id: str | None) -> None:
         payload = getattr(audio, "structured_content", None)
         if payload is None:
             payload = getattr(audio, "structuredContent", None)
@@ -315,7 +319,7 @@ class EventBusAudioPlayer:
             event_type="SpeechAudioReady", source_component="aura.audio_player",
             correlation_id=session_id,
             payload={"session_id": session_id, "mime_type": payload.get("mime_type", "audio/wav"),
-                     "audio_base64": encoded},
+                     "audio_base64": encoded, "playback_id": playback_id},
         ))
 
     async def stop(self, *, session_id: str) -> None:
@@ -385,6 +389,9 @@ class FullDuplexSessionManager:
         self._synthesizer = synthesizer
         self._player = player
         self._events = event_bus
+        self._wake_gate = ConsentedWakeWordGate(event_bus) if event_bus is not None else None
+        self._wake_waiting = False
+        self._wake_requested = False
         self._prosody_analyzer = prosody_analyzer
         self._latency_metrics = latency_metrics or VoiceLatencyMetrics()
         self._session_id: str | None = None
@@ -394,18 +401,28 @@ class FullDuplexSessionManager:
         self._playback: asyncio.Task | None = None
         self._lock = asyncio.Lock()
 
-    async def start(self, session_id: str) -> SpeechSnapshot:
+    async def start(self, session_id: str, *, wake_confirmed: bool = False) -> SpeechSnapshot:
         if not session_id.strip():
             raise ValueError("session_id is required")
         async with self._lock:
             if self._state != "idle" and self._session_id != session_id:
                 raise RuntimeError("A different speech session is already active")
+            if wake_confirmed:
+                if self._wake_gate is None:
+                    raise RuntimeError("Local wake gate is not available")
+                self._wake_gate.arm(session_id=session_id, microphone_confirmed=True)
+                self._wake_waiting = True
+                self._wake_requested = True
             self._session_id = session_id
             self._state = "listening"
             self._emit("SpeechSessionStarted", {})
             return self.snapshot()
 
     async def ingest_audio(self, audio: bytes) -> str:
+        transcript, _, _ = await self.ingest_audio_result(audio)
+        return transcript
+
+    async def ingest_audio_result(self, audio: bytes) -> tuple[str, bool, bool]:
         if not audio:
             raise ValueError("audio payload is empty")
         session_id = self._require_session()
@@ -449,7 +466,10 @@ class FullDuplexSessionManager:
                     raise RuntimeError("Speech recognition was superseded during prosody")
         try:
             started = clock.perf_counter()
-            transcript = (await self._recognizer.transcribe(audio, session_id=session_id)).strip()
+            recognizer = self._recognizer
+            if self._wake_requested and hasattr(recognizer, "consume_pcm"):
+                recognizer = shared_whisper_recognizer()
+            transcript = (await recognizer.transcribe(audio, session_id=session_id)).strip()
             self._latency_metrics.record("stt_complete", (clock.perf_counter() - started) * 1000)
         except BaseException:
             # Cancellation or a failing recognizer must not change a newer
@@ -465,10 +485,14 @@ class FullDuplexSessionManager:
                     or self._session_id != session_id
                     or self._state != "recognizing"):
                 raise RuntimeError("Speech recognition was superseded")
-            self._transcript = transcript[:8000]
             self._state = "listening"
+            if self._wake_waiting and self._wake_gate is not None:
+                detected = self._wake_gate.observe_transcript(transcript, session_id=session_id)
+                self._wake_waiting = not detected
+                return "", detected, self._wake_waiting
+            self._transcript = transcript[:8000]
             self._emit("SpeechTranscript", {"characters": len(self._transcript)})
-        return self._transcript
+            return self._transcript, False, False
 
     async def ingest_pcm(self, payload: bytes, *, end: bool = False) -> dict[str, object]:
         """Decode independent 100ms PCM frames in the configured sherpa provider.
@@ -494,7 +518,7 @@ class FullDuplexSessionManager:
                 "transcript": transcript if end else "",
                 "listening": bool(result.get("listening")), "complete": end}
 
-    async def speak(self, text: str) -> None:
+    async def speak(self, text: str, *, playback_id: str | None = None) -> None:
         session_id = self._require_session()
         async with self._lock:
             self._generation += 1
@@ -515,7 +539,10 @@ class FullDuplexSessionManager:
             async with self._lock:
                 if generation != self._generation or self._state != "speaking":
                     return
-            await self._player.play(audio, session_id=session_id)
+            if playback_id is not None and isinstance(self._player, EventBusAudioPlayer):
+                await self._player.play_tagged(audio, session_id=session_id, playback_id=playback_id)
+            else:
+                await self._player.play(audio, session_id=session_id)
 
         async with self._lock:
             # Install the task under the same lock used by interrupt()/close().
@@ -564,6 +591,10 @@ class FullDuplexSessionManager:
         if sid is not None and hasattr(self._recognizer, "close_session"):
             await self._recognizer.close_session(sid)
         async with self._lock:
+            if sid and self._wake_gate is not None and self._wake_gate.snapshot().session_id == sid:
+                self._wake_gate.disarm(session_id=sid)
+            self._wake_waiting = False
+            self._wake_requested = False
             self._state = "idle"
             self._session_id = None
             self._transcript = ""
