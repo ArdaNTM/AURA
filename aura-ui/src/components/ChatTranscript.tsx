@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { MeetingGoal } from "../api/client";
+import type { DirectiveGoal, MeetingGoal } from "../api/client";
 
 export type ChatTurn = {
   id: string;
@@ -9,6 +9,7 @@ export type ChatTurn = {
   approvalId?: string | null;
   reviewAvailable?: boolean;
   meetingDraft?: string;
+  directiveGoals?: (DirectiveGoal & { source: string })[];
   meetingGoals?: (MeetingGoal & { source: string })[];
 };
 
@@ -38,6 +39,21 @@ export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
             <div className="text-left text-[13px] leading-6 text-slate-200">
               <MarkdownContent text={turn.content || "Yanıt hazırlanıyor…"} />
             </div>
+            {turn.directiveGoals && (
+              <ol aria-label="Düzenlenebilir istek adımları" className="mt-3 space-y-3">
+                {turn.directiveGoals.map((goal, index) => (
+                  <li key={goal.id}>
+                    <label className="block text-xs text-slate-300">
+                      {index + 1}. {{ calculation: "Hesaplama", draft: "Taslak",
+                        clarification: "Netleştirme", external: "Dış işlem (çalıştırılmadı)",
+                        review: "İncelenecek ifade" }[goal.kind]}
+                      <textarea rows={2} defaultValue={goal.source}
+                        className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
+                    </label>
+                  </li>
+                ))}
+              </ol>
+            )}
             {Boolean(turn.meetingGoals?.length) && (
               <details className="mt-2 text-xs text-slate-400">
                 <summary>İstekteki adımlar</summary>

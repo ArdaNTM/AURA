@@ -72,6 +72,7 @@ from aura_core.application.predictive_prefetch import PredictivePrefetchPlanner
 from aura_core.application.predictive_simulation import PredictiveSimulator
 from aura_core.application.system_telemetry import SystemTelemetry
 from aura_core.application.meeting_chat import MeetingChat, MeetingTurn
+from aura_core.application.directive_review import DirectiveReview
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
@@ -313,6 +314,7 @@ class DirectivePlanResponse(BaseModel):
     resource_scope: str
     steps: list[TaskStepPayload]
     meeting: MeetingTurn | None = Field(default=None, exclude_if=lambda value: value is None)
+    review: DirectiveReview | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AssistantHistoryMessage(BaseModel):
@@ -2397,6 +2399,10 @@ def create_api(
         )
         if meeting is not None:
             return DirectivePlanResponse(resource_scope="local-meeting-chat", steps=[], meeting=meeting)
+
+        review = app.state.directive_planner.review(request.directive)
+        if review is not None:
+            return DirectivePlanResponse(resource_scope="local-chat-review", steps=[], review=review)
 
         # Explicit discovery never reaches the probabilistic tool selector.
         # This is metadata-only planning; the actual outbound GET later

@@ -1,0 +1,105 @@
+"""Recognize independent goals for a source-bound, non-executable chat preview."""
+from __future__ import annotations
+
+import re
+from typing import Literal
+
+from pydantic import BaseModel
+
+from aura_core.application.goal_planning import GoalStep, plan_goal_steps
+
+GoalKind = Literal["calculation", "draft", "clarification", "external", "review"]
+_SEPARATORS = re.compile(r",(?=\s)|[;\n]+|\b(?:ardından|sonra|ayrıca|ve)\b", re.IGNORECASE)
+_DRAFT = re.compile(r"\b(?:tasla[ğk]\w*|metnini)\b[^;\n]{0,80}\b(?:hazırla|oluştur|yaz)\w*\b")
+_CLARIFY = re.compile(r"\b(?:sor|netleştir|teyit et)(?:un|er misin|abilir misin)?\b")
+_EXTERNAL = re.compile(
+    r"\b(?:gönder\w*|paylaş\w*|yolla\w*|sil\w*|yükle\w*|indir\w*|yayımla\w*|"
+    r"rezervasyon yap\w*|satın al\w*|araştır\w*|(?:takvime|listeye) ekle\w*)\b"
+)
+_CALCULATE = re.compile(
+    r"\b(?:topla\w*|hesapla\w*|çıkar\w*|böl\w*|çarp\w*|dönüştür\w*|çevir\w*)\b"
+)
+_WORDS = re.compile(r"\S")
+
+
+class DirectiveGoal(BaseModel):
+    id: str
+    kind: GoalKind
+    start: int
+    end: int
+
+
+class DirectiveReview(BaseModel):
+    goals: list[DirectiveGoal]
+    authorization_granted: Literal[False] = False
+
+
+def _kind(raw: str) -> GoalKind:
+    text = raw.lower().replace("i\u0307", "i")
+    if _EXTERNAL.search(text):
+        return "external"
+    if _DRAFT.search(text):
+        return "draft"
+    if _CLARIFY.search(text):
+        return "clarification"
+    if _CALCULATE.search(text) and any(ch.isdecimal() for ch in text):
+        return "calculation"
+    return "review"
+
+
+def _segments(text: str) -> list[tuple[int, int]]:
+    """Only treat delimiters outside quotes and brackets as possible boundaries."""
+    endings = {match.start(): match.end() for match in _SEPARATORS.finditer(text)}
+    closing: list[str] = []
+    delimiters = {'"': '"', "“": "”", "(": ")", "[": "]", "{": "}"}
+    result = []
+    start = i = 0
+    while i < len(text):
+        char = text[i]
+        if closing and char == closing[-1]:
+            closing.pop()
+        elif closing and closing[-1] in ('"', "”"):
+            if char == "\\":
+                i += 1
+        elif char in delimiters:
+            closing.append(delimiters[char])
+        elif not closing and i in endings:
+            result.append((start, i))
+            start = i = endings[i]
+            continue
+        i += 1
+    result.append((start, len(text)))
+    return result
+
+
+def review_compound_directive(text: str) -> DirectiveReview | None:
+    """Preserve source order and uncertain fragments; authorize or execute nothing."""
+    spans: list[tuple[int, int, GoalKind]] = []
+    for start, end in _segments(text):
+        original = text[start:end]
+        if not _WORDS.search(original):
+            continue
+        start += len(original) - len(original.lstrip())
+        end = start + len(text[start:end].rstrip())
+        kind = _kind(text[start:end])
+        if kind == "calculation" and spans:
+            previous_start, previous_end, previous_kind = spans[-1]
+            # Do not mistake “12 ve 8 dakikayı topla” for two goals.
+            if (previous_kind == "review"
+                    and re.fullmatch(r"(?:[^\w\s]+\s+)?[+-]?[0-9]+(?:[.,][0-9]+)?(?:\s+dakika)?",
+                                     text[previous_start:previous_end], re.IGNORECASE)
+                    and re.fullmatch(r"\s*ve\s*", text[previous_end:start], re.IGNORECASE)):
+                spans.pop()
+                start = previous_start
+        spans.append((start, end, kind))
+    if sum(kind != "review" for _, _, kind in spans) < 2:
+        return None
+    goals = [DirectiveGoal(id=f"goal-{index:02d}", kind=kind, start=start, end=end)
+             for index, (start, end, kind) in enumerate(spans, 1)]
+    if len(goals) > 40:
+        # Keep the entire request visible rather than silently dropping goals.
+        return DirectiveReview(goals=[DirectiveGoal(id="goal-01", kind="review", start=0, end=len(text))])
+    steps = tuple(GoalStep(g.id, g.kind, priority=0) for g in goals)
+    projection = plan_goal_steps(steps, principal_id="chat", goal_id="intent-review")
+    by_id = {goal.id: goal for goal in goals}
+    return DirectiveReview(goals=[by_id[step_id] for step_id in projection.ordered_step_ids])

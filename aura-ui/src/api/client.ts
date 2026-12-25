@@ -33,9 +33,17 @@ export interface MeetingGoal {
   status: "complete" | "waiting" | "blocked";
 }
 
+export interface DirectiveGoal {
+  id: string;
+  kind: "calculation" | "draft" | "clarification" | "external" | "review";
+  start: number;
+  end: number;
+}
+
 export interface GeneratedPlan {
   resource_scope: string;
   steps: TaskStep[];
+  review?: { goals: DirectiveGoal[]; authorization_granted: false };
   meeting?: {
     reply: string;
     continuation: string | null;

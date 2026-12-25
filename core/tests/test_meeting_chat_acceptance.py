@@ -100,3 +100,36 @@ def test_revoked_permission_blocks_draft_and_no_fallback_runs(client):
     assert "izin yok" in last["meeting"]["reply"]
     record, = app.state.permission_engine.audit_records()
     assert record.decision.decision is AuthorizationDecision.DENY
+
+
+def test_compound_chat_preserves_four_source_goals_without_executing(client):
+    api, app = client
+    text = (
+        "📋 12 ve 8 dakikayı topla; toplantının saatini sor; "
+        "“Gündem ve kararlar” için e-posta taslağı yaz; raporu gönder"
+    )
+    response = api.post("/api/tasks/plan", headers=_HEADERS, json={"directive": text})
+    assert response.status_code == 200, response.text
+    plan = response.json()
+    assert plan["resource_scope"] == "local-chat-review"
+    assert plan["steps"] == []
+    assert plan["review"]["authorization_granted"] is False
+    goals = plan["review"]["goals"]
+    assert [g["kind"] for g in goals] == ["calculation", "clarification", "draft", "external"]
+    assert [text[g["start"]:g["end"]] for g in goals] == [
+        "📋 12 ve 8 dakikayı topla", "toplantının saatini sor",
+        "“Gündem ve kararlar” için e-posta taslağı yaz", "raporu gönder",
+    ]
+    assert not app.state.permission_engine.audit_records()
+
+
+def test_compound_chat_keeps_unknown_phrase_and_source_order(client):
+    api, _ = client
+    text = "  Taslağı hazırla; bağlamı göz önünde bulundur; 1,5 ve 2,5 saati topla  "
+    response = api.post("/api/tasks/plan", headers=_HEADERS, json={"directive": text})
+    assert response.status_code == 200, response.text
+    goals = response.json()["review"]["goals"]
+    assert [g["kind"] for g in goals] == ["draft", "review", "calculation"]
+    assert [text[g["start"]:g["end"]] for g in goals] == [
+        "Taslağı hazırla", "bağlamı göz önünde bulundur", "1,5 ve 2,5 saati topla",
+    ]

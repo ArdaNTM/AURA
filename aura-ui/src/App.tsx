@@ -456,6 +456,26 @@ export default function App() {
         setTaskState(meeting.continuation ? "TARİH BEKLENİYOR" : "HAZIR");
         return;
       }
+      if (generated.review) {
+        const source = Array.from(text);
+        setPlan([]);
+        setTaskId(null);
+        setResearchOutput(null);
+        setChatHistory((current) => [...current, {
+          id: makeId(),
+          role: "assistant" as const,
+          content: "İsteğini ayrı adımlara böldüm. Metinleri aşağıda düzenleyebilirsin. Hiçbir işlem başlatılmadı.",
+          source: "AURA Core · kaynak aralıklı önizleme",
+          directiveGoals: generated.review!.goals.map(goal => ({
+            ...goal,
+            source: source.slice(goal.start, goal.end).join(""),
+          })),
+        }].slice(-40));
+        setSessionState("idle");
+        setSystemState("idle");
+        setTaskState("ÖNİZLEME");
+        return;
+      }
       let projection: { target: string; model: VisualizationModelId } | null = null;
 
       if (generated.resource_scope === "local-discovery" && generated.steps.length === 0) {
