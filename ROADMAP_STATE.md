@@ -239,7 +239,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 - [x] **AURA-023 — Belge ve veri analizi.** Mevcut PDF, belge, tablo ve veri analizi yeteneklerini sohbet içerisinden erişilebilir yap. Kaynak sayfa veya veri alanını sonuçla ilişkilendir.
 
-- [ ] **AURA-024 — Araştırmadan kullanılabilir çıktı üret.** Kaynaklı rapor, karşılaştırma tablosu ve kullanıcı tarafından istenen belge veya sunum oluşturulabilmelidir.
+- [x] **AURA-024 — Araştırmadan kullanılabilir çıktı üret.** Kaynaklı rapor, karşılaştırma tablosu ve kullanıcı tarafından istenen belge veya sunum oluşturulabilmelidir.
 
 **İlgili mevcut bileşenler:** `research/multiquery.py`, `research/evidence.py`, `research/mcp_source.py`, `research/citations.py`, `cross_capability_reasoning.py` ve mevcut belge/veri sağlayıcıları.
 
