@@ -55,6 +55,11 @@ def included(path: Path) -> bool:
 def files_to_hash() -> list[Path]:
     roots = (
         ROOT / ".gitattributes",
+        ROOT / ".github" / "CODEOWNERS",
+        ROOT / ".github" / "workflows" / "aura-candidate-release-governance.yml",
+        ROOT / "scripts" / "verify-candidate-governance.py",
+        ROOT / "scripts" / "verify-unified-candidate.py",
+
         ROOT / "core" / "src",
         ROOT / "core" / "deployment" / "a1-candidate",
         ROOT / "core" / "tests" / "test_a1_candidate_service.py",

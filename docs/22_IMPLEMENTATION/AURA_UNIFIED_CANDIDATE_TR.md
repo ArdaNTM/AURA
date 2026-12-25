@@ -10,3 +10,5 @@ Temiz aday dalında:
 4. `python3 scripts/verify-unified-candidate.py --windows-stage <dizin> --apple-zip <zip> --output <yeni-json>` ile makbuzu dosyaya kaydet. Betik mevcut sürüm kilidini, Windows dosya envanterini ve sürümlerini, Swift arşivindeki her dosyayı ve kaynak ağaç kimliğini denetler. Var olan makbuzu değiştirmez.
 
 Makbuz imza veya dağıtım onayı değildir. Windows'taki NSIS kurulum testi ve iPad/iPhone üzerinde gerçek derleme, kurulum, ses ve ağ kabulü ayrı kanıtlardır. Özellikle iPhone kaynak ZIP'i imzalı uygulama değildir.
+
+Ordinary candidate PR'ları ayrıca salt okunur `AURA Candidate Release Governance` denetiminden geçer. Bu denetim özellik kanıt kaydındaki ve mühürlü F2.7 dosyalarındaki değişiklikleri reddeder; sürüm kilidini ve kanıt envanterini yeniden doğrular. `.github/CODEOWNERS` ilgili dosyaları depo sahibinin incelemesine yönlendirir. Bu dosya tek başına GitHub dal koruması veya üretim onayı oluşturmaz. Ayrı bir F2.7 ya da özellik kanıtı değişikliği varsa aday PR'ına eklenmez.

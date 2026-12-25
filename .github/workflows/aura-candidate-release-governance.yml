@@ -1,0 +1,34 @@
+name: AURA Candidate Release Governance
+on:
+  pull_request:
+    paths:
+      - "release-manifest*.json"
+      - "core/src/aura_core/osworld/**"
+      - "core/scripts/**"
+      - "docs/22_IMPLEMENTATION/AURA_FEATURE_TRACKER.json"
+      - "docs/22_IMPLEMENTATION/AURA_ACCEPTANCE_GROUPS.json"
+      - "docs/22_IMPLEMENTATION/AURA_CORE_PROVENANCE_RECONCILIATION.json"
+      - "docs/aura-f27-operator-acceptance.md"
+      - "scripts/**"
+      - ".github/CODEOWNERS"
+      - ".github/workflows/aura-candidate-release-governance.yml"
+      - ".github/workflows/aura-f27-offline.yml"
+permissions:
+  contents: read
+jobs:
+  verify-candidate:
+    if: startsWith(github.head_ref, 'feature/aura-stage')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Verify the release lock and frozen candidate scope
+        env:
+          VERIFIED_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python scripts/verify-candidate-governance.py --base "$VERIFIED_BASE"
