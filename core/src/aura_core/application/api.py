@@ -71,6 +71,10 @@ from aura_core.application.self_tool_synthesis import CandidateToolValidator, To
 from aura_core.application.predictive_prefetch import PredictivePrefetchPlanner
 from aura_core.application.predictive_simulation import PredictiveSimulator
 from aura_core.application.system_telemetry import SystemTelemetry
+from aura_core.application.meeting_chat import MeetingChat, MeetingRevisionRequest, MeetingTurn
+from aura_core.application.communication_draft import CommunicationTurn, prepare_communication
+from aura_core.application.directive_review import DirectiveReview, review_compound_directive
+from aura_core.application.directive_clarification import DirectiveClarification
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
@@ -305,11 +309,16 @@ class DirectivePlanRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     directive: str = Field(min_length=1, max_length=4000)
+    meeting_continuation: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    review_continuation: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
 class DirectivePlanResponse(BaseModel):
     resource_scope: str
     steps: list[TaskStepPayload]
+    meeting: MeetingTurn | None = Field(default=None, exclude_if=lambda value: value is None)
+    review: DirectiveReview | None = Field(default=None, exclude_if=lambda value: value is None)
+    correspondence: CommunicationTurn | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AssistantHistoryMessage(BaseModel):
@@ -587,6 +596,8 @@ def create_api(
 
     app.state.capability_discovery = None
     app.state.directive_planner = DirectivePlanner()
+    app.state.meeting_chat = MeetingChat()
+    app.state.directive_clarification = DirectiveClarification()
     app.state.chat_memory = ChatMemory(
         SemanticMemoryStore(
             embeddings=OllamaEmbeddingProvider(
@@ -2379,6 +2390,15 @@ def create_api(
             ),),
         )
 
+    @app.post("/api/assistant/meeting-draft/revise", response_model=MeetingTurn)
+    async def revise_meeting_draft(
+        request: MeetingRevisionRequest,
+        principal_id: str = Depends(authenticated_principal),
+    ) -> MeetingTurn:
+        return app.state.meeting_chat.revise(
+            principal_id, request, getattr(app.state, "permission_engine", None),
+        )
+
     @app.post(
         "/api/tasks/plan",
         response_model=DirectivePlanResponse,
@@ -2387,6 +2407,31 @@ def create_api(
         request: DirectivePlanRequest,
         principal_id: str = Depends(authenticated_principal),
     ) -> DirectivePlanResponse:
+        if request.review_continuation is not None:
+            if request.meeting_continuation is not None:
+                raise HTTPException(status_code=422, detail="Only one chat continuation may be used.")
+            review = app.state.directive_clarification.turn(
+                principal_id, token=request.review_continuation, reply=request.directive,
+            )
+            return DirectivePlanResponse(resource_scope="local-chat-review", steps=[], review=review)
+        meeting = app.state.meeting_chat.turn(
+            request.directive, principal_id, request.meeting_continuation,
+            getattr(app.state, "permission_engine", None),
+        )
+        if meeting is not None:
+            return DirectivePlanResponse(resource_scope="local-meeting-chat", steps=[], meeting=meeting)
+
+        correspondence = prepare_communication(
+            request.directive, principal_id, getattr(app.state, "permission_engine", None),
+        )
+        if correspondence is not None:
+            return DirectivePlanResponse(resource_scope="local-chat-draft", steps=[], correspondence=correspondence)
+
+        review = review_compound_directive(request.directive)
+        if review is not None:
+            review = app.state.directive_clarification.turn(principal_id, review=review)
+            return DirectivePlanResponse(resource_scope="local-chat-review", steps=[], review=review)
+
         # Explicit discovery never reaches the probabilistic tool selector.
         # This is metadata-only planning; the actual outbound GET later
         # requires the separately authenticated, Gateway-governed endpoint.

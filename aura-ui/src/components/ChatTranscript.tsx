@@ -1,4 +1,7 @@
 import type { ReactNode } from "react";
+import type { DirectiveGoal, EditableMeetingDraft, MeetingGoal, UnsentCorrespondence } from "../api/client";
+import MeetingDraftEditor from "./MeetingDraftEditor";
+import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
 export type ChatTurn = {
   id: string;
@@ -7,6 +10,13 @@ export type ChatTurn = {
   source?: string;
   approvalId?: string | null;
   reviewAvailable?: boolean;
+  meetingDraft?: string;
+  correspondence?: UnsentCorrespondence;
+  meetingMinutes?: string;
+  activeGoalId?: string;
+  editableMeeting?: EditableMeetingDraft;
+  directiveGoals?: (DirectiveGoal & { source: string })[];
+  meetingGoals?: (MeetingGoal & { source: string })[];
 };
 
 function MarkdownContent({ text }: { text: string }): ReactNode {
@@ -21,7 +31,7 @@ function MarkdownContent({ text }: { text: string }): ReactNode {
   });
 }
 
-export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
+export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTurn[]; focusComposer?: () => void }) {
   return (
     <section aria-label="Asistan sohbet geçmişi" className="mt-8 w-full max-w-3xl rounded-xl border border-cyan-950/80 bg-slate-950/70 p-4">
       <h2 className="mb-3 text-[10px] font-bold tracking-widest text-cyan-400">AURA · SOHBET</h2>
@@ -35,6 +45,45 @@ export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
             <div className="text-left text-[13px] leading-6 text-slate-200">
               <MarkdownContent text={turn.content || "Yanıt hazırlanıyor…"} />
             </div>
+            {turn.meetingMinutes && <ChatCalculationPanel value={turn.meetingMinutes} unit="dakika" />}
+            {turn.directiveGoals && <ChatGoalCards goals={turn.directiveGoals}
+              activeGoalId={turn.activeGoalId} focusComposer={focusComposer} />}
+            {Boolean(turn.meetingGoals?.length) && (
+              <details className="mt-2 text-xs text-slate-400">
+                <summary>İstekteki adımlar</summary>
+                <ol className="ml-4 mt-2 list-decimal space-y-1">
+                  {turn.meetingGoals?.map(goal => (
+                    <li key={goal.id}>
+                      {goal.source} · {{ complete: "Tamamlandı", waiting: "Tarih bekleniyor",
+                        blocked: "Tarihe bağlı", failed: "Taslak oluşturulamadı" }[goal.status]}
+                    </li>
+                  ))}
+                </ol>
+              </details>
+            )}
+            {turn.correspondence && (
+              <fieldset className="mt-3 space-y-3 rounded border border-cyan-900 p-3 text-xs">
+                <legend>{turn.correspondence.channel === "email" ? "Gönderilmemiş e-posta" : "Gönderilmemiş mesaj"}</legend>
+                {turn.correspondence.subject !== null && <label className="block">
+                  Konu
+                  <input defaultValue={turn.correspondence.subject} maxLength={160}
+                    className="mt-1 block w-full rounded border border-cyan-900 bg-slate-950 p-2" />
+                </label>}
+                <label className="block">
+                  Taslak metni
+                  <textarea rows={6} defaultValue={turn.correspondence.body} maxLength={2000}
+                    className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2" />
+                </label>
+              </fieldset>
+            )}
+            {turn.editableMeeting && <MeetingDraftEditor initial={turn.editableMeeting} />}
+            {!turn.editableMeeting && turn.meetingDraft !== undefined && (
+              <label className="mt-3 block text-xs text-slate-300">
+                Gönderilmemiş davet taslağı
+                <textarea rows={7} defaultValue={turn.meetingDraft}
+                  className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
+              </label>
+            )}
             {turn.source && <div className="mt-2 break-words text-[10px] text-slate-500">Kaynak / araç: {turn.source}</div>}
             {turn.reviewAvailable && (
               <a href="http://localhost:8766/" target="_blank" rel="noopener noreferrer"

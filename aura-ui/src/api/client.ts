@@ -26,9 +26,81 @@ export interface TaskRequest {
   steps: TaskStep[];
 }
 
+export interface MeetingGoal {
+  id: "sum" | "date" | "draft";
+  start: number;
+  end: number;
+  status: "complete" | "waiting" | "blocked" | "failed";
+}
+
+export type GoalConstraint = "prohibited" | "conditional" | "priority" | "withdrawn";
+
+export type GoalField = "date" | "time" | "location" | "quantity" | "recipient";
+
+export interface VerifiedCalculation {
+  value: string;
+  unit: string | null;
+  source: "aura-decimal";
+}
+
+export interface DirectiveGoal {
+  id: string;
+  kind: "calculation" | "draft" | "clarification" | "external" | "review";
+  start: number;
+  end: number;
+  constraints: GoalConstraint[];
+  follows: string | null;
+  missing: GoalField[];
+  calculation: VerifiedCalculation | null;
+  calculation_from: string | null;
+  linked_calculation: VerifiedCalculation | null;
+  duration_unresolved: boolean;
+  values: { field: GoalField; value: string; source: "directive" | "follow_up" }[];
+}
+
+export interface EditableMeetingDraft {
+  revision: string;
+  date: string;
+  minutes: string;
+  body: string;
+}
+
+export type MeetingRevisionField = "date" | "body" | "amounts";
+
+export function reviseMeetingDraft(revision: string, field: MeetingRevisionField, value: string) {
+  return request<{ reply: string; editable: EditableMeetingDraft | null; sent: false }>(
+    "/api/assistant/meeting-draft/revise",
+    { method: "POST", body: JSON.stringify({ revision, field, value }) },
+  );
+}
+
+export interface UnsentCorrespondence {
+  channel: "email" | "message";
+  subject: string | null;
+  body: string;
+  sent: false;
+}
+
 export interface GeneratedPlan {
   resource_scope: string;
   steps: TaskStep[];
+  correspondence?: { reply: string; draft: UnsentCorrespondence | null };
+  review?: {
+    goals: DirectiveGoal[];
+    authorization_granted: false;
+    continuation: string | null;
+    prompt: { goal_id: string; field: GoalField; question: string } | null;
+    notice: string | null;
+  };
+  meeting?: {
+    reply: string;
+    continuation: string | null;
+    draft: string | null;
+    minutes: string | null;
+    editable: EditableMeetingDraft | null;
+    goals: MeetingGoal[];
+    sent: false;
+  };
 }
 
 export interface TaskStepResult {
@@ -159,6 +231,8 @@ export function getUIContract(): Promise<UIContractResponse> {
 
 export function generateTaskPlan(
   directive: string,
+  meetingContinuation?: string,
+  reviewContinuation?: string,
 ): Promise<GeneratedPlan> {
   return request<GeneratedPlan>(
     "/api/tasks/plan",
@@ -166,6 +240,8 @@ export function generateTaskPlan(
       method: "POST",
       body: JSON.stringify({
         directive,
+        meeting_continuation: meetingContinuation,
+        review_continuation: reviewContinuation,
       }),
     },
   );

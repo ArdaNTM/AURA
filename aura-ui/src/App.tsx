@@ -216,6 +216,8 @@ export default function App() {
   const [audioEnergy, setAudioEnergy] = useState(0);
   const [micEnergy, setMicEnergy] = useState(0);
   const executionRef = useRef(false);
+  const reviewRef = useRef<{ token: string; directive: string } | null>(null);
+  const meetingRef = useRef<{ token: string; directive: string } | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
   const [assistantHistory, setAssistantHistory] = useState<Array<{role: "user" | "assistant"; content: string}>>([]);
   const activeReplyId = useRef<string | null>(null);
@@ -417,7 +419,10 @@ export default function App() {
     setAssistantHistory(chatHistory.filter((turn) =>
       (turn.role === "user" || turn.role === "assistant") && turn.content.trim()
     ).slice(-8).map((turn) => ({ role: turn.role as "user" | "assistant", content: turn.content.slice(0, 4000) })));
-    setChatHistory((current) => [...current, { id: makeId(), role: "user" as const, content: text }].slice(-40));
+    setChatHistory((current) => [
+      ...current.map(turn => turn.activeGoalId ? { ...turn, activeGoalId: undefined } : turn),
+      { id: makeId(), role: "user" as const, content: text },
+    ].slice(-40));
     setError(null);
     setSessionState("processing");
     setSystemState("thinking");
@@ -428,7 +433,78 @@ export default function App() {
     );
 
     try {
-      let generated = await generateTaskPlan(text);
+      const waiting = meetingRef.current;
+      const activeReview = reviewRef.current;
+      let generated = await generateTaskPlan(text, waiting?.token, activeReview?.token);
+      if (generated.meeting) {
+        const meeting = generated.meeting;
+        const originalDirective = waiting?.directive ?? text;
+        meetingRef.current = meeting.continuation
+          ? { token: meeting.continuation, directive: originalDirective }
+          : null;
+        setPlan([]);
+        setTaskId(null);
+        setResearchOutput(null);
+        setChatHistory((current) => [...current, {
+          id: makeId(),
+          role: "assistant" as const,
+          content: meeting.reply,
+          source: "AURA Core · yerel toplantı akışı",
+          meetingDraft: meeting.draft ?? undefined,
+          meetingMinutes: meeting.minutes ?? undefined,
+          editableMeeting: meeting.editable ?? undefined,
+          meetingGoals: meeting.goals.map(goal => ({
+            ...goal,
+            source: Array.from(originalDirective).slice(goal.start, goal.end).join(""),
+          })),
+        }].slice(-40));
+        setSessionState("idle");
+        setSystemState("idle");
+        setTaskState(meeting.continuation ? "TARİH BEKLENİYOR" : "HAZIR");
+        return;
+      }
+      if (generated.correspondence) {
+        const { reply, draft } = generated.correspondence;
+        setPlan([]);
+        setTaskId(null);
+        setResearchOutput(null);
+        setChatHistory(current => [...current, {
+          id: makeId(),
+          role: "assistant" as const,
+          content: reply,
+          source: "AURA Core · gönderilmemiş taslak",
+          correspondence: draft ?? undefined,
+        }].slice(-40));
+        setSessionState("idle");
+        setSystemState("idle");
+        setTaskState(draft ? "TASLAK HAZIR" : "İZİN YOK");
+        return;
+      }
+      if (generated.review) {
+        const review = generated.review;
+        const originalDirective = activeReview?.directive ?? text;
+        const source = Array.from(originalDirective);
+        reviewRef.current = review.continuation ? { token: review.continuation, directive: originalDirective } : null;
+        setPlan([]);
+        setTaskId(null);
+        setResearchOutput(null);
+        setChatHistory((current) => [...current, {
+          id: makeId(),
+          role: "assistant" as const,
+          content: review.notice ?? review.prompt?.question
+            ?? "İsteğini ayrı adımlara böldüm. Hiçbir işlem başlatılmadı.",
+          source: "AURA Core · kaynak aralıklı önizleme",
+          activeGoalId: review.prompt?.goal_id,
+          directiveGoals: review.goals.map(goal => ({
+            ...goal,
+            source: source.slice(goal.start, goal.end).join(""),
+          })),
+        }].slice(-40));
+        setSessionState("idle");
+        setSystemState("idle");
+        setTaskState(review.prompt ? "BİLGİ BEKLENİYOR" : "ÖNİZLEME");
+        return;
+      }
       let projection: { target: string; model: VisualizationModelId } | null = null;
 
       if (generated.resource_scope === "local-discovery" && generated.steps.length === 0) {
@@ -925,7 +1001,7 @@ export default function App() {
           <button type="button" className="astral-pill" aria-pressed={announcements.enabled}
             disabled={!speechEnabled} onClick={announcements.toggle}>{announcements.enabled ? "Bildirimleri sustur" : "Sesli bildirimleri aç"}</button>
           {announcements.feedback && <p role="status">{announcements.feedback}</p>}
-        </section><ChatTranscript turns={chatHistory} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
+        </section><ChatTranscript turns={chatHistory} focusComposer={() => commandInputRef.current?.focus()} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
         evolution: <><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
         image: <><LocalWindowPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
         documents: <LocalDocumentPreview />,

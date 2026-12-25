@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-04T14:32:37.990917+00:00",
-  "git_commit": "81a5f1460288987b6671eb2fbc804bb83c73212a",
+  "generated_at": "2026-12-25T02:16:51.174447+00:00",
+  "git_commit": "ba8bb1f9e7c60a2ff30616e0a7f0279e4ef381a3",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:c819d4b6873ba5abd64f15d1e14b4eeac372d394fcd7e1dc87cdf0de7b7d9dd9",
-  "file_count": 593,
+  "release_digest": "sha256:b6bdd068d40b8aceeaee8c48925795b22e768dc4d9e07bb56a512c48dd64cd44",
+  "file_count": 606,
   "files": [
     {
       "path": ".gitattributes",
@@ -86,7 +86,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "527346f9b210f1fcc987937e43df8b9d1efeae161817f002a19cd09297d4524d"
+      "sha256": "4fbc0029af94932ed48cb9dd30900753733ac8989854333cb8006afd0a90d132"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -98,7 +98,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "2a7e2fa7885447e9a896e591a39ed19a5f4aa45828c49f4f112694e63548acd7"
+      "sha256": "95b5e979db205c312364f4c33ef9772385dc2f1460ea649d474f2a6086fbffaa"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -185,8 +185,12 @@
       "sha256": "7b2597b133c58bc1afcb2611c2e8df98db0391f3526b7e5729e1a951d92e25b1"
     },
     {
+      "path": "aura-ui/src/components/ChatGoalCards.tsx",
+      "sha256": "f4f2bb9f696ecf7704f7fad54d4c75a9793d1f60f7fa350bb7b9b375525e4a7a"
+    },
+    {
       "path": "aura-ui/src/components/ChatTranscript.tsx",
-      "sha256": "a1f564d7b180e74bac4e16b5e5d4a5c98e5cae81b20f1db41737eef4e1e1b338"
+      "sha256": "0e4e5726a7592b5fec8bb7187fac405af1f1457a03ef4e050a1cf657a34c82aa"
     },
     {
       "path": "aura-ui/src/components/creativeGlb.ts",
@@ -283,6 +287,10 @@
     {
       "path": "aura-ui/src/components/LocalWindowPreview.tsx",
       "sha256": "43c88078562e62e06f4157e2e7415df27cecf0d0118a75bafcc9b0f544e65efc"
+    },
+    {
+      "path": "aura-ui/src/components/MeetingDraftEditor.tsx",
+      "sha256": "8d5a3423d156036e9ac85e986095efb711eff536c167842f54250cd2574d783c"
     },
     {
       "path": "aura-ui/src/components/MemoryReflectionPanel.tsx",
@@ -577,6 +585,14 @@
       "sha256": "58976a117c467e54dd2b088b27782399595b0437f6b3e2babc0570b9ca2f4ce6"
     },
     {
+      "path": "components/aura-decimal/LICENSE",
+      "sha256": "f1210e823c5141ac551dd7ceb73fcc9ba9a483bc18ba654b270ba99b7a942c29"
+    },
+    {
+      "path": "components/aura-decimal/quantitative_reasoning.py",
+      "sha256": "b703202c88ca00c6eeebc1836cff3e6e31a2ab4d28cfb21ad688bbf970509807"
+    },
+    {
       "path": "core/frontend/package-lock.json",
       "sha256": "ad082aa66653209c385d7b8a0ff2ccdf9335e1a8eca86b79ae4001c16a9f810f"
     },
@@ -585,8 +601,12 @@
       "sha256": "2abddcf4ceb7cd4d5e0c89150f719048f4bfeb1ceeecdd4f9b324973404bbe78"
     },
     {
+      "path": "core/hatch_build.py",
+      "sha256": "907d7ba79a2a5979751e6ba631570a09ccbec09df5a6730b4deb77b73bffcaaf"
+    },
+    {
       "path": "core/pyproject.toml",
-      "sha256": "a0b240a42862f79f2b804948ccdc1cade3b9c86a452768cb7868c595d1ef3b88"
+      "sha256": "3b18fadc88c6490cb1f258d5a7b37f3e2461142ae83e85b2671aa8f5e3430fc1"
     },
     {
       "path": "core/scripts/attest_osworld_network.py",
@@ -618,7 +638,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "537b5b370576aa10287959dbedfa0c2e0df1615ea410a6ea21d17f5b5296d33c"
+      "sha256": "abcb6da6671736f56949d200c145ddad0e37e09397c95eb064a80c05dfb437ea"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -754,7 +774,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "443bf479f9cd963811f5cfde8352658f725c74e2528eadd0f8c3eb1b18ac230a"
+      "sha256": "6f460f4d72f5ce4cfe87a47712cda55fcab40037eb72e896b5445ae06d9015c3"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -801,8 +821,16 @@
       "sha256": "88b89fdf53ec5bf6e2f02ff4ddfd3ad392a28180cbbff4178a6e10ea956c8b4d"
     },
     {
+      "path": "core/src/aura_core/application/chat_dates.py",
+      "sha256": "d670db68c885823baeb4d699f51739bbeafe82c3b876d6ecb4cc7baf750fb69b"
+    },
+    {
       "path": "core/src/aura_core/application/code_insight.py",
       "sha256": "a0b01e8700e530edd22af8e0e108d9eb8cdd195ec9fcb74aa847fc3c2cb08d80"
+    },
+    {
+      "path": "core/src/aura_core/application/communication_draft.py",
+      "sha256": "1650f942399a6d52fc2cb2988a823a8cff2c005145cf7eb1cecda468000f5508"
     },
     {
       "path": "core/src/aura_core/application/composition.py",
@@ -829,8 +857,20 @@
       "sha256": "f2949a16d24e749068843ce6e166d2a04ab780fc842836d30d3d29d62e862b1a"
     },
     {
+      "path": "core/src/aura_core/application/directive_clarification.py",
+      "sha256": "212812b573e53a915c11b879d973f4ff4ffce2ff8fad7fb39cb3026a44843efc"
+    },
+    {
+      "path": "core/src/aura_core/application/directive_decimal.py",
+      "sha256": "10782d0d2b3247928c71cee6a26a66a28592c02fb83ee1f8139e2d1949d9f832"
+    },
+    {
       "path": "core/src/aura_core/application/directive_planner.py",
       "sha256": "56c2bf03d514fecd459ab587b21450c9b0be0b8fb035eefe8bcc07018774af09"
+    },
+    {
+      "path": "core/src/aura_core/application/directive_review.py",
+      "sha256": "d51ce5e5395a71d3e17e209513de98eed3641a343aa737d367b6623f0942fe9d"
     },
     {
       "path": "core/src/aura_core/application/disk_warning_api.py",
@@ -963,6 +1003,10 @@
     {
       "path": "core/src/aura_core/application/local_synthesis_mcp.py",
       "sha256": "9927e0ae7e06da435a5359122fe395f9dd5e582366299492fadeae6857850213"
+    },
+    {
+      "path": "core/src/aura_core/application/meeting_chat.py",
+      "sha256": "2ebbcc18b47f4d568ef133605f33493e89519694860661885e72285330fccc1d"
     },
     {
       "path": "core/src/aura_core/application/monitor_topology.py",
@@ -1626,7 +1670,7 @@
     },
     {
       "path": "core/src/aura_core/main.py",
-      "sha256": "d6dc21a1df95af35cb8439ab2beb3a29ff35f09cc0093e1f4046b86cd15a6376"
+      "sha256": "2d59987ec7240240c437a92edc2e15f869b44adde2a3cf5391e1ab3861c044a1"
     },
     {
       "path": "core/src/aura_core/mcp/__init__.py",
@@ -2001,6 +2045,10 @@
       "sha256": "94e78928d30202da73a94c24f8c42c40e36e78874a1b5f9e418239b658cb781b"
     },
     {
+      "path": "core/src/aura_core/quantitative_component.py",
+      "sha256": "0adb1a1bcd4f655029dbb053ca509cd96c7aa5ff32a29b6abdd99d5d87a4a66e"
+    },
+    {
       "path": "core/src/aura_core/release/manifest.py",
       "sha256": "5fc41b2ffe1312fd8b03b6c4a41bea1b8b35d27d11eb8ebe0b15d58b3248a1ba"
     },
@@ -2283,6 +2331,10 @@
     {
       "path": "core/tests/test_mcp_timeout_real_sdk.py",
       "sha256": "9b33c373659b5b20580414b9193045d40b68f4d5380bf370698b20d0d07102bd"
+    },
+    {
+      "path": "core/tests/test_meeting_chat_acceptance.py",
+      "sha256": "56e9690f955dabec5f7e37dc102a63a2774f734730fff946e5b9ea8cceb87cd7"
     },
     {
       "path": "core/tests/test_osworld_secure_live.py",
