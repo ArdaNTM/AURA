@@ -355,7 +355,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-055 — Dış işlem doğrulaması.** Gerçek sağlayıcı makbuzu bulunuyorsa yetkili kullanıcı, görev, adım ve işlemle ilişkilendirilmelidir. Makbuz yoksa işlem doğrulanmamış olarak kalmalıdır.
 
-- [ ] **AURA-056 — Uzak cihaz ve akıllı ev.** Mevcut envanter ve yönetilen cihaz sağlayıcılarını kullan. Uzak bilgisayar, Home Assistant, sensör ve fiziksel cihaz yetenekleri yalnız gerçekten bağlı ve izinli hedeflerde açılmalıdır.
+- [x] **AURA-056 — Uzak cihaz ve akıllı ev.** Mevcut envanter ve yönetilen cihaz sağlayıcılarını kullan. Uzak bilgisayar, Home Assistant, sensör ve fiziksel cihaz yetenekleri yalnız gerçekten bağlı ve izinli hedeflerde açılmalıdır.
 
 **İlgili bileşenler:** `desktop_awareness.py`, `monitor_topology.py`, `windows_screen_driver.py`, `ollama_vision_mcp.py`, `tesseract_ocr_mcp.py`, `opencv_camera_mcp.py`, `visual_task_verification.py`, mevcut MCP Gateway ve yetkili cihaz sağlayıcıları.
 
