@@ -1,7 +1,9 @@
 """Small Turkish vocabulary for editable, visual box/cylinder prototypes."""
 from __future__ import annotations
 
+import math
 import re
+from dataclasses import asdict
 from decimal import Decimal
 from typing import Annotated, Literal
 from unicodedata import normalize
@@ -10,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from aura_core.application.parametric_mesh import make_box, make_cylinder
+from aura_core.application.physics_simulation import simulate_mass_spring_damper
 from aura_core.security.http_auth import authenticated_principal
 from aura_core.security.local_only import require_local_http_request
 
@@ -42,12 +45,27 @@ class ParameterCommand(BaseModel):
     command: str = Field(min_length=1, max_length=400)
 
 
-class ParameterRevision(BaseModel):
+class PrototypeParameters(BaseModel):
     model_config = ConfigDict(extra="forbid")
     shape: Literal["kutu", "silindir"]
     parameters_mm: dict[str, Annotated[float, Field(strict=True, ge=0.1, le=500)]] = Field(min_length=2, max_length=3)
     material: Literal["ahşap", "plastik", "metal", "mat"]
+
+
+class ParameterRevision(PrototypeParameters):
     command: str = Field(min_length=1, max_length=160)
+
+
+class SpringModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    mass_kg: float = Field(strict=True, ge=0.01, le=50)
+    stiffness_n_per_m: float = Field(strict=True, ge=0, le=500)
+    damping_n_s_per_m: float = Field(strict=True, ge=0, le=75)
+    displacement_mm: float = Field(strict=True, ge=-100, le=100)
+
+
+class PrototypeReportRequest(PrototypeParameters):
+    spring: SpringModel
 
 
 def _phrase(command: str, limit: int) -> str:
@@ -56,11 +74,15 @@ def _phrase(command: str, limit: int) -> str:
     return normalize("NFC", command).replace("I", "ı").replace("İ", "i").lower().strip()
 
 
-def _model(shape: str, dims: dict[str, float], material: str) -> dict:
+def _mesh(shape: str, dims: dict[str, float], material: str):
     expected = {"width_mm", "depth_mm", "height_mm"} if shape == "kutu" else {"radius_mm", "height_mm"}
     if set(dims) != expected or material not in _MATERIALS:
         raise ValueError("Missing or incompatible prototype parameters")
-    mesh = make_box(**dims) if shape == "kutu" else make_cylinder(**dims)
+    return make_box(**dims) if shape == "kutu" else make_cylinder(**dims)
+
+
+def _model(shape: str, dims: dict[str, float], material: str) -> dict:
+    mesh = _mesh(shape, dims, material)
     return {
         "shape": shape, "parameters_mm": dims, "material": material, "display_color": _MATERIALS[material],
         "vertices_mm": mesh.vertices_mm, "triangles": mesh.triangles,
@@ -158,5 +180,47 @@ async def revise_selected_prototype(body: ParameterRevision, request: Request, r
         result = revise_prototype(body)
     except ValueError as exc:
         raise HTTPException(422, "Specify a dimension of the selected shape and an in-range amount") from exc
+    response.headers["Cache-Control"] = "private, no-store"
+    return result
+
+
+def _technical_report(body: PrototypeReportRequest) -> dict:
+    mesh = _mesh(body.shape, body.parameters_mm, body.material)
+    dims = body.parameters_mm
+    volume = math.prod(dims.values()) if body.shape == "kutu" else math.pi * dims["radius_mm"] ** 2 * dims["height_mm"]
+    inputs = body.spring
+    # Fixed duration and small step; input bounds satisfy the integrator's
+    # stability constraints. The material swatch has no relationship to mass,
+    # stiffness, damping or any load-bearing property.
+    sim = simulate_mass_spring_damper(
+        mass_kg=inputs.mass_kg, spring_n_per_m=inputs.stiffness_n_per_m,
+        damping_n_s_per_m=inputs.damping_n_s_per_m, initial_displacement_m=inputs.displacement_mm / 1000,
+        initial_velocity_m_s=0, time_step_seconds=0.00005, steps=20_000, output_stride=2000,
+    )
+    return {
+        "geometry": {"method": "parametric_mesh", "shape": body.shape, "parameters_mm": dims,
+                     "material_visual_only": body.material, "analytic_volume_mm3": volume,
+                     "mesh_volume_mm3": mesh.approximate_volume_mm3, "triangles": len(mesh.triangles)},
+        "simulation": {"origin": "computed_numeric_no_model", "model": sim.model, "integrator": sim.integrator,
+                       "time_step_seconds": sim.time_step_seconds, "steps": sim.steps,
+                       "inputs": inputs.model_dump(), "samples": [asdict(sample) for sample in sim.samples],
+                       "hardware_verified": sim.hardware_verified,
+                       "numerical_convergence_verified": sim.numerical_convergence_verified},
+        "physical_validation": False, "language_model_used": False,
+    }
+
+
+@router.post("/report")
+async def report_selected_prototype(body: PrototypeReportRequest, request: Request, response: Response,
+                                    principal_id: str = Depends(authenticated_principal)):
+    require_local_http_request(request)
+    if principal_id != "local_owner":
+        raise HTTPException(403, "Local Owner required")
+    try:
+        # Keep numeric integration off the async request loop.
+        from starlette.concurrency import run_in_threadpool
+        result = await run_in_threadpool(_technical_report, body)
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid bounds for this geometric model or simulation") from exc
     response.headers["Cache-Control"] = "private, no-store"
     return result

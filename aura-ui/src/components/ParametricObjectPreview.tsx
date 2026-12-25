@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { previewParametricObject, reviseParametricObject, type ParametricPrototype } from "../api/client";
+import PrototypeEngineeringReport from "./PrototypeEngineeringReport";
 import { projectLocalPart, type LocalGlbPart } from "../spatial/localGlbPreview";
 import { encodeParametricGlb, PROTOTYPE_GLB_TYPE } from "../spatial/parametricGlb";
 
@@ -138,6 +139,7 @@ export default function ParametricObjectPreview() {
       {editNotice && <p role="status">{editNotice}</p>}
       <button type="button" disabled={busy} onClick={saveModel}>Bu modeli yerel GLB olarak indir</button>
       {saveNotice && <p role="status">{saveNotice}</p>}
+      <PrototypeEngineeringReport key={JSON.stringify([model.shape, model.parameters_mm, model.material])} current={model} />
 
       {Object.entries(dims).map(([name, value]) => <label className="block" key={name}>
         {dimensionLabels[name]} (mm)

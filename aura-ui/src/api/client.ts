@@ -866,6 +866,29 @@ export function reviseParametricObject(current: ParametricPrototype, command: st
   });
 }
 
+export interface PrototypeSpringInputs {
+  mass_kg: number;
+  stiffness_n_per_m: number;
+  damping_n_s_per_m: number;
+  displacement_mm: number;
+}
+export interface PrototypeReportResult {
+  geometry: { method: "parametric_mesh"; analytic_volume_mm3: number; mesh_volume_mm3: number; triangles: number };
+  simulation: { origin: "computed_numeric_no_model"; model: string; integrator: string; steps: number;
+    time_step_seconds: number; hardware_verified: false; numerical_convergence_verified: false;
+    samples: { time_seconds: number; displacement_m: number; velocity_m_s: number; mechanical_energy_j: number }[];
+  };
+  physical_validation: false; language_model_used: false;
+}
+export function generatePrototypeReport(current: ParametricPrototype, spring: PrototypeSpringInputs, signal: AbortSignal) {
+  if (!allowChatManagedApps()) throw new Error("Teknik rapor yalnız yerel AURA oturumunda kullanılabilir.");
+  const { shape, parameters_mm, material } = current;
+  return request<PrototypeReportResult>("/api/runtime/prototype-object/report", {
+    method: "POST", cache: "no-store", redirect: "error", signal,
+    body: JSON.stringify({ shape, parameters_mm, material, spring }),
+  });
+}
+
 export interface PendingApproval {
   approval_id: string; principal_id: string; capability_id: string; operation_id: string;
   resource_scope: string; status: string; version: number;

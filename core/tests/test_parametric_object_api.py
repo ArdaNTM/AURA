@@ -90,3 +90,21 @@ def test_revision_http_rejects_non_local_and_returns_current_shape_without_side_
         assert "no-store" in result.headers["cache-control"]
         invalid = {**body, "parameters_mm": {"radius_mm": True, "height_mm": 8}}
         assert http.post(url, json=invalid, headers=headers).status_code == 422
+
+
+def test_report_distinguishes_computed_geometry_and_rk4_from_physical_validity():
+    import math
+    from aura_core.application.parametric_object_api import PrototypeReportRequest, _technical_report
+    result = _technical_report(PrototypeReportRequest(
+        shape="kutu", parameters_mm={"width_mm": 30, "depth_mm": 20, "height_mm": 15}, material="metal",
+        spring={"mass_kg": 1, "stiffness_n_per_m": 4, "damping_n_s_per_m": 0, "displacement_mm": 20},
+    ))
+    assert result["geometry"]["analytic_volume_mm3"] == 9000
+    assert result["geometry"]["mesh_volume_mm3"] == pytest.approx(9000)
+    assert result["physical_validation"] is False and result["language_model_used"] is False
+    sim = result["simulation"]
+    assert sim["integrator"] == "RK4" and sim["origin"] == "computed_numeric_no_model"
+    assert sim["hardware_verified"] is False
+    assert sim["samples"][-1]["time_seconds"] == pytest.approx(1)
+    assert sim["samples"][-1]["displacement_m"] == pytest.approx(0.02 * math.cos(2), abs=1e-10)
+    assert sim["samples"][-1]["mechanical_energy_j"] == pytest.approx(sim["samples"][0]["mechanical_energy_j"])

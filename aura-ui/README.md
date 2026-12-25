@@ -146,3 +146,5 @@ HUD'daki **Kendi 3B modelini aç (.glb)**, kullanıcının seçtiği gömülü g
 HUD'da **Türkçe komutla 3B model oluştur** seçeneği, örneğin `kutu genişlik 30 mm, derinlik 2 cm, yükseklik 15 mm, malzeme ahşap oluştur` komutuyla kapalı bir geometri üretir. Kutu ve katı silindir desteklenir. Ölçüler önizlemede düzenlenebilir. Malzeme yalnız rengi temsil eder; yapısal değerlendirme, üretim onayı veya cihaz işlemi yapılmaz.
 
 Geçerli prototip yalnız **Bu modeli yerel GLB olarak indir** düğmesiyle dışa aktarılır. [glTF 2.0](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) dosyası metre ölçeğinde, tek dosyalı ve dış kaynaksızdır; aynı HUD görüntüleyicisinde tekrar açılabilir. Kaydetme konumu ve varsa dosya değiştirme onayı tarayıcıya aittir.
+
+**Teknik rapor ve sayısal simülasyon**, seçili prototipin analitik ve üçgen örgü hacmini ayrı gösterir. Bir boyutlu yay-kütle örneği ayrı girilen fizik parametrelerinden RK4 ile hesaplanır; model renginden mekanik özellik çıkarılmaz. Dil modeli tahmini, fiziki deney veya yapısal uygunluk iddiası değildir.
