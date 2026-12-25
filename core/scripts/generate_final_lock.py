@@ -56,6 +56,8 @@ def files_to_hash() -> list[Path]:
     roots = (
         ROOT / ".gitattributes",
         ROOT / "core" / "src",
+        ROOT / "core" / "deployment" / "a1-candidate",
+        ROOT / "core" / "tests" / "test_a1_candidate_service.py",
         # Protect attestor signer and release-lock scripts as executable assets.
         ROOT / "core" / "scripts" / "evolution_attestor_sign.py",
         ROOT / "core" / "scripts" / "start_owner_control_plane.py",

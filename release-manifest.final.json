@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T04:43:36.611335+00:00",
-  "git_commit": "5f8208cfc566e9a8ba853644796e0c6370d7d27d",
+  "generated_at": "2026-12-25T04:52:48.244443+00:00",
+  "git_commit": "8fab6579e393b2a6ada1ff44f53d44576ae39f4b",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:23997c98f3faf2d2982ed1f8ff244c2038aef72cbb50bd667c42c870b04e39ca",
-  "file_count": 630,
+  "release_digest": "sha256:e823086e499e20d61281f14685d765eea7bff97bc3875557d207e71dc515ca2d",
+  "file_count": 635,
   "files": [
     {
       "path": ".gitattributes",
@@ -653,6 +653,22 @@
       "sha256": "b703202c88ca00c6eeebc1836cff3e6e31a2ab4d28cfb21ad688bbf970509807"
     },
     {
+      "path": "core/deployment/a1-candidate/aura-a1-core-candidate.service",
+      "sha256": "e34d3c91e6ab28a3247e63bb2bae151561912a1cd40c4df3a8d85dafe6ff176d"
+    },
+    {
+      "path": "core/deployment/a1-candidate/aura-a1-ollama-candidate.service",
+      "sha256": "24bf5827da3b799f5e792a8b74f2ded68964f696cee31e9aa3c293c64587114c"
+    },
+    {
+      "path": "core/deployment/a1-candidate/preflight.py",
+      "sha256": "7bd0119e15521932f2c0f09090804d881aef6bb713c47f90e0d69acdb93cdf69"
+    },
+    {
+      "path": "core/deployment/a1-candidate/README.md",
+      "sha256": "d0bde3d5c727efdc8850ea6b24dd8af4087afcf95a3ceb98b52b2c5f4e97f542"
+    },
+    {
       "path": "core/frontend/package-lock.json",
       "sha256": "ad082aa66653209c385d7b8a0ff2ccdf9335e1a8eca86b79ae4001c16a9f810f"
     },
@@ -698,7 +714,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "1b99d6646ccb67b843fee0d411e30e9aad9eec83749d5723275c8342297816db"
+      "sha256": "81c1d6dc48e0fe3300c230881b5abcd50e7b97e5583b55258d5d74590da41321"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -2335,6 +2351,10 @@
     {
       "path": "core/src/aura_core/voice/sherpa_onnx.py",
       "sha256": "f31a33e4f9923ff6e4e5c4d1565cf550efec3e5142401fe30135f305a1c7742c"
+    },
+    {
+      "path": "core/tests/test_a1_candidate_service.py",
+      "sha256": "07fb5cf1c369236cd3cc3a2645249d4c70a2ff8f0e80763c192dc8d4742622fa"
     },
     {
       "path": "core/tests/test_astral_hud_contract.py",
