@@ -35,6 +35,8 @@ export interface MeetingGoal {
 
 export type GoalConstraint = "prohibited" | "conditional" | "priority" | "withdrawn";
 
+export type GoalField = "date" | "time" | "location" | "quantity" | "recipient";
+
 export interface DirectiveGoal {
   id: string;
   kind: "calculation" | "draft" | "clarification" | "external" | "review";
@@ -42,12 +44,20 @@ export interface DirectiveGoal {
   end: number;
   constraints: GoalConstraint[];
   follows: string | null;
+  missing: GoalField[];
+  values: { field: GoalField; value: string; source: "directive" | "follow_up" }[];
 }
 
 export interface GeneratedPlan {
   resource_scope: string;
   steps: TaskStep[];
-  review?: { goals: DirectiveGoal[]; authorization_granted: false };
+  review?: {
+    goals: DirectiveGoal[];
+    authorization_granted: false;
+    continuation: string | null;
+    prompt: { goal_id: string; field: GoalField; question: string } | null;
+    notice: string | null;
+  };
   meeting?: {
     reply: string;
     continuation: string | null;
@@ -186,6 +196,7 @@ export function getUIContract(): Promise<UIContractResponse> {
 export function generateTaskPlan(
   directive: string,
   meetingContinuation?: string,
+  reviewContinuation?: string,
 ): Promise<GeneratedPlan> {
   return request<GeneratedPlan>(
     "/api/tasks/plan",
@@ -194,6 +205,7 @@ export function generateTaskPlan(
       body: JSON.stringify({
         directive,
         meeting_continuation: meetingContinuation,
+        review_continuation: reviewContinuation,
       }),
     },
   );

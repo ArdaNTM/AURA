@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { DirectiveGoal, MeetingGoal } from "../api/client";
+import type { DirectiveGoal, GoalField, MeetingGoal } from "../api/client";
 
 export type ChatTurn = {
   id: string;
@@ -11,6 +11,10 @@ export type ChatTurn = {
   meetingDraft?: string;
   directiveGoals?: (DirectiveGoal & { source: string })[];
   meetingGoals?: (MeetingGoal & { source: string })[];
+};
+
+const FIELD_LABELS: Record<GoalField, string> = {
+  date: "Tarih", time: "Saat", location: "Konum", quantity: "Miktar", recipient: "Alıcı",
 };
 
 function MarkdownContent({ text }: { text: string }): ReactNode {
@@ -58,6 +62,12 @@ export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
                       <textarea rows={2} defaultValue={goal.source}
                         className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
                     </label>
+                    {goal.values.map(field => (
+                      <p key={field.field} className="text-xs text-slate-400">{FIELD_LABELS[field.field]}: {field.value}</p>
+                    ))}
+                    {goal.missing.length > 0 && (
+                      <p className="text-xs text-amber-300">Eksik: {goal.missing.map(field => FIELD_LABELS[field]).join(", ")}</p>
+                    )}
                   </li>
                 ))}
               </ol>

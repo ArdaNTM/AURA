@@ -4,8 +4,11 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from aura_core.application.directive_clarification import (
+    ClarificationPrompt, ClarificationValue, FieldKind, slots_for_clause,
+)
 from aura_core.application.goal_planning import GoalStep, plan_goal_steps
 
 GoalKind = Literal["calculation", "draft", "clarification", "external", "review"]
@@ -44,11 +47,16 @@ class DirectiveGoal(BaseModel):
     end: int
     constraints: list[ScopeKind]
     follows: str | None = None
+    missing: list[FieldKind] = Field(default_factory=list)
+    values: list[ClarificationValue] = Field(default_factory=list)
 
 
 class DirectiveReview(BaseModel):
     goals: list[DirectiveGoal]
     authorization_granted: Literal[False] = False
+    continuation: str | None = None
+    prompt: ClarificationPrompt | None = None
+    notice: str | None = None
 
 
 def _kind(raw: str) -> GoalKind:
@@ -121,11 +129,20 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
                 spans.pop()
                 start = previous_start
         spans.append((start, end, kind))
-    prepared = [(start, end, kind, _constraints(text[start:end])) for start, end, kind in spans]
-    if sum(kind != "review" for _, _, kind, _ in prepared) < 2 and not any(
-        scope in {"prohibited", "withdrawn"} or (kind != "review" and scope == "conditional")
-        for _, _, kind, constraints in prepared for scope in constraints
-    ):
+    prepared = []
+    for start, end, kind in spans:
+        clause = text[start:end]
+        constraints = _constraints(clause)
+        missing, values = ([], []) if set(constraints) & {"prohibited", "withdrawn", "conditional"} else slots_for_clause(clause)
+        if kind == "review" and (missing or values):
+            kind = "external"
+        prepared.append((start, end, kind, constraints, missing, values))
+    if (sum(kind != "review" for _, _, kind, _, _, _ in prepared) < 2
+            and not any(missing for _, _, _, _, missing, _ in prepared)
+            and not any(
+                scope in {"prohibited", "withdrawn"} or (kind != "review" and scope == "conditional")
+                for _, _, kind, constraints, _, _ in prepared for scope in constraints
+            )):
         return None
     if len(prepared) > 40:
         # Keep the entire request visible rather than silently dropping goals.
@@ -134,7 +151,7 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
         )])
 
     goals: list[DirectiveGoal] = []
-    for index, (start, end, kind, constraints) in enumerate(prepared, 1):
+    for index, (start, end, kind, constraints, missing, values) in enumerate(prepared, 1):
         previous = goals[-1] if goals else None
         follows = (previous.id if previous is not None
                    and _ORDER_CONNECTOR.search(text[previous.end:start]) else None)
@@ -142,7 +159,7 @@ def review_compound_directive(text: str) -> DirectiveReview | None:
             constraints.append("priority")
         goals.append(DirectiveGoal(
             id=f"goal-{index:02d}", kind=kind, start=start, end=end,
-            constraints=constraints, follows=follows,
+            constraints=constraints, follows=follows, missing=missing, values=values,
         ))
     steps = tuple(GoalStep(g.id, g.kind, dependencies=(g.follows,) if g.follows else ()) for g in goals)
     projection = plan_goal_steps(steps, principal_id="chat", goal_id="intent-review")

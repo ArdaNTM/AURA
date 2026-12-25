@@ -216,6 +216,7 @@ export default function App() {
   const [audioEnergy, setAudioEnergy] = useState(0);
   const [micEnergy, setMicEnergy] = useState(0);
   const executionRef = useRef(false);
+  const reviewRef = useRef<{ token: string; directive: string } | null>(null);
   const meetingRef = useRef<{ token: string; directive: string } | null>(null);
   const [chatHistory, setChatHistory] = useState<ChatTurn[]>([]);
   const [assistantHistory, setAssistantHistory] = useState<Array<{role: "user" | "assistant"; content: string}>>([]);
@@ -430,7 +431,8 @@ export default function App() {
 
     try {
       const waiting = meetingRef.current;
-      let generated = await generateTaskPlan(text, waiting?.token);
+      const activeReview = reviewRef.current;
+      let generated = await generateTaskPlan(text, waiting?.token, activeReview?.token);
       if (generated.meeting) {
         const meeting = generated.meeting;
         const originalDirective = waiting?.directive ?? text;
@@ -457,23 +459,27 @@ export default function App() {
         return;
       }
       if (generated.review) {
-        const source = Array.from(text);
+        const review = generated.review;
+        const originalDirective = activeReview?.directive ?? text;
+        const source = Array.from(originalDirective);
+        reviewRef.current = review.continuation ? { token: review.continuation, directive: originalDirective } : null;
         setPlan([]);
         setTaskId(null);
         setResearchOutput(null);
         setChatHistory((current) => [...current, {
           id: makeId(),
           role: "assistant" as const,
-          content: "İsteğini ayrı adımlara böldüm. Metinleri aşağıda düzenleyebilirsin. Hiçbir işlem başlatılmadı.",
+          content: review.notice ?? review.prompt?.question
+            ?? "İsteğini ayrı adımlara böldüm. Hiçbir işlem başlatılmadı.",
           source: "AURA Core · kaynak aralıklı önizleme",
-          directiveGoals: generated.review!.goals.map(goal => ({
+          directiveGoals: review.goals.map(goal => ({
             ...goal,
             source: source.slice(goal.start, goal.end).join(""),
           })),
         }].slice(-40));
         setSessionState("idle");
         setSystemState("idle");
-        setTaskState("ÖNİZLEME");
+        setTaskState(review.prompt ? "BİLGİ BEKLENİYOR" : "ÖNİZLEME");
         return;
       }
       let projection: { target: string; model: VisualizationModelId } | null = null;

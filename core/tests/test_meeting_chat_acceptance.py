@@ -163,3 +163,56 @@ def test_single_denial_does_not_fall_through_to_model_selection(client, monkeypa
     assert response.json()["steps"] == []
     assert response.json()["review"]["goals"][0]["constraints"] == ["prohibited"]
     assert not app.state.permission_engine.audit_records()
+
+
+def test_clarification_only_asks_missing_slot_and_never_grants_action(client):
+    api, app = client
+    first = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "27.12.2026 tarihli toplantıyı planla; e-posta taslağı yaz; raporu gönder"
+    }).json()["review"]
+    assert first["prompt"]["field"] == "time"
+    assert first["prompt"]["goal_id"] == first["goals"][0]["id"]
+    assert first["goals"][0]["values"] == [
+        {"field": "date", "value": "2026-12-27", "source": "directive"}
+    ]
+    token = first["continuation"]
+    body = {"directive": "14:30", "review_continuation": token}
+    app.state.http_principal_id = "another_owner"
+    wrong = api.post("/api/tasks/plan", headers=_HEADERS, json=body).json()["review"]
+    assert wrong["goals"] == []
+    app.state.http_principal_id = "local_owner"
+    bad = api.post("/api/tasks/plan", headers=_HEADERS,
+                   json={**body, "directive": "25:90"}).json()["review"]
+    assert bad["continuation"] == token
+    assert bad["prompt"]["field"] == "time"
+    next_plan = api.post("/api/tasks/plan", headers=_HEADERS, json=body).json()
+    assert next_plan["steps"] == []
+    second = next_plan["review"]
+    assert second["continuation"] != token
+    assert second["prompt"]["field"] == "recipient"
+    assert second["prompt"]["goal_id"] == second["goals"][2]["id"]
+    assert api.post("/api/tasks/plan", headers=_HEADERS, json=body).json()["review"]["goals"] == []
+    done = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "review@example.test", "review_continuation": second["continuation"],
+    }).json()["review"]
+    assert done["prompt"] is None and done["continuation"] is None
+    assert done["authorization_granted"] is False
+    assert done["goals"][0]["values"][1]["value"] == "14:30"
+    assert done["goals"][2]["values"] == [
+        {"field": "recipient", "value": "review@example.test", "source": "follow_up"}
+    ]
+    assert not app.state.permission_engine.audit_records()
+
+
+@pytest.mark.parametrize(("directive", "missing"), [
+    ("Toplantıyı planla", "date"),
+    ("Salonu ayır", "location"),
+    ("Kalem satın al", "quantity"),
+])
+def test_review_targets_only_the_relevant_kind_of_missing_information(client, directive, missing):
+    api, _ = client
+    result = api.post("/api/tasks/plan", headers=_HEADERS, json={"directive": directive})
+    assert result.status_code == 200, result.text
+    plan = result.json()
+    assert plan["steps"] == []
+    assert plan["review"]["prompt"]["field"] == missing

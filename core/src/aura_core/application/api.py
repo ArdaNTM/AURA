@@ -73,6 +73,7 @@ from aura_core.application.predictive_simulation import PredictiveSimulator
 from aura_core.application.system_telemetry import SystemTelemetry
 from aura_core.application.meeting_chat import MeetingChat, MeetingTurn
 from aura_core.application.directive_review import DirectiveReview
+from aura_core.application.directive_clarification import DirectiveClarification
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
@@ -308,6 +309,7 @@ class DirectivePlanRequest(BaseModel):
 
     directive: str = Field(min_length=1, max_length=4000)
     meeting_continuation: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    review_continuation: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
 
 
 class DirectivePlanResponse(BaseModel):
@@ -593,6 +595,7 @@ def create_api(
     app.state.capability_discovery = None
     app.state.directive_planner = DirectivePlanner()
     app.state.meeting_chat = MeetingChat()
+    app.state.directive_clarification = DirectiveClarification()
     app.state.chat_memory = ChatMemory(
         SemanticMemoryStore(
             embeddings=OllamaEmbeddingProvider(
@@ -2393,6 +2396,13 @@ def create_api(
         request: DirectivePlanRequest,
         principal_id: str = Depends(authenticated_principal),
     ) -> DirectivePlanResponse:
+        if request.review_continuation is not None:
+            if request.meeting_continuation is not None:
+                raise HTTPException(status_code=422, detail="Only one chat continuation may be used.")
+            review = app.state.directive_clarification.turn(
+                principal_id, token=request.review_continuation, reply=request.directive,
+            )
+            return DirectivePlanResponse(resource_scope="local-chat-review", steps=[], review=review)
         meeting = app.state.meeting_chat.turn(
             request.directive, principal_id, request.meeting_continuation,
             getattr(app.state, "permission_engine", None),
@@ -2402,6 +2412,7 @@ def create_api(
 
         review = app.state.directive_planner.review(request.directive)
         if review is not None:
+            review = app.state.directive_clarification.turn(principal_id, review=review)
             return DirectivePlanResponse(resource_scope="local-chat-review", steps=[], review=review)
 
         # Explicit discovery never reaches the probabilistic tool selector.
