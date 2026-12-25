@@ -425,7 +425,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 ### 6.2 Nihai güvenlik ve sürüm bütünlüğü
 
-- [ ] **AURA-072 — Bütünleşik yetki yönetimi.** Tüm araç işlemlerinin gerçek Kernel, PermissionEngine ve MCP Gateway üzerinden geçtiği doğrulanmalıdır. Güvenlik sınırını aşan kestirmeler kapatılmalıdır.
+- [x] **AURA-072 — Bütünleşik yetki yönetimi.** Tüm araç işlemlerinin gerçek Kernel, PermissionEngine ve MCP Gateway üzerinden geçtiği doğrulanmalıdır. Güvenlik sınırını aşan kestirmeler kapatılmalıdır.
 
 - [ ] **AURA-073 — İptal ve kurtarma.** Hizmet yeniden başlatma, depo bozulması, geçersiz veya iptal edilmiş oturum ve güvenli geri yükleme davranışları birleşik adayda korunmalıdır.
 
