@@ -453,7 +453,7 @@ Bu kapsamlı kabul yalnız ürün geliştirmeleri tamamlandıktan sonra başlat�
 
 - [x] **AURA-083 — Son CI ve bütünlük.** Sabit sürüm adayının kapsamlı regresyonları, gerçek CI ve sürüm manifesti geçmelidir. Uzak CI ve yayınlama yalnız ayrıca yetkilendirildiğinde yapılacaktır.
 
-- [ ] **AURA-084 — 100/100 kararı.** Bütün zorunlu kabul alanları doğrulanmadan 100/100 ilan edilmeyecektir. Üretim dağıtımı ve ana dala birleştirme ayrıca Owner onayına tabidir.
+- [ ] **AURA-084 — 100/100 kararı.** Bütün zorunlu kabul alanları doğrulanmadan 100/100 ilan edilmeyecektir. Üretim dağıtımı ve ana dala birleştirme ayrıca Owner onayına tabidir. **İSTİSNA:** 100/100 kararı açık: mühürlü model kabulü, fiziksel cihaz/görsel kabul, ARM64 canlı ölçümü ve bağımsız güncellik kaynağı doğrulanmadı. 100/100 veya üretim onayı verilmedi.
 
 ---
 
