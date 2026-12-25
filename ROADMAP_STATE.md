@@ -381,7 +381,7 @@ Kullanıcı AURA'ya ekranda ne olduğunu sorabilir, seçilen nesne hakkında ara
 
 - [x] **AURA-059 — İnteraktif model düzenleme.** Kullanıcı nesneye “yüksekliğini artır”, “genişliğini azalt” gibi komutlar verdiğinde ilgili parametre değişmeli ve nesne güncellenmelidir.
 
-- [ ] **AURA-060 — Yerel dosya yönetimi.** Üretilen 3B modeller izinli yerel alana kaydedilmeli ve uyumlu formatta dışa aktarılabilmelidir. Görsel önizleme için glTF/GLB değerlendirilecektir.
+- [x] **AURA-060 — Yerel dosya yönetimi.** Üretilen 3B modeller izinli yerel alana kaydedilmeli ve uyumlu formatta dışa aktarılabilmelidir. Görsel önizleme için glTF/GLB değerlendirilecektir.
 
 - [ ] **AURA-061 — CAD ve mühendislik görevleri.** Mevcut parametrik tasarım, matematiksel modelleme ve simülasyon yetenekleri düzenlenebilir teknik nesne ve rapor üretimine bağlanmalıdır. Gerçek simülasyon sonuçları model tahmininden ayrılmalıdır.
 
