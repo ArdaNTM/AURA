@@ -393,7 +393,7 @@ Kullanıcı AURA'ya ekranda ne olduğunu sorabilir, seçilen nesne hakkında ara
 
 - [x] **AURA-064 — Kararlı etkileşim.** Titreme azaltma, düşük güven durumunda bekleme ve hareketin kaybolması halinde güvenli duruş uygulanmalıdır.
 
-- [ ] **AURA-065 — Jest ve ses birlikteliği.** Kullanıcı bir nesneyi işaret ederek AURA'ya düzenleme isteği verebilmelidir. Nesne kimliği, görsel sahne ve sesli komut aynı güncel bağlama bağlanmalıdır.
+- [x] **AURA-065 — Jest ve ses birlikteliği.** Kullanıcı bir nesneyi işaret ederek AURA'ya düzenleme isteği verebilmelidir. Nesne kimliği, görsel sahne ve sesli komut aynı güncel bağlama bağlanmalıdır.
 
 - [ ] **AURA-066 — Jest güvenliği.** El hareketleri 3B görünüm kontrolünde kullanılabilir. Dosya silme, harici gönderim veya önemli sistem işlemleri için mevcut açık yetkilendirme akışı korunmalıdır.
 
