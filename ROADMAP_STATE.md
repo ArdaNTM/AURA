@@ -159,7 +159,7 @@ Bu aşamanın amacı AURA'nın birbirinden bağımsız veya birbirine bağlı is
 
 ### 1.2 Core hesaplama ve taslak entegrasyonu
 
-- [ ] **AURA-004 — Bağımsız hesaplamaları tamamla.** Mevcut Decimal motorunu, kaynakları doğrulanmış görevlerle birleştir. Modelin ürettiği aritmetik sonuç, Core tarafından doğrulanmış sonuç yerine kullanılmamalıdır.
+- [x] **AURA-004 — Bağımsız hesaplamaları tamamla.** Mevcut Decimal motorunu, kaynakları doğrulanmış görevlerle birleştir. Modelin ürettiği aritmetik sonuç, Core tarafından doğrulanmış sonuç yerine kullanılmamalıdır.
 
 - [ ] **AURA-005 — Bağlı çıktıları yönet.** Hesap tamamlandığında değer ve birim korunmalı. Bir taslak tarih bilgisine ihtiyaç duyuyorsa hesap sonucu gösterilmeli ve yalnız taslak beklemelidir.
 
