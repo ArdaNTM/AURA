@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:25:01.552825+00:00",
-  "git_commit": "d282d9586f0e4c6a40be3892516a1e91927fc09d",
+  "generated_at": "2026-12-25T06:26:25.486698+00:00",
+  "git_commit": "e0fdb71d018dfefc8802e3919b4d4d468ef8f4c1",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:aec064ad3658c24293a9aae8f4cc00c1af8c2b420ad114be29394f91c1dff909",
+  "release_digest": "sha256:8f35516330338030fd08d4792aa9ce022db57ad7d929e5a4382dd88ebf60567c",
   "file_count": 652,
   "files": [
     {
@@ -378,7 +378,7 @@
     },
     {
       "path": "aura-ui/src/components/StageCControlPanel.tsx",
-      "sha256": "16911e3baa9b338ac21daf79ebb352e8fad157970f86ff1dae4289e6024e5105"
+      "sha256": "770143420fea46e3e3ff6d9a57627257de20f8418541d07a2ecf9eef138e75b8"
     },
     {
       "path": "aura-ui/src/components/SystemDrawer.tsx",
@@ -1282,7 +1282,7 @@
     },
     {
       "path": "core/src/aura_core/application/stage_c_runtime.py",
-      "sha256": "00dd32d0be01cb5a1daf97b455dc86b88e58ba162f8286db38260a830a6d065a"
+      "sha256": "cb0fbec741a4e2117ac6cb935a5cc966e12772b855ac77dde4e2c9725d3f0858"
     },
     {
       "path": "core/src/aura_core/application/streaming_speech.py",
