@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T04:40:34.490570+00:00",
-  "git_commit": "0bd95a3d0372e74a4d08643b7afc78b382bf6c42",
+  "generated_at": "2026-12-25T04:41:48.579837+00:00",
+  "git_commit": "22ef401e26402f83986b717edeb07dd9cabb128a",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:d54923a357db84b1d50b3d447bdd965f291514091a74a049b4b49ea0ee901d03",
-  "file_count": 629,
+  "release_digest": "sha256:a17f34cc885f800de319e84d02fb01ad4f19f222887c188c69befcd849504781",
+  "file_count": 630,
   "files": [
     {
       "path": ".gitattributes",
@@ -122,7 +122,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "0b09a0d1ee4736c338908fc1e865e77b902ca8665ef467af30039687a6e430dc"
+      "sha256": "1e663d58f3b89538c12490f470aed59893aeee0f2b42395f2afceb79f9048924"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -194,7 +194,7 @@
     },
     {
       "path": "aura-ui/src/components/AstralCore.tsx",
-      "sha256": "81874eaaa8f722720b3a59143cceef7daf161281eae770476f83d4a79edee8fc"
+      "sha256": "cafc3872046019a30d1315040eb6337f25c7e286f9b3e004cdc29b3c65147ec6"
     },
     {
       "path": "aura-ui/src/components/CanvasHologramRenderer.ts",
@@ -582,7 +582,7 @@
     },
     {
       "path": "aura-ui/src/voice/orderedAudioPlayback.ts",
-      "sha256": "5253ad061cc5bac7690ce96ca19982673e36f8a66d835310084285d04cd1babf"
+      "sha256": "dddcbeae883b2a55ee45dd294e573850c491e8e40c655af0132884c761a1ff4c"
     },
     {
       "path": "aura-ui/src/voice/replySpeech.ts",
@@ -619,6 +619,10 @@
     {
       "path": "aura-ui/src/voice/voicePlaybackGate.ts",
       "sha256": "39422d39ffb1fff9969840555d106490769c08aad0959d6f9633687a27a8fde6"
+    },
+    {
+      "path": "aura-ui/src/voice/voiceVisualState.ts",
+      "sha256": "5b32ed96b5d1a58a181e854845eda9252a7e9700a1263d216354a4a53f698977"
     },
     {
       "path": "aura-ui/tests/aura-hud-shell.test.mjs",

@@ -62,6 +62,7 @@ import VoiceTranscriptReview from "./components/VoiceTranscriptReview";
 import { appendReviewedTranscript, stageVoiceReview, type ReviewedTranscript, type VoiceCaptureSource, type VoiceHudShortcut } from "./voice/reviewTranscript";
 import { useSpeechReplay } from "./voice/useSpeechReplay";
 import { useAuraVoice } from "./voice/useAuraVoice";
+import { PLAYBACK_ACTIVITY_EVENT, PlaybackActivityTracker, voiceVisualState, type PlaybackActivity } from "./voice/voiceVisualState";
 import { useContinuousAuraVoice } from "./voice/useContinuousAuraVoice";
 import { useFullDuplexAura } from "./voice/useFullDuplexAura";
 import FullDuplexPanel from "./FullDuplexPanel";
@@ -238,6 +239,7 @@ export default function App() {
   const [speechEnabled, setSpeechEnabled] = useState(true);
   const [llmOffline, setLlmOffline] = useState(false);
   const [audioEnergy, setAudioEnergy] = useState(0);
+  const [audioPlaying, setAudioPlaying] = useState(false);
   const [micEnergy, setMicEnergy] = useState(0);
   const executionRef = useRef(false);
   const reviewRef = useRef<{ token: string; directive: string } | null>(null);
@@ -382,14 +384,31 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const playback = new PlaybackActivityTracker();
     const update = (event: Event) => setAudioEnergy(Number((event as CustomEvent<number>).detail) || 0);
+    const activity = (event: Event) => {
+      const active = playback.update((event as CustomEvent<PlaybackActivity>).detail);
+      setAudioPlaying(active);
+      if (!active) setAudioEnergy(0);
+    };
     window.addEventListener("aura:audio-energy", update);
-    return () => window.removeEventListener("aura:audio-energy", update);
+    window.addEventListener(PLAYBACK_ACTIVITY_EVENT, activity);
+    return () => {
+      window.removeEventListener("aura:audio-energy", update);
+      window.removeEventListener(PLAYBACK_ACTIVITY_EVENT, activity);
+    };
   }, []);
   useEffect(() => {
-    const timer = window.setInterval(() => setMicEnergy(Math.max(continuousVoice.amplitudeRef.current, fullDuplex.amplitudeRef.current)), 70);
+    if (!continuousVoice.active && !fullDuplex.active) {
+      setMicEnergy(0);
+      return;
+    }
+    const timer = window.setInterval(() => setMicEnergy(Math.max(
+      continuousVoice.active ? continuousVoice.amplitudeRef.current : 0,
+      fullDuplex.active ? fullDuplex.amplitudeRef.current : 0,
+    )), 70);
     return () => clearInterval(timer);
-  }, [continuousVoice.amplitudeRef, fullDuplex.amplitudeRef]);
+  }, [continuousVoice.active, fullDuplex.active, continuousVoice.amplitudeRef, fullDuplex.amplitudeRef]);
   const captureSessionState = captureToSessionState(voice.state);
   const visibleSessionState =
     captureSessionState === "listening" ||
@@ -949,6 +968,15 @@ export default function App() {
   const micCapturing = voice.state === "recording" || voice.state === "listening";
   const canReplay = speechEnabled && !blocked && !micCapturing && !fullDuplex.active && !continuousVoice.active;
   const replay = useSpeechReplay(canReplay);
+  const voiceVisual = voiceVisualState({
+    playback: audioPlaying, playbackLevel: audioEnergy,
+    microphone: micCapturing || fullDuplex.active || continuousVoice.active,
+    microphoneLevel: Math.max(micCapturing ? voice.amplitude : 0,
+      fullDuplex.active || continuousVoice.active ? micEnergy : 0),
+    waiting: voice.state === "transcribing" || Boolean(liveReply) || replay.state === "preparing" ||
+      sessionState === "processing" || sessionState === "responding",
+  });
+
   const announcements = useEventAnnouncements(taskId, events, visibleSessionState === "awaiting_approval",
     !speechEnabled || systemState !== "idle" || micCapturing || fullDuplex.active || continuousVoice.active
       || replay.active || ["processing", "responding", "speaking", "listening"].includes(visibleSessionState),
@@ -1036,7 +1064,7 @@ export default function App() {
       {mainView === "capabilities" ? <CapabilityAndToolCenter onInsertDirective={value => { setCommand(value); setMainView("hud"); }} /> :
         <main className={"astral-stage" + (hologramTarget ? " astral-stage-projection" : "")}>
           <div className="astral-stage-caption" aria-hidden="true"><span>PERSONAL INTELLIGENCE</span><strong>ASTRAL INTERFACE</strong><span>CORE / {sessionStateLabel(visibleSessionState)}</span></div>
-          <AstralCore state={visibleSessionState} amplitude={visibleSessionState === "speaking" ? audioEnergy : Math.max(micEnergy, voice.amplitude)} docked={!!hologramTarget} />
+          <AstralCore state={voiceVisual.state} amplitude={voiceVisual.level} docked={!!hologramTarget} />
           {hologramTarget && <div className="astral-projection">
             <div className="astral-projection-beam" aria-hidden="true" />
             <DynamicHologram3D ref={hologramControls} target={hologramTarget} modelId={hologramModelId} active={true} onInspect={blocked ? undefined : inspectPart} />
