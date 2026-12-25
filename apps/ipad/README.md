@@ -9,7 +9,7 @@ yanıtı yeni oturuma eklenmez. Ayarlanmamış ilk açılışta ağ bağlantıs�
 python3 apps/ipad/scripts/package_candidate.py /tmp/AURA-iPad-0.3.4.zip
 ```
 
-Arşivde tek `AURA.swiftpm` klasörü, sekiz Swift kaynağı ve mevcut görsel katalog
+Arşivde tek `AURA.swiftpm` klasörü, dokuz Swift kaynağı ve mevcut görsel katalog
 vardır. Anahtar veya bağlantı adresi eklenmez. Kaynak arşivi ve Swift sözdizimi
 denetimi, iPad'de imzalı kurulum veya fiziksel kullanım kabulü değildir.
 
@@ -29,3 +29,10 @@ Dar bölünmüş iPad düzeni ve büyük erişilebilirlik metni, araçları aç�
 tutar. Yatayda klavyeyle daralan görünümde sohbet önceliklidir. Ayar/geçmiş
 kapanınca yalnız daha önce odaktaysa giriş alanına dönülür. Fiziksel VoiceOver
 ve klavye kabulü bu kaynak kontrolünden ayrı kalır.
+
+
+Bir istek bağlantı nedeniyle kesilir veya bekleme elle iptal edilirse özgün
+metin aynı oturumda yalnız boş yazma alanına geri döner. AURA kendiliğinden
+yeniden göndermez. Eski istek veya sohbetin cevabı ve hata durumu yeni
+oturumu değiştirmez. Oturum silme/değiştirme önceki içeriği bilinçli olarak
+temizler; süre bitimi yeni oturum açmadan gizli anahtarı kaldırır.

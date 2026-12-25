@@ -10,7 +10,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "AURA.swiftpm"
-SWIFT = {"ContentView.swift", "ConversationLayout.swift", "Emblem.swift", "Import.swift", "MyApp.swift", "Package.swift", "PilotReply.swift", "Voice.swift"}
+SWIFT = {"ContentView.swift", "ConversationLayout.swift", "Emblem.swift", "Import.swift", "MyApp.swift", "MobileRequestScope.swift", "Package.swift", "PilotReply.swift", "Voice.swift"}
 ALLOWED_ASSETS = {
     "Assets.xcassets/Contents.json",
     "Assets.xcassets/AppIcon.appiconset/AppIcon.png",

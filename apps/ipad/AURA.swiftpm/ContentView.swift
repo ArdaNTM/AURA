@@ -52,7 +52,7 @@ private enum PilotClient {
         config.timeoutIntervalForRequest = 65
         config.timeoutIntervalForResource = 70
         let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
-        defer { session.finishTasksAndInvalidate() }
+        defer { session.invalidateAndCancel() }
         var request = URLRequest(url: pairing.url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -141,8 +141,7 @@ struct ContentView: View {
     @State private var archived = [SessionChat]()
     @State private var state: ConnectionState = .unpaired
     @State private var request: Task<Void, Never>?
-    @State private var requestID: UUID?
-    @State private var pendingTurnID: UUID?
+    @State private var replyScope = MobileRequestScope()
     @State private var personalizeFirst = false
     @State private var settings = false
     @State private var history = false
@@ -414,7 +413,7 @@ struct ContentView: View {
                                 .disabled(busy)
                                 .accessibilityIdentifier("aura.restoreMessage")
                         } else {
-                            Text("Mevcut taslak korunuyor. Bu mesaj sohbetinde kalır.")
+                            Text("Açık taslak ve bu sohbet kaydı korunuyor.")
                                 .font(.footnote).foregroundStyle(sub).multilineTextAlignment(.trailing)
                         }
                     }
@@ -503,8 +502,6 @@ struct ContentView: View {
         Text(state.title).foregroundStyle(sub)
         if state == .expired {
             Button("Yeniden bağlan") { openSettings() }.frame(minHeight: 44)
-        } else if draft.isEmpty, let last = turns.last(where: { $0.user }) {
-            Button("Taslağa al") { draft = last.text; composerFocused = true }.frame(minHeight: 44)
         }
     }
 
@@ -721,6 +718,7 @@ struct ContentView: View {
 
     private func switchChat(_ next: SessionChat?) {
         guard !busy, draft.isEmpty else { return }
+        invalidateRequest()
         endInput()
         if let next { archived.removeAll(where: { $0.id == next.id }) }
         if !turns.isEmpty { archived.insert(SessionChat(id: conversationID, turns: turns), at: 0) }
@@ -814,10 +812,13 @@ struct ContentView: View {
         turns.append(turn)
         if turns.count > 80 { turns.removeFirst(turns.count - 80) }
     }
-    private func noteRecovery(_ reason: ReplyRecovery) {
-        guard pairing != nil, let id = pendingTurnID,
-              let index = turns.firstIndex(where: { $0.id == id && $0.user }) else { return }
+    private func noteRecovery(_ reason: ReplyRecovery, for ticket: MobileRequestScope.Pending) {
+        guard pairing != nil, replyScope.accepts(ticket, conversation: conversationID),
+              let index = turns.firstIndex(where: { $0.id == ticket.userTurn && $0.user }) else { return }
         turns[index].recovery = reason
+        if let restored = replyScope.recoveryDraft(for: ticket, conversation: conversationID, replacing: draft) {
+            draft = restored
+        }
     }
 
     private func restoreToDraft(_ id: UUID) {
@@ -832,21 +833,19 @@ struct ContentView: View {
         guard request == nil, let pairing, !normalized.isEmpty, normalized.utf16.count <= 1600 else { return }
         endInput()
         let text = normalized
-        let id = UUID()
-        requestID = id
+        let sentTurn = Turn(text: text, user: true)
+        guard let ticket = replyScope.begin(conversation: conversationID, userTurn: sentTurn.id, draft: draft) else { return }
         state = .waiting
         composerFocused = false
-        let sentTurn = Turn(text: text, user: true)
-        pendingTurnID = sentTurn.id
         append(sentTurn)
         draft = ""
         request = Task {
             defer {
-                if requestID == id { request = nil; requestID = nil; pendingTurnID = nil }
+                if replyScope.finish(ticket, conversation: conversationID) { request = nil }
             }
             do {
                 let reply = try await PilotClient.send(text, to: pairing)
-                guard requestID == id, !Task.isCancelled else { return }
+                guard replyScope.accepts(ticket, conversation: conversationID), !Task.isCancelled else { return }
                 let answer = Turn(text: reply.assistant_reply, user: false, partial: reply.degraded,
                                   presentation: reply.presentation,
                                   unverifiedResearchContext: reply.hasUnverifiedResearchContext)
@@ -856,28 +855,28 @@ struct ContentView: View {
                     readback.toggle(answer.text, id: answer.id)
                 }
             } catch {
-                guard requestID == id, !Task.isCancelled else { return }
+                guard replyScope.accepts(ticket, conversation: conversationID), !Task.isCancelled else { return }
                 if (error as? PilotFailure) == .unauthorized {
                     self.pairing = nil
                     token = ""
+                    invalidateRequest()
                     state = .expired
                 } else {
-                    noteRecovery(.unavailable)
+                    noteRecovery(.unavailable, for: ticket)
                     state = .failed
                 }
             }
         }
     }
     private func invalidateRequest() {
-        requestID = nil
-        pendingTurnID = nil
+        replyScope.invalidate()
         let previous = request
         request = nil
         previous?.cancel()
     }
 
     private func cancel() {
-        noteRecovery(.cancelled)
+        if let ticket = replyScope.pending { noteRecovery(.cancelled, for: ticket) }
         invalidateRequest()
         state = .cancelled
     }
