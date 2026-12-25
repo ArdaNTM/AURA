@@ -323,7 +323,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-041 — Kalıcı hizmet adayı.** Mevcut A1 kaynak sınırlarına uygun Core ve Ollama hizmet başlatma yapılandırmasını izole ortamda hazırla. Hizmet yeniden başlatıldığında güvenli durum korunmalıdır. Kalıcı üretim etkinleştirmesi ayrı onaya bağlıdır.
 
-- [ ] **AURA-042 — Cihaz eşleştirme.** Her cihaz için ayrı süreli ve iptal edilebilir oturum kullanılmalıdır. Anahtarlar ve yönetim uç noktaları istemcilere açılmamalıdır.
+- [x] **AURA-042 — Cihaz eşleştirme.** Her cihaz için ayrı süreli ve iptal edilebilir oturum kullanılmalıdır. Anahtarlar ve yönetim uç noktaları istemcilere açılmamalıdır.
 
 - [ ] **AURA-043 — Cihazlar arası konuşma bağlamı.** Sunucunun doğruladığı kullanıcı ve konuşma kimliği üzerinden mevcut geçmiş kullanımı genişletilmelidir. Cihaz kimliği doğrudan konuşma kimliği olarak kabul edilmemelidir.
 
