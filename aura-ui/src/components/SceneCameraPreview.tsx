@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { openLocalHandInference } from "../spatial/localHandInference";
 import { createOfflineSceneHandSession } from "../spatial/offlineSceneHandSession";
 import { createLiveSceneGrab, createLiveSceneZoom, sampleGestureFrame, type LocalRgbFrame } from "../spatial/liveSceneHand";
+import { safeSceneGesture, safeSceneZoom } from "../spatial/sceneGestureBoundary";
 import type { HandPreview } from "../spatial/sceneHandPreview";
 
 import { allowLocalSceneCamera, claimLocalCameraPreview, createSceneCameraSession, sceneCameraVisible, type CameraPreviewState } from "../spatial/sceneCameraSession";
@@ -105,8 +106,16 @@ export default function SceneCameraPreview({ onGesture, onZoom, reportPointer = 
     if (!worker) { stopTracking(); setGesture("unavailable"); return; }
 
     const control = gestureMode === "zoom"
-      ? createLiveSceneZoom(delta => { if (allowed()) zoomCallback.current?.(delta); })
-      : createLiveSceneGrab(change => { if (allowed()) callback.current?.(change); }, reportPointer);
+      ? createLiveSceneZoom(delta => {
+        const bounded = safeSceneZoom(delta);
+        if (allowed() && bounded !== null) zoomCallback.current?.(bounded);
+      })
+      : createLiveSceneGrab(change => {
+        if (!allowed()) return;
+        const bounded = safeSceneGesture(change);
+        if (bounded) callback.current?.(bounded);
+        else stopTracking();
+      }, reportPointer);
     const detector = createOfflineSceneHandSession<LocalRgbFrame>({
       allowed, detect: frame => worker.detect(frame), publish: control.consume,
     });

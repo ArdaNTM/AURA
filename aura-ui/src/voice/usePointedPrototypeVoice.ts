@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { allowChatManagedApps, transcribeLocalAudio } from "../api/client";
 import { createPointedVoiceBinding, normalizePointedVoiceText, type PointedVoiceTicket } from "../spatial/pointedVoiceBinding";
+import { isSceneDimensionDraft } from "../spatial/sceneGestureBoundary";
 import { recordPointedVoice } from "./recordPointedVoice";
 
 export function usePointedPrototypeVoice(current: object | null) {
@@ -105,9 +106,13 @@ export function usePointedPrototypeVoice(current: object | null) {
       clear("Ses taslağının işaret edilen hedefi değişti.");
       return null;
     }
+    if (!isSceneDimensionDraft(pending.text)) {
+      setStatus("İşaret ve ses yalnız bu modelin boyut düzenlemesini kabul eder. Taslağı kontrol et.");
+      return null;
+    }
     review.current = null;
     setDraft("");
-    return pending.text.trim() || null;
+    return pending.text.trim();
   }
 
   return { observe, clear, start, ready, busy, draft, status, editDraft, takeReviewedDraft };

@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:00:07.306473+00:00",
-  "git_commit": "bed6ac4317eed3587b9975381c500f598e90474b",
+  "generated_at": "2026-12-25T07:01:03.502735+00:00",
+  "git_commit": "4f0749f79e86dc4d130c068304fbbf5506e72cb8",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:30f84f2fac2afaab6932f34a849acf22abf017ce2c12ddefb4775a88c01aef77",
-  "file_count": 662,
+  "release_digest": "sha256:a324e317cc153a91e2f5fc1e4842b16f6c4f3d908548240911fbb7a14d8cc9a5",
+  "file_count": 663,
   "files": [
     {
       "path": ".gitattributes",
@@ -370,7 +370,7 @@
     },
     {
       "path": "aura-ui/src/components/SceneCameraPreview.tsx",
-      "sha256": "67365ea044f0264616f03c37ceea658eba030e1938c509001be40ce7d5c172ea"
+      "sha256": "9a2ecb73f86493024e4dc2f9780faa007028b307d06f9c1be8dbf9d08b741146"
     },
     {
       "path": "aura-ui/src/components/SceneHandModelCheck.tsx",
@@ -585,6 +585,10 @@
       "sha256": "b38ce0d9f788f038d9be90055117df540371241a5f4f6cd8a57a86885698a01e"
     },
     {
+      "path": "aura-ui/src/spatial/sceneGestureBoundary.ts",
+      "sha256": "84192071f777775d1dd6d02cc1ea0d4b0e14b7279ce262a7ebf590177bee5585"
+    },
+    {
       "path": "aura-ui/src/spatial/sceneHandModelAsset.ts",
       "sha256": "927806d1c0f3c31c029e025f2da65b8ce5609c18d15648613e2d8b9233447d48"
     },
@@ -658,7 +662,7 @@
     },
     {
       "path": "aura-ui/src/voice/usePointedPrototypeVoice.ts",
-      "sha256": "7dcc9853a8a59e9eb7cc172912a8b6a024cf01eb516865c9b1e3d3528bdd38de"
+      "sha256": "3b198a32d0720309e95c9416534177832be8f8efc7cbf4b5905bd4d79a3aac6c"
     },
     {
       "path": "aura-ui/src/voice/useSpeechReplay.ts",
