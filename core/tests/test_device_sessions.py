@@ -61,7 +61,7 @@ def test_device_route_has_no_management_surface_and_does_not_accept_core_bearer(
     paired = store.issue(owner_id="owner", device_id=str(uuid4()), ttl_seconds=60)
     configure_device_sessions(app, str(state))
     client = TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 12500))
-    assert {path for path in app.openapi()["paths"] if path.startswith("/device/")} == {"/device/v1/session"}
+    assert {path for path in app.openapi()["paths"] if path.startswith("/device/")} == {"/device/v1/session", "/device/v1/conversations", "/device/v1/conversations/{conversation_id}"}
     assert client.get("/device/v1/session").status_code == 401
     assert client.get("/device/v1/session", headers={"Authorization": "Bearer " + "x" * 43}).status_code == 401
     headers = {"Authorization": "Bearer " + paired.token}

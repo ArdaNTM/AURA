@@ -34,6 +34,24 @@ PRAGMA user_version=1;
 """
 
 
+_CONVERSATION_SCHEMA = """
+CREATE TABLE IF NOT EXISTS device_conversations (
+    id TEXT PRIMARY KEY NOT NULL,
+    owner_id TEXT NOT NULL,
+    revision INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS device_conversation_owner ON device_conversations(owner_id, updated_at);
+CREATE TABLE IF NOT EXISTS device_messages (
+    conversation_id TEXT NOT NULL REFERENCES device_conversations(id),
+    position INTEGER NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+    content TEXT NOT NULL CHECK(length(content) BETWEEN 1 AND 4000),
+    PRIMARY KEY (conversation_id, position)
+);
+"""
+
+
 class DeviceSessionUnavailable(RuntimeError):
     """The configured session store is not safely available."""
 
@@ -85,7 +103,20 @@ def initialize_device_store(path: Path) -> None:
     handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
     os.close(handle)
     with sqlite3.connect(path) as database:
-        database.executescript(_SCHEMA)
+        database.executescript(_SCHEMA + _CONVERSATION_SCHEMA)
+
+
+def prepare_device_history(path: Path) -> None:
+    """Optional offline schema extension for previously provisioned candidates."""
+    _private_file(path)
+    conn = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=1)
+    try:
+        if conn.execute("PRAGMA user_version").fetchone()[0] != 1:
+            raise DeviceSessionUnavailable("The session store is not provisioned")
+        with conn:
+            conn.executescript("BEGIN IMMEDIATE; " + _CONVERSATION_SCHEMA + "COMMIT;")
+    finally:
+        conn.close()
 
 
 class DeviceSessionStore:

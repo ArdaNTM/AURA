@@ -60,6 +60,7 @@ def files_to_hash() -> list[Path]:
         ROOT / "core" / "tests" / "test_a1_candidate_service.py",
         ROOT / "core" / "scripts" / "manage_device_sessions.py",
         ROOT / "core" / "tests" / "test_device_sessions.py",
+        ROOT / "core" / "tests" / "test_device_conversations.py",
         # Protect attestor signer and release-lock scripts as executable assets.
         ROOT / "core" / "scripts" / "evolution_attestor_sign.py",
         ROOT / "core" / "scripts" / "start_owner_control_plane.py",

@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from uuid import uuid4
 
-from aura_core.security.device_sessions import DeviceSessionStore, initialize_device_store, require_private_device_directory
+from aura_core.security.device_sessions import DeviceSessionStore, initialize_device_store, prepare_device_history, require_private_device_directory
 
 
 def main() -> None:
@@ -12,6 +12,7 @@ def main() -> None:
     parser.add_argument("--db", required=True, type=Path)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("initialize")
+    sub.add_parser("prepare-history")
     issue = sub.add_parser("issue")
     issue.add_argument("--device")
     issue.add_argument("--ttl", default=3600, type=int)
@@ -21,6 +22,9 @@ def main() -> None:
     args = parser.parse_args()
     if args.action == "initialize":
         initialize_device_store(args.db)
+        return
+    if args.action == "prepare-history":
+        prepare_device_history(args.db)
         return
     owner = os.environ.get("AURA_API_PRINCIPAL_ID", "local_owner")
     store = DeviceSessionStore(args.db)

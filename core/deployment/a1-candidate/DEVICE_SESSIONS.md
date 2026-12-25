@@ -18,3 +18,14 @@ anahtar buradan dönmez.
   gözlemlenmiş zaman sınırı yeniden açılışta korunur.
 - Yerel test iki cihazı, iptali, son kullanımı ve yönetim rotasının
   bulunmadığını doğrular. Gerçek uzak erişim veya üretim kurulumu değildir.
+
+## AURA-043: aynı sahibin iki cihazında geçmiş
+
+Sohbet kimliği sunucu tarafından oluşturulur. Eşleştirilmiş cihaz kimliği veya
+oturum kimliği sohbet olarak kullanılmaz. Aynı sahibin etkin iki cihazı aynı
+sohbeti okuyabilir; başka sahip aynı kimliği verse de içerik alamaz. Mevcut
+asistan sözleşmesi için en son sekiz mesajın `role/content` geçmişi sunucudan
+üretilir. İstemci asistan rolünde mesaj yazamaz; alttaki kayıt arayüzü yalnız
+güvenilen asistan çağrısı, geçerli cihaz oturumu ve beklenen sürüm ile çalışır.
+Mevcut izole oturum veritabanı için yerel `prepare-history` bir defa
+çalıştırılır; yeni adayda şema baştan kurulur.
