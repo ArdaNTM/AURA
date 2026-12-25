@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:29:12.320763+00:00",
-  "git_commit": "f0bd3c422c1db015e70f5338721351bf147fce25",
+  "generated_at": "2026-12-25T06:31:13.649948+00:00",
+  "git_commit": "f5ee4bc016ea363d5203f636db8525b3ec694bbb",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:d7eb4f10e1ab28889315bea8fd46c4ecd7b6c092677234f713b8558fd08de449",
-  "file_count": 653,
+  "release_digest": "sha256:85b82e37c1f042b44a083330c5a17b15fdc355a8d888d1861238201654f54b8a",
+  "file_count": 654,
   "files": [
     {
       "path": ".gitattributes",
@@ -114,7 +114,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "6a57eb0db252bf6660bd826b9085be485955465432cc19df7486ca556217040e"
+      "sha256": "4708501cd465c9085b35d6bdb76b4b8ec3f913d0431786c0c8589fc58f84c789"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -250,7 +250,7 @@
     },
     {
       "path": "aura-ui/src/components/DeviceInventoryPreview.tsx",
-      "sha256": "10f760f000f014af8db24b0b7fa733b812fe057686b90183c1f5758ff2728109"
+      "sha256": "124e804729d3f75f15aa10aa9e3f0fa0d50f283a330212877c55cc89fb8a10fe"
     },
     {
       "path": "aura-ui/src/components/DuckingPreview.tsx",
@@ -950,7 +950,11 @@
     },
     {
       "path": "core/src/aura_core/application/composition.py",
-      "sha256": "1ee5329d6545f07c85e1e08eb969c360aa3a73e6f115ee8bf92741b9793f25fc"
+      "sha256": "4ea404ad27f90b57d589948c66be79276d77248861a88db0b60a58fcb3bc45a1"
+    },
+    {
+      "path": "core/src/aura_core/application/connected_home_api.py",
+      "sha256": "45c482ec067374e64af7344cd5f888670cdaffd4b8993c6b46ee2e623b331574"
     },
     {
       "path": "core/src/aura_core/application/context_aware_stt.py",
@@ -1082,7 +1086,7 @@
     },
     {
       "path": "core/src/aura_core/application/iot_gateway.py",
-      "sha256": "597d442760ad996c068bbe7e38d5067e4e62631a9f72d0c4200b929399c57d3b"
+      "sha256": "f1ade53ce2b514d563a16a97e911af5c1859e183a31fc73ebd170da0d035157c"
     },
     {
       "path": "core/src/aura_core/application/jarvis_api.py",
@@ -1290,7 +1294,7 @@
     },
     {
       "path": "core/src/aura_core/application/subsystem_pack1.py",
-      "sha256": "3ce8b6d7b5a8132d459cfa56ff3ff13d8fad5654d851b0869324123952ad229b"
+      "sha256": "b4716d2f73265426db5e27cfe78350e454728473639181eeadaf984e4d5739f6"
     },
     {
       "path": "core/src/aura_core/application/subsystem_pack2.py",
@@ -2510,7 +2514,7 @@
     },
     {
       "path": "core/tests/test_jarvis_new_subsystems.py",
-      "sha256": "9235ee139fa84769cc03f975672e7775ff7debaa640860076bffac7766714fe6"
+      "sha256": "70b22f4af15ba16f1a96b0846670d53a110bdd4bdc03f767beca15808a2a520d"
     },
     {
       "path": "core/tests/test_jarvis_voice_attestor_reliability.py",

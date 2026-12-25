@@ -59,10 +59,10 @@ def test_maintenance_rejects_invalid_and_non_mutating(tmp_path):
         queue.run_due(limit=0)
 
 
-def _remote(tmp_path, gateway):
+def _remote(tmp_path, gateway, connected=lambda device, owner: (device, owner) == ("pc-1", "local_owner")):
     return RemoteControlPrecondition(
         gateway=gateway, db_path=tmp_path / "nonces.sqlite", device_id="pc-1",
-        principal_id="local_owner", key=b"r" * 32,
+        principal_id="local_owner", key=b"r" * 32, connected=connected,
     )
 
 
@@ -152,3 +152,12 @@ def test_sandbox_does_not_execute_locally_and_checks_digest():
     with pytest.raises(ValueError, match="digest"):
         asyncio.run(dispatcher.execute(job_id="job-1", proposal=proposal, approval_id=None))
     assert gateway.calls == []
+
+
+def test_remote_signed_intent_is_not_presence(tmp_path):
+    gateway = Gateway()
+    remote = _remote(tmp_path, gateway, connected=None)
+    envelope = _envelope()
+    with pytest.raises(PermissionError, match="not connected"):
+        asyncio.run(remote.forward(envelope, remote.fingerprint(envelope)))
+    assert not gateway.calls

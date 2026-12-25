@@ -813,6 +813,29 @@ export async function chatStartManagedApplication(appId: string, approval: strin
   return checkedManagedAppStart(response, appId, approval);
 }
 
+export interface HomeInventoryEntry {
+  device_id: string;
+  category: "light" | "switch" | "sensor" | "climate" | "other";
+  available: boolean;
+}
+
+export function readConnectedHome(signal: AbortSignal) {
+  if (!allowChatManagedApps()) throw new Error("Ev envanteri yalnız yerel AURA oturumunda kullanılabilir.");
+  return request<{ devices: HomeInventoryEntry[]; read_only: true }>("/api/runtime/connected-home", {
+    cache: "no-store", redirect: "error", signal,
+  });
+}
+
+export function readConnectedHomeState(deviceId: string, signal: AbortSignal) {
+  if (!allowChatManagedApps() || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(deviceId)) {
+    throw new Error("Yerel ve geçerli cihaz kimliği gerekli.");
+  }
+  return request<{ device_id: string; state: string; sampled_at: string; read_only: true }>(
+    "/api/runtime/connected-home/" + encodeURIComponent(deviceId) + "/state",
+    { cache: "no-store", redirect: "error", signal },
+  );
+}
+
 export interface PendingApproval {
   approval_id: string; principal_id: string; capability_id: string; operation_id: string;
   resource_scope: string; status: string; version: number;

@@ -135,10 +135,18 @@ def test_smart_device_requires_bound_capability_consumed_approval_and_face_gate(
         with pytest.raises(PermissionError):
             call(device, "physical_actuate", args, cap=cap, approved=approved, risk="critical")
     assert sent == []
+    with pytest.raises(PermissionError, match="fresh"):
+        call(device, "physical_actuate", args, cap=device.actuate_capability, approved=True, risk="critical")
+    status = call(device, "physical_sensor", {"device_id":"lamp"},
+                  cap=device.status_capability, approved=True, risk="high")
+    assert status["attested"] is True and status["state"] == "on"
     result = call(device, "physical_actuate", args, cap=device.actuate_capability, approved=True, risk="critical")
     assert result["status"] == "submitted_unverified" and len(sent) == 1
+    with pytest.raises(PermissionError, match="fresh"):
+        call(device, "physical_actuate", args, cap=device.actuate_capability, approved=True, risk="critical")
     assert asyncio.run(bus.dispatch_once())
-    event = events[0]
+    assert asyncio.run(bus.dispatch_once())
+    event = next(item for item in events if item.payload["action"] == "on")
     envelope = {"event": event.event_type, "source": event.source_component, "data": dict(event.payload)}
     assert project_iot_event(envelope, "foreign") is None
     assert project_iot_event(envelope, "local_owner")["data"]["status"] == "submitted_unverified"
@@ -146,9 +154,6 @@ def test_smart_device_requires_bound_capability_consumed_approval_and_face_gate(
     with pytest.raises(PermissionError):
         call(device, "physical_actuate", args, cap=device.actuate_capability, approved=True, risk="critical")
     assert len(sent) == 1
-    status = call(device, "physical_sensor", {"device_id":"lamp"},
-                  cap=device.status_capability, approved=True, risk="high")
-    assert status["attested"] is True and status["state"] == "on"
     with pytest.raises(PermissionError, match="replayed"):
         call(device, "physical_sensor", {"device_id":"lamp"},
              cap=device.status_capability, approved=True, risk="high")

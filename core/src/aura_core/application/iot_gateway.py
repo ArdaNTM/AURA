@@ -5,6 +5,7 @@ import asyncio
 import json
 import hashlib
 import os
+import time
 from pathlib import Path
 
 from aura_core.application.subsystem_pack3 import DeviceBinding, LocalMQTT, PhysicalDeviceMCP, _ID
@@ -29,6 +30,7 @@ class SmartDeviceMCP(PhysicalDeviceMCP):
         self._events = event_bus
         self._face_gate = face_gate
         self._lock = asyncio.Lock()
+        self._last_sensor: tuple[str, float] | None = None
 
     def _authorize(self, name: str) -> None:
         grant = current_dispatch()
@@ -48,13 +50,24 @@ class SmartDeviceMCP(PhysicalDeviceMCP):
             command, value = args.get("command"), args.get("value")
             if command not in {"on", "off"} or type(value) not in {int, float} or value != (1 if command == "on" else 0):
                 raise ValueError("Smart switch requires exact on/off command value")
-        async with self._lock:
-            result = await super().call_tool(name, arguments)
-        if name == "physical_sensor":
-            if result.get("metric") != "power" or result.get("value") not in {0, 1}:
-                raise PermissionError("Invalid signed switch state")
-            result["state"] = "on" if result["value"] == 1 else "off"
         grant = current_dispatch()
+        async with self._lock:
+            if name == "physical_actuate":
+                witness = self._last_sensor
+                self._last_sensor = None
+                if witness is None or witness[0] != grant.principal_id or time.monotonic() >= witness[1]:
+                    raise PermissionError("A fresh, separately authorized switch state is required")
+            else:
+                self._last_sensor = None
+            result = await super().call_tool(name, arguments)
+            if name == "physical_sensor":
+                if result.get("metric") != "power" or result.get("value") not in {0, 1}:
+                    raise PermissionError("Invalid signed switch state")
+                remaining = 20 - abs(time.time() - result["timestamp"])
+                if remaining <= 0:
+                    raise PermissionError("Signed switch observation is not current")
+                self._last_sensor = (grant.principal_id, time.monotonic() + remaining)
+                result["state"] = "on" if result["value"] == 1 else "off"
         self._events.publish(KernelEvent(
             event_type=IOT_EVENT, source_component=IOT_SOURCE,
             payload={

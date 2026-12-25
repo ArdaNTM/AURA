@@ -28,6 +28,7 @@ from aura_core.application.local_model_readiness_api import readiness_binding, r
 from aura_core.config.backend import BackendConfig
 from aura_core.application.email_file_api import router as email_file_router
 from aura_core.application.ocr_api import router as ocr_router
+from aura_core.application.connected_home_api import router as connected_home_router
 from aura_core.application.selected_objects_api import router as selected_objects_router
 from aura_core.providers.ollama_vision_mcp import register_local_ollama_vision
 from aura_core.mcp.gateway import MCPGateway
@@ -132,6 +133,7 @@ def create_composed_app(
     app.include_router(speech_router)
     app.include_router(perception_router)
     app.include_router(ocr_router)
+    app.include_router(connected_home_router)
     app.include_router(selected_objects_router)
     app.include_router(email_file_router)
     app.include_router(local_model_readiness_router)
