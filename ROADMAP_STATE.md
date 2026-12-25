@@ -23,6 +23,8 @@
 
 **Aşama 3 birleştirme istisnası:** AURA-035 açık kalır ve Aşama 3’ün birleştirilmesini engellemez. AURA-036–040 tamamlandıktan sonra, son PR kapsamı ve gerekli kontroller doğrulanırsa Aşama 3’ü ana dala birleştir; birleşmeyi doğrulayıp Aşama 4’e geç.
 
+**Genel birleştirme istisnası:** Aşama sonu birleştirmesinde, mevcut izin ve kaynaklarla giderilemeyen dış kısıt nedeniyle gerekçesiyle kaydedilen açık istisnalar birleştirmeyi durdurmaz. İstisna olmayan tüm görevler tamamlanmış, PR kapsamı doğrulanmış ve gerekli kontroller yeşil olmalıdır. İstisnaları kapatma veya tamamlanmış sayma.
+
 1. **Kod ve test:** Friday, AURA’nın geliştiricisidir. Kodu ve testleri kendi bulut bilgisayarında doğrudan AURA deposunun ayrı geliştirme dalında yürütür. Oracle’da kurulum bu iş akışının parçası değildir.
 2. **Sohbet bağımlılığı yok:** Özellik kodlanıp gerekli `pytest` ve arayüz derlemesi geçtiğinde Proje Durumu İncelemesi’ne yazma. Doğrudan PR aç, ilerlemeyi `ROADMAP_STATE.md` dosyasına kaydet ve sıradaki izinli alt göreve geç.
 3. **Yalnız gerçek engelde danış:** Aynı hata üç çözüm denemesinden sonra sürüyorsa veya mimari karar gerekiyorsa Proje Durumu İncelemesi’ne yalnız aşağıdaki üç maddeyi gönder. Yanıtı bekleme veya tekrar gönderme döngüsü kurma; bağımsız işler kapsam içindeyse onları sürdür ve yanıt gelince ilgili işe dön.
