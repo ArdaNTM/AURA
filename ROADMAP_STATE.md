@@ -387,7 +387,7 @@ Kullanıcı AURA'ya ekranda ne olduğunu sorabilir, seçilen nesne hakkında ara
 
 ### 5.2 El hareketleri
 
-- [ ] **AURA-062 — El algılama.** Kamera izniyle çalışan mevcut görüntü altyapısına, gerekli lisans ve cihaz uyumluluğu doğrulanmış yerel el pozisyonu algılama motoru bağla. Apple cihazlarında Vision değerlendirilebilir.
+- [x] **AURA-062 — El algılama.** Kamera izniyle çalışan mevcut görüntü altyapısına, gerekli lisans ve cihaz uyumluluğu doğrulanmış yerel el pozisyonu algılama motoru bağla. Apple cihazlarında Vision değerlendirilebilir.
 
 - [ ] **AURA-063 — Temel hareketler.** İşaret etme, seçme, bırakma, döndürme ve yakınlaştırma gibi hareketler 3B görüntüleyicide kullanılabilmelidir.
 
