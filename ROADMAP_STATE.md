@@ -383,7 +383,7 @@ Kullanıcı AURA'ya ekranda ne olduğunu sorabilir, seçilen nesne hakkında ara
 
 - [x] **AURA-060 — Yerel dosya yönetimi.** Üretilen 3B modeller izinli yerel alana kaydedilmeli ve uyumlu formatta dışa aktarılabilmelidir. Görsel önizleme için glTF/GLB değerlendirilecektir.
 
-- [ ] **AURA-061 — CAD ve mühendislik görevleri.** Mevcut parametrik tasarım, matematiksel modelleme ve simülasyon yetenekleri düzenlenebilir teknik nesne ve rapor üretimine bağlanmalıdır. Gerçek simülasyon sonuçları model tahmininden ayrılmalıdır.
+- [x] **AURA-061 — CAD ve mühendislik görevleri.** Mevcut parametrik tasarım, matematiksel modelleme ve simülasyon yetenekleri düzenlenebilir teknik nesne ve rapor üretimine bağlanmalıdır. Gerçek simülasyon sonuçları model tahmininden ayrılmalıdır.
 
 ### 5.2 El hareketleri
 
