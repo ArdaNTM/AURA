@@ -265,7 +265,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 - [x] **AURA-027 — Gerçek akış ve bağlantı yönetimi.** İlk görünür yanıt beklenirken gerçek durum gösterilmeli. Bağlantı kopması, iptal veya zaman aşımında tamamlanmamış yanıt geçmişe karışmamalıdır.
 
-- [ ] **AURA-028 — Kullanılabilir yükleme paketi.** Son birleşik aday mevcut NSIS yolu ile kurulup kaldırılabilir hale getirilmelidir. Dosya bütünlüğü ve güvenli açılış korunmalıdır.
+- [x] **AURA-028 — Kullanılabilir yükleme paketi.** Son birleşik aday mevcut NSIS yolu ile kurulup kaldırılabilir hale getirilmelidir. Dosya bütünlüğü ve güvenli açılış korunmalıdır.
 
 ### 3.2 Native iPad uygulaması
 
