@@ -16,7 +16,6 @@ private enum Appearance: String, CaseIterable, Identifiable {
 }
 
 private struct ChatBody: Encodable { let message: String }
-private struct PilotReply: Decodable { let assistant_reply: String; let degraded: Bool }
 
 private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
@@ -92,6 +91,8 @@ private struct Turn: Identifiable {
     let user: Bool
     var partial = false
     var recovery: ReplyRecovery? = nil
+    var presentation: ReplyPresentation? = nil
+    var unverifiedResearchContext = false
 }
 private enum ConnectionState: Equatable {
     case unpaired, configured, waiting, complete, partial, expired, failed, cancelled
@@ -99,8 +100,8 @@ private enum ConnectionState: Equatable {
         switch self {
         case .unpaired: return "Bağlantı kurulmadı"
         case .configured: return "Oturum ayarlandı"
-        case .waiting: return "Oracle yanıtı bekleniyor"
-        case .complete: return "Oracle yanıtı alındı"
+        case .waiting: return "AURA yanıtı bekleniyor"
+        case .complete: return "AURA yanıtı alındı"
         case .partial: return "Yanıt tamamlanmadı"
         case .expired: return "Oturum geçersiz veya süresi doldu"
         case .failed: return "Yanıt alınamadı"
@@ -413,6 +414,17 @@ struct ContentView: View {
                             .font(.footnote).foregroundStyle(.orange)
                     }
                 }
+                if let presentation = turn.presentation {
+                    Label(presentation.label, systemImage: presentation.icon)
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(accent.opacity(0.13), in: Capsule())
+                        .accessibilityIdentifier("aura.replyPresentation")
+                }
+                if turn.unverifiedResearchContext {
+                    Label("Araştırma bağlamı · doğrulanmadı", systemImage: "doc.text.magnifyingglass")
+                        .font(.footnote).foregroundStyle(sub)
+                }
                 Text(verbatim: turn.text)
                     .lineSpacing(5).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 4) {
@@ -420,6 +432,19 @@ struct ContentView: View {
                         Image(systemName: "doc.on.doc").frame(width: 44, height: 44)
                     }.accessibilityLabel("Yanıtı kopyala")
                     if !turn.partial {
+                        if turn.text.utf16.count <= 1600 {
+                            Button {
+                                guard !busy, request == nil, draft.isEmpty else { return }
+                                endInput()
+                                draft = turn.text
+                                composerFocused = true
+                            } label: {
+                                Image(systemName: "square.and.pencil").frame(width: 44, height: 44)
+                            }
+                            .disabled(busy || !draft.isEmpty)
+                            .accessibilityLabel("Yanıtı gönderilmemiş taslağa al")
+                            .accessibilityIdentifier("aura.replyToDraft")
+                        }
                         Button { readback.toggle(turn.text, id: turn.id) } label: {
                             Image(systemName: readback.speaking == turn.id ? "stop.circle" : "speaker.wave.2")
                                 .frame(width: 44, height: 44)
@@ -783,7 +808,9 @@ struct ContentView: View {
             do {
                 let reply = try await PilotClient.send(text, to: pairing)
                 guard requestID == id, !Task.isCancelled else { return }
-                let answer = Turn(text: reply.assistant_reply, user: false, partial: reply.degraded)
+                let answer = Turn(text: reply.assistant_reply, user: false, partial: reply.degraded,
+                                  presentation: reply.presentation,
+                                  unverifiedResearchContext: reply.hasUnverifiedResearchContext)
                 append(answer)
                 state = reply.degraded ? .partial : .complete
                 if autoRead && !answer.partial && scene == .active && !history && !settings {
