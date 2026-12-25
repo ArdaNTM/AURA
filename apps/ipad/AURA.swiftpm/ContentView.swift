@@ -127,6 +127,8 @@ struct ContentView: View {
     @AppStorage("aura.greeting") private var displayName = ""
     @AppStorage("aura.read.aloud") private var autoRead = false
     @FocusState private var composerFocused: Bool
+    @AccessibilityFocusState private var spokenComposerFocus: Bool
+    @State private var returnFocus = ComposerFocusReturn()
     @State private var pairing: Pairing?
     @State private var address = ""
     @State private var token = ""
@@ -178,15 +180,20 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let compact = geo.size.width < 630
+            let layout = ConversationLayout(width: Double(geo.size.width), height: Double(geo.size.height),
+                                            accessibleText: typeSize.isAccessibilitySize)
             VStack(spacing: 0) {
-                header(compact: compact)
+                header(compact: layout.compact)
                 if turns.isEmpty {
-                    welcome(compact: compact)
+                    welcome(compact: layout.compact)
+                        .frame(maxHeight: .infinity)
+                        .layoutPriority(1)
                 } else {
-                    transcript
+                    transcript(layout: layout)
+                        .frame(maxHeight: .infinity)
+                        .layoutPriority(1)
                 }
-                composer(compact: compact)
+                composer(compact: layout.compact, maxLines: layout.composerMaxLines)
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: turns.isEmpty)
             .frame(width: geo.size.width, height: geo.size.height)
@@ -194,18 +201,24 @@ struct ContentView: View {
         .background { backdrop.ignoresSafeArea() }
         .preferredColorScheme(theme.scheme)
         .tint(accent)
-        .sheet(isPresented: $settings) { settingsSheet }
-        .sheet(isPresented: $history) { historySheet }
-        .sheet(item: $material) { item in
+        .sheet(isPresented: $settings, onDismiss: restoreComposerFocus) { settingsSheet }
+        .sheet(isPresented: $history, onDismiss: restoreComposerFocus) { historySheet }
+        .sheet(item: $material, onDismiss: restoreComposerFocus) { item in
             ImportSheet(material: item, draft: draft) { value in
                 draft = value
-                composerFocused = true
+                returnFocus.request()
             }
         }
         .fileImporter(isPresented: $fileSheet, allowedContentTypes: [.plainText, .pdf, .image], allowsMultipleSelection: false) { result in
             do {
                 if let url = try result.get().first { material = SourceMaterial(file: url) }
             } catch { notice = "Dosya açılamadı. Başka bir dosya seçebilirsin." }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Klavyeyi kapat") { composerFocused = false }
+            }
         }
         .fullScreenCover(isPresented: $camera, onDismiss: {
             if let image = captured { material = SourceMaterial(photo: image) }
@@ -258,6 +271,13 @@ struct ContentView: View {
                     .accessibilityAddTraits(.isHeader)
             }
             Spacer(minLength: 2)
+            if composerFocused {
+                Button { composerFocused = false } label: {
+                    Image(systemName: "keyboard.chevron.compact.down").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Klavyeyi kapat")
+                .keyboardShortcut(.cancelAction)
+            }
             Button { openSettings() } label: {
                 HStack(spacing: 9) {
                     Image(systemName: pairing == nil ? "link" : "lock.shield")
@@ -273,7 +293,7 @@ struct ContentView: View {
             }
             .accessibilityLabel(connectionLabel)
             .accessibilityIdentifier("aura.connection")
-            Button { endInput(); history = true } label: {
+            Button { rememberComposerFocus(); endInput(); history = true } label: {
                 Image(systemName: "clock.arrow.circlepath").font(.title3).frame(width: 44, height: 44)
             }.accessibilityLabel("Sohbetler ve yeni sohbet")
             Button { openSettings(personalize: true) } label: {
@@ -343,11 +363,11 @@ struct ContentView: View {
         ], startPoint: .leading, endPoint: .trailing)
     }
 
-    private var transcript: some View {
+    private func transcript(layout: ConversationLayout) -> some View {
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 22) {
-                    ForEach(turns) { turn in bubble(turn).id(turn.id) }
+                    ForEach(turns) { turn in bubble(turn, indent: CGFloat(layout.messageIndent)).id(turn.id) }
                     if state == .waiting {
                         HStack(spacing: 10) {
                             Orbit(diameter: 44, phase: .waiting)
@@ -358,9 +378,9 @@ struct ContentView: View {
                     Color.clear.frame(height: 1).id("end").accessibilityHidden(true)
                 }
                 .padding(.vertical, 16)
-                .frame(maxWidth: 752)
+                .frame(maxWidth: CGFloat(layout.transcriptWidth))
                 .frame(maxWidth: .infinity)
-                .padding(.horizontal, 20)
+                .padding(.horizontal, CGFloat(layout.transcriptInset))
             }
             .scrollDismissesKeyboard(.interactively)
             .accessibilityIdentifier("aura.transcript")
@@ -376,7 +396,7 @@ struct ContentView: View {
     }
 
     @ViewBuilder
-    private func bubble(_ turn: Turn) -> some View {
+    private func bubble(_ turn: Turn, indent: CGFloat) -> some View {
         if turn.user {
             VStack(alignment: .trailing, spacing: 6) {
                 Text(verbatim: turn.text)
@@ -402,7 +422,7 @@ struct ContentView: View {
             }
             .frame(maxWidth: 580, alignment: .trailing)
             .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 32)
+            .padding(.leading, indent)
         } else {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
@@ -454,6 +474,8 @@ struct ContentView: View {
                     }
                 }.buttonStyle(.plain).foregroundStyle(sub)
             }
+            .padding(.trailing, indent)
+            .accessibilityElement(children: .contain)
         }
     }
 
@@ -469,18 +491,24 @@ struct ContentView: View {
         } else if normalized.utf16.count > 1600 {
             Text("Mesajı 1.600 karaktere kısalt.").foregroundStyle(.orange)
         } else if [.expired, .failed, .cancelled, .partial].contains(state) {
-            HStack(spacing: 12) {
-                Text(state.title).foregroundStyle(sub)
-                if state == .expired {
-                    Button("Yeniden bağlan") { openSettings() }.frame(minHeight: 44)
-                } else if draft.isEmpty, let last = turns.last(where: { $0.user }) {
-                    Button("Taslağa al") { draft = last.text; composerFocused = true }.frame(minHeight: 44)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) { composerConnectionStatus }
+                VStack(alignment: .leading, spacing: 4) { composerConnectionStatus }
             }
         }
     }
 
-    private func composer(compact: Bool) -> some View {
+    @ViewBuilder
+    private var composerConnectionStatus: some View {
+        Text(state.title).foregroundStyle(sub)
+        if state == .expired {
+            Button("Yeniden bağlan") { openSettings() }.frame(minHeight: 44)
+        } else if draft.isEmpty, let last = turns.last(where: { $0.user }) {
+            Button("Taslağa al") { draft = last.text; composerFocused = true }.frame(minHeight: 44)
+        }
+    }
+
+    private func composer(compact: Bool, maxLines: Int) -> some View {
         VStack(spacing: 6) {
             composerStatus.font(.footnote)
             Button {
@@ -519,8 +547,9 @@ struct ContentView: View {
                 }
                 TextField("AURA’ya bir şey sor…", text: $draft, axis: .vertical)
                     .font(.body)
-                    .lineLimit(1...4)
+                    .lineLimit(1...maxLines)
                     .focused($composerFocused)
+                    .accessibilityFocused($spokenComposerFocus)
                     .disabled(busy)
                     .accessibilityIdentifier("aura.composer")
                     .accessibilityLabel("AURA’ya mesaj yaz")
@@ -720,7 +749,17 @@ struct ContentView: View {
         readback.stop()
     }
 
+    private func rememberComposerFocus() { returnFocus.begin(wasFocused: composerFocused) }
+
+    private func restoreComposerFocus() {
+        if returnFocus.finish(active: scene == .active, busy: busy) {
+            composerFocused = true
+            spokenComposerFocus = true
+        }
+    }
+
     private func openSettings(personalize: Bool = false) {
+        rememberComposerFocus()
         personalizeFirst = personalize
         endInput()
         address = pairing?.url.absoluteString ?? ""
