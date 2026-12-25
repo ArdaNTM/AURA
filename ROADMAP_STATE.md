@@ -301,7 +301,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 - [x] **AURA-039 — Gerçek ses animasyonları.** Merkezi amblem yalnız gerçek mikrofon, bekleme ve seslendirme durumlarını göstermelidir.
 
-- [ ] **AURA-040 — İzinli uyandırma kelimesi.** Kullanıcı etkinleştirdiğinde “Hey AURA” çağrısını değerlendiren mevcut `wake_word_gate.py` ve ses bileşenlerini kullan. Mikrofonun durumu görünür olmalıdır. iOS arka plan ve kilit ekranı sınırlamaları korunacaktır.
+- [x] **AURA-040 — İzinli uyandırma kelimesi.** Kullanıcı etkinleştirdiğinde “Hey AURA” çağrısını değerlendiren mevcut `wake_word_gate.py` ve ses bileşenlerini kullan. Mikrofonun durumu görünür olmalıdır. iOS arka plan ve kilit ekranı sınırlamaları korunacaktır.
 
 **İlgili bileşenler:** Mevcut Electron/React uygulaması, `HudOverlay.tsx`, native SwiftUI adayları, `full_duplex_session.py`, `wake_word_gate.py`, mevcut STT/TTS motorları.
 
