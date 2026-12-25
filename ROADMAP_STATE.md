@@ -261,7 +261,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 - [x] **AURA-025 — Birleşik Windows sürümü.** Son sohbet, görev kartı, hesap, taslak, iptal ve geçmiş iyileştirmelerini tek izole dağıtım adayında birleştir.
 
-- [ ] **AURA-026 — Modern AURA arayüzü.** Merkezi AURA amblemini, yazılı ve sesli sohbeti, açılır araçları, açık/koyu temayı ve gerektiğinde görünen HUD'u tutarlı bir tasarımda birleştir.
+- [x] **AURA-026 — Modern AURA arayüzü.** Merkezi AURA amblemini, yazılı ve sesli sohbeti, açılır araçları, açık/koyu temayı ve gerektiğinde görünen HUD'u tutarlı bir tasarımda birleştir.
 
 - [ ] **AURA-027 — Gerçek akış ve bağlantı yönetimi.** İlk görünür yanıt beklenirken gerçek durum gösterilmeli. Bağlantı kopması, iptal veya zaman aşımında tamamlanmamış yanıt geçmişe karışmamalıdır.
 
