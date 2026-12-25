@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:47:29.313649+00:00",
-  "git_commit": "a8423f6e0183999be2e5776f7b3a5bc084e5de6f",
+  "generated_at": "2026-12-25T06:55:26.689555+00:00",
+  "git_commit": "b1068f40168c4913b68e52116b45217ea7d3fc0b",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:48d6e2ab61ecfa86f3b0aabca92e931607fa382f04f965cc8ec2808623910755",
-  "file_count": 658,
+  "release_digest": "sha256:431cd8f66247872d0c8f458db5a5956630429fa8f365a2f389cb004250f5b075",
+  "file_count": 659,
   "files": [
     {
       "path": ".gitattributes",
@@ -62,11 +62,15 @@
     },
     {
       "path": "aura-ui/hand-runtime/plugin.mjs",
-      "sha256": "02de24d16c1d932f7bd84666738f228dfa023e2e2144dc4ca4137861b958e0c9"
+      "sha256": "c51c5c2beeb310eab28c4370260ffae9a9c7fd0758de9826bed04a322a5cb882"
     },
     {
       "path": "aura-ui/hand-runtime/scene-worker.mjs",
       "sha256": "2991b4d7794d4ed187d52fcfcb7d36dcbfbdafe08248c8d991566cbad816e734"
+    },
+    {
+      "path": "aura-ui/hand-runtime/verified-assets.mjs",
+      "sha256": "a321b858180e565d3000ac3e9fac11b6214c3ce38017ae43e5934f7e6936c064"
     },
     {
       "path": "aura-ui/hand-runtime/worker.mjs",
@@ -86,11 +90,11 @@
     },
     {
       "path": "aura-ui/packaging/installed-candidate.cjs",
-      "sha256": "85703286e0911df3c44c5c9612de27e89a0550b3235b4fbd63b0b38608e0baa0"
+      "sha256": "14b3a05a779274f58071969a7abe782c9ef0b8b791e66b59ffb2e14b6462a34f"
     },
     {
       "path": "aura-ui/packaging/prepare-windows-candidate.mjs",
-      "sha256": "36a1a47f0fe44ceb8822fcb808fec542703f057f32b50cbfe0d033bd0484bd76"
+      "sha256": "2ecb52f239aeb355460eb064c31917f7ddc88f8e585e86e79cda664f7eb6f22c"
     },
     {
       "path": "aura-ui/packaging/test-installed-candidate.ps1",
@@ -2598,7 +2602,7 @@
     },
     {
       "path": "scripts/check_offline_hand_wasm.mjs",
-      "sha256": "c781d301ea0d967ee6f7d9d92fc66edd597b70fe7ff82a5361e31131e356283a"
+      "sha256": "a1220538c47ef320aacc32ef1c7ad1b36430ca6cad779609acf8e70f7d3c6971"
     },
     {
       "path": "scripts/Invoke-AuraF27BuildRuntime.ps1",

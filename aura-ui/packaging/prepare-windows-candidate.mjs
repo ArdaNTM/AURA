@@ -63,6 +63,13 @@ for (const file of ["electron-main.cjs", "electron-preload.cjs", "loopback-previ
   await copyFile(path.join(ui, file), path.join(stage, file));
 }
 await copyFile(path.join(ui, "packaging", "installed-candidate.cjs"), path.join(stage, "installed-candidate.cjs"));
+const handRuntime = path.join(stage, "hand-runtime");
+await mkdir(handRuntime);
+for (const name of ["plugin.mjs", "verified-assets.mjs", "worker.mjs", "scene-worker.mjs"]) {
+  await copyFile(path.join(ui, "hand-runtime", name), path.join(handRuntime, name));
+}
+await copyFile(path.join(ui, "src", "spatial", "handRgbGeometry.mjs"), path.join(handRuntime, "handRgbGeometry.mjs"));
+await copyFile(path.join(ui, "..", "scripts", "offline-hand-asset-pins.json"), path.join(handRuntime, "offline-hand-asset-pins.json"));
 
 const files = [];
 async function inventory(dir, prefix = "") {
@@ -78,7 +85,7 @@ async function inventory(dir, prefix = "") {
 }
 // Builder can omit documentation or normalize node_modules metadata. Keep the
 // independently checked application payload distinct from dependency packaging.
-for (const entry of ["dist"]) await inventory(path.join(stage, entry), entry + "/");
+for (const entry of ["dist", "hand-runtime"]) await inventory(path.join(stage, entry), entry + "/");
 for (const name of ["package.json", "installed-candidate.cjs", "electron-main.cjs", "electron-preload.cjs", "loopback-preview.mjs", "desktop-source-picker.cjs"]) {
   files.push({ name, sha256: createHash("sha256").update(await readFile(path.join(stage, name))).digest("hex") });
 }
@@ -87,7 +94,7 @@ await writeFile(path.join(root, "electron-builder.json"), JSON.stringify({
   appId: "dev.aura.windows-test-candidate", productName: "AURA Windows Test Adayı",
   executableName: "AURA-Windows-Test-Candidate", electronVersion: pkg.devDependencies.electron,
   directories: { app: stage, output: path.join(root, "output") },
-  files: ["dist/**/*", "*.cjs", "*.mjs", "candidate-files.json", "package.json"],
+  files: ["dist/**/*", "hand-runtime/**/*", "*.cjs", "*.mjs", "candidate-files.json", "package.json"],
   asar: false, npmRebuild: false, publish: null, forceCodeSigning: false,
   win: { target: [{ target: "nsis", arch: ["x64"] }], signAndEditExecutable: false },
   nsis: {

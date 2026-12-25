@@ -9,7 +9,10 @@ function verifyInstalledFiles(root) {
   const manifest = JSON.parse(readFileSync(path.join(root, "candidate-files.json"), "utf8"));
   if (manifest.schema !== "aura-windows-candidate-v1" || !Array.isArray(manifest.files) ||
       !["dist/index.html", "electron-main.cjs", "electron-preload.cjs", "loopback-preview.mjs",
-        "installed-candidate.cjs", "desktop-source-picker.cjs", "package.json"].every(name => manifest.files.some(entry => entry.name === name))) {
+        "installed-candidate.cjs", "desktop-source-picker.cjs", "package.json",
+        "hand-runtime/plugin.mjs", "hand-runtime/verified-assets.mjs", "hand-runtime/worker.mjs",
+        "hand-runtime/scene-worker.mjs", "hand-runtime/handRgbGeometry.mjs",
+        "hand-runtime/offline-hand-asset-pins.json"].every(name => manifest.files.some(entry => entry.name === name))) {
     throw new Error("AURA candidate inventory missing or invalid.");
   }
   const names = new Set();
@@ -58,8 +61,10 @@ if (require.main === module) {
     const { preview } = await import("vite");
     const { localLoopbackOptions } = await import("./loopback-preview.mjs");
     const { guard, proxy } = localLoopbackOptions(uiPort, corePort, token);
+    const { auraLocalHandRuntime } = await import("./hand-runtime/plugin.mjs");
+    const hand = auraLocalHandRuntime(uiPort, process.env.AURA_HAND_WORKER_ASSET_DIR, { installed: true });
     const server = await preview({
-      configFile: false, root: __dirname, plugins: [guard],
+      configFile: false, root: __dirname, plugins: [guard, hand],
       preview: { host: "127.0.0.1", port: uiPort, strictPort: true, proxy },
     });
     delete process.env.AURA_API_BEARER_TOKEN;
