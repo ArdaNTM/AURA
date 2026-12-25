@@ -295,7 +295,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 - [x] **AURA-036 — Türkçe konuşmadan metne.** Mevcut konuşma tanıma bileşenini ana sohbet akışına bağla. Duyulan metin kullanıcıya gösterilmeli ve yanlış tanıma düzenlenebilmelidir.
 
-- [ ] **AURA-037 — Türkçe seslendirme.** Mevcut TTS motoruna tam yanıtları doğru sırada ilet. Ses hatası yazılı yanıtı veya sohbet geçmişini silmemelidir.
+- [x] **AURA-037 — Türkçe seslendirme.** Mevcut TTS motoruna tam yanıtları doğru sırada ilet. Ses hatası yazılı yanıtı veya sohbet geçmişini silmemelidir.
 
 - [ ] **AURA-038 — Kesilebilir konuşma.** Kullanıcı AURA konuşurken araya girdiğinde seslendirme durmalı ve yeni konuşma alınabilmelidir.
 
