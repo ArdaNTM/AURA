@@ -233,7 +233,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 - [x] **AURA-020 — Türkçe web araştırması.** Mevcut araştırma motorundan gelen sonuçları normal sohbet ve görev akışına bağla. Kullanıcı bir konu sorduğunda ilgili kaynakları görebilmelidir.
 
-- [ ] **AURA-021 — Kaynak karşılaştırma.** Birden fazla kaynağın tarih, içerik ve çelişkileri ayrıştırılmalı. Kaynağın desteklemediği sonuçlar doğrulanmış bilgi şeklinde gösterilmemelidir.
+- [x] **AURA-021 — Kaynak karşılaştırma.** Birden fazla kaynağın tarih, içerik ve çelişkileri ayrıştırılmalı. Kaynağın desteklemediği sonuçlar doğrulanmış bilgi şeklinde gösterilmemelidir.
 
 - [ ] **AURA-022 — Derin araştırma.** Karmaşık soruları alt araştırma konularına ayır, kaynakları topla ve tek düzenlenebilir raporda birleştir.
 
