@@ -1,0 +1,105 @@
+name: AURA iPhone personal candidate
+on:
+  push:
+    branches: [feature/aura-035-iphone-candidate]
+    paths: ['apps/ipad/**', '.github/workflows/aura-iphone-private-candidate.yml']
+permissions:
+  contents: read
+jobs:
+  iphone:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build unsigned iPhone test payload
+        shell: bash
+        run: |
+          set -euo pipefail
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew install xcodegen
+          tmp="$RUNNER_TEMP/aura035"
+          mkdir -p "$tmp/project" "$tmp/Payload"
+          cp -R apps/ipad/AURA.swiftpm "$tmp/project/Sources"
+          rm -- "$tmp/project/Sources/Package.swift"
+          cat > "$tmp/project/project.yml" <<'SPEC'
+          name: AURA
+          targets:
+            AURA:
+              type: application
+              platform: iOS
+              deploymentTarget: "18.0"
+              sources:
+                - path: Sources
+              settings:
+                base:
+                  PRODUCT_BUNDLE_IDENTIFIER: dev.aura.nativepreview.roadmap
+                  PRODUCT_NAME: AURA
+                  GENERATE_INFOPLIST_FILE: YES
+                  MARKETING_VERSION: "0.3.4"
+                  CURRENT_PROJECT_VERSION: "7"
+                  TARGETED_DEVICE_FAMILY: "1,2"
+                  SWIFT_VERSION: "5.0"
+                  ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+                  INFOPLIST_KEY_UILaunchScreen_Generation: YES
+                  INFOPLIST_KEY_NSCameraUsageDescription: "Seçtiğin karedeki metni cihazda okumak için kamerayı kullanır."
+                  INFOPLIST_KEY_NSMicrophoneUsageDescription: "Yalnızca sen başlattığında söylediklerini yazıya dönüştürür."
+                  INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Türkçe konuşmanı bu cihazda düzenlenebilir metne dönüştürür."
+          SPEC
+          (
+            cd "$tmp/project"
+            xcodegen generate
+            xcodebuild -project AURA.xcodeproj -target AURA -configuration Release -sdk iphoneos \
+              ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+              "CONFIGURATION_BUILD_DIR=$tmp/products" build
+          )
+          app="$tmp/products/AURA.app"
+          test -f "$app/AURA"
+          test -f "$app/Assets.car"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = dev.aura.nativepreview.roadmap
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$app/Info.plist")" = 18.0
+          for key in NSCameraUsageDescription NSMicrophoneUsageDescription NSSpeechRecognitionUsageDescription; do
+            test -n "$(/usr/libexec/PlistBuddy -c "Print :$key" "$app/Info.plist")"
+          done
+          xcrun lipo -verify_arch arm64 "$app/AURA"
+          cp -R "$app" "$tmp/Payload/"
+          (cd "$tmp" && zip -q -r AURA.ipa Payload && unzip -tq AURA.ipa)
+          cat > "$tmp/recipient.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIELzCCApegAwIBAgIUXLZAjSCPHnZDdHUeCY1LM61HHuMwDQYJKoZIhvcNAQEL
+          BQAwJzElMCMGA1UEAwwcQVVSQS0wMzUgdGVtcG9yYXJ5IGNhbmRpZGF0ZTAeFw0y
+          NjEyMjUyMzMwNTNaFw0yNzAxMDgyMzMwNTNaMCcxJTAjBgNVBAMMHEFVUkEtMDM1
+          IHRlbXBvcmFyeSBjYW5kaWRhdGUwggGiMA0GCSqGSIb3DQEBAQUAA4IBjwAwggGK
+          AoIBgQDTsbZZETWY1vFtbi8M+l4S7JneiZy/y2TQL0VZNTk5xXo1JwZEXlxzt0Bx
+          yhpLIAcRQ+2fANKjanC8gEalghMZfIFXvrORyFSDFgoNNDyMErExauovS/NFBRJ6
+          9dX4+YgAF3qs+hhMB+8dBxoRI/HGKyr0Phx9oKEPqUNY6ZCEkCSQaFb7k9e9TX8W
+          k8NqcpF/QgQKXuFxqxcfXHX5/N2xSX/K7AGo2w5Eo3kB1f265mdPy7pKlrTHFaCx
+          9NLx09lB6N8HDMS95RCuAQXQQOyoa+H0gwKUnzUYXx+AKrm5yASOdJed4vLjroZX
+          R7/uSvoUoI1fGtVl7AgWtqR7s6Az19VYPxQRdmEi9EX2CCZGEmnLatB7kQEOnW9C
+          LVbLCRbQMDccd3PEZoFcNr6cOkyfKIeSEgVKac5its97vubQdhC2o88XM/s3wXxi
+          FTqCa/v9A1O3DJVWygp4KuybKjSuAEizJgPhne4fC6YoEIIJoWRsezGTJKYjplLU
+          fpgLBgMCAwEAAaNTMFEwHQYDVR0OBBYEFMXVKAewyGtptmvNLPAJZoTzBeI+MB8G
+          A1UdIwQYMBaAFMXVKAewyGtptmvNLPAJZoTzBeI+MA8GA1UdEwEB/wQFMAMBAf8w
+          DQYJKoZIhvcNAQELBQADggGBAE8X5fu4nWz3/g79I7GH3q3RGqwB+T+GPX0wBOex
+          erUuqykA2XUdGabVVGtjuap18gxHa3pnrgKc9w5U3U22+8mUJeSQjvKD/BHXVb2D
+          /P250BeLl5CZaodzWqrRin8phJFyD3Ldwt9FkgKDBYzaa/V3LxTcnOlMPHyJ8K7q
+          XADPUuO7awS5lH2PAgrdED+Oe4OKVOjWSKLSG7nsypIoNIIYWC3Vwbz7Vh8ekU/x
+          FP0fJF//sqtbCS2LLIWCK8Bx/LNOjp7vPsMVEwddU7KuNuEnjo0VtrwSFuBEZbOe
+          Yj2Zt1d5Xggqc4OlXsZ3l1s7uQFD2tDJ+M4dkfuCZvRJE1aHxe/uiecjzylM7QI8
+          6VBRr0L3SAUnbwUPiQ5tQw+JjZbIY6jRslrzpBmHM6fNuQf4Tam7fut+vNDFNMZX
+          00XnqiThhNgi46i+JBpAbZELb1sU9Qf3i8ODgAdu/t/29e//v/PMvB6YOJ44MpvE
+          DFBg/si8+XyAZVwTZmjegNS4bA==
+          -----END CERTIFICATE-----
+          CERT
+          openssl="$(brew --prefix openssl@3)/bin/openssl"
+          "$openssl" cms -encrypt -binary -aes-256-cbc -in "$tmp/AURA.ipa" -outform DER -out "$tmp/AURA.ipa.cms" "$tmp/recipient.pem"
+          shasum -a 256 "$tmp/AURA.ipa" | awk '{print $1 "  AURA.ipa"}' > "$tmp/AURA.ipa.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aura-iphone-personal-encrypted
+          path: |
+            ${{ runner.temp }}/aura035/AURA.ipa.cms
+            ${{ runner.temp }}/aura035/AURA.ipa.sha256
+          if-no-files-found: error
+          retention-days: 3
