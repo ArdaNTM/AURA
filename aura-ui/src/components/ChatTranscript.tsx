@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { DirectiveGoal, EditableMeetingDraft, MeetingGoal, UnsentCorrespondence } from "../api/client";
+import type { ChatEvidence, DirectiveGoal, EditableMeetingDraft, MeetingGoal, UnsentCorrespondence } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
 import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
@@ -8,6 +8,7 @@ export type ChatTurn = {
   role: "user" | "assistant" | "tool";
   content: string;
   source?: string;
+  evidence?: ChatEvidence;
   approvalId?: string | null;
   reviewAvailable?: boolean;
   meetingDraft?: string;
@@ -83,6 +84,18 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
                 <textarea rows={7} defaultValue={turn.meetingDraft}
                   className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2 text-slate-100" />
               </label>
+            )}
+            {turn.evidence && (
+              <details className="mt-2 text-xs text-slate-400">
+                <summary>Yanıtın dayanakları</summary>
+                <p>Kullanıcı mesajı: kendi beyanın.</p>
+                {turn.evidence.research && <p>Araştırma: doğrulanmamış kaynak içeriği.</p>}
+                {turn.evidence.task && <p>Görev kaydı: {{
+                  pending: "bekliyor", running: "çalışıyor", succeeded: "tamamlandı",
+                  failed: "başarısız", cancelled: "iptal edildi", unknown: "doğrulanamadı",
+                }[turn.evidence.task]}. Dış teslimat doğrulanmadı.</p>}
+                <p>{turn.evidence.reply === "model_inference" ? "Yanıt: model çıkarımı." : "Yanıt: Core’un görev kaydı kontrolü."}</p>
+              </details>
             )}
             {turn.source && <div className="mt-2 break-words text-[10px] text-slate-500">Kaynak / araç: {turn.source}</div>}
             {turn.reviewAvailable && (

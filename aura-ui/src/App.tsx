@@ -38,6 +38,7 @@ import {
   AuraApiError,
   createTask,
   generateTaskPlan,
+  type ChatEvidence,
   getHealth,
   getTask,
   getUIContract,
@@ -227,6 +228,13 @@ export default function App() {
       turn.id === activeReplyId.current ? { ...turn, content: turn.content + delta } : turn
     ));
   }, []);
+  const [assistantTaskEvidenceId, setAssistantTaskEvidenceId] = useState<string>();
+  const lastReportedTaskId = useRef<string>();
+  const handleAssistantEvidence = useCallback((evidence: ChatEvidence) => {
+    setChatHistory(current => current.map(turn =>
+      turn.id === activeReplyId.current ? { ...turn, evidence } : turn
+    ));
+  }, []);
   const [researchOutput, setResearchOutput] =
     useState<unknown>(null);
 
@@ -414,6 +422,8 @@ export default function App() {
 
     if (!text || executionRef.current || sessionBusy || systemState !== "idle") return;
     executionRef.current = true;
+    setAssistantTaskEvidenceId(/^(?:(?:bu|son)\s+)?görev(?:in)?\s+(?:durumu|tamamlandı|başarılı|bitti|bitmiş)/i.test(text)
+      ? lastReportedTaskId.current : undefined);
     setLocalSceneStatus("");
     setHologramTarget("");
     setAssistantHistory(chatHistory.filter((turn) =>
@@ -706,6 +716,7 @@ export default function App() {
 
       // Read authoritative persisted task state; events are observation only.
       const result = await getTask(submitted.task_id);
+      lastReportedTaskId.current = result.task_id;
       setTaskId(result.task_id);
       setTaskState(durumMetni(result.state).toLocaleUpperCase("tr-TR"));
       const nextSessionState = operationToSessionState(result.state);
@@ -755,6 +766,7 @@ export default function App() {
           setHologramModelId(projection.model);
         }
         setResearchOutput(result.steps);
+        setAssistantTaskEvidenceId(result.task_id);
         const replyId = makeId();
         activeReplyId.current = replyId;
         setChatHistory((current) => [...current, {
@@ -1009,6 +1021,6 @@ export default function App() {
         tools: <><StageCControlPanel /><ScheduleDraftPreview reminder={localReminder} /><LocalMailReview /><details><summary>Kurgusal e-posta örneği</summary><LocalReplyPreview /></details><LocalTaskPreview /><DuckingPreview /><LocalModelReadiness /><details><summary>Model yönlendirme örneği</summary><LocalRoutePreview /></details><LocalParallelResearch /><DeviceInventoryPreview /><LocalPluginManifest /><LocalPatchReview /><CapabilityWorkbench /></>,
       }} />
     </div>
-    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speak} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} onDelta={handleAssistantDelta} />
+    <AuraJarvisBridge directive={assistantDirective} researchOutput={researchOutput} taskEvidenceId={assistantTaskEvidenceId} onEvidence={handleAssistantEvidence} requestId={assistantRequestId} onStatus={handleVoiceStatus} speakThroughSession={fullDuplex.speak} sessionActive={fullDuplex.active} enableSpeech={speechEnabled} history={assistantHistory} onDelta={handleAssistantDelta} />
   </>;
 }

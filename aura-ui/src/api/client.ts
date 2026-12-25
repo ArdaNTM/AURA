@@ -290,10 +290,19 @@ export interface AssistantRespondRequest {
   research_output?: unknown;
 }
 
+export interface ChatEvidence {
+  user_message: "user_statement";
+  research: "unverified_reference" | null;
+  task: "pending" | "running" | "succeeded" | "failed" | "cancelled" | "unknown" | null;
+  reply: "model_inference" | "verified_task_status";
+  external_delivery_verified: false;
+}
+
 export interface AssistantRespondResponse {
   assistant_reply: string;
   model: string;
   degraded: boolean;
+  evidence?: ChatEvidence;
 }
 
 export function respondAsAssistant(
@@ -301,6 +310,7 @@ export function respondAsAssistant(
   researchOutput?: unknown,
   history: Array<{ role: "user" | "assistant"; content: string }> = [],
   signal?: AbortSignal,
+  taskEvidenceId?: string,
 ): Promise<AssistantRespondResponse> {
   return request<AssistantRespondResponse>(
     "/api/assistant/respond",
@@ -310,6 +320,7 @@ export function respondAsAssistant(
         message,
         research_output: researchOutput ?? null,
         history,
+        task_evidence_id: taskEvidenceId,
       }),
       signal,
     },

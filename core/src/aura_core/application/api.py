@@ -78,6 +78,7 @@ from aura_core.application.directive_clarification import DirectiveClarification
 from aura_core.application.output_contract import INVALID_OUTPUT, OutputContract, parse_output_contract
 from aura_core.application.clarifying_question import clarify_explicit_options
 from aura_core.application.directive_decimal import quantitative_reply
+from aura_core.application.chat_evidence import ChatEvidence, evidence_status, source_guidance, task_status_reply
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
 from aura_core.config.runtime import RuntimeConfig
@@ -340,6 +341,7 @@ class AssistantRespondRequest(BaseModel):
 
     research_output: object | None = None
     history: list[AssistantHistoryMessage] = Field(default_factory=list, max_length=8)
+    task_evidence_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9._:-]{1,128}$")
 
 
 class CapabilityEvidencePayload(BaseModel):
@@ -404,6 +406,7 @@ class AssistantRespondResponse(BaseModel):
     assistant_reply: str
     model: str
     degraded: bool = False
+    evidence: ChatEvidence | None = Field(default=None, exclude_if=lambda value: value is None)
 
 class SemanticIntentRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
@@ -1238,6 +1241,7 @@ def create_api(
         http_request: Request,
         principal_id: str,
         output_contract: OutputContract | None = None,
+        evidence: ChatEvidence | None = None,
     ) -> tuple[InferenceRequest, bool, str]:
         app.state.last_user_activity = time.monotonic()
 
@@ -1368,6 +1372,8 @@ def create_api(
               "and MCPGateway may deny or require independent Owner approval. "
               "Never claim you executed a tool from this list."
         )
+        if evidence is not None:
+            system_prompt += "\n\n" + source_guidance(evidence)
         if output_contract is not None:
             system_prompt += "\n\n" + output_contract.guidance()
         user_content = synthesized.user_content
@@ -1433,9 +1439,19 @@ def create_api(
         calculation = quantitative_reply(request.message)
         if calculation is not None:
             return AssistantRespondResponse(assistant_reply=calculation, model="core/decimal")
+        evidence = evidence_status(
+            task_service, request.task_evidence_id, principal_id, research=request.research_output is not None,
+        )
+        verified_reply = task_status_reply(request.message, evidence)
+        if verified_reply is not None:
+            return AssistantRespondResponse(
+                assistant_reply=verified_reply, model="core/task-status",
+                evidence=evidence.model_copy(update={"reply": "verified_task_status",
+                                                     "task": evidence.task or "unknown"}),
+            )
         contract = _output_contract(request.message)
         inference_request, memory_enabled, request_id = (
-            await _prepare_assistant_inference(request, http_request, principal_id, contract)
+            await _prepare_assistant_inference(request, http_request, principal_id, contract, evidence)
         )
 
         inference_trace = PipelineTrace(request_id)
@@ -1511,6 +1527,7 @@ def create_api(
         return AssistantRespondResponse(
             assistant_reply=assistant_reply,
             model=result.model,
+            evidence=evidence if evidence.research is not None or evidence.task is not None else None,
             degraded=False,
         )
 
@@ -2000,14 +2017,22 @@ def create_api(
                 control_stream(), media_type="application/x-ndjson",
                 headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
             )
+        evidence = evidence_status(
+            task_service, request.task_evidence_id, principal_id, research=request.research_output is not None,
+        )
+        verified_reply = task_status_reply(request.message, evidence)
         local_question = clarify_explicit_options(request.message)
-        local_reply = local_question or quantitative_reply(request.message)
+        local_reply = verified_reply or local_question or quantitative_reply(request.message)
         if local_reply is not None:
             async def clarification_stream():
                 yield json.dumps({"delta": local_reply}, ensure_ascii=False) + "\n"
                 yield json.dumps({
                     "done": True, "finish_reason": "stop",
-                    "model": "core/clarification" if local_question is not None else "core/decimal",
+                    "model": ("core/task-status" if verified_reply is not None else
+                              "core/clarification" if local_question is not None else "core/decimal"),
+                    **({"evidence": evidence.model_copy(update={
+                        "reply": "verified_task_status", "task": evidence.task or "unknown",
+                    }).model_dump()} if verified_reply is not None else {}),
                 }) + "\n"
             return StreamingResponse(
                 clarification_stream(), media_type="application/x-ndjson",
@@ -2015,7 +2040,7 @@ def create_api(
             )
         contract = _output_contract(request.message)
         prepared, _, request_id = await _prepare_assistant_inference(
-            request, http_request, principal_id, contract
+            request, http_request, principal_id, contract, evidence
         )
         gate = getattr(app.state, "assistant_stream_gate", None)
         if gate is None:
@@ -2070,6 +2095,8 @@ def create_api(
                                 "done": True,
                                 "finish_reason": item.get("finish_reason", "stop"),
                                 "model": prepared.model,
+                                **({"evidence": evidence.model_dump()}
+                                   if evidence.research is not None or evidence.task is not None else {}),
                             }) + "\n"
                             break
                     if not completed:
@@ -2475,7 +2502,8 @@ def create_api(
         if correspondence is not None:
             return DirectivePlanResponse(resource_scope="local-chat-draft", steps=[], correspondence=correspondence)
 
-        if clarify_explicit_options(request.directive) is not None:
+        if (clarify_explicit_options(request.directive) is not None
+                or task_status_reply(request.directive, ChatEvidence()) is not None):
             return DirectivePlanResponse(resource_scope="local-assistant", steps=[])
         review = review_compound_directive(request.directive)
         contract = _output_contract(request.directive)
