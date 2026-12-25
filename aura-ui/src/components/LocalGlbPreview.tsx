@@ -3,11 +3,13 @@ import { MAX_LOCAL_GLB_BYTES, projectLocalPart, readLocalGlbModel, type LocalGlb
 
 export default function LocalGlbPreview() {
   const request = useRef(0);
+  const [sourceName, setSourceName] = useState("");
   const [picked, setPicked] = useState<File | null>(null);
   const [model, setModel] = useState<LocalGlbModel | null>(null);
   const [selected, setSelected] = useState(-1);
   const [yaw, setYaw] = useState(30);
   const [pitch, setPitch] = useState(20);
+  const [zoom, setZoom] = useState(1);
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => () => { request.current++; }, []);
@@ -15,10 +17,12 @@ export default function LocalGlbPreview() {
   function reset(file: File | null) {
     request.current++;
     setPicked(file);
+    setSourceName("");
     setModel(null);
     setSelected(-1);
     setYaw(30);
     setPitch(20);
+    setZoom(1);
     setWorking(false);
     setError("");
   }
@@ -37,6 +41,7 @@ export default function LocalGlbPreview() {
       if (token !== request.current) return;
       const parsed = readLocalGlbModel(bytes);
       setModel(parsed);
+      setSourceName(picked.name.replace(/[\p{Cc}\p{Cf}]/gu, "").slice(0, 120));
       setSelected(parsed.assembly ? -1 : 0);
       setPicked(null);
     } catch (reason) {
@@ -47,7 +52,7 @@ export default function LocalGlbPreview() {
   }
 
   const part = selected === -1 ? model?.assembly : model?.parts[selected];
-  const path = useMemo(() => part ? projectLocalPart(part, yaw, pitch) : "", [part, yaw, pitch]);
+  const path = useMemo(() => part ? projectLocalPart(part, yaw, pitch, zoom) : "", [part, yaw, pitch, zoom]);
   return <section aria-label="Yerel GLB önizleme" className="space-y-3 rounded border border-cyan-900 p-4">
     <h3 className="font-semibold text-cyan-100">Yerel GLB parça önizleme</h3>
     <p className="text-sm text-slate-400">
@@ -67,6 +72,7 @@ export default function LocalGlbPreview() {
     {(picked || part) && <button className="astral-pill" type="button" onClick={() => reset(null)}>Önizlemeyi temizle</button>}
     {error && <p role="alert" className="text-amber-300">{error}</p>}
     {part && <>
+      <p className="text-xs">Kaynak: senin seçtiğin yerel model · <bdi>{sourceName}</bdi></p>
       <label className="block text-sm">Görünüm
         <select className="ml-2 max-w-full" value={selected} onChange={event => setSelected(Number(event.currentTarget.value))}>
           {model?.assembly && <option value={-1}>Birleşik sahne</option>}
@@ -85,6 +91,13 @@ export default function LocalGlbPreview() {
         <input type="range" min={-90} max={90} value={pitch} className="ml-2"
           onChange={event => setPitch(Number(event.currentTarget.value))} />
       </label>
+      <label className="block text-sm">Yakınlık: %{Math.round(zoom * 100)}
+        <input type="range" min={0.5} max={2.5} step={0.05} value={zoom} className="ml-2"
+          onChange={event => setZoom(Number(event.currentTarget.value))} />
+      </label>
+      <button type="button" className="astral-pill" onClick={() => { setYaw(30); setPitch(20); setZoom(1); }}>
+        Görünümü sıfırla
+      </button>
       <p className="text-xs text-slate-400">
         {part.points.length / 3} / {part.totalTriangles} üçgen çiziliyor. Karmaşık parçalar örneklenir.
       </p>

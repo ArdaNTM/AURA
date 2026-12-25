@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:35:02.678690+00:00",
-  "git_commit": "5cfd52b3bc9e53c3ec3ca143d3319ee55d34f09b",
+  "generated_at": "2026-12-25T06:43:10.471210+00:00",
+  "git_commit": "53616f78ad524b134125f8693ae1e3f9b3d10377",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:035c8f6c380b2d242cb6078285e5445e01f9d0cc9c243bbf5d30d66177d41aa7",
+  "release_digest": "sha256:789bdba5b1ca6e3ed34d1404cc001522f57b8535eaf8000d7b6b7f6b8ba44c04",
   "file_count": 654,
   "files": [
     {
@@ -290,7 +290,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalGlbPreview.tsx",
-      "sha256": "5591e5d7239ea45288cdb9234eb7603cba1858acf2e5ae8ddf33bf93ad6decd3"
+      "sha256": "048d9fb81777c1fd24710f6744e57fb761531a8dd792eba6931a0fa829817083"
     },
     {
       "path": "aura-ui/src/components/LocalMailReview.tsx",
@@ -474,7 +474,7 @@
     },
     {
       "path": "aura-ui/src/HudOverlay.tsx",
-      "sha256": "05996d07d2d02b9af7b542d4e85058d95198f8e7c7deeb45eabbf507fd49a1a5"
+      "sha256": "d3bc3c86d73b4a7c2b457a4710afc3872005b9f0db189499aac96f7546456971"
     },
     {
       "path": "aura-ui/src/image/offlinePhoto.ts",
@@ -538,7 +538,7 @@
     },
     {
       "path": "aura-ui/src/spatial/localGlbPreview.ts",
-      "sha256": "672284e6f2989a3d8a865bafceb95f8af9b23efee2dbf7cfd24aec3677b2323a"
+      "sha256": "de23b41fe5a9999a2aebf3c0dd30c9610372e73cff40a907ba6c55efd43d833f"
     },
     {
       "path": "aura-ui/src/spatial/localHandInference.ts",
@@ -646,7 +646,7 @@
     },
     {
       "path": "aura-ui/tests/aura-hud-shell.test.mjs",
-      "sha256": "d94c8f20bfc1bc013baf088128e713cb2aac3851057431e69824ebfb7589bcd7"
+      "sha256": "b0af6b180d28a123c77a951b88b5545fab2097bba3eba2fcce0a8f00ccf3122a"
     },
     {
       "path": "aura-ui/tests/aura-proxy.test.mjs",

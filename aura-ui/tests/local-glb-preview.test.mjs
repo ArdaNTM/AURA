@@ -94,3 +94,13 @@ test("rejects cyclic graphs, repeated parents, invalid transforms and unknown no
   }
   assert.equal(readLocalGlbModel(fixture()).assembly, null);
 });
+
+test("zoom changes the projection of actual model geometry without changing the model", () => {
+  const part = readLocalGlb(fixture())[0];
+  const farther = projectLocalPart(part, 30, 20, 0.5);
+  const nearer = projectLocalPart(part, 30, 20, 2.5);
+  assert.notEqual(farther, nearer);
+  assert.deepEqual(part.points[1], [1, 0, 0]);
+  assert.throws(() => projectLocalPart(part, 30, 20, Infinity));
+  assert.throws(() => projectLocalPart(part, 30, 20, 10));
+});

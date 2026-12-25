@@ -228,7 +228,10 @@ function assemble(root: RecordValue, meshes: LocalGlbPart[][]): LocalGlbPart | n
   return { label: "Birleşik sahne", totalTriangles, points };
 }
 
-export function projectLocalPart(part: LocalGlbPart, yawDegrees: number, pitchDegrees: number): string {
+export function projectLocalPart(part: LocalGlbPart, yawDegrees: number, pitchDegrees: number, zoom = 1): string {
+  if (![yawDegrees, pitchDegrees, zoom].every(Number.isFinite) || zoom < 0.5 || zoom > 2.5) {
+    throw new Error("GLB görünümü izinli açı veya yakınlık sınırının dışında.");
+  }
   const yaw = Math.PI / 180 * yawDegrees;
   const pitch = Math.PI / 180 * pitchDegrees;
   const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
@@ -238,7 +241,7 @@ export function projectLocalPart(part: LocalGlbPart, yawDegrees: number, pitchDe
     max[i] = Math.max(max[i], point[i]);
   }
   const center = min.map((v, i) => (v + max[i]) * 0.5);
-  const scale = 110 / (Math.hypot(...max.map((v, i) => v - min[i])) || 1);
+  const scale = 110 * zoom / (Math.hypot(...max.map((v, i) => v - min[i])) || 1);
   const coords = part.points.map(point => {
     const [x, y, z] = point.map((v, i) => (v - center[i]) * scale);
     const rest = -x * sy + z * cy;
