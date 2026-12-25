@@ -74,9 +74,17 @@ export function reviseMeetingDraft(revision: string, field: MeetingRevisionField
   );
 }
 
+export interface UnsentCorrespondence {
+  channel: "email" | "message";
+  subject: string | null;
+  body: string;
+  sent: false;
+}
+
 export interface GeneratedPlan {
   resource_scope: string;
   steps: TaskStep[];
+  correspondence?: { reply: string; draft: UnsentCorrespondence | null };
   review?: {
     goals: DirectiveGoal[];
     authorization_granted: false;

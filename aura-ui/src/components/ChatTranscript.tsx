@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { DirectiveGoal, EditableMeetingDraft, MeetingGoal } from "../api/client";
+import type { DirectiveGoal, EditableMeetingDraft, MeetingGoal, UnsentCorrespondence } from "../api/client";
 import MeetingDraftEditor from "./MeetingDraftEditor";
 import ChatGoalCards, { ChatCalculationPanel } from "./ChatGoalCards";
 
@@ -11,6 +11,7 @@ export type ChatTurn = {
   approvalId?: string | null;
   reviewAvailable?: boolean;
   meetingDraft?: string;
+  correspondence?: UnsentCorrespondence;
   meetingMinutes?: string;
   activeGoalId?: string;
   editableMeeting?: EditableMeetingDraft;
@@ -59,6 +60,21 @@ export default function ChatTranscript({ turns, focusComposer }: { turns: ChatTu
                   ))}
                 </ol>
               </details>
+            )}
+            {turn.correspondence && (
+              <fieldset className="mt-3 space-y-3 rounded border border-cyan-900 p-3 text-xs">
+                <legend>{turn.correspondence.channel === "email" ? "Gönderilmemiş e-posta" : "Gönderilmemiş mesaj"}</legend>
+                {turn.correspondence.subject !== null && <label className="block">
+                  Konu
+                  <input defaultValue={turn.correspondence.subject} maxLength={160}
+                    className="mt-1 block w-full rounded border border-cyan-900 bg-slate-950 p-2" />
+                </label>}
+                <label className="block">
+                  Taslak metni
+                  <textarea rows={6} defaultValue={turn.correspondence.body} maxLength={2000}
+                    className="mt-1 block w-full resize-y rounded border border-cyan-900 bg-slate-950 p-2" />
+                </label>
+              </fieldset>
             )}
             {turn.editableMeeting && <MeetingDraftEditor initial={turn.editableMeeting} />}
             {!turn.editableMeeting && turn.meetingDraft !== undefined && (

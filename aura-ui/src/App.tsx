@@ -463,6 +463,23 @@ export default function App() {
         setTaskState(meeting.continuation ? "TARİH BEKLENİYOR" : "HAZIR");
         return;
       }
+      if (generated.correspondence) {
+        const { reply, draft } = generated.correspondence;
+        setPlan([]);
+        setTaskId(null);
+        setResearchOutput(null);
+        setChatHistory(current => [...current, {
+          id: makeId(),
+          role: "assistant" as const,
+          content: reply,
+          source: "AURA Core · gönderilmemiş taslak",
+          correspondence: draft ?? undefined,
+        }].slice(-40));
+        setSessionState("idle");
+        setSystemState("idle");
+        setTaskState(draft ? "TASLAK HAZIR" : "İZİN YOK");
+        return;
+      }
       if (generated.review) {
         const review = generated.review;
         const originalDirective = activeReview?.directive ?? text;

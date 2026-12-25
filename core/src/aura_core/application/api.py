@@ -72,6 +72,7 @@ from aura_core.application.predictive_prefetch import PredictivePrefetchPlanner
 from aura_core.application.predictive_simulation import PredictiveSimulator
 from aura_core.application.system_telemetry import SystemTelemetry
 from aura_core.application.meeting_chat import MeetingChat, MeetingRevisionRequest, MeetingTurn
+from aura_core.application.communication_draft import CommunicationTurn, prepare_communication
 from aura_core.application.directive_review import DirectiveReview
 from aura_core.application.directive_clarification import DirectiveClarification
 from aura_core.mcp.mcp_provider import MCPProvider
@@ -317,6 +318,7 @@ class DirectivePlanResponse(BaseModel):
     steps: list[TaskStepPayload]
     meeting: MeetingTurn | None = Field(default=None, exclude_if=lambda value: value is None)
     review: DirectiveReview | None = Field(default=None, exclude_if=lambda value: value is None)
+    correspondence: CommunicationTurn | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class AssistantHistoryMessage(BaseModel):
@@ -2418,6 +2420,12 @@ def create_api(
         )
         if meeting is not None:
             return DirectivePlanResponse(resource_scope="local-meeting-chat", steps=[], meeting=meeting)
+
+        correspondence = prepare_communication(
+            request.directive, principal_id, getattr(app.state, "permission_engine", None),
+        )
+        if correspondence is not None:
+            return DirectivePlanResponse(resource_scope="local-chat-draft", steps=[], correspondence=correspondence)
 
         review = app.state.directive_planner.review(request.directive)
         if review is not None:

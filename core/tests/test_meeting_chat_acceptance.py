@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from aura_core.application.api import create_api
+from aura_core.application.communication_draft import install_communication_draft_policy
 from aura_core.application.meeting_chat import install_meeting_draft_policy
 from aura_core.config.runtime import RuntimeConfig
 from aura_core.config.kernel import KernelConfig
@@ -26,6 +27,7 @@ def client(monkeypatch):
     kernel = AuraKernel(KernelConfig.from_environment())
     kernel.bootstrap()
     install_meeting_draft_policy(kernel, "local_owner")
+    install_communication_draft_policy(kernel, "local_owner")
     app = create_api(config=RuntimeConfig(runtime="mock", model="unused"))
     app.state.permission_engine = kernel.permission_engine
     app.state.http_bearer_token = "t" * 40
@@ -326,3 +328,27 @@ def test_meeting_revisions_change_only_requested_dependencies(client, monkeypatc
     assert calls == ["+", "+"]
     app.state.permission_engine.revoke_policy("local-chat-meeting-draft")
     assert revise(amounts_fix["editable"]["revision"], "date", "29.12.2026")["editable"] is None
+
+
+def test_correspondence_drafts_are_editable_data_not_delivery(client):
+    api, app = client
+    email = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "“Proje takvimi” hakkında e-posta taslağı yaz",
+    }).json()
+    assert email["steps"] == []
+    draft = email["correspondence"]["draft"]
+    assert draft["subject"] == "Proje takvimi" and "Proje takvimi" in draft["body"]
+    assert draft["channel"] == "email" and draft["sent"] is False
+    message = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "Mesaj taslağı yaz: Yarın için notları hazırladım. Bu metin gönderilmesin.",
+    }).json()
+    assert message["steps"] == []
+    assert message["correspondence"]["draft"] == {
+        "channel": "message", "subject": None,
+        "body": "Yarın için notları hazırladım. Bu metin gönderilmesin.", "sent": False,
+    }
+    app.state.permission_engine.revoke_policy("local-chat-communication-draft")
+    denied = api.post("/api/tasks/plan", headers=_HEADERS, json={
+        "directive": "Mesaj taslağı yaz: Merhaba.",
+    }).json()
+    assert denied["steps"] == [] and denied["correspondence"]["draft"] is None
