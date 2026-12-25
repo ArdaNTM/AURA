@@ -155,7 +155,7 @@ Bu aşamanın amacı AURA'nın birbirinden bağımsız veya birbirine bağlı is
 
 - [x] **AURA-002 — İstek kapsamını koru.** Olumsuz talimatlar, koşullar, öncelik sırası ve geri çekilmiş istekler ayrı tutulmalıdır. Modelin önerisi kullanıcı onayı veya yürütme yetkisi vermemelidir.
 
-- [ ] **AURA-003 — Belirsiz alanları tamamla.** Tarih, saat, konum, miktar ve alıcı gibi alanların eksikliğini mevcut görev yapısıyla ilişkilendir. Kaynak güvenilir biçimde belirlenemediğinde yalnız ilgili alan için kısa bir soru veya seçim sun.
+- [x] **AURA-003 — Belirsiz alanları tamamla.** Tarih, saat, konum, miktar ve alıcı gibi alanların eksikliğini mevcut görev yapısıyla ilişkilendir. Kaynak güvenilir biçimde belirlenemediğinde yalnız ilgili alan için kısa bir soru veya seçim sun.
 
 ### 1.2 Core hesaplama ve taslak entegrasyonu
 
