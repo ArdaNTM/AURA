@@ -269,7 +269,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 ### 3.2 Native iPad uygulaması
 
-- [ ] **AURA-029 — Güncel iPad sürümünü birleştir.** 0.3.4 adayındaki oturum, mikrofon, mesaj kurtarma ve bağlantı iyileştirmelerini koruyarak tek temiz Swift Playground paketi hazırla.
+- [x] **AURA-029 — Güncel iPad sürümünü birleştir.** 0.3.4 adayındaki oturum, mikrofon, mesaj kurtarma ve bağlantı iyileştirmelerini koruyarak tek temiz Swift Playground paketi hazırla.
 
 - [ ] **AURA-030 — Windows ile ortak kullanım deneyimi.** Hesap, kaynak, taslak, görev durumu ve sohbet bileşenlerinin iPad'e uygun görünümlerini geliştir. Yalnız gerçekten desteklenen API işlevleri gösterilmelidir.
 
