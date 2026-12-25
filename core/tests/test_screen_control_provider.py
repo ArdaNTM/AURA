@@ -90,6 +90,11 @@ def test_approved_click_type_and_key_reach_only_injected_driver():
     {"action": "type", "text": ""},
     {"action": "type", "text": "x" * 1001},
     {"action": "key", "key": ""},
+    {"action": "key", "key": "ctrl+l"},
+    {"action": "type", "text": "a\u202eb"},
+    {"action": "click", "x": 1, "y": 2, "text": "not part of click"},
+    {"action": "type", "text": "ok", "key": "enter"},
+    {"action": "observe", "x": 0},
     {"action": "launch", "target": "cmd.exe"},
 ])
 def test_invalid_or_unbounded_actions_never_reach_driver(args):

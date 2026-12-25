@@ -53,15 +53,21 @@ class WindowsDesktopInputDriver:
         self._user32 = user32 if user32 is not None else ctypes.windll.user32
         self._lock = RLock()
 
-    def _send(self, event):
-        if self._user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(_Input)) != 1:
-            raise OSError("Windows SendInput could not dispatch the action")
+    def _send(self, events):
+        count = len(events)
+        packet = (_Input * count)(*events)
+        if self._user32.SendInput(count, packet, ctypes.sizeof(_Input)) != count:
+            # Partial Windows delivery is unknown, not a successful receipt.
+            # Do not retry; that could duplicate a delivered prefix.
+            raise OSError("Windows SendInput did not confirm the entire action")
 
-    def _mouse(self, flags):
-        self._send(_Input(0, _InputData(mi=_MouseInput(0, 0, 0, flags, 0, 0))))
+    @staticmethod
+    def _mouse(flags):
+        return _Input(0, _InputData(mi=_MouseInput(0, 0, 0, flags, 0, 0)))
 
-    def _key(self, virtual, scan, flags):
-        self._send(_Input(1, _InputData(ki=_KeyboardInput(virtual, scan, flags, 0, 0))))
+    @staticmethod
+    def _key(virtual, scan, flags):
+        return _Input(1, _InputData(ki=_KeyboardInput(virtual, scan, flags, 0, 0)))
 
     def _click(self, x, y):
         with self._lock:
@@ -70,8 +76,7 @@ class WindowsDesktopInputDriver:
                 raise ValueError("Click coordinates outside the primary screen")
             if self._user32.SetCursorPos(x, y) == 0:
                 raise OSError("Windows could not position the cursor")
-            self._mouse(0x0002)
-            self._mouse(0x0004)
+            self._send((self._mouse(0x0002), self._mouse(0x0004)))
 
     async def click(self, x, y):
         if type(x) is not int or type(y) is not int:
@@ -82,21 +87,21 @@ class WindowsDesktopInputDriver:
         with self._lock:
             # SendInput KEYEVENTF_UNICODE works with UTF-16 code units.
             encoded = value.encode("utf-16-le")
+            events = []
             for i in range(0, len(encoded), 2):
                 unit = encoded[i] | (encoded[i + 1] << 8)
-                self._key(0, unit, 0x0004)
-                self._key(0, unit, 0x0004 | 0x0002)
+                events.extend((self._key(0, unit, 0x0004), self._key(0, unit, 0x0004 | 0x0002)))
+            self._send(events)
 
     async def type_text(self, value):
         if (not isinstance(value, str) or not 1 <= len(value) <= 1000
-                or any(c in value for c in "\x00\r\n\t")):
+                or any(not char.isprintable() for char in value)):
             raise ValueError("Invalid text for keyboard input")
         await asyncio.to_thread(self._type_text, value)
 
     def _press_key(self, code):
         with self._lock:
-            self._key(code, 0, 0)
-            self._key(code, 0, 0x0002)
+            self._send((self._key(code, 0, 0), self._key(code, 0, 0x0002)))
 
     async def press_key(self, key):
         code = self._KEYS.get(key) if isinstance(key, str) else None

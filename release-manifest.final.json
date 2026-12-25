@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T06:23:39.364984+00:00",
-  "git_commit": "09cb595860efddd84f46b92a486eb81e1c4fd1aa",
+  "generated_at": "2026-12-25T06:25:01.552825+00:00",
+  "git_commit": "d282d9586f0e4c6a40be3892516a1e91927fc09d",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:9e4a40cf80f72316998d345517966f6670697c185692720f57918a87adbac24e",
+  "release_digest": "sha256:aec064ad3658c24293a9aae8f4cc00c1af8c2b420ad114be29394f91c1dff909",
   "file_count": 652,
   "files": [
     {
@@ -1358,7 +1358,7 @@
     },
     {
       "path": "core/src/aura_core/application/windows_screen_driver.py",
-      "sha256": "b00c79d965e229e4676954c6ad54678f371002b9988bb437334574b05302e13f"
+      "sha256": "b19e679c2ef14807f89885438a24fb015375c413ce3fca19dd6ae76e60d6ec0f"
     },
     {
       "path": "core/src/aura_core/application/workspace_architecture.py",
@@ -1866,7 +1866,7 @@
     },
     {
       "path": "core/src/aura_core/mcp/screen_control_provider.py",
-      "sha256": "1e85bdad94da9acd93c58e3d5043f8c0a05bd678e1c824be9c74614293c6b9a3"
+      "sha256": "3fb1ab5ee6c9c4b6100d32c256258e7d5b7bb5a6663f3375cb752b7f28b8db9d"
     },
     {
       "path": "core/src/aura_core/mcp/screen_read_provider.py",
