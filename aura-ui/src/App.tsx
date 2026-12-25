@@ -208,6 +208,26 @@ function ContinuousEvolutionQuickControl() {
 }
 
 export default function App() {
+  const [theme, setTheme] = useState<"system" | "light" | "dark">(() => {
+    try {
+      const value = window.localStorage.getItem("aura-desktop-theme");
+      return value === "light" || value === "dark" ? value : "system";
+    } catch { return "system"; }
+  });
+  const [systemLight, setSystemLight] = useState(() =>
+    typeof window !== "undefined" && window.matchMedia("(prefers-color-scheme: light)").matches);
+  useEffect(() => {
+    const scheme = window.matchMedia("(prefers-color-scheme: light)");
+    const change = () => setSystemLight(scheme.matches);
+    change();
+    scheme.addEventListener("change", change);
+    return () => scheme.removeEventListener("change", change);
+  }, []);
+  useEffect(() => {
+    try { window.localStorage.setItem("aura-desktop-theme", theme); } catch { /* presentation stays available */ }
+  }, [theme]);
+  const activeTheme = theme === "system" ? (systemLight ? "light" : "dark") : theme;
+
   const localReminder = useSessionReminder();
   const diskWarning = useDiskWarning();
   const [mainView, setMainView] = useState<"capabilities" | "hud">("hud");
@@ -955,7 +975,7 @@ export default function App() {
     setAssistantRequestId(current => current + 1);
   }
   return <>
-    <div className="astral-dashboard">
+    <div className="astral-dashboard" data-theme={activeTheme}>
       <AstralAtmosphere />
       <header className="astral-top">
         <div className="astral-brand" data-online={isHealthyStatus(coreStatus)}><i /><b>AURA <span style={{color:"#00e7f1"}}>//</span> CORE</b><small>Core: {durumMetni(coreStatus)} · Gateway: {durumMetni(gatewayStatus)}</small></div>
@@ -965,11 +985,33 @@ export default function App() {
             if (speechEnabled) { window.dispatchEvent(new Event("aura:voice-mute")); void fullDuplex.interrupt(false); }
             setSpeechEnabled(value => !value);
           }}>{speechEnabled ? "Ses aktif" : "Ses kapalı"}</button>
-          <button type="button" className="astral-pill" onClick={() => setMainView(mainView === "hud" ? "capabilities" : "hud")}>{mainView === "hud" ? "Yetenek merkezi" : "HUD"}</button>
-          <button type="button" className="astral-pill" onClick={() => showDrawer("image")}>Görüntü stüdyosu</button>
-          <button type="button" className="astral-pill" onClick={() => showDrawer("documents")}>Belgeler</button>
-          <a className="astral-pill" href="./recovery.html">Arayüz kurtarma</a>
-          <button type="button" className="astral-pill" onClick={() => showDrawer()}>Sistem Çekirdeği &amp; Evrim{approvals.length ? " · " + approvals.length : ""}</button>
+          <label className="astral-theme-control">
+            <span>Tema</span>
+            <select className="astral-pill" value={theme} onChange={event => {
+              const value = event.currentTarget.value;
+              if (value === "system" || value === "light" || value === "dark") setTheme(value);
+            }}>
+              <option value="system">Sistem</option>
+              <option value="light">Açık</option>
+              <option value="dark">Koyu</option>
+            </select>
+          </label>
+          <details className="astral-tool-menu">
+            <summary className="astral-pill">Araçlar{approvals.length ? " · " + approvals.length : ""}</summary>
+            <nav aria-label="AURA araçları">
+              <button type="button" className="astral-pill" onClick={event => {
+                const details = event.currentTarget.closest("details");
+                details?.removeAttribute("open");
+                details?.querySelector("summary")?.focus();
+                setMainView(mainView === "hud" ? "capabilities" : "hud");
+              }}>{mainView === "hud" ? "Yetenek merkezi" : "Sohbete dön"}</button>
+              <button type="button" className="astral-pill" onClick={() => showDrawer("image")}>Görüntü stüdyosu</button>
+              <button type="button" className="astral-pill" onClick={() => showDrawer("documents")}>Belgeler</button>
+              <button type="button" className="astral-pill" onClick={() => showDrawer("voice")}>Ses ayarları</button>
+              <button type="button" className="astral-pill" onClick={() => showDrawer()}>Sistem çekirdeği ve evrim</button>
+              <a className="astral-pill" href="./recovery.html">Arayüz kurtarma</a>
+            </nav>
+          </details>
         </div>
       </header>
       {mainView === "capabilities" ? <CapabilityAndToolCenter onInsertDirective={value => { setCommand(value); setMainView("hud"); }} /> :
@@ -983,7 +1025,7 @@ export default function App() {
           </div>}
         </main>}
       <footer className="astral-bottom">
-        <div className="astral-subtitle" role="status"><small>AURA // HOLOGRAFİK İLETİŞİM</small>{latestReply?.content || (blocked ? sessionStateLabel(visibleSessionState) : "Komutunuzu bekliyorum. Araştırma, 3B projeksiyon veya sistem incelemesi isteyebilirsiniz.")}</div>
+        <div className="astral-subtitle"><small>AURA · SOHBET</small>{blocked ? sessionStateLabel(visibleSessionState) : "Yazabilir veya mikrofonla konuşabilirsin."}</div>
         {error && <div role="alert" className="astral-degraded">{error}</div>}
         {latestReply?.content && <div className="astral-chips">
           <label className="flex items-center gap-2 text-xs">
@@ -1029,7 +1071,9 @@ export default function App() {
           <button type="button" className="astral-pill" aria-pressed={continuousVoice.active} disabled={blocked || fullDuplex.active || micCapturing || replay.active} onClick={() => continuousVoice.active ? continuousVoice.stop() : void continuousVoice.start()}>{continuousVoice.active ? "Dinlemeyi kapat" : "Sürekli dinle"}</button>
           <button type="submit" className="astral-pill astral-send" disabled={blocked || !command.trim()}>İlet</button>
         </form>
-        <button type="button" className="astral-pill" onClick={() => showDrawer("voice")}>Belge incele</button>
+        <div className="astral-conversation">
+          <ChatTranscript turns={chatHistory} focusComposer={() => commandInputRef.current?.focus()} />
+        </div>
         {voice.state !== "idle" && voice.state !== "unavailable" && <div role={voice.state === "error" ? "alert" : "status"} className="astral-status">{voice.message}</div>}
         <div className="astral-status">{sessionStateLabel(visibleSessionState)} · {eventsConnected ? "GÜVENLİ OLAY BAĞLANTISI" : taskState}{continuousVoice.active ? " · " + continuousVoice.message : ""}</div>
       </footer>
@@ -1065,7 +1109,7 @@ export default function App() {
           <button type="button" className="astral-pill" aria-pressed={announcements.enabled}
             disabled={!speechEnabled} onClick={announcements.toggle}>{announcements.enabled ? "Bildirimleri sustur" : "Sesli bildirimleri aç"}</button>
           {announcements.feedback && <p role="status">{announcements.feedback}</p>}
-        </section><ChatDocumentPicker onResult={showDocumentFindings} /><ChatTranscript turns={chatHistory} focusComposer={() => commandInputRef.current?.focus()} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
+        </section><ChatDocumentPicker onResult={result => { showDocumentFindings(result); closeDrawer(); }} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
         evolution: <><OwnerPreferencePanel /><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
         image: <><LocalWindowPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
         documents: <LocalDocumentPreview />,
