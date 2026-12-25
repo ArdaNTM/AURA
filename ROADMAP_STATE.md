@@ -275,7 +275,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 - [x] **AURA-031 — iPad düzeni ve etkileşim.** Yatay, dikey ve bölünmüş ekranlarda düzgün yerleşim, erişilebilirlik, klavye odak yönetimi ve sohbet alanı sağlanmalıdır.
 
-- [ ] **AURA-032 — Güvenli oturum sürekliliği.** Ağ kesintisinde taslak korunmalı. İptal edilen veya eski oturuma ait yanıtlar yeni sohbete karışmamalıdır.
+- [x] **AURA-032 — Güvenli oturum sürekliliği.** Ağ kesintisinde taslak korunmalı. İptal edilen veya eski oturuma ait yanıtlar yeni sohbete karışmamalıdır.
 
 ### 3.3 Native iPhone uygulaması
 
