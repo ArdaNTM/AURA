@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { getVoiceReadiness, respondAsAssistant } from "../api/client";
 import { normalizeSpeechText } from "../AuraJarvisBridge";
 import { OrderedAudioPlayback } from "./orderedAudioPlayback";
+import { VoicePlaybackGate } from "./voicePlaybackGate";
 import { parseOperationalNotice, type OperationalNotice } from "./eventAnnouncements";
 
 type UIEvent = {
@@ -91,6 +92,8 @@ export function useFullDuplexAura(
   const processingRef = useRef(false);
   const speakingRef = useRef(false);
   const playerRef = useRef<HTMLAudioElement | null>(null);
+  const eventGate = useRef(new VoicePlaybackGate());
+  const playbackEpoch = useRef(0);
   const orderedPlaybackRef = useRef<OrderedAudioPlayback | null>(null);
   const onTranscriptRef = useRef(onTranscript);
   const onSpeechStateRef = useRef(onSpeechState);
@@ -99,6 +102,8 @@ export function useFullDuplexAura(
   onSpeechStateRef.current = onSpeechState;
 
   const stopPlayer = useCallback(() => {
+    playbackEpoch.current += 1;
+    eventGate.current.clear();
     orderedPlaybackRef.current?.cancel();
     const player = playerRef.current;
     if (player) {
@@ -115,13 +120,22 @@ export function useFullDuplexAura(
   const speak = useCallback(async (text: string): Promise<boolean> => {
     const id = sessionIdRef.current;
     if (!id || !text.trim()) return false;
-    await postJson("/api/speech/sessions/speak", {
-      session_id: id,
-      text: text.trim().slice(0, 8000),
-      confirmed: true,
-    });
-    // Playback itself begins when the allow-listed SpeechAudioReady event arrives.
-    return true;
+    const playbackId = crypto.randomUUID();
+    const epoch = playbackEpoch.current;
+    eventGate.current.allow(id, playbackId);
+    try {
+      await postJson("/api/speech/sessions/speak", {
+        session_id: id,
+        playback_id: playbackId,
+        text: text.trim().slice(0, 8000),
+        confirmed: true,
+      });
+      // Only a matching SpeechAudioReady event can start playback.
+      return epoch === playbackEpoch.current && id === sessionIdRef.current;
+    } catch (error) {
+      eventGate.current.reject(playbackId);
+      throw error;
+    }
   }, []);
 
   const interrupt = useCallback(async (cancelInference = true) => {
@@ -163,7 +177,9 @@ export function useFullDuplexAura(
       const data = event.data ?? {};
       if (event.event === "SpeechAudioReady") {
         const encoded = data.audio_base64;
-        if (typeof encoded !== "string") return;
+        if (typeof encoded !== "string" ||
+            !eventGate.current.take(sessionIdRef.current, data.session_id, data.playback_id)) return;
+        const epoch = playbackEpoch.current;
         const mimeType = typeof data.mime_type === "string" ? data.mime_type : "audio/wav";
         const playback = orderedPlaybackRef.current ?? new OrderedAudioPlayback();
         orderedPlaybackRef.current = playback;
@@ -175,15 +191,17 @@ export function useFullDuplexAura(
           const id = sessionIdRef.current;
           if (id) void postJson("/api/speech/sessions/latency", { session_id: id, confirmed: true, stage: "browser_first_audio", milliseconds: performance.now() - receivedAt }).catch(() => undefined);
         }).then(() => {
+          if (epoch !== playbackEpoch.current) return;
           speakingRef.current = false;
           setSpeaking(false);
           onSpeechStateRef.current?.("listening");
         }).catch((error: unknown) => {
+          if (epoch !== playbackEpoch.current) return;
           setMessage(error instanceof Error ? `SES OYNATMA İZNİ: ${error.message}` : "SES OYNATMA ENGELLENDİ");
           onSpeechStateRef.current?.("error");
         });
       } else if (event.event === "SpeechAudioStop") {
-        stopPlayer();
+        if (sessionIdRef.current && data.session_id === sessionIdRef.current) stopPlayer();
       } else if (event.event === "AURAOperationalWarning") {
         const warning = parseOperationalNotice(data.code, event.timestamp);
         if (warning) setOperationalNotice(warning);

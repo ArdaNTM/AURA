@@ -8,6 +8,7 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from uuid import UUID
 
 from aura_core.security.http_auth import authenticated_principal
 from aura_core.tts.offline_voice import OfflineVoiceConfig
@@ -47,6 +48,7 @@ class PCMChunkRequest(SessionRequest):
 
 class SpeakRequest(SessionRequest):
     text: str = Field(min_length=1, max_length=8000)
+    playback_id: UUID | None = None
 
 
 class LatencySampleRequest(SessionRequest):
@@ -123,7 +125,10 @@ async def speak(
     if getattr(request.app.state, "tts_startup_available", None) is False:
         raise HTTPException(status_code=503, detail="Local TTS provider is unavailable")
     try:
-        await manager.speak(body.text)
+        if body.playback_id is None:
+            await manager.speak(body.text)
+        else:
+            await manager.speak(body.text, playback_id=str(body.playback_id))
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail="TTS execution was not authorized") from exc
     except TimeoutError as exc:

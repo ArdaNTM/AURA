@@ -299,6 +299,9 @@ class EventBusAudioPlayer:
         self._events = event_bus
 
     async def play(self, audio: Any, *, session_id: str) -> None:
+        await self.play_tagged(audio, session_id=session_id, playback_id=None)
+
+    async def play_tagged(self, audio: Any, *, session_id: str, playback_id: str | None) -> None:
         payload = getattr(audio, "structured_content", None)
         if payload is None:
             payload = getattr(audio, "structuredContent", None)
@@ -315,7 +318,7 @@ class EventBusAudioPlayer:
             event_type="SpeechAudioReady", source_component="aura.audio_player",
             correlation_id=session_id,
             payload={"session_id": session_id, "mime_type": payload.get("mime_type", "audio/wav"),
-                     "audio_base64": encoded},
+                     "audio_base64": encoded, "playback_id": playback_id},
         ))
 
     async def stop(self, *, session_id: str) -> None:
@@ -494,7 +497,7 @@ class FullDuplexSessionManager:
                 "transcript": transcript if end else "",
                 "listening": bool(result.get("listening")), "complete": end}
 
-    async def speak(self, text: str) -> None:
+    async def speak(self, text: str, *, playback_id: str | None = None) -> None:
         session_id = self._require_session()
         async with self._lock:
             self._generation += 1
@@ -515,7 +518,10 @@ class FullDuplexSessionManager:
             async with self._lock:
                 if generation != self._generation or self._state != "speaking":
                     return
-            await self._player.play(audio, session_id=session_id)
+            if playback_id is not None and isinstance(self._player, EventBusAudioPlayer):
+                await self._player.play_tagged(audio, session_id=session_id, playback_id=playback_id)
+            else:
+                await self._player.play(audio, session_id=session_id)
 
         async with self._lock:
             # Install the task under the same lock used by interrupt()/close().

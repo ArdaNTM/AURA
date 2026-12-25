@@ -1084,6 +1084,17 @@ export default function App() {
           <button type="button" className="astral-pill" onClick={localReminder.stop}>Kuralı durdur</button>
         </div>}
         {localSceneStatus && <p className="astral-status" role="status">{localSceneStatus}</p>}
+        {(visibleSessionState === "speaking" || replay.active) && <div className="astral-chips">
+          <button type="button" className="astral-pill" onClick={() => {
+            if (fullDuplex.active) void fullDuplex.interrupt();
+            else window.dispatchEvent(new Event("aura:voice-barge-in"));
+          }}>Sesi durdur</button>
+          {!fullDuplex.active && !continuousVoice.active && !micCapturing && voice.available &&
+            <button type="button" className="astral-pill" onClick={() => {
+              window.dispatchEvent(new Event("aura:voice-barge-in"));
+              voice.start();
+            }}>Sesi durdur ve konuş</button>}
+        </div>}
         <form className="astral-command" onSubmit={handleSubmit}>
           <button type="button" className="astral-pill" disabled={!voice.available || blocked || fullDuplex.active || continuousVoice.active || replay.active} onClick={voice.state === "recording" || voice.state === "listening" ? voice.stop : voice.start}>{voice.state === "recording" || voice.state === "listening" ? "Durdur" : "Mikrofon"}</button>
           <input ref={commandInputRef} aria-label="AURA komutu" value={command} onChange={event => setCommand(event.target.value)} placeholder="AURA'ya seslenin veya komut yazın…" disabled={blocked} />

@@ -369,3 +369,35 @@ def test_benchmark_model_lookup_is_offline_and_requires_tokenizer(monkeypatch, t
     (model_dir / "tokenizer.json").write_text("{}")
     checker._load_model("cpu", "int8", local_files_only=True)
     assert called[-1] == ("load", str(model_dir))
+
+
+def test_tagged_audio_preserves_session_and_request_binding():
+    from aura_core.application.full_duplex_session import EventBusAudioPlayer
+
+    async def scenario():
+        events = []
+
+        class Collector:
+            def publish(self, event):
+                events.append(event)
+
+        class StructuredSynthesizer:
+            async def synthesize(self, text, *, session_id):
+                assert session_id == "session-1"
+                return {"audio_base64": "Zml4dHVyZQ==", "mime_type": "audio/wav"}
+
+        manager = FullDuplexSessionManager(
+            recognizer=Recognizer(), synthesizer=StructuredSynthesizer(),
+            player=EventBusAudioPlayer(Collector()),
+        )
+        await manager.start("session-1")
+        await manager.speak("Tam cevap", playback_id="12345678-1234-1234-1234-123456789abc")
+        assert len(events) == 1
+        assert events[0].event_type == "SpeechAudioReady"
+        assert events[0].payload["session_id"] == "session-1"
+        assert events[0].payload["playback_id"] == "12345678-1234-1234-1234-123456789abc"
+        await manager.interrupt()
+        assert events[-1].event_type == "SpeechAudioStop"
+        assert events[-1].payload["session_id"] == "session-1"
+
+    asyncio.run(scenario())
