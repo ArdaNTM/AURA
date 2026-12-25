@@ -421,7 +421,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 - [x] **AURA-070 — Öğrenilebilir iş akışları.** Kullanıcının açıkça belirlediği tekrarlanabilir görevler mevcut beceri ve iş akışı bileşenlerine bağlanmalıdır. AURA kendi yetkilerini veya güvenlik kurallarını değiştirememelidir.
 
-- [ ] **AURA-071 — Kişisel bilgi merkezi.** Görev geçmişi, kullanıcı tarafından izin verilen kişisel bilgiler, araştırmalar ve oluşturulan belgeler mevcut güvenli hafıza üzerinden erişilebilir olmalıdır.
+- [x] **AURA-071 — Kişisel bilgi merkezi.** Görev geçmişi, kullanıcı tarafından izin verilen kişisel bilgiler, araştırmalar ve oluşturulan belgeler mevcut güvenli hafıza üzerinden erişilebilir olmalıdır.
 
 ### 6.2 Nihai güvenlik ve sürüm bütünlüğü
 
