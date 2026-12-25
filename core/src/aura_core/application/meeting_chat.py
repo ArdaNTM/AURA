@@ -1,7 +1,7 @@
 """One governed, offline draft workflow for the normal chat's planning route."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 import re
 from threading import RLock
@@ -9,7 +9,7 @@ from time import monotonic
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from aura_core.application.goal_planning import GoalStep, plan_goal_steps
 from aura_core.kernel.capabilities import CapabilityCategory, CapabilityDefinition, ProviderType
@@ -44,12 +44,27 @@ class MeetingGoal(BaseModel):
     status: Literal["complete", "waiting", "blocked"]
 
 
+class MeetingRevisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: str = Field(pattern=r"^[a-f0-9]{32}$")
+    field: Literal["date", "body", "amounts"]
+    value: str = Field(min_length=1, max_length=2000)
+
+
+class MeetingDraftState(BaseModel):
+    revision: str
+    date: str
+    minutes: str
+    body: str
+
+
 class MeetingTurn(BaseModel):
     reply: str
     continuation: str | None = None
     draft: str | None = None
     goals: list[MeetingGoal] = Field(default_factory=list)
     sent: Literal[False] = False
+    editable: MeetingDraftState | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,6 +73,31 @@ class _Pending:
     minutes: str
     expires: float
     spans: tuple[tuple[int, int], ...]
+
+
+_DEFAULT_BODY = "Merhaba,\nSizi belirtilen tarihteki toplantıya davet ediyorum.\n"
+_REVISED_AMOUNTS = re.compile(rf"({_AMOUNT})\s*\+\s*({_AMOUNT})")
+
+
+@dataclass(frozen=True, slots=True)
+class _Draft:
+    request: _Pending
+    date: date
+    body: str
+
+
+def _allowed(engine, owner: str, token: str) -> bool:
+    if engine is None:
+        return False
+    decision = engine.authorize(AuthorizationRequest(
+        request_id=f"meeting-draft:{uuid4()}", principal_id=owner, capability_id=_CAP,
+        operation_id=_CAP, resource_scope=_SCOPE, risk_level=RiskLevel.MINIMAL, task_id=token,
+    ))
+    return decision.decision is AuthorizationDecision.ALLOW
+
+
+def _deny() -> MeetingTurn:
+    return MeetingTurn(reply="Davet taslağı için izin yok. Hiçbir şey gönderilmedi.")
 
 
 def install_meeting_draft_policy(kernel, principal_id: str) -> None:
@@ -122,6 +162,7 @@ class MeetingChat:
 
     def __init__(self) -> None:
         self._pending: dict[str, _Pending] = {}
+        self._drafts: dict[str, _Draft] = {}
         self._lock = RLock()
 
     def turn(self, text: str, owner: str, token: str | None, permission_engine) -> MeetingTurn | None:
@@ -164,17 +205,57 @@ class MeetingChat:
                 reply="Toplantı tarihini gün.ay.yıl biçiminde yazar mısın? İptal etmek için “iptal” yaz.",
                 continuation=token, goals=_goals(pending, token),
             )
-        decision = engine.authorize(AuthorizationRequest(
-            request_id=f"meeting-draft:{uuid4()}", principal_id=owner, capability_id=_CAP,
-            operation_id=_CAP, resource_scope=_SCOPE, risk_level=RiskLevel.MINIMAL, task_id=token,
-        )) if engine is not None else None
         del self._pending[token]
-        if decision is None or decision.decision is not AuthorizationDecision.ALLOW:
-            return MeetingTurn(reply="Davet taslağı için izin yok. Hiçbir şey gönderilmedi.")
-        return MeetingTurn(
-            reply="Davet taslağı hazır. Düzenleyebilirsin; hiçbir şey gönderilmedi.",
-            draft=(f"Konu: Toplantı daveti\nTarih: {meeting_date:%d.%m.%Y}\n"
-                   f"Süre: {pending.minutes} dakika\n\nMerhaba,\n"
-                   "Sizi belirtilen tarihteki toplantıya davet ediyorum.\n"),
-            goals=_goals(pending, token, completed=True),
+        if not _allowed(engine, owner, token):
+            return _deny()
+        return self._publish(
+            _Draft(pending, meeting_date, _DEFAULT_BODY),
+            "Davet taslağı hazır. Düzenleyebilirsin; hiçbir şey gönderilmedi.",
         )
+
+    def _publish(self, draft: _Draft, message: str) -> MeetingTurn:
+        now = monotonic()
+        for key, old in list(self._drafts.items()):
+            if old.request.expires <= now:
+                del self._drafts[key]
+        if len(self._drafts) >= _MAX_PENDING:
+            self._drafts.pop(next(iter(self._drafts)))
+        revision = uuid4().hex
+        self._drafts[revision] = draft
+        return MeetingTurn(
+            reply=message,
+            draft=(f"Konu: Toplantı daveti\nTarih: {draft.date:%d.%m.%Y}\n"
+                   f"Süre: {draft.request.minutes} dakika\n\n{draft.body}"),
+            goals=_goals(draft.request, revision, completed=True),
+            editable=MeetingDraftState(
+                revision=revision, date=draft.date.isoformat(),
+                minutes=draft.request.minutes, body=draft.body,
+            ),
+        )
+
+    def revise(self, owner: str, body: MeetingRevisionRequest, engine) -> MeetingTurn:
+        with self._lock:
+            draft = self._drafts.get(body.revision)
+            if draft is None or draft.request.owner != owner or draft.request.expires <= monotonic():
+                return MeetingTurn(reply="Bu taslağın düzenleme oturumu artık geçerli değil.")
+            new_date = _parse_date(body.value.strip()) if body.field == "date" else None
+            if body.field == "date" and new_date is None:
+                return MeetingTurn(reply="Geçerli bir tarih gir: gün.ay.yıl.")
+            amounts = _REVISED_AMOUNTS.fullmatch(body.value.strip()) if body.field == "amounts" else None
+            if body.field == "amounts" and amounts is None:
+                return MeetingTurn(reply="İki süreyi dakika olarak yaz: örneğin 18 + 24.")
+            if body.field == "body" and not body.value.strip():
+                return MeetingTurn(reply="Taslak metni boş olamaz.")
+            if not _allowed(engine, owner, body.revision):
+                del self._drafts[body.revision]
+                return _deny()
+            if new_date is not None:
+                revised = replace(draft, date=new_date)
+            elif amounts is not None:
+                left, right = (decimal_engine.parse_decimal(value) for value in amounts.groups())
+                minutes = decimal_engine.decimal_text(decimal_engine.calculate_decimal(left, "+", right))
+                revised = _Draft(replace(draft.request, minutes=minutes), draft.date, _DEFAULT_BODY)
+            else:
+                revised = replace(draft, body=body.value)
+            del self._drafts[body.revision]
+            return self._publish(revised, "Taslak güncellendi. Hiçbir şey gönderilmedi.")

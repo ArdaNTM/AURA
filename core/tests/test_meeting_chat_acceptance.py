@@ -282,3 +282,47 @@ def test_draft_waits_for_date_without_blocking_its_verified_duration(client):
     assert last["goals"][1]["missing"] == []
     assert last["prompt"] is None
     assert last["authorization_granted"] is False
+
+
+def test_meeting_revisions_change_only_requested_dependencies(client, monkeypatch):
+    api, app = client
+    calls = []
+    actual = decimal_engine.calculate_decimal
+
+    def counted(left, operation, right):
+        calls.append(operation)
+        return actual(left, operation, right)
+
+    monkeypatch.setattr(decimal_engine, "calculate_decimal", counted)
+    first = api.post("/api/tasks/plan", headers=_HEADERS, json={"directive": _MESSAGE}).json()["meeting"]
+    done = api.post("/api/tasks/plan", headers=_HEADERS,
+                    json={"directive": "27.12.2026", "meeting_continuation": first["continuation"]}).json()["meeting"]
+
+    def revise(revision, field, value):
+        result = api.post("/api/assistant/meeting-draft/revise", headers=_HEADERS,
+                          json={"revision": revision, "field": field, "value": value})
+        assert result.status_code == 200, result.text
+        assert result.json()["sent"] is False
+        return result.json()
+
+    token = done["editable"]["revision"]
+    app.state.http_principal_id = "another_owner"
+    assert revise(token, "body", "Yabancı taslak")["editable"] is None
+    app.state.http_principal_id = "local_owner"
+    body_fix = revise(token, "body", "Gündemi birlikte gözden geçirelim.")
+    assert body_fix["editable"]["body"] == "Gündemi birlikte gözden geçirelim."
+    assert body_fix["editable"]["minutes"] == "42"
+    assert body_fix["editable"]["date"] == "2026-12-27"
+    assert revise(token, "date", "28.12.2026")["editable"] is None
+    date_fix = revise(body_fix["editable"]["revision"], "date", "28.12.2026")
+    assert date_fix["editable"]["date"] == "2026-12-28"
+    assert date_fix["editable"]["body"] == body_fix["editable"]["body"]
+    assert date_fix["editable"]["minutes"] == "42"
+    assert calls == ["+"]
+    amounts_fix = revise(date_fix["editable"]["revision"], "amounts", "19 + 26")
+    assert amounts_fix["editable"]["minutes"] == "45"
+    assert amounts_fix["editable"]["date"] == "2026-12-28"
+    assert "Gündemi birlikte" not in amounts_fix["draft"]
+    assert calls == ["+", "+"]
+    app.state.permission_engine.revoke_policy("local-chat-meeting-draft")
+    assert revise(amounts_fix["editable"]["revision"], "date", "29.12.2026")["editable"] is None

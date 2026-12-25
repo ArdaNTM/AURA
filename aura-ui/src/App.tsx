@@ -448,6 +448,7 @@ export default function App() {
           content: meeting.reply,
           source: "AURA Core · yerel toplantı akışı",
           meetingDraft: meeting.draft ?? undefined,
+          editableMeeting: meeting.editable ?? undefined,
           meetingGoals: meeting.goals.map(goal => ({
             ...goal,
             source: Array.from(originalDirective).slice(goal.start, goal.end).join(""),

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import type { DirectiveGoal, GoalField, MeetingGoal } from "../api/client";
+import type { DirectiveGoal, EditableMeetingDraft, GoalField, MeetingGoal } from "../api/client";
+import MeetingDraftEditor from "./MeetingDraftEditor";
 
 export type ChatTurn = {
   id: string;
@@ -9,6 +10,7 @@ export type ChatTurn = {
   approvalId?: string | null;
   reviewAvailable?: boolean;
   meetingDraft?: string;
+  editableMeeting?: EditableMeetingDraft;
   directiveGoals?: (DirectiveGoal & { source: string })[];
   meetingGoals?: (MeetingGoal & { source: string })[];
 };
@@ -102,7 +104,8 @@ export default function ChatTranscript({ turns }: { turns: ChatTurn[] }) {
                 </ol>
               </details>
             )}
-            {turn.meetingDraft !== undefined && (
+            {turn.editableMeeting && <MeetingDraftEditor initial={turn.editableMeeting} />}
+            {!turn.editableMeeting && turn.meetingDraft !== undefined && (
               <label className="mt-3 block text-xs text-slate-300">
                 Gönderilmemiş davet taslağı
                 <textarea rows={7} defaultValue={turn.meetingDraft}

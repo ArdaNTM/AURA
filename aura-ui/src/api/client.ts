@@ -58,6 +58,22 @@ export interface DirectiveGoal {
   values: { field: GoalField; value: string; source: "directive" | "follow_up" }[];
 }
 
+export interface EditableMeetingDraft {
+  revision: string;
+  date: string;
+  minutes: string;
+  body: string;
+}
+
+export type MeetingRevisionField = "date" | "body" | "amounts";
+
+export function reviseMeetingDraft(revision: string, field: MeetingRevisionField, value: string) {
+  return request<{ reply: string; editable: EditableMeetingDraft | null; sent: false }>(
+    "/api/assistant/meeting-draft/revise",
+    { method: "POST", body: JSON.stringify({ revision, field, value }) },
+  );
+}
+
 export interface GeneratedPlan {
   resource_scope: string;
   steps: TaskStep[];
@@ -72,6 +88,7 @@ export interface GeneratedPlan {
     reply: string;
     continuation: string | null;
     draft: string | null;
+    editable: EditableMeetingDraft | null;
     goals: MeetingGoal[];
     sent: false;
   };

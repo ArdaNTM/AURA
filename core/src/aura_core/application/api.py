@@ -71,7 +71,7 @@ from aura_core.application.self_tool_synthesis import CandidateToolValidator, To
 from aura_core.application.predictive_prefetch import PredictivePrefetchPlanner
 from aura_core.application.predictive_simulation import PredictiveSimulator
 from aura_core.application.system_telemetry import SystemTelemetry
-from aura_core.application.meeting_chat import MeetingChat, MeetingTurn
+from aura_core.application.meeting_chat import MeetingChat, MeetingRevisionRequest, MeetingTurn
 from aura_core.application.directive_review import DirectiveReview
 from aura_core.application.directive_clarification import DirectiveClarification
 from aura_core.mcp.mcp_provider import MCPProvider
@@ -2386,6 +2386,15 @@ def create_api(
                 tool_name=definition.tool_name, risk_level=risk,
                 arguments=args, depends_on=set(), max_attempts=1,
             ),),
+        )
+
+    @app.post("/api/assistant/meeting-draft/revise", response_model=MeetingTurn)
+    async def revise_meeting_draft(
+        request: MeetingRevisionRequest,
+        principal_id: str = Depends(authenticated_principal),
+    ) -> MeetingTurn:
+        return app.state.meeting_chat.revise(
+            principal_id, request, getattr(app.state, "permission_engine", None),
         )
 
     @app.post(
