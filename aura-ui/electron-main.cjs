@@ -1,6 +1,8 @@
 const {
   app,
   BrowserWindow,
+  desktopCapturer,
+  dialog,
   ipcMain,
   nativeImage,
   Tray,
@@ -12,6 +14,7 @@ const {
 const { spawn } = require("child_process");
 const path = require("path");
 const { randomUUID } = require("crypto");
+const { installDesktopSourcePicker } = require("./desktop-source-picker.cjs");
 
 const ROOT = path.resolve(__dirname, "..");
 const CORE = path.join(ROOT, "core");
@@ -139,6 +142,11 @@ function createWindow() {
       sandbox: true,
     },
   });
+
+  if (process.platform === "win32" && (WINDOWS_CANDIDATE || process.env.AURA_DESKTOP_MODE !== "production")) {
+    const origin = WINDOWS_CANDIDATE ? new URL(candidateUrl).origin : "http://127.0.0.1:5173";
+    installDesktopSourcePicker(mainWindow.webContents.session, { window: mainWindow, capturer: desktopCapturer, dialog, origin });
+  }
 
   if (WINDOWS_CANDIDATE) {
     mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

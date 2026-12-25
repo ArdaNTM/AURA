@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { readSelectedLocalPng } from "../api/client";
 import { allowSceneCameraOcr } from "../spatial/sceneCameraOcr";
 import { encodeWindowOcr } from "../vision/encodeWindowOcr";
-import { captureWindowPreview } from "../vision/localWindowPreview";
+import { captureWindowPreview, type CaptureSurface } from "../vision/localWindowPreview";
 
 export default function LocalWindowPreview() {
+  const panel = useRef<HTMLElement | null>(null);
+  const [surface, setSurface] = useState<CaptureSurface>("window");
   const active = useRef<AbortController | null>(null);
   const reading = useRef<AbortController | null>(null);
   const drawn = useRef<ImageData | null>(null);
@@ -17,8 +19,7 @@ export default function LocalWindowPreview() {
   const [consent, setConsent] = useState(false);
   const [problem, setProblem] = useState("");
   useEffect(() => {
-    const hide = () => {
-      if (document.visibilityState === "visible") return;
+    const reset = () => {
       active.current?.abort();
       reading.current?.abort();
       reading.current = null;
@@ -29,8 +30,13 @@ export default function LocalWindowPreview() {
       setProblem("");
       setConsent(false);
     };
+    const hide = () => { if (document.visibilityState !== "visible") reset(); };
+    const host = panel.current?.closest(".astral-drawer-section");
+    const observer = new MutationObserver(() => { if (host?.hasAttribute("hidden")) reset(); });
+    if (host) observer.observe(host, { attributes: true, attributeFilter: ["hidden"] });
     document.addEventListener("visibilitychange", hide);
     return () => {
+      observer.disconnect();
       document.removeEventListener("visibilitychange", hide);
       active.current?.abort();
       active.current = null;
@@ -55,6 +61,7 @@ export default function LocalWindowPreview() {
 
   async function pickWindow() {
     if (!supported || active.current || !consent) return;
+    if (panel.current?.closest("[hidden]")) return;
     const operation = new AbortController();
     active.current = operation;
     setWorking(true);
@@ -69,9 +76,9 @@ export default function LocalWindowPreview() {
     try {
       // Call the browser picker in the explicit click gesture; no auto capture.
       const result = await captureWindowPreview(
-        options => navigator.mediaDevices.getDisplayMedia(options), operation.signal,
+        options => navigator.mediaDevices.getDisplayMedia(options), operation.signal, undefined, surface,
       );
-      if (!operation.signal.aborted) setFrame(result);
+      if (!operation.signal.aborted && !panel.current?.closest("[hidden]")) setFrame(result);
     } catch (error) {
       if (!operation.signal.aborted) {
         const denied = error instanceof DOMException;
@@ -127,17 +134,25 @@ export default function LocalWindowPreview() {
     setConsent(false);
   }
 
-  return <section aria-label="Yerel pencere önizlemesi" className="space-y-3 rounded border border-cyan-900 p-4">
-    <h3 className="font-semibold text-cyan-100">Pencereden tek kare</h3>
-    <p className="text-sm text-slate-400">Seçtiğin uygulama penceresinden bir kare alır, paylaşımı hemen durdurur. Kamera, ses veya kalıcı kayıt kullanılmaz. Metin okuma ayrı bir tıklama gerektirir.</p>
+  return <section ref={panel} aria-label="Yerel ekran veya pencere önizlemesi" className="space-y-3 rounded border border-cyan-900 p-4">
+    <h3 className="font-semibold text-cyan-100">Ekran veya pencereden tek kare</h3>
+    <p className="text-sm text-slate-400">Seçtiğin ekran veya pencereden bir kare alır, paylaşımı hemen durdurur. Kamera, ses veya kalıcı kayıt kullanılmaz. Metin okuma ayrı bir tıklama gerektirir.</p>
     {!supported && <p role="status">Bu ortam pencere seçimini desteklemiyor. İstersen kendi kaydettiğin görseli Görüntü stüdyosunda yerelde açabilirsin.</p>}
     {supported && <>
+      <label className="block text-sm">Kaynak türü <select value={surface} disabled={working}
+        onChange={event => {
+          cancelOrClear();
+          setSurface(event.currentTarget.value === "monitor" ? "monitor" : "window");
+        }}>
+        <option value="window">Uygulama penceresi</option>
+        <option value="monitor">Tek ekran</option>
+      </select></label>
       <label className="flex items-start gap-2 text-sm text-slate-300">
         <input type="checkbox" checked={consent} disabled={working} onChange={event => setConsent(event.currentTarget.checked)} />
-        Yalnızca benim seçeceğim uygulama penceresinden tek kare alınmasına izin veriyorum.
+        Yalnızca benim seçeceğim {surface === "window" ? "uygulama penceresinden" : "ekrandan"} tek kare alınmasına izin veriyorum.
       </label>
       <button type="button" className="astral-pill" disabled={!consent || working} onClick={() => void pickWindow()}>
-        {working ? "Pencere seçimi bekleniyor…" : "Pencereyi seç ve tek kare al"}
+        {working ? "Kaynak seçimi bekleniyor…" : "Kaynağı seç ve tek kare al"}
       </button>
     </>}
     {(frame || working) && <button type="button" className="astral-pill" onClick={cancelOrClear}>
@@ -145,9 +160,9 @@ export default function LocalWindowPreview() {
     </button>}
     {problem && <p role="alert" className="text-amber-300">{problem}</p>}
     {frame && <>
-      <p role="status" className="text-xs text-slate-400">Tek kare yerelde hazır. Pencere paylaşımı kapatıldı.</p>
+      <p role="status" className="text-xs text-slate-400">Tek kare yerelde hazır. Ekran paylaşımı kapatıldı.</p>
       <canvas ref={canvas} width={frame.width} height={frame.height} role="img"
-        aria-label="Kullanıcının seçtiği pencerenin tek karesi" className="h-auto max-w-full rounded border border-cyan-950" />
+        aria-label="Kullanıcının seçtiği kaynağın tek karesi" className="h-auto max-w-full rounded border border-cyan-950" />
       {canReadLocal && <>
         <label className="block text-xs">Metin okuma dili <select value={language} disabled={readingText}
           onChange={event => {

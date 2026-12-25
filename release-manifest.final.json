@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T05:32:11.967084+00:00",
-  "git_commit": "6e4fec59aefa656c328e050f441dee0134cd0b96",
+  "generated_at": "2026-12-25T05:34:00.241381+00:00",
+  "git_commit": "8a98a50d169df92cd9d3e148096bde4ce90e4490",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:4e822df7026f99b996c69b72ecf51803a024fcb394cf1f368c48b69abb5d2252",
-  "file_count": 645,
+  "release_digest": "sha256:8e48fd866648f6b3bf547638e616bc2f2cfee36b91e6a112300856278382d789",
+  "file_count": 647,
   "files": [
     {
       "path": ".gitattributes",
@@ -49,8 +49,12 @@
       "sha256": "f612af951717ad04be136135d989b1185b5b7377b957d9ca6e97b00d320664e2"
     },
     {
+      "path": "aura-ui/desktop-source-picker.cjs",
+      "sha256": "326f20b95fe0ea10154145d02b15fc4338f2ceba3d1c37072ff01992c7f56f56"
+    },
+    {
       "path": "aura-ui/electron-main.cjs",
-      "sha256": "fd84aab2425f21be210ab52b326549fc9b8f1e6144067ecfbab2280115754d5f"
+      "sha256": "1917a401a42ab8a7ab6c449e1dedb0b52f6af3f1ca8c803c7e2b2b8365e1f59a"
     },
     {
       "path": "aura-ui/electron-preload.cjs",
@@ -82,11 +86,11 @@
     },
     {
       "path": "aura-ui/packaging/installed-candidate.cjs",
-      "sha256": "94fa1efdc2d1684b18e43964e752e903a070e557ea0715ef17059a8750b7238f"
+      "sha256": "85703286e0911df3c44c5c9612de27e89a0550b3235b4fbd63b0b38608e0baa0"
     },
     {
       "path": "aura-ui/packaging/prepare-windows-candidate.mjs",
-      "sha256": "695556c49b9044e3255bde90ce0b53e83a02a8887aacff5cd2b420a4519a9eef"
+      "sha256": "36a1a47f0fe44ceb8822fcb808fec542703f057f32b50cbfe0d033bd0484bd76"
     },
     {
       "path": "aura-ui/packaging/test-installed-candidate.ps1",
@@ -318,7 +322,7 @@
     },
     {
       "path": "aura-ui/src/components/LocalWindowPreview.tsx",
-      "sha256": "43c88078562e62e06f4157e2e7415df27cecf0d0118a75bafcc9b0f544e65efc"
+      "sha256": "3283f01609ab07a4dfc4f0c2657d5d229be338a67626fa535539b4b31791d591"
     },
     {
       "path": "aura-ui/src/components/MeetingDraftEditor.tsx",
@@ -558,7 +562,7 @@
     },
     {
       "path": "aura-ui/src/vision/localWindowPreview.ts",
-      "sha256": "7f46d1513cbd2e7152465f5daf119a8e3e471670388a9319c853a2dc3796d512"
+      "sha256": "d2f21cf9144c05f3848f8d0ee249bef26dd5b639a436416140446207518917d8"
     },
     {
       "path": "aura-ui/src/voice/audioSpectrum.ts",
@@ -635,6 +639,10 @@
     {
       "path": "aura-ui/tests/chat-stream.test.mjs",
       "sha256": "9a8286461b1642edcea72988f7658fc93e350fe7f91992f7d6d02a3e434d48cf"
+    },
+    {
+      "path": "aura-ui/tests/desktop-source-picker.test.mjs",
+      "sha256": "6e049dc033a9279eb221e5c02dcdbc286a7b24af3345e2073ecbafe14697ec82"
     },
     {
       "path": "aura-ui/tests/recovery-shell.test.mjs",
@@ -718,7 +726,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "b6741b17a85392e98c1bb9a156774c4cd4253c99155ecac293ae9226d81d4c25"
+      "sha256": "b8e6c29443a11d6caface2682cbc813b9f2e9d25be9592cc8888cf34ec6cbf5f"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",

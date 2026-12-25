@@ -80,3 +80,18 @@ test("preview analysis requires a separate click and drops any cleared result", 
   assert.match(src, /reading.current === job && !job.signal.aborted/);
   assert.match(src, /window.top === window/);
 });
+
+test("monitor capture requires explicit monitor intent and never reads a window", async () => {
+  const monitor = fakeStream("monitor");
+  const frame = { width: 320, height: 200 };
+  assert.equal(await captureWindowPreview(async options => {
+    assert.equal(options.video.displaySurface, "monitor");
+    return monitor.stream;
+  }, new AbortController().signal, async () => { monitor.calls.samples++; return frame; }, "monitor"), frame);
+  assert.deepEqual(monitor.calls, { videoStops: 1, audioStops: 0, samples: 1 });
+  const window = fakeStream("window");
+  await assert.rejects(captureWindowPreview(async () => window.stream, new AbortController().signal,
+    async () => { window.calls.samples++; return frame; }, "monitor"), /doğrulanmış tek bir ekran/);
+  assert.equal(window.calls.samples, 0);
+  assert.equal(window.calls.videoStops, 1);
+});

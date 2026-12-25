@@ -53,20 +53,24 @@ async function sampleFrame(stream: MediaStream, signal: AbortSignal): Promise<Im
   }
 }
 
-/** Only an explicitly verified window yields one picture. Never keep a live stream. */
+export type CaptureSurface = "window" | "monitor";
+
+/** Only the intended and verified display surface yields one picture. */
 export async function captureWindowPreview(
   chooser: (options: DisplayMediaStreamOptions) => Promise<MediaStream>,
   signal: AbortSignal,
   sample = sampleFrame,
+  surface: CaptureSurface = "window",
 ): Promise<ImageData> {
   signal.throwIfAborted();
-  const stream = await chooser({ video: { displaySurface: "window" }, audio: false });
+  const stream = await chooser({ video: { displaySurface: surface }, audio: false });
   try {
     // The chooser's window option is a hint, not a permission boundary.
     signal.throwIfAborted();
     const video = stream.getVideoTracks();
-    if (video.length !== 1 || video[0].getSettings().displaySurface !== "window" || stream.getAudioTracks().length) {
-      throw new Error("Yalnızca türü doğrulanmış tek bir uygulama penceresi seçilebilir.");
+    if (video.length !== 1 || video[0].getSettings().displaySurface !== surface || stream.getAudioTracks().length) {
+      throw new Error(surface === "window" ? "Yalnızca türü doğrulanmış tek bir uygulama penceresi seçilebilir."
+        : "Yalnızca açıkça seçilmiş ve türü doğrulanmış tek bir ekran alınabilir.");
     }
     const frame = await sample(stream, signal);
     signal.throwIfAborted();

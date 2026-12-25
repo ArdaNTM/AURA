@@ -149,6 +149,8 @@ def files_to_hash() -> list[Path]:
         ROOT / "aura-ui" / "public" / "aura-recovery.css",
         ROOT / "aura-ui" / "tests" / "recovery-shell.test.mjs",
         ROOT / "aura-ui" / "electron-main.cjs",
+        ROOT / "aura-ui" / "desktop-source-picker.cjs",
+        ROOT / "aura-ui" / "tests" / "desktop-source-picker.test.mjs",
         ROOT / "aura-ui" / "scripts" / "windows-candidate.mjs",
         ROOT / "aura-ui" / "loopback-preview.mjs",
         ROOT / "aura-ui" / "packaging",

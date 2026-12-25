@@ -110,3 +110,15 @@ verilerini kaldırma sırasında silmez. Fiziksel bilgisayarda test edilecekse
 ayrı D: dizini kullanılır; paket imzalı bir üretim dağıtımı değildir.
 
 Paketleme biçimi: [Electron Builder NSIS](https://www.electron.build/v26/docs/nsis/).
+
+## Seçili ekrandan veya pencereden tek kare (AURA-046)
+
+Görüntü stüdyosunda kaynak türünü ve izin kutusunu kullanıcı seçer. Yerel
+tarayıcı güvenli sistem seçicisini; Windows Electron adayı ise kullanıcı
+hareketine ve ana pencereye bağlı yerel Electron iletişim kutusunu kullanır.
+Liste önizleme pikselleri yüklemez. Son seçim doğrulanmıyorsa, ses de
+istenirse veya kullanıcı vazgeçerse kare alınmaz. Seçilen kaynaktan bir
+kare gösterilir, akış hemen kapanır. Analiz ayrı kullanıcı eylemidir.
+
+[Electron: display media istekleri](https://www.electronjs.org/docs/latest/api/session#setdisplaymediarequesthandlerhandler-opts)
+· [Electron: ekran kaynağı seçimi](https://www.electronjs.org/docs/latest/api/desktop-capturer)
