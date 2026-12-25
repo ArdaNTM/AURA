@@ -339,7 +339,7 @@ AURA Windows ve iPad üzerinde aynı karaktere ve arayüz mantığına sahip bir
 
 - [x] **AURA-048 — Görsel nesne analizi.** Kamera veya ekran görüntüsündeki nesneler mevcut görsel sağlayıcılarla analiz edilmelidir. Modelin emin olmadığı nesne veya kişi kimliği kesin bilgi olarak sunulmamalıdır.
 
-- [ ] **AURA-049 — Çoklu ekran farkındalığı.** AURA aktif ekranı, seçilen pencereyi ve monitör düzenini mevcut topoloji bileşeni üzerinden anlayabilmelidir.
+- [x] **AURA-049 — Çoklu ekran farkındalığı.** AURA aktif ekranı, seçilen pencereyi ve monitör düzenini mevcut topoloji bileşeni üzerinden anlayabilmelidir.
 
 - [ ] **AURA-050 — Canlı kamera deneyimi.** Kullanıcı kamerayı açmalı, görüntüyü görmeli ve analizi başlatabilmelidir. Kameranın ne zaman aktif olduğu görünür olmalı ve kayıt varsayılan olarak kapalı kalmalıdır.
 
