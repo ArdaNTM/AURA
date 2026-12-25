@@ -231,7 +231,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 ### 2.3 Gerçek araştırma yetenekleri
 
-- [ ] **AURA-020 — Türkçe web araştırması.** Mevcut araştırma motorundan gelen sonuçları normal sohbet ve görev akışına bağla. Kullanıcı bir konu sorduğunda ilgili kaynakları görebilmelidir.
+- [x] **AURA-020 — Türkçe web araştırması.** Mevcut araştırma motorundan gelen sonuçları normal sohbet ve görev akışına bağla. Kullanıcı bir konu sorduğunda ilgili kaynakları görebilmelidir.
 
 - [ ] **AURA-021 — Kaynak karşılaştırma.** Birden fazla kaynağın tarih, içerik ve çelişkileri ayrıştırılmalı. Kaynağın desteklemediği sonuçlar doğrulanmış bilgi şeklinde gösterilmemelidir.
 
