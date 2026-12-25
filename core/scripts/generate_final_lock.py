@@ -143,6 +143,10 @@ def files_to_hash() -> list[Path]:
         ROOT / "aura-ui" / "tests" / "recovery-shell.test.mjs",
         ROOT / "aura-ui" / "electron-main.cjs",
         ROOT / "aura-ui" / "scripts" / "windows-candidate.mjs",
+        ROOT / "aura-ui" / "loopback-preview.mjs",
+        ROOT / "aura-ui" / "packaging",
+        ROOT / "aura-ui" / "tests" / "chat-stream.test.mjs",
+        ROOT / ".github" / "workflows" / "aura-windows-candidate-installer.yml",
         ROOT / "aura-ui" / "tests" / "aura-proxy.test.mjs",
         ROOT / "aura-ui" / "electron-preload.cjs",
         # Offline chat acceptance and the exact standalone Decimal build inputs.

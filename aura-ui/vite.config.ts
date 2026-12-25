@@ -1,4 +1,5 @@
-import { defineConfig, loadEnv, type ProxyOptions } from "vite";
+import { defineConfig, loadEnv } from "vite";
+import { localLoopbackOptions } from "./loopback-preview.mjs";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { auraLocalHandRuntime } from "./hand-runtime/plugin.mjs";
@@ -14,77 +15,13 @@ export default defineConfig(({ mode }) => {
       throw new Error(`Invalid ${name}`);
     }
   }
-  const proxyTarget = `http://127.0.0.1:${corePort}`;
-  const allowedOrigin = `http://127.0.0.1:${uiPort}`;
-  const bearerToken = process.env.AURA_API_BEARER_TOKEN || "";
-
-  function governedProxy(stream = false): ProxyOptions {
-    return {
-      target: proxyTarget,
-      changeOrigin: true,
-      configure: (proxyServer) => {
-        proxyServer.on("proxyReq", (proxyReq) => {
-          proxyReq.removeHeader("authorization");
-          if (bearerToken) {
-            proxyReq.setHeader("authorization", `Bearer ${bearerToken}`);
-          }
-        });
-        if (stream) {
-          proxyServer.on("proxyRes", (_proxyResponse, request, response) => {
-            if (request.url?.startsWith("/api/events/stream")) {
-              setImmediate(() => {
-                if (!response.headersSent) response.flushHeaders();
-              });
-            }
-          });
-        }
-      },
-    };
-  }
-
-  const proxy = {
-    // SSE connection is public only to the local app; the Kernel EventBus
-    // still applies its own allowlist.
-    "/api/events/stream": governedProxy(true),
-    "/api/jarvis/iot/events": { target: proxyTarget, ws: true, changeOrigin: true },
-    "/api": governedProxy(),
-    // WebSocket uses its short-lived Core ticket, never a browser bearer.
-    "/ws/tasks": { target: proxyTarget, ws: true, changeOrigin: true },
-    "/v1": governedProxy(),
-    "/health": governedProxy(),
-    "/live": governedProxy(),
-    "/ready": governedProxy(),
-    "/metrics": governedProxy(),
-  };
-
-  function installLoopbackGuard(server: import("vite").ViteDevServer | import("vite").PreviewServer) {
-    server.middlewares.use((req, res, next) => {
-      // Do not let another local website or DNS rebinding use the
-      // privileged proxy. Header checks never replace Core auth.
-      const host = req.headers.host;
-      const origin = req.headers.origin;
-      const fetchSite = req.headers["sec-fetch-site"];
-      if (host !== `127.0.0.1:${uiPort}` ||
-          (origin && origin !== allowedOrigin) ||
-          fetchSite === "cross-site") {
-        res.statusCode = 403;
-        res.end("AURA local application origin required");
-        return;
-      }
-      next();
-    });
-  }
-
+  const { proxy, guard } = localLoopbackOptions(uiPort, corePort, process.env.AURA_API_BEARER_TOKEN || "");
   return {
     plugins: [
       react(),
       tailwindcss(),
       auraLocalHandRuntime(uiPort, process.env.AURA_HAND_WORKER_ASSET_DIR),
-      {
-        name: "aura-loopback-api-guard",
-        configureServer: installLoopbackGuard,
-        configurePreviewServer: installLoopbackGuard,
-      },
+      guard,
     ],
     build: {
       rolldownOptions: {

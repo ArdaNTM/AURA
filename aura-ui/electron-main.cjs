@@ -38,8 +38,9 @@ if (WINDOWS_CANDIDATE) {
       !stateRoot || !path.isAbsolute(stateRoot) || HUD_MODE || RECOVERY_MODE) {
     throw new Error("Invalid isolated AURA candidate configuration");
   }
-  app.setPath("userData", stateRoot);
-  app.setPath("sessionData", path.join(stateRoot, "session"));
+  if (app.getPath("userData") !== stateRoot) app.setPath("userData", stateRoot);
+  const sessionRoot = path.join(stateRoot, "session");
+  if (app.getPath("sessionData") !== sessionRoot) app.setPath("sessionData", sessionRoot);
   candidateUrl = `http://127.0.0.1:${uiPort}/`;
 }
 

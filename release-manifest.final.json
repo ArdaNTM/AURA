@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T03:25:14.573018+00:00",
-  "git_commit": "cb489427b529863b6a28ecff1b775d1b9131ef32",
+  "generated_at": "2026-12-25T03:29:25.658764+00:00",
+  "git_commit": "5c80b9ac7487457faff50f3d3c29929caa3b10f3",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:5461b401f13c7ed471764eb9d3a29ae887d711273aea063abb8eee0c62455f01",
-  "file_count": 621,
+  "release_digest": "sha256:517667a070c84b9675d7c48a77069e0c5db47219f17b0d61e1fa813da5678203",
+  "file_count": 627,
   "files": [
     {
       "path": ".gitattributes",
@@ -37,6 +37,10 @@
       "sha256": "cefd6186c5d276efb44b18735874cb076210d2e8d5326a1c7c8d31e5c2f4179b"
     },
     {
+      "path": ".github/workflows/aura-windows-candidate-installer.yml",
+      "sha256": "ab2c7e52487fb0e37b4bc55385ef8cc64200a8ffb6636b5d94728456d2c5e042"
+    },
+    {
       "path": ".github/workflows/aura-windows-launcher.yml",
       "sha256": "7a835f48b7137510d294dc65394d041fb944522dc8b5db9add494900e4a25409"
     },
@@ -46,7 +50,7 @@
     },
     {
       "path": "aura-ui/electron-main.cjs",
-      "sha256": "26091a8da451dd7fb9495037ab51fa5035826c1b07b08d94510aad7b3c15cb80"
+      "sha256": "fd84aab2425f21be210ab52b326549fc9b8f1e6144067ecfbab2280115754d5f"
     },
     {
       "path": "aura-ui/electron-preload.cjs",
@@ -65,12 +69,28 @@
       "sha256": "c64e4137e5db140e9ac0b47aeb88e480b9aafa3240f243f55e274e3f94df0ba5"
     },
     {
+      "path": "aura-ui/loopback-preview.mjs",
+      "sha256": "66b5fe054a117f3d249020dcaf1d4e997b266d8c0399d0c4f0d37d335bc322d3"
+    },
+    {
       "path": "aura-ui/package-lock.json",
       "sha256": "87c7fc9c3794273cb21d2b0a340eef22c771920641019cfe2704200678af21e9"
     },
     {
       "path": "aura-ui/package.json",
       "sha256": "945bda09c58e39c4825a524b4d9b6c92159e70c21400155081f0382200490124"
+    },
+    {
+      "path": "aura-ui/packaging/installed-candidate.cjs",
+      "sha256": "94fa1efdc2d1684b18e43964e752e903a070e557ea0715ef17059a8750b7238f"
+    },
+    {
+      "path": "aura-ui/packaging/prepare-windows-candidate.mjs",
+      "sha256": "695556c49b9044e3255bde90ce0b53e83a02a8887aacff5cd2b420a4519a9eef"
+    },
+    {
+      "path": "aura-ui/packaging/test-installed-candidate.ps1",
+      "sha256": "c686e55322f61dc5a79f12e6992bb6413b223844a513738597f37668c04c59d7"
     },
     {
       "path": "aura-ui/public/aura-pcm-worklet.js",
@@ -601,12 +621,16 @@
       "sha256": "bcc0054263be94827c4fd96e33f6d3a561668b8f880d1c277048644470f2a4ab"
     },
     {
+      "path": "aura-ui/tests/chat-stream.test.mjs",
+      "sha256": "9a8286461b1642edcea72988f7658fc93e350fe7f91992f7d6d02a3e434d48cf"
+    },
+    {
       "path": "aura-ui/tests/recovery-shell.test.mjs",
       "sha256": "61aabef6e79b896e18c58634c4efa86fa53a9dd1edf153dc8f73dd08fa44160b"
     },
     {
       "path": "aura-ui/vite.config.ts",
-      "sha256": "d644d9c00aed0f94561fd6df5e0af49cd1c35e71989039e549bd37476f51b43b"
+      "sha256": "1a9a75ae630a2492172c3a97b4d544943b03a9f7cacf928ea0e2ebe04ae6b4b7"
     },
     {
       "path": "components/aura-decimal/LICENSE",
@@ -662,7 +686,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "7736549b32866c5f5b99c597e7b35efded638964ce7bcccb281f6b51ca0f24f6"
+      "sha256": "1b99d6646ccb67b843fee0d411e30e9aad9eec83749d5723275c8342297816db"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",

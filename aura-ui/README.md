@@ -94,3 +94,19 @@ kurulumunu değiştirmez ve NTFS ayarları, başlangıç kaydı veya harici serv
 
 Aday, NSIS yükleyicisi veya sürüm onayı değildir. Fiziksel Windows kabulü ve
 yükleyici doğrulaması ayrı aşama kayıtlarıdır.
+
+## NSIS test yükleyicisi (AURA-028)
+
+Repo, Electron Builder 26.18.0 ile x64, imzasız ve kullanıcı bazlı ayrı bir
+test paketi tanımlar. Windows CI temiz kurulum, bağımsız manifest, bozuk/eksik
+dosyada güvenli duruş, kaldırma ve yeniden kurulum için geçici klasör kullanır.
+
+Kurulu test adayını yalnız ayrı bir test Core ile çalıştır. Boş, ayrı bir profil
+üst dizinini `AURA_CANDIDATE_ROOT`, iki ayrı yerel portu `AURA_UI_PORT` ve
+`AURA_CORE_PORT`, test Core'un yetkisini süreç ortamındaki
+`AURA_API_BEARER_TOKEN` üzerinden ver. Kurulum paketine gizli bilgi konmaz.
+Yükleyici ayrı kimlik kullanır, mevcut AURA veya Core'u başlatmaz, oturum
+verilerini kaldırma sırasında silmez. Fiziksel bilgisayarda test edilecekse
+ayrı D: dizini kullanılır; paket imzalı bir üretim dağıtımı değildir.
+
+Paketleme biçimi: [Electron Builder NSIS](https://www.electron.build/v26/docs/nsis/).

@@ -1,0 +1,43 @@
+name: AURA Windows candidate installer
+on:
+  pull_request:
+    paths:
+      - "aura-ui/packaging/**"
+      - "aura-ui/loopback-preview.mjs"
+      - ".github/workflows/aura-windows-candidate-installer.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  nsis:
+    runs-on: windows-latest
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: aura-ui
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Build exact renderer and stage locked runtime
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $staging = Join-Path $env:RUNNER_TEMP 'aura-stage-028'
+          node packaging/prepare-windows-candidate.mjs $staging
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "AURA_INSTALLER_STAGE=$staging" >> $env:GITHUB_ENV
+      - name: Build isolated unsigned NSIS candidate (no publication)
+        run: |
+          $cfg = Join-Path $env:AURA_INSTALLER_STAGE 'electron-builder.json'
+          npm exec --yes --package=electron-builder@26.18.0 -- electron-builder --win nsis --x64 --config $cfg --publish never --projectDir $env:AURA_INSTALLER_STAGE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Install, verify, tamper, uninstall and reinstall on runner only
+        run: |
+          ./packaging/test-installed-candidate.ps1 -StagingRoot $env:AURA_INSTALLER_STAGE -TestRoot (Join-Path $env:RUNNER_TEMP 'aura-nsis-witness')
