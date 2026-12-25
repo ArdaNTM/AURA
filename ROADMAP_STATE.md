@@ -293,7 +293,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 ### 3.4 Doğal sesli iletişim
 
-- [ ] **AURA-036 — Türkçe konuşmadan metne.** Mevcut konuşma tanıma bileşenini ana sohbet akışına bağla. Duyulan metin kullanıcıya gösterilmeli ve yanlış tanıma düzenlenebilmelidir.
+- [x] **AURA-036 — Türkçe konuşmadan metne.** Mevcut konuşma tanıma bileşenini ana sohbet akışına bağla. Duyulan metin kullanıcıya gösterilmeli ve yanlış tanıma düzenlenebilmelidir.
 
 - [ ] **AURA-037 — Türkçe seslendirme.** Mevcut TTS motoruna tam yanıtları doğru sırada ilet. Ses hatası yazılı yanıtı veya sohbet geçmişini silmemelidir.
 
