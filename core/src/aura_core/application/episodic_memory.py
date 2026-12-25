@@ -194,6 +194,16 @@ class EpisodicMemoryStore:
             )
         return TopicPreference(topic, None, revision, True)
 
+    def list_topic_preferences(self, *, principal_id: str) -> list[TopicPreference]:
+        if not principal_id.strip():
+            raise ValueError("principal_id is required")
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT topic,value,revision FROM owner_topic_preferences"
+                " WHERE principal_id = ? ORDER BY topic LIMIT 200", (principal_id,),
+            ).fetchall()
+        return [self._topic_preference(row) for row in rows]
+
     def preference_boundaries(self, *, principal_id: str, query: str,
                               limit: int = 5) -> list[TopicPreference]:
         if not principal_id.strip() or not query.strip() or len(query) > 4000:

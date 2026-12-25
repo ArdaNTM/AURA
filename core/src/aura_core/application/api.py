@@ -1260,6 +1260,15 @@ def create_api(
             app.state.episodic_memory = store
         return store
 
+    @app.get("/api/memory/preferences", response_model=list[TopicPreference])
+    def list_topic_preferences(
+        http_request: Request, response: Response,
+        principal_id: str = Depends(authenticated_principal),
+    ) -> list[TopicPreference]:
+        require_local_client(http_request)
+        response.headers["Cache-Control"] = "no-store"
+        return _preference_store().list_topic_preferences(principal_id=principal_id)
+
     @app.get("/api/memory/preference/{topic}", response_model=TopicPreference | None)
     def get_topic_preference(
         topic: str, http_request: Request,

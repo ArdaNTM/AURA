@@ -290,6 +290,31 @@ export interface AssistantRespondRequest {
   research_output?: unknown;
 }
 
+export interface OwnerPreference {
+  topic: string;
+  value: string | null;
+  revision: number;
+  deleted: boolean;
+}
+
+export function listOwnerPreferences(signal?: AbortSignal): Promise<OwnerPreference[]> {
+  return request("/api/memory/preferences", { signal });
+}
+
+export function saveOwnerPreference(topic: string, value: string, revision: number): Promise<OwnerPreference> {
+  return request("/api/memory/preference", {
+    method: "PUT",
+    body: JSON.stringify({ topic, value, expected_revision: revision }),
+  });
+}
+
+export function forgetOwnerPreference(topic: string, revision: number): Promise<OwnerPreference> {
+  return request(`/api/memory/preference/${encodeURIComponent(topic)}`, {
+    method: "DELETE",
+    body: JSON.stringify({ expected_revision: revision }),
+  });
+}
+
 export interface ChatEvidence {
   user_message: "user_statement";
   research: "unverified_reference" | null;

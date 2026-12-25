@@ -333,3 +333,20 @@ def test_multi_turn_bindings_keep_latest_corrections_and_quote_old_instructions(
     assert context["last_correction"] == {"field": "preference", "value": "kısa metin"}
     assert context["authorization_granted"] is False
     assert "not current requests" in rows[0]["content"]
+
+
+def test_profile_inventory_is_current_and_only_visible_to_its_owner(tmp_path, monkeypatch):
+    monkeypatch.setenv("AURA_CHAT_MEMORY_ENABLED", "1")
+    monkeypatch.setenv("AURA_MEMORY_DB", str(tmp_path / "profiles.sqlite3"))
+    owner, _ = _client("Yerel yanıt.", owner="owner")
+    visitor, _ = _client("Yerel yanıt.", owner="visitor")
+    item = owner.put("/api/memory/preference", headers=_HEADERS, json={
+        "topic": "masa", "value": "açık renk", "expected_revision": 0,
+    }).json()
+    assert owner.get("/api/memory/preferences").status_code == 401
+    inventory = owner.get("/api/memory/preferences", headers=_HEADERS)
+    assert inventory.json() == [item] and inventory.headers["cache-control"] == "no-store"
+    assert visitor.get("/api/memory/preferences", headers=_HEADERS).json() == []
+    assert visitor.request("DELETE", "/api/memory/preference/masa", headers=_HEADERS,
+                           json={"expected_revision": item["revision"]}).status_code == 409
+    assert owner.get("/api/memory/preferences", headers=_HEADERS).json() == [item]

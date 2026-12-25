@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T02:37:14.734428+00:00",
-  "git_commit": "c35a080dea5ee45860f6315f32aca4580438c6e5",
+  "generated_at": "2026-12-25T02:38:24.043682+00:00",
+  "git_commit": "8a049d3b065383abf377d9ac9cf95092d4addec7",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:05dad00675841e54a7488b6a1d2e9d208af4b7418b93083ac4d2af7de80a439f",
-  "file_count": 612,
+  "release_digest": "sha256:1fa5d92edb68ffb9f43de96b39821b0724d5255cc83ee264a56c4e37afb9b8af",
+  "file_count": 613,
   "files": [
     {
       "path": ".gitattributes",
@@ -86,7 +86,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "24c3ce050d0330a93d91f1d5efceb0ba7fd982000482cf408393cfd908e26cad"
+      "sha256": "3640fd2158e7df703d5171464daae0c6a26b83ae101417a4a543fba41aeaff28"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -98,7 +98,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "7031f6ecac6a9d1b2e0fd728094b7cd737b42fed7111486afee5a63e4e18ce09"
+      "sha256": "8ee56989245987603b6cb99e6cb0649a4b9c04fbdf1f901e511071b472435bdc"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -303,6 +303,10 @@
     {
       "path": "aura-ui/src/components/OfflinePhotoStudio.tsx",
       "sha256": "0f1c6d27e9d1de3d399ca89d4092d2cd7864b1079837f5c7dcd186fa74e5d85d"
+    },
+    {
+      "path": "aura-ui/src/components/OwnerPreferencePanel.tsx",
+      "sha256": "2acf0b32d69ed0bcc4021c7dd1a70ed07949ede2c49b9fc1c7c26abb9d0beec2"
     },
     {
       "path": "aura-ui/src/components/SceneCameraPreview.tsx",
@@ -774,7 +778,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "4d3d70434b6735b94953fd96df89d88240f3f124fe24dd8d4b773691fbe9d700"
+      "sha256": "13e464f089bed81870c24edfd9ec393c034e2b44820ca9442bb1d9513bb09120"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -890,7 +894,7 @@
     },
     {
       "path": "core/src/aura_core/application/episodic_memory.py",
-      "sha256": "8e9eac08bbce5ab83ebbcaa7fe45b73c36cc92d6e44a1668ab164bad511f14d4"
+      "sha256": "ef7848f76bbca9433d7390804ed4046d06851a04c4cfd971418d98397655bb57"
     },
     {
       "path": "core/src/aura_core/application/event_bridge.py",
@@ -2322,7 +2326,7 @@
     },
     {
       "path": "core/tests/test_chat_output_contract.py",
-      "sha256": "d819650e230c92cdaf74355977b645d0ab65b53d12a40a3f4895bbd0e6a333c1"
+      "sha256": "9184109ef07fedb618f993e3b888152a729d64c44d0291852500ec0c21c60b9d"
     },
     {
       "path": "core/tests/test_evolution_multi_provider_stability.py",

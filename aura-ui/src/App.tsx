@@ -23,6 +23,7 @@ import LocalCalendarPreview from "./components/LocalCalendarPreview";
 import LocalMailReview from "./components/LocalMailReview";
 import LocalReplyPreview from "./components/LocalReplyPreview";
 import LocalTaskPreview from "./components/LocalTaskPreview";
+import OwnerPreferencePanel from "./components/OwnerPreferencePanel";
 import DuckingPreview from "./components/DuckingPreview";
 import LocalRoutePreview from "./components/LocalRoutePreview";
 import LocalModelReadiness from "./components/LocalModelReadiness";
@@ -1014,7 +1015,7 @@ export default function App() {
             disabled={!speechEnabled} onClick={announcements.toggle}>{announcements.enabled ? "Bildirimleri sustur" : "Sesli bildirimleri aç"}</button>
           {announcements.feedback && <p role="status">{announcements.feedback}</p>}
         </section><ChatTranscript turns={chatHistory} focusComposer={() => commandInputRef.current?.focus()} /><FullDuplexPanel voice={fullDuplex} goal={command} replayActive={replay.active} /></>,
-        evolution: <><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
+        evolution: <><OwnerPreferencePanel /><ContinuousEvolutionQuickControl /><EvolutionReviewPanel /></>,
         image: <><LocalWindowPreview /><LocalGlbPreview /><OfflinePhotoStudio /></>,
         documents: <LocalDocumentPreview />,
         agenda: <LocalCalendarPreview />,
