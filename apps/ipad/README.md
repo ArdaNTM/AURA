@@ -1,4 +1,4 @@
-# AURA iPad Swift Playground adayı
+# AURA iPad ve iPhone Swift Playground adayı
 
 `AURA.swiftpm` önceki 0.3.4 mesaj kurtarma adayını tek kaynak paketinde birleştirir.
 Ayrı paket kimliği mevcut pilotu değiştirmez. Türkçe cihaz içi dikte, geçici
@@ -36,3 +36,9 @@ metin aynı oturumda yalnız boş yazma alanına geri döner. AURA kendiliğinde
 yeniden göndermez. Eski istek veya sohbetin cevabı ve hata durumu yeni
 oturumu değiştirmez. Oturum silme/değiştirme önceki içeriği bilinçli olarak
 temizler; süre bitimi yeni oturum açmadan gizli anahtarı kaldırır.
+
+
+iPhone aynı SwiftUI kaynaklarını, daha dar kenar boşluklarını ve kısa yazma
+alanını kullanır. Sağ elde ana düğme sağ alttadır; ayardan sola alınabilir.
+iPad bölünmüş görünümü iPhone olarak işlem görmez. Bu kaynak düzeni,
+imzalı iPhone kurulumu veya cihaz kabulü değildir.

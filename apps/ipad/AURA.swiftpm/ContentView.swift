@@ -126,6 +126,7 @@ struct ContentView: View {
     @AppStorage("aura.appearance") private var theme: Appearance = .dark
     @AppStorage("aura.greeting") private var displayName = ""
     @AppStorage("aura.read.aloud") private var autoRead = false
+    @AppStorage("aura.phone.left-handed") private var leftHanded = false
     @FocusState private var composerFocused: Bool
     @AccessibilityFocusState private var spokenComposerFocus: Bool
     @State private var returnFocus = ComposerFocusReturn()
@@ -153,6 +154,7 @@ struct ContentView: View {
     @StateObject private var dictation = LocalDictation()
     @StateObject private var readback = Readback()
 
+    private var isPhone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     private var dark: Bool { scheme == .dark }
     private var accent: Color { dark ? Color(red: 0.74, green: 0.70, blue: 1) : Color(red: 0.28, green: 0.21, blue: 0.73) }
     private var sub: Color { dark ? Color(red: 0.72, green: 0.75, blue: 0.85) : Color(red: 0.30, green: 0.31, blue: 0.42) }
@@ -180,7 +182,8 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { geo in
             let layout = ConversationLayout(width: Double(geo.size.width), height: Double(geo.size.height),
-                                            accessibleText: typeSize.isAccessibilitySize)
+                                            accessibleText: typeSize.isAccessibilitySize, phone: isPhone,
+                                            leftHanded: leftHanded)
             VStack(spacing: 0) {
                 header(compact: layout.compact)
                 if turns.isEmpty {
@@ -192,7 +195,7 @@ struct ContentView: View {
                         .frame(maxHeight: .infinity)
                         .layoutPriority(1)
                 }
-                composer(compact: layout.compact, maxLines: layout.composerMaxLines)
+                composer(layout: layout)
             }
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: turns.isEmpty)
             .frame(width: geo.size.width, height: geo.size.height)
@@ -505,8 +508,9 @@ struct ContentView: View {
         }
     }
 
-    private func composer(compact: Bool, maxLines: Int) -> some View {
-        VStack(spacing: 6) {
+    private func composer(layout: ConversationLayout) -> some View {
+        let compact = layout.compact
+        return VStack(spacing: 6) {
             composerStatus.font(.footnote)
             Button {
                 if wakeWindow && dictation.active { dictation.stop() }
@@ -523,28 +527,14 @@ struct ContentView: View {
             .accessibilityHint("Bu ekran açıkken en fazla 45 saniye dinler. Mesajı göndermez.")
             .accessibilityIdentifier("aura.wake.control")
             HStack(spacing: compact ? 1 : 3) {
-                if compact {
-                    Menu {
-                        Button { chooseFile() } label: { Label("Dosyadan metin al", systemImage: "paperclip") }
-                        Button { openCamera() } label: { Label("Kamerayla metin tara", systemImage: "camera") }
-                        Button { startVoice() } label: { Label("Dikte et", systemImage: "mic") }
-                    } label: {
-                        Image(systemName: "plus").font(.title3).frame(width: 44, height: 44)
-                    }
-                    .disabled(busy)
-                    .accessibilityLabel("Mesaj araçları")
+                if layout.actionsOnLeadingEdge {
+                    actionButton(compact: compact)
                 } else {
-                    Button { chooseFile() } label: {
-                        Image(systemName: "paperclip").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Dosyadan metin al").disabled(busy)
-                    Button { openCamera() } label: {
-                        Image(systemName: "camera").frame(width: 44, height: 44)
-                    }.accessibilityLabel("Kamerayla metin tara").disabled(busy)
-                    Divider().frame(height: 23).padding(.leading, 6).padding(.trailing, 15)
+                    composerTools(compact: compact)
                 }
                 TextField("AURA’ya bir şey sor…", text: $draft, axis: .vertical)
                     .font(.body)
-                    .lineLimit(1...maxLines)
+                    .lineLimit(1...layout.composerMaxLines)
                     .focused($composerFocused)
                     .accessibilityFocused($spokenComposerFocus)
                     .disabled(busy)
@@ -557,7 +547,11 @@ struct ContentView: View {
                         Image(systemName: "mic").frame(width: 44, height: 44)
                     }.accessibilityLabel("Dikte et")
                 }
-                actionButton(compact: compact)
+                if layout.actionsOnLeadingEdge {
+                    composerTools(compact: compact)
+                } else {
+                    actionButton(compact: compact)
+                }
             }
             .font(.title3)
             .foregroundStyle(.primary)
@@ -568,9 +562,32 @@ struct ContentView: View {
             .background { composerSurface(compact: compact) }
         }
         .frame(maxWidth: 780)
-        .padding(.horizontal, compact ? 12 : 32)
+        .padding(.horizontal, CGFloat(layout.composerEdgeInset))
         .padding(.top, 6)
         .padding(.bottom, compact ? 8 : 18)
+    }
+
+    @ViewBuilder
+    private func composerTools(compact: Bool) -> some View {
+        if compact {
+            Menu {
+                Button { chooseFile() } label: { Label("Dosyadan metin al", systemImage: "paperclip") }
+                Button { openCamera() } label: { Label("Kamerayla metin tara", systemImage: "camera") }
+                Button { startVoice() } label: { Label("Dikte et", systemImage: "mic") }
+            } label: {
+                Image(systemName: "plus").font(.title3).frame(width: 44, height: 44)
+            }
+            .disabled(busy)
+            .accessibilityLabel("Mesaj araçları")
+        } else {
+            Button { chooseFile() } label: {
+                Image(systemName: "paperclip").frame(width: 44, height: 44)
+            }.accessibilityLabel("Dosyadan metin al").disabled(busy)
+            Button { openCamera() } label: {
+                Image(systemName: "camera").frame(width: 44, height: 44)
+            }.accessibilityLabel("Kamerayla metin tara").disabled(busy)
+            Divider().frame(height: 23).padding(.leading, 6).padding(.trailing, 15)
+        }
     }
 
     private func composerSurface(compact: Bool) -> some View {
@@ -626,6 +643,10 @@ struct ContentView: View {
                 ForEach(Appearance.allCases) { Text($0.name).tag($0) }
             }
             Toggle("Tam yanıtları seslendir", isOn: $autoRead)
+            if isPhone {
+                Toggle("Ana düğmeyi sola al", isOn: $leftHanded)
+                    .accessibilityHint("Gönderme, durdurma ve dikte düğmesini sol başparmağa yaklaştırır.")
+            }
         }
     }
 
