@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T07:24:35.024528+00:00",
-  "git_commit": "37bf04fdc2472be87d8f5793aff0d76e61ed8d1d",
+  "generated_at": "2026-12-25T07:26:52.049927+00:00",
+  "git_commit": "e48512cacff5d9a347dccd4a1270f3e0a54e4dec",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:af379145a7089d21d3b3b060a3d5f847e3b8428cc5a67ae1460c24192408b77c",
-  "file_count": 665,
+  "release_digest": "sha256:4d1cecff7aa35278d97aae1d944b076ed43af3fc4006aea027966687ae0361a9",
+  "file_count": 667,
   "files": [
     {
       "path": ".gitattributes",
@@ -130,7 +130,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "7fc53eaaefbb124d6cc679b78326eb1a15d1f045827006c616c18597a0bfc3b7"
+      "sha256": "6eb3208d6e320d4901c50fe704d9c3e5b24f334232baacae551263ed4a681d5b"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -371,6 +371,10 @@
     {
       "path": "aura-ui/src/components/PrototypeEngineeringReport.tsx",
       "sha256": "187550c916a97239ff122de7c0a8bc1d462aaa47cbc5cd4bcec08f919f79977e"
+    },
+    {
+      "path": "aura-ui/src/components/RepeatableWorkflows.tsx",
+      "sha256": "bce49ed03dacdf9cec4e02176f0e5d9bc1059cdb1b5e642bcb3d2b8ea05d2ee8"
     },
     {
       "path": "aura-ui/src/components/SceneCameraPreview.tsx",
@@ -986,7 +990,7 @@
     },
     {
       "path": "core/src/aura_core/application/composition.py",
-      "sha256": "b91ab06b938825882e5a8a9fc676dd174011a3ef6d91e8c12a58dedd9e4b8299"
+      "sha256": "a0dcc9a788453a9213fbaa487ebcbbaae97d1472b2efa9e3ba5cd38a832c52e3"
     },
     {
       "path": "core/src/aura_core/application/connected_home_api.py",
@@ -1273,6 +1277,10 @@
       "sha256": "2215a44162cdcc7ca3a8421386bb2dbdf94b0d772893c5339db6b0f9c471e05b"
     },
     {
+      "path": "core/src/aura_core/application/repeatable_workflows.py",
+      "sha256": "ee057fcd123fe7e56ef4548e7b2b056d8db3d21fb9e5fd9df7acceb78aadc3b1"
+    },
+    {
       "path": "core/src/aura_core/application/research_notices.py",
       "sha256": "f1d509d6f5288373425ef11b5f362cca3e2b38581666b8ea299895052aacabb6"
     },
@@ -1518,7 +1526,7 @@
     },
     {
       "path": "core/src/aura_core/enterprise/workflow_store.py",
-      "sha256": "b25f414cfdd662eeeb7f320f0314a791d7dd5b00e6e08632e6eb3ae3a066ce34"
+      "sha256": "70bafcd008e17c3c189b655223f7d74216a2519d771869f05ac87b82cdd4c459"
     },
     {
       "path": "core/src/aura_core/evolution/__init__.py",
