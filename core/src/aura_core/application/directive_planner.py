@@ -5,7 +5,6 @@ import re
 import unicodedata
 
 from aura_core.kernel.permissions import RiskLevel
-from aura_core.application.directive_review import DirectiveReview, review_compound_directive
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,9 +125,6 @@ class DirectivePlanner:
         (frozenset({"kure", "sphere", "ball"}), "sphere-v1"),
         (frozenset({"motor", "motorunu", "motoru", "engine"}), "motor-v1"),
     )
-
-    def review(self, directive: str) -> DirectiveReview | None:
-        return review_compound_directive(directive)
 
     def plan(self, directive: str) -> GeneratedPlan:
         text = directive.strip()

@@ -7,8 +7,8 @@
   "files": [
     {
       "path": "core/src/aura_core/main.py",
-      "unified_blob_sha": "40bff3f0c2fbbf02858d659e23a12c0c38f8a623",
-      "canonical": "PR #172 local Owner external staging: narrow resource path PermissionEngine policy, Gateway-only static staging, no Owner passkey or sandbox boundary changes. CI and independent Owner live acceptance pending.",
+      "unified_blob_sha": "d084da562aa34025c2f9a3db4c4af21d38cf0e66",
+      "canonical": "PR #172 local Owner external staging: narrow resource path PermissionEngine policy, Gateway-only static staging, no Owner passkey or sandbox boundary changes. CI and independent Owner live acceptance pending. PR #1114 adds two narrow, local-only unsent draft operations; exact-head CI pending. No external send, production activation or independent audit claim.",
       "variants": [
         {
           "pr": 158,
@@ -146,6 +146,13 @@
           "blob": "40bff3f0c2fbbf02858d659e23a12c0c38f8a623",
           "ancestry": "JARVIS subsystem candidate based on merged PR #204.",
           "assessment": "PENDING_EXACT_HEAD_CI_AND_OWNER_REVIEW; no sealed boundary or Owner authority change."
+        },
+        {
+          "pr": 1114,
+          "ref": "ba8bb1f9e7c60a2ff30616e0a7f0279e4ef381a3",
+          "blob": "d084da562aa34025c2f9a3db4c4af21d38cf0e66",
+          "ancestry": "current_branch",
+          "assessment": "LOCAL_UNSENT_DRAFT_COMPOSITION;EXACT_HEAD_CI_REQUIRED"
         }
       ]
     },

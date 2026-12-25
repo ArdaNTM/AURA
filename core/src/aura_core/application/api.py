@@ -73,7 +73,7 @@ from aura_core.application.predictive_simulation import PredictiveSimulator
 from aura_core.application.system_telemetry import SystemTelemetry
 from aura_core.application.meeting_chat import MeetingChat, MeetingRevisionRequest, MeetingTurn
 from aura_core.application.communication_draft import CommunicationTurn, prepare_communication
-from aura_core.application.directive_review import DirectiveReview
+from aura_core.application.directive_review import DirectiveReview, review_compound_directive
 from aura_core.application.directive_clarification import DirectiveClarification
 from aura_core.mcp.mcp_provider import MCPProvider
 from aura_core.config.backend import BackendConfig
@@ -2427,7 +2427,7 @@ def create_api(
         if correspondence is not None:
             return DirectivePlanResponse(resource_scope="local-chat-draft", steps=[], correspondence=correspondence)
 
-        review = app.state.directive_planner.review(request.directive)
+        review = review_compound_directive(request.directive)
         if review is not None:
             review = app.state.directive_clarification.turn(principal_id, review=review)
             return DirectivePlanResponse(resource_scope="local-chat-review", steps=[], review=review)
