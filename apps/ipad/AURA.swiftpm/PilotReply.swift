@@ -3,6 +3,7 @@ import Foundation
 struct PilotReply: Decodable {
     let assistant_reply: String
     let degraded: Bool
+    var conversation_id: UUID? = nil
     private var model: String? = nil
     private var evidence: Evidence? = nil
 

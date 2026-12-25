@@ -26,11 +26,25 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sen
 private enum PilotFailure: Error, Equatable { case unauthorized, transport, badReply }
 
 private enum PilotClient {
-    static func send(_ text: String, to pairing: Pairing) async throws -> PilotReply {
+    static func send(_ text: String, to pairing: Pairing, conversation: UUID?) async throws -> PilotReply {
+        let request = try pairing.chatRequest(text, conversation: conversation)
+        let data = try await fetch(request)
+        let reply = try JSONDecoder().decode(PilotReply.self, from: data)
+        guard !reply.assistant_reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              reply.assistant_reply.utf16.count <= 24_000 else { throw PilotFailure.badReply }
+        return reply
+    }
+
+    static func inspect(_ pairing: Pairing, task: String?) async throws -> ServerReadReply {
+        let request = try pairing.serverRead(taskID: task)
+        let data = try await fetch(request)
+        return try JSONDecoder().decode(ServerReadReply.self, from: data)
+    }
+
+    private static func fetch(_ request: URLRequest) async throws -> Data {
         let session = URLSession(configuration: Pairing.networkConfiguration(),
                                  delegate: NoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let request = try pairing.chatRequest(text)
         let (bytes, response) = try await session.bytes(for: request)
         guard let http = response as? HTTPURLResponse else { throw PilotFailure.badReply }
         if http.statusCode == 401 { throw PilotFailure.unauthorized }
@@ -40,11 +54,15 @@ private enum PilotClient {
             guard data.count < 96_000 else { throw PilotFailure.badReply }
             data.append(byte)
         }
-        let reply = try JSONDecoder().decode(PilotReply.self, from: data)
-        guard !reply.assistant_reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              reply.assistant_reply.utf16.count <= 24_000 else { throw PilotFailure.badReply }
-        return reply
+        return data
     }
+}
+
+private struct ServerReadReply: Decodable {
+    let chat: String?
+    let server_task_status: Bool?
+    let desktop_hardware: String?
+    let state: String?
 }
 
 private enum ReplyRecovery {
@@ -86,6 +104,7 @@ private enum ConnectionState: Equatable {
 private struct SessionChat: Identifiable {
     let id: UUID
     var turns: [Turn]
+    var serverID: UUID?
     var name: String { turns.first(where: { $0.user })?.text ?? "Yeni sohbet" }
 }
 
@@ -112,6 +131,10 @@ struct ContentView: View {
     @State private var wakeCommand: String?
     @State private var turns: [Turn] = []
     @State private var conversationID = UUID()
+    @State private var serverConversationID: UUID?
+    @State private var serverInspection = ""
+    @State private var serverTaskID = ""
+    @State private var serverInspectionID: UUID?
     @State private var archived = [SessionChat]()
     @State private var state: ConnectionState = .unpaired
     @State private var request: Task<Void, Never>?
@@ -667,6 +690,20 @@ struct ContentView: View {
                 } footer: {
                     Text("Bağlantı ilk mesajla sınanır. Bu cihaz için ayrı bir süreli anahtar kullan. Anahtar diğer cihazlarla eşitlenmez. Oturum değişince önceki sohbetler ve taslaklar silinir.")
                 }
+                if let pairing {
+                    Section("Bu cihazdan sunucu erişimi") {
+                        Button("Desteklenen özellikleri denetle") { inspectServer(pairing, task: nil) }
+                            .disabled(serverInspectionID != nil)
+                        TextField("Sunucu görev kimliği", text: $serverTaskID)
+                            .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        Button("Görev durumuna bak") { inspectServer(pairing, task: serverTaskID) }
+                            .disabled(serverInspectionID != nil || serverTaskID.isEmpty)
+                        if !serverInspection.isEmpty {
+                            Text(verbatim: serverInspection).font(.footnote)
+                                .accessibilityIdentifier("aura.serverAvailability")
+                        }
+                    }
+                }
                 if !personalizeFirst { appearanceOptions }
                 Section {
                     Text("Dikte ve kamera yalnızca düğmelerine dokunduğunda açılır. Dosya, fotoğraf ve ses kayıtları Core’a gönderilmez. Mesajı göndermeden önce metni düzenleyebilirsin.")
@@ -677,7 +714,34 @@ struct ContentView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Bitti") { settings = false } } }
         }
-        .onDisappear { token = ""; address = ""; pairingError = false }
+        .onDisappear { token = ""; address = ""; pairingError = false; serverInspectionID = nil }
+    }
+
+    private func inspectServer(_ pair: Pairing, task: String?) {
+        guard serverInspectionID == nil else { return }
+        let id = UUID()
+        serverInspectionID = id
+        serverInspection = "Sunucu denetleniyor…"
+        Task {
+            defer { if serverInspectionID == id { serverInspectionID = nil } }
+            do {
+                let info = try await PilotClient.inspect(pair, task: task)
+                guard serverInspectionID == id, pairing?.identity == pair.identity else { return }
+                if let state = info.state {
+                    let labels = ["pending": "Bekliyor", "running": "Sürüyor", "succeeded": "Tamamlandı",
+                                  "failed": "Başarısız", "cancelled": "İptal edildi"]
+                    serverInspection = "Sunucu görevi: " + (labels[state] ?? "Durum doğrulanamadı")
+                } else {
+                    let desktop = info.desktop_hardware == "not_connected"
+                        ? " Masaüstü bu sunucuya bağlı değil." : ""
+                    serverInspection = (info.chat == "available" ? "Sunucuda sohbet kullanılabilir." : "Sohbet doğrulanamadı.")
+                        + (info.server_task_status == true ? " Görev durumu okunabilir." : "") + desktop
+                }
+            } catch {
+                guard serverInspectionID == id, pairing?.identity == pair.identity else { return }
+                serverInspection = "Sunucu bilgisi doğrulanamadı. Masaüstü işlemi başlatılmadı."
+            }
+        }
     }
 
     private var historySheet: some View {
@@ -719,9 +783,10 @@ struct ContentView: View {
         invalidateRequest()
         endInput()
         if let next { archived.removeAll(where: { $0.id == next.id }) }
-        if !turns.isEmpty { archived.insert(SessionChat(id: conversationID, turns: turns), at: 0) }
+        if !turns.isEmpty { archived.insert(SessionChat(id: conversationID, turns: turns, serverID: serverConversationID), at: 0) }
         archived = Array(archived.prefix(8))
         conversationID = next?.id ?? UUID()
+        serverConversationID = next?.serverID
         turns = next?.turns ?? []
         if state != .expired { state = pairing == nil ? .unpaired : .configured }
         history = false
@@ -733,6 +798,10 @@ struct ContentView: View {
         pairing = nil
         state = .unpaired
         conversationID = UUID()
+        serverConversationID = nil
+        serverInspectionID = nil
+        serverInspection = ""
+        serverTaskID = ""
         archived.removeAll()
         turns.removeAll()
         draft = ""
@@ -843,9 +912,10 @@ struct ContentView: View {
                    replyScope.finish(ticket, conversation: conversationID) { request = nil }
             }
             do {
-                let reply = try await PilotClient.send(text, to: pairing)
+                let reply = try await PilotClient.send(text, to: pairing, conversation: serverConversationID)
                 guard self.pairing?.identity == ticket.pairingID,
                       replyScope.accepts(ticket, conversation: conversationID), !Task.isCancelled else { return }
+                if let serverID = reply.conversation_id { serverConversationID = serverID }
                 let answer = Turn(text: reply.assistant_reply, user: false, partial: reply.degraded,
                                   presentation: reply.presentation,
                                   unverifiedResearchContext: reply.hasUnverifiedResearchContext)

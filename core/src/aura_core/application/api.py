@@ -1331,6 +1331,8 @@ def create_api(
         principal_id: str,
         output_contract: OutputContract | None = None,
         evidence: ChatEvidence | None = None,
+        *,
+        paired_chat: bool = False,
     ) -> tuple[InferenceRequest, bool, str]:
         app.state.last_user_activity = time.monotonic()
 
@@ -1362,7 +1364,7 @@ def create_api(
 
         memory_context = ""
         memory_enabled = (
-            os.getenv("AURA_CHAT_MEMORY_ENABLED", "0").strip() == "1"
+            not paired_chat and os.getenv("AURA_CHAT_MEMORY_ENABLED", "0").strip() == "1"
         )
 
         preference_context = ""
@@ -1440,7 +1442,7 @@ def create_api(
         registry_kernel = getattr(app.state, "kernel", None)
         caps = getattr(registry_kernel, "capability_registry", None)
         providers = getattr(registry_kernel, "provider_registry", None)
-        if caps is not None and providers is not None:
+        if not paired_chat and caps is not None and providers is not None:
             try:
                 for record in sorted(
                     caps.records(),
@@ -1472,6 +1474,11 @@ def create_api(
               "and MCPGateway may deny or require independent Owner approval. "
               "Never claim you executed a tool from this list."
         )
+        if paired_chat:
+            system_prompt += (
+                "\nThis mobile chat cannot control or inspect a desktop or run tools. "
+                "Do not claim a hardware action, a connection, or task execution."
+            )
         if evidence is not None:
             system_prompt += "\n\n" + source_guidance(evidence)
         if output_contract is not None:
@@ -1548,11 +1555,15 @@ def create_api(
         http_request: Request,
         principal_id: str = Depends(authenticated_principal),
     ) -> AssistantRespondResponse:
-        control = await _continuous_control_reply(request, http_request, principal_id)
-        if control is not None:
-            return AssistantRespondResponse(
-                assistant_reply=control, model=config.model, degraded=False,
-            )
+        return await _respond_to_chat(request, http_request, principal_id)
+
+    async def _respond_to_chat(
+        request: AssistantRespondRequest, http_request: Request, principal_id: str, *, paired_chat: bool = False,
+    ) -> AssistantRespondResponse:
+        if not paired_chat:
+            control = await _continuous_control_reply(request, http_request, principal_id)
+            if control is not None:
+                return AssistantRespondResponse(assistant_reply=control, model=config.model, degraded=False)
         local_question = clarify_explicit_options(request.message)
         if local_question is not None:
             return AssistantRespondResponse(assistant_reply=local_question, model="core/clarification")
@@ -1571,7 +1582,7 @@ def create_api(
             )
         contract = _output_contract(request.message)
         inference_request, memory_enabled, request_id = (
-            await _prepare_assistant_inference(request, http_request, principal_id, contract, evidence)
+            await _prepare_assistant_inference(request, http_request, principal_id, contract, evidence, paired_chat=paired_chat)
         )
 
         inference_trace = PipelineTrace(request_id)
@@ -3130,7 +3141,23 @@ def create_api(
         return {"items": items, "count": len(items)}
 
     from aura_core.application.device_session_api import configure_device_sessions
-    configure_device_sessions(app, os.getenv("AURA_DEVICE_SESSIONS_DB", "").strip())
+
+    async def paired_reply(http_request: Request, owner: str, message: str, history: list[dict[str, str]]) -> dict[str, object]:
+        body = AssistantRespondRequest(message=message, history=history)
+        result = await _respond_to_chat(body, http_request, owner, paired_chat=True)
+        return {"assistant_reply": result.assistant_reply, "model": result.model, "degraded": result.degraded}
+
+    def paired_task_state(owner: str, task_id: str) -> str:
+        if task_service is None:
+            raise HTTPException(503, "Server task service unavailable")
+        try:
+            state = task_service.get_for_owner(task_id, owner).state
+            return str(getattr(state, "value", state))
+        except KeyError as exc:
+            raise HTTPException(404, "Task not found") from exc
+
+    configure_device_sessions(app, os.getenv("AURA_DEVICE_SESSIONS_DB", "").strip(),
+                              reply=paired_reply, task_state=paired_task_state if task_service is not None else None)
     app.include_router(continuous_router)
     app.include_router(jarvis_router)
 

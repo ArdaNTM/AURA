@@ -2,11 +2,11 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T05:27:34.145757+00:00",
-  "git_commit": "506795953fb0b32c44c9aa2eaf104a587e5995cd",
+  "generated_at": "2026-12-25T05:29:34.589192+00:00",
+  "git_commit": "aa32792cabbf556d8d14a7094216fb534b05912e",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:df9969b12ccf6eec5f64ed38b583deb264d9f8103990863a9feb4a681c69b90d",
-  "file_count": 642,
+  "release_digest": "sha256:952cbedbf6877f28e7e699b3998a98ac57db63439c48da2da0cbd48619aef609",
+  "file_count": 643,
   "files": [
     {
       "path": ".gitattributes",
@@ -662,7 +662,7 @@
     },
     {
       "path": "core/deployment/a1-candidate/DEVICE_SESSIONS.md",
-      "sha256": "5ee2f6ee310c6d138b872d258915bd290d6b6dc5cb4dda5d6b389373a02cfd3f"
+      "sha256": "a222b88cfdd40ef71c501fb7e8f62015ea137f1461c8f9c54edf7b8bab994dbe"
     },
     {
       "path": "core/deployment/a1-candidate/preflight.py",
@@ -718,7 +718,7 @@
     },
     {
       "path": "core/scripts/generate_final_lock.py",
-      "sha256": "6eef77663bfeb9b471d0d57bef747802ada99eca89dadff6bc3387c29e79df94"
+      "sha256": "80b1f6a6b6bf3c2957dead9c832763dab667f008ccefb5e9353bac5d1f5896ab"
     },
     {
       "path": "core/scripts/hardware_stage_c_acceptance.py",
@@ -858,7 +858,7 @@
     },
     {
       "path": "core/src/aura_core/application/api.py",
-      "sha256": "703e2984ad408ad215a5a3edf011fe862d5759a8e4c0da5c6c3d329b3e14ea3f"
+      "sha256": "403e766095eada1cb4654451f4b2db853f329c73f9c8d77f9f985bf515c53aa8"
     },
     {
       "path": "core/src/aura_core/application/approval_api.py",
@@ -950,7 +950,7 @@
     },
     {
       "path": "core/src/aura_core/application/device_session_api.py",
-      "sha256": "09ae02408825955978f1554a89c6dd7b32124938756ad6e60d633c7bb611c6d6"
+      "sha256": "82a8295ce5c2cef956c7edec39b16da66a55a66e4479c385f2482c1f8197e71c"
     },
     {
       "path": "core/src/aura_core/application/diagnostics_api.py",
@@ -2439,6 +2439,10 @@
     {
       "path": "core/tests/test_device_conversations.py",
       "sha256": "1c27a49d1fcbd2750fa735f695f715db880a011237f7cbcf3d0db2c68395918c"
+    },
+    {
+      "path": "core/tests/test_device_server_access.py",
+      "sha256": "730ffe6f2bff8e42f7fcfc0f5c248962e51df04d2795fadbb8abfc03575ea30f"
     },
     {
       "path": "core/tests/test_device_sessions.py",

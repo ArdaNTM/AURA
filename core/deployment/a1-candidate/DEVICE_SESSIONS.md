@@ -29,3 +29,16 @@ asistan sözleşmesi için en son sekiz mesajın `role/content` geçmişi sunucu
 güvenilen asistan çağrısı, geçerli cihaz oturumu ve beklenen sürüm ile çalışır.
 Mevcut izole oturum veritabanı için yerel `prepare-history` bir defa
 çalıştırılır; yeni adayda şema baştan kurulur.
+
+## AURA-044: masaüstünden bağımsız sunucu akışı
+
+Cihaz bearer’ı sunucuda sohbet başlatabilir ve aynı sahibin mevcut görev
+durumunu salt okunur alabilir. Kullanıcı eylemi masaüstü gerektirdiğini
+belirttiğinde bağlı masaüstü kanıtı yoksa 409 döner. Donanım, yönetim, görev
+başlatma, sağlayıcı sonucu ve izin uç noktaları mobil rotaya bağlanmaz.
+İstemci yalnız doğrulanan sunucu durumunu gösterir.
+
+Test, masaüstü veya donanım sağlayıcısı olmadan gerçek Core HTTP uygulamasında
+iki cihazın ortak geçmişiyle sohbeti, güvenli görev durumu okumayı ve masaüstü
+isteğinin reddini çalıştırır. Test sağlayıcısı kullanılır; gerçek Windows
+cihazı kapatılmadı, özel ağ yayına alınmadı.

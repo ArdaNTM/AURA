@@ -18,6 +18,20 @@ struct MobileChatContractTests {
         precondition(padRequest.httpBody == phoneRequest.httpBody)
         let body = try JSONSerialization.jsonObject(with: padRequest.httpBody!) as? [String: String]
         precondition(body == ["message": "42 dakika"])
+        let conversation = UUID()
+        let followup = try phone.chatRequest("devam", conversation: conversation)
+        let followupBody = try JSONSerialization.jsonObject(with: followup.httpBody!) as? [String: String]
+        precondition(followupBody?["message"] == "devam" && UUID(uuidString: followupBody?["conversation_id"] ?? "") == conversation)
+        let availability = try phone.serverRead()
+        let task = try phone.serverRead(taskID: "own-task_1")
+        precondition(availability.url?.path == "/device/v1/capabilities")
+        precondition(task.url?.path == "/device/v1/tasks/own-task_1")
+        precondition(availability.httpMethod == "GET" && task.value(forHTTPHeaderField: "Authorization") == "Bearer " + phoneKey)
+        do {
+            _ = try phone.serverRead(taskID: "../manage")
+            preconditionFailure("invalid task identifier must be rejected")
+        } catch { }
+
         precondition(padRequest.value(forHTTPHeaderField: "Authorization") == "Bearer " + padKey)
         precondition(phoneRequest.value(forHTTPHeaderField: "Authorization") == "Bearer " + phoneKey)
         precondition(!padRequest.httpShouldHandleCookies && !phoneRequest.httpShouldHandleCookies)
