@@ -37,6 +37,10 @@ class SessionRequest(BaseModel):
     confirmed: bool = False
 
 
+class StartSessionRequest(SessionRequest):
+    wake_confirmed: bool = False
+
+
 class AudioRequest(SessionRequest):
     audio_base64: str = Field(min_length=1, max_length=28_000_000)
 
@@ -58,7 +62,7 @@ class LatencySampleRequest(SessionRequest):
 
 @router.post("/sessions")
 async def start_session(
-    body: SessionRequest,
+    body: StartSessionRequest,
     request: Request,
     principal_id: str = Depends(authenticated_principal),
 ) -> dict[str, object]:
@@ -66,7 +70,9 @@ async def start_session(
     if not body.confirmed:
         raise HTTPException(status_code=409, detail="Explicit confirmation is required to activate microphone processing")
     try:
-        snapshot = await _manager(request).start(body.session_id)
+        manager = _manager(request)
+        snapshot = await (manager.start(body.session_id, wake_confirmed=True)
+                          if body.wake_confirmed else manager.start(body.session_id))
     except (ValueError, RuntimeError) as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {"session_id": snapshot.session_id, "state": snapshot.state}
@@ -84,12 +90,18 @@ async def ingest_audio(
         raise HTTPException(status_code=404, detail="Speech session not found")
     try:
         audio = base64.b64decode(body.audio_base64, validate=True)
-        transcript = await manager.ingest_audio(audio)
+        if hasattr(manager, "ingest_audio_result"):
+            transcript, wake_detected, wake_waiting = await manager.ingest_audio_result(audio)
+        else:
+            transcript, wake_detected, wake_waiting = await manager.ingest_audio(audio), False, False
     except (binascii.Error, ValueError) as exc:
         raise HTTPException(status_code=422, detail="Invalid audio payload") from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
-    return {"session_id": body.session_id, "transcript": transcript, "state": manager.snapshot().state}
+    result = {"session_id": body.session_id, "transcript": transcript, "state": manager.snapshot().state}
+    if wake_detected or wake_waiting:
+        result.update(wake_detected=wake_detected, wake_waiting=wake_waiting)
+    return result
 
 
 @router.post("/sessions/pcm")

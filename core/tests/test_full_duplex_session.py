@@ -401,3 +401,32 @@ def test_tagged_audio_preserves_session_and_request_binding():
         assert events[-1].payload["session_id"] == "session-1"
 
     asyncio.run(scenario())
+
+
+def test_explicit_wake_mode_filters_speech_then_passes_one_reviewable_transcript():
+    from aura_core.kernel.events import EventBus
+
+    async def scenario():
+        class Scripted:
+            def __init__(self):
+                self.lines = iter(["Arka plan sesi", "Hey AURA!", "Toplantı taslağı", "Normal konuşma"])
+
+            async def transcribe(self, audio, *, session_id):
+                assert audio == b"fixture"
+                return next(self.lines)
+
+        bus = EventBus()
+        manager = FullDuplexSessionManager(
+            recognizer=Scripted(), synthesizer=Synthesizer(),
+            player=Player(), event_bus=bus,
+        )
+        await manager.start("consented", wake_confirmed=True)
+        assert await manager.ingest_audio_result(b"fixture") == ("", False, True)
+        assert await manager.ingest_audio_result(b"fixture") == ("", True, False)
+        assert await manager.ingest_audio_result(b"fixture") == ("Toplantı taslağı", False, False)
+        await manager.close()
+        await manager.start("ordinary")
+        assert await manager.ingest_audio_result(b"fixture") == ("Normal konuşma", False, False)
+        await manager.close()
+
+    asyncio.run(scenario())

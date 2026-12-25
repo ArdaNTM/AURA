@@ -205,7 +205,7 @@ struct ContentView: View {
             }.ignoresSafeArea()
         }
         .onChange(of: scene) { _, value in
-            if value == .background || (value != .active && wakeWindow && dictation.listening) {
+            if value == .background || (value != .active && wakeWindow) {
                 discardWakeWindow()
                 dictation.stop()
                 readback.stop()

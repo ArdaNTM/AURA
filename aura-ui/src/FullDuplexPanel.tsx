@@ -81,6 +81,11 @@ export default function FullDuplexPanel({ voice, goal, replayActive = false }: {
             Bu oturumda yerel uyandırma kelimesi için mikrofonu kullanmayı onaylıyorum.
           </label>}
         </div>}
+        {!voice.active && <button type="button" className="astral-pill mt-2"
+          disabled={!voice.eventConnected || replayActive}
+          onClick={() => { setWakeConsent(false); void voice.start(true, true); }}>
+          Hey AURA için mikrofonu aç (45 saniye)
+        </button>}
         {voice.active && voice.wakeDetected && <p role="status">Uyandırma kelimesi algılandı. Komut gönderilmedi.</p>}
       </section>
       {voice.transcript && (

@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T04:41:48.579837+00:00",
-  "git_commit": "22ef401e26402f83986b717edeb07dd9cabb128a",
+  "generated_at": "2026-12-25T04:43:36.611335+00:00",
+  "git_commit": "5f8208cfc566e9a8ba853644796e0c6370d7d27d",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:a17f34cc885f800de319e84d02fb01ad4f19f222887c188c69befcd849504781",
+  "release_digest": "sha256:23997c98f3faf2d2982ed1f8ff244c2038aef72cbb50bd667c42c870b04e39ca",
   "file_count": 630,
   "files": [
     {
@@ -438,7 +438,7 @@
     },
     {
       "path": "aura-ui/src/FullDuplexPanel.tsx",
-      "sha256": "a65bc63fbb0843aa639f5aea32ffcb1880e7d5b7ed5c4a57917ca56ee54c0137"
+      "sha256": "2e70eea2502a037e5e0a5a3cd125e180711ae0674c38fb7c3e38bfc71b7e69b1"
     },
     {
       "path": "aura-ui/src/hooks/useTaskEvents.ts",
@@ -610,7 +610,7 @@
     },
     {
       "path": "aura-ui/src/voice/useFullDuplexAura.ts",
-      "sha256": "d1e19d2320ddd4bca87d50b25b49ac5b544f2129497c0418232f94bdbf739f81"
+      "sha256": "b65a9edfd637f603ccf7b80c9d62d4e369583ff7cbda0fdce90d139d03f15a05"
     },
     {
       "path": "aura-ui/src/voice/useSpeechReplay.ts",
@@ -978,7 +978,7 @@
     },
     {
       "path": "core/src/aura_core/application/full_duplex_session.py",
-      "sha256": "c381f9dd88a37b87ea0083739b20e111eca7b5161258f0770e4368446618d64e"
+      "sha256": "f1f4fb7b7efb2055061dd0e251d4ccceec1c6d94c3cccfc5a1c483c4e7ac08d8"
     },
     {
       "path": "core/src/aura_core/application/goal_planning.py",
@@ -1214,7 +1214,7 @@
     },
     {
       "path": "core/src/aura_core/application/speech_api.py",
-      "sha256": "a829f49e09b0d45e429df8d4e155b37d87f633d81dc3cb653b57f6da2be56718"
+      "sha256": "f2bf120998cc97c5f2fadb3f1266f616e7c1a129695690820263eea0fe03f244"
     },
     {
       "path": "core/src/aura_core/application/stage_c_api.py",
@@ -2414,7 +2414,7 @@
     },
     {
       "path": "core/tests/test_full_duplex_session.py",
-      "sha256": "92a6b86051f5c141589eae0c2027270744b9a2d310dc3f1a5673e79a387c5ef2"
+      "sha256": "b1f92a008a2f9f188d38002ef2f986dfa5b8f17416f7ad170fb53a6d47b407dc"
     },
     {
       "path": "core/tests/test_jarvis_new_subsystems.py",
