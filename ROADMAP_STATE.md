@@ -413,7 +413,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 ### 6.1 Gelişmiş görev ve uzmanlaşma yetenekleri
 
-- [ ] **AURA-067 — Uzun süreli görev yönetimi.** Mevcut görev planlama, hedef yönetimi ve koordinasyon bileşenleri çok aşamalı görevlerin ilerlemesini, duraklatılmasını ve güvenli devamını sağlamalıdır.
+- [x] **AURA-067 — Uzun süreli görev yönetimi.** Mevcut görev planlama, hedef yönetimi ve koordinasyon bileşenleri çok aşamalı görevlerin ilerlemesini, duraklatılmasını ve güvenli devamını sağlamalıdır.
 
 - [ ] **AURA-068 — Uzman sağlayıcılar ve ajanlar.** Mevcut ajan yönetimi ve çalışma koordinasyonu araştırma, yazılım geliştirme, veri analizi ve diğer desteklenen yeteneklere ürün düzeyinde bağlanmalıdır.
 
