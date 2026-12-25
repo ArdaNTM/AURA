@@ -443,7 +443,7 @@ Bu kapsamlı kabul yalnız ürün geliştirmeleri tamamlandıktan sonra başlat�
 
 - [x] **AURA-078 — Gerçek görev kabulü.** Karma görevlerin anlaşılması, koşulların korunması, eksik bilgi alınması, hesap doğruluğu ve tüm çıktıların tamamlanması gerçek kullanıcı yoluyla doğrulanmalıdır.
 
-- [ ] **AURA-079 — Araştırma kabulü.** Gerçek kaynaklar üzerinden araştırma, karşılaştırma, çözümleme ve rapor üretimi doğrulanmalıdır.
+- [x] **AURA-079 — Araştırma kabulü.** Gerçek kaynaklar üzerinden araştırma, karşılaştırma, çözümleme ve rapor üretimi doğrulanmalıdır.
 
 - [ ] **AURA-080 — Fiziksel cihaz kabulü.** Güncel Windows, iPad ve native iPhone adayları üzerinde sohbet, iptal, yeniden bağlantı, oturum ayrımı ve sesli iletişim ayrı ayrı kabul edilmelidir.
 
