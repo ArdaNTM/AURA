@@ -153,7 +153,7 @@ Bu aşamanın amacı AURA'nın birbirinden bağımsız veya birbirine bağlı is
 
 - [x] **AURA-001 — Mevcut Intent ve TaskPlan yolunu sohbetle birleştir.** Hesaplama, taslak hazırlama, netleştirme ve dış işlem taleplerini ayrı hedefler olarak ele al. Mevcut kaynak aralıklı önizlemeyi kullan. Tamamlanma koşulu, kullanıcının aynı mesajındaki hedeflerin kaybolmadan düzenlenebilir biçimde görünmesidir.
 
-- [ ] **AURA-002 — İstek kapsamını koru.** Olumsuz talimatlar, koşullar, öncelik sırası ve geri çekilmiş istekler ayrı tutulmalıdır. Modelin önerisi kullanıcı onayı veya yürütme yetkisi vermemelidir.
+- [x] **AURA-002 — İstek kapsamını koru.** Olumsuz talimatlar, koşullar, öncelik sırası ve geri çekilmiş istekler ayrı tutulmalıdır. Modelin önerisi kullanıcı onayı veya yürütme yetkisi vermemelidir.
 
 - [ ] **AURA-003 — Belirsiz alanları tamamla.** Tarih, saat, konum, miktar ve alıcı gibi alanların eksikliğini mevcut görev yapısıyla ilişkilendir. Kaynak güvenilir biçimde belirlenemediğinde yalnız ilgili alan için kısa bir soru veya seçim sun.
 
