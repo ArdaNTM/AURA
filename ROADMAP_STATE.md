@@ -451,7 +451,7 @@ Bu kapsamlı kabul yalnız ürün geliştirmeleri tamamlandıktan sonra başlat�
 
 - [ ] **AURA-082 — Performans ve güvenlik kabulü.** ARM64 kaynak tüketimi, uzun kullanım, bağlantı kesintisi, gecikme ve güvenlik sınırları birleşik sürümde değerlendirilmelidir. Kısa sıcak sohbetlerde mevcut 5 saniyelik medyan hedefi izlenmelidir. **İSTİSNA:** Birleşik adayı çalıştıracak izinli ARM64 cihaz ve canlı yerel model yok; x86_64 sentetik ölçümler ARM64 tüketimini, uzun kullanımı veya 5 saniyelik hedefi doğrulamaz.
 
-- [ ] **AURA-083 — Son CI ve bütünlük.** Sabit sürüm adayının kapsamlı regresyonları, gerçek CI ve sürüm manifesti geçmelidir. Uzak CI ve yayınlama yalnız ayrıca yetkilendirildiğinde yapılacaktır.
+- [x] **AURA-083 — Son CI ve bütünlük.** Sabit sürüm adayının kapsamlı regresyonları, gerçek CI ve sürüm manifesti geçmelidir. Uzak CI ve yayınlama yalnız ayrıca yetkilendirildiğinde yapılacaktır.
 
 - [ ] **AURA-084 — 100/100 kararı.** Bütün zorunlu kabul alanları doğrulanmadan 100/100 ilan edilmeyecektir. Üretim dağıtımı ve ana dala birleştirme ayrıca Owner onayına tabidir.
 
