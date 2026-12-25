@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 
-import { AuraApiError, respondAsAssistant, synthesizeLocalSpeech, type ChatEvidence } from "./api/client";
+import { AssistantStreamError, streamAssistantResponse, synthesizeLocalSpeech, type ChatEvidence } from "./api/client";
 import { OrderedAudioPlayback } from "./voice/orderedAudioPlayback";
 
 /** Speech text is presentation-only; untrusted research/tool evidence is untouched. */
@@ -44,7 +44,10 @@ type AuraJarvisBridgeProps = {
   directive?: string;
   researchOutput?: unknown;
   taskEvidenceId?: string;
-  onEvidence?: (evidence: ChatEvidence) => void;
+  replyId: string | null;
+  onPreview: (id: string, update: "connecting" | "waiting" | "delta", text?: string) => void;
+  onComplete: (id: string, text: string, evidence?: ChatEvidence) => void;
+  onInterrupted: (id: string, message: string) => void;
   requestId?: number;
   onStatus?: (
     status: "processing" | "ready" | "speaking" | "error",
@@ -55,33 +58,35 @@ type AuraJarvisBridgeProps = {
   sessionActive?: boolean;
   enableSpeech?: boolean;
   history?: Array<{ role: "user" | "assistant"; content: string }>;
-  onDelta?: (delta: string) => void;
 };
 
 export default function AuraJarvisBridge({
   directive,
   researchOutput,
   taskEvidenceId,
-  onEvidence,
+  replyId, onPreview, onComplete, onInterrupted,
   requestId = 0,
   onStatus,
   speakThroughSession,
   sessionActive = false,
   enableSpeech = false,
   history = [],
-  onDelta,
 }: AuraJarvisBridgeProps) {
-  const latest = useRef({ directive, researchOutput, taskEvidenceId, onEvidence, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta });
-  latest.current = { directive, researchOutput, taskEvidenceId, onEvidence, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta };
+  const latest = useRef({ directive, researchOutput, taskEvidenceId, replyId, onPreview, onComplete, onInterrupted, onStatus, speakThroughSession, sessionActive, enableSpeech, history });
+  latest.current = { directive, researchOutput, taskEvidenceId, replyId, onPreview, onComplete, onInterrupted, onStatus, speakThroughSession, sessionActive, enableSpeech, history };
   useEffect(() => {
-    const { directive, researchOutput, taskEvidenceId, onEvidence, onStatus, speakThroughSession, sessionActive, enableSpeech, history, onDelta } = latest.current;
-    if (requestId <= 0 || !directive?.trim()) return;
+    const { directive, researchOutput, taskEvidenceId, replyId, onPreview, onComplete, onInterrupted, onStatus, speakThroughSession, sessionActive, enableSpeech, history } = latest.current;
+    if (requestId <= 0 || !directive?.trim() || !replyId) return;
 
     const abort = new AbortController();
     let cancelled = false;
+    let inferred = false;
+    const deadline = AbortSignal.timeout(180_000);
     const playback = new OrderedAudioPlayback();
     const bargeIn = () => {
+      if (cancelled) return;
       cancelled = true;
+      if (!inferred) onInterrupted(replyId, "Yanıtı durdurdun. Yarım yanıt geçmişe eklenmedi.");
       abort.abort();
       playback.cancel();
       onStatus?.("ready");
@@ -91,26 +96,24 @@ export default function AuraJarvisBridge({
     window.addEventListener("aura:voice-mute", mute);
     const run = async () => {
       onStatus?.("processing");
-      let inferred = false;
+      onPreview(replyId, "connecting");
       try {
-        const result = await respondAsAssistant(directive.trim(), researchOutput, history, abort.signal, taskEvidenceId);
+        const result = await streamAssistantResponse(directive.trim(), {
+          researchOutput, history, taskEvidenceId, signal: AbortSignal.any([abort.signal, deadline]),
+          onDelta: text => { if (!cancelled) onPreview(replyId, "delta", text); },
+          onWaiting: () => { if (!cancelled) onPreview(replyId, "waiting"); },
+        });
         if (cancelled) return;
-        if (result.degraded) {
-          onStatus?.("error", "LLM OFFLINE / DEGRADED", true);
-          return;
-        }
-        if (!result.assistant_reply?.trim()) throw new Error("Yerel model boş yanıt üretti.");
         inferred = true;
-        onDelta?.(result.assistant_reply);
-        if (result.evidence) onEvidence?.(result.evidence);
+        onComplete(replyId, result.text, result.evidence);
         if (enableSpeech && latest.current.enableSpeech) {
-          for (const segment of speechChunks(result.assistant_reply, 420)) {
+          for (const segment of speechChunks(result.text, 420)) {
             if (cancelled) return;
             if (!latest.current.enableSpeech) break;
             if (sessionActive && speakThroughSession) {
               if (!await speakThroughSession(segment)) throw new Error("Ses oturumu kapandı.");
             } else {
-              const audio = await synthesizeLocalSpeech(segment);
+              const audio = await synthesizeLocalSpeech(segment, abort.signal);
               if (cancelled) return;
               if (!latest.current.enableSpeech) break;
               const bytes = Uint8Array.from(atob(audio.audio_base64), ch => ch.charCodeAt(0));
@@ -121,12 +124,15 @@ export default function AuraJarvisBridge({
         if (!cancelled) onStatus?.("ready");
       } catch (error) {
         if (!cancelled) {
-          const degraded = !inferred && error instanceof AuraApiError && error.status === 503;
-          const message = degraded ? "LLM OFFLINE / DEGRADED" :
-            error instanceof Error ? error.message : "Sesli yanıt başarısız oldu.";
+          const degraded = !inferred && error instanceof AssistantStreamError && error.degraded;
+          const message = !inferred && deadline.aborted ? "Yanıt zaman aşımına uğradı; geçmişe eklenmedi."
+            : error instanceof Error ? error.message : "AURA yanıtı tamamlanamadı.";
+          if (!inferred) onInterrupted(replyId, message);
           onStatus?.("error", message, degraded);
         }
       } finally {
+        window.removeEventListener("aura:voice-barge-in", bargeIn);
+        window.removeEventListener("aura:voice-mute", mute);
         await playback.close().catch(() => undefined);
       }
     };

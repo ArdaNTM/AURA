@@ -2,10 +2,10 @@
   "schema": "aura.release-lock.v2",
   "version": "1.0.0-final",
   "status": "production-locked",
-  "generated_at": "2026-12-25T03:00:22.072804+00:00",
-  "git_commit": "091a68757847fd3ed9acd0362c76d981253bcf5d",
+  "generated_at": "2026-12-25T03:25:14.573018+00:00",
+  "git_commit": "cb489427b529863b6a28ecff1b775d1b9131ef32",
   "algorithm": "SHA-256",
-  "release_digest": "sha256:e1883c32af8617600d28adc601347e089f5c898dd2775467a524c6243a932204",
+  "release_digest": "sha256:5461b401f13c7ed471764eb9d3a29ae887d711273aea063abb8eee0c62455f01",
   "file_count": 621,
   "files": [
     {
@@ -90,7 +90,7 @@
     },
     {
       "path": "aura-ui/src/api/client.ts",
-      "sha256": "0b4cc069efb970183fe2c01e8f8c739d42be69c5a3c19e05f7608ea864f8b10e"
+      "sha256": "9d4b82774737e5d92656da718749dcc9b8172eeb9e83ccfee5384e8d8fc13ae2"
     },
     {
       "path": "aura-ui/src/api/contracts.ts",
@@ -102,7 +102,7 @@
     },
     {
       "path": "aura-ui/src/App.tsx",
-      "sha256": "f2987dbab59da73eb26bf725ae92b57dd131a2682b8a3339f1fa6443e152885e"
+      "sha256": "5344f30aaf8c265883f8e4d6e643c9b7a0b57753e59750ed31b22b6cc5327d85"
     },
     {
       "path": "aura-ui/src/assets/hero.png",
@@ -122,7 +122,7 @@
     },
     {
       "path": "aura-ui/src/AuraJarvisBridge.tsx",
-      "sha256": "794509c9b6fee583a7aca91d3bd71a8ce447ea71f91882a15cec2695a402a401"
+      "sha256": "534fd0e67818a378fdc7c4604b9186ca40605decc0e3aab393cbfe4f495d0244"
     },
     {
       "path": "aura-ui/src/automation/diskWarning.ts",
