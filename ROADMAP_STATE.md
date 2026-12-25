@@ -281,7 +281,7 @@ Kullanıcı bir ürün araştırması, karşılaştırma, hesaplama ve öneriyi 
 
 - [x] **AURA-033 — SwiftUI iPhone görünümü.** Mevcut mobil kaynak kodunu yeniden kullanarak küçük ekran, klavye ve tek elle kullanım düzeni geliştir.
 
-- [ ] **AURA-034 — Ortak cihaz sözleşmesi.** iPhone ve iPad aynı API sözleşmesini kullanmalı ancak ayrı cihaz oturumlarına sahip olmalıdır.
+- [x] **AURA-034 — Ortak cihaz sözleşmesi.** iPhone ve iPad aynı API sözleşmesini kullanmalı ancak ayrı cihaz oturumlarına sahip olmalıdır.
 
 - [ ] **AURA-035 — Native kurulum yolu.** Ücretsiz kişisel cihaz kurulumu için Apple'ın resmî Xcode Personal Team yöntemi değerlendirilecektir. Mac gereksinimi ve yedi günlük imzalama süresi dış bağımlılıktır. Mac olmadan ücretsiz kalıcı native dağıtım doğrulanamazsa görev açık kalacaktır.
 
