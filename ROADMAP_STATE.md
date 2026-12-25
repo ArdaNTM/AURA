@@ -431,7 +431,7 @@ Kullanıcı AURA'dan bir 3B nesne oluşturmasını isteyebilir, nesneyi ekranda 
 
 - [ ] **AURA-074 — Eski yedek sorunu.** İptal geçmişinden bağımsız, yetkili güncellik kaynağı bulunabiliyorsa mevcut kurtarma mekanizmasına bağlanmalıdır. Kaynak bulunamıyorsa operatör kontrollü güvenli duruş korunmalı ve bildirilmemiş eski yedeği otomatik tespit etme özelliği açık kabul edilmelidir. **İSTİSNA:** Mevcut izinli ortamda yedekten bağımsız, yetkili ve doğrulanmış güncellik kaynağı yok; bildirilen kurtarmada cihaz oturumları kapalı kalır ve eski oturumlar aktarılmaz.
 
-- [ ] **AURA-075 — Birleşik sürüm adayı.** Core, Windows, iPad ve iPhone adaylarının uyumlu sürümleri belirlenmeli. Değişen dosyaların bütünlüğü ve bağımlılıkları kontrol edilmelidir.
+- [x] **AURA-075 — Birleşik sürüm adayı.** Core, Windows, iPad ve iPhone adaylarının uyumlu sürümleri belirlenmeli. Değişen dosyaların bütünlüğü ve bağımlılıkları kontrol edilmelidir.
 
 - [ ] **AURA-076 — Sürüm yönetişimi.** `release-manifest.final.json` ve özellik takip kaydı yalnız yetkili süreçle güncellenmelidir. Mühürlü F2.7 güvenlik bileşenleri değiştirilmemelidir.
 
