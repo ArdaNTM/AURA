@@ -237,7 +237,7 @@ AURA aynı konuşmada 42 dakikayı koruyarak düzenlenebilir davet taslağını 
 
 - [x] **AURA-022 — Derin araştırma.** Karmaşık soruları alt araştırma konularına ayır, kaynakları topla ve tek düzenlenebilir raporda birleştir.
 
-- [ ] **AURA-023 — Belge ve veri analizi.** Mevcut PDF, belge, tablo ve veri analizi yeteneklerini sohbet içerisinden erişilebilir yap. Kaynak sayfa veya veri alanını sonuçla ilişkilendir.
+- [x] **AURA-023 — Belge ve veri analizi.** Mevcut PDF, belge, tablo ve veri analizi yeteneklerini sohbet içerisinden erişilebilir yap. Kaynak sayfa veya veri alanını sonuçla ilişkilendir.
 
 - [ ] **AURA-024 — Araştırmadan kullanılabilir çıktı üret.** Kaynaklı rapor, karşılaştırma tablosu ve kullanıcı tarafından istenen belge veya sunum oluşturulabilmelidir.
 
