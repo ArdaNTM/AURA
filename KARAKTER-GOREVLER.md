@@ -254,7 +254,7 @@ Bu aşamada kapsamlı nihai kabul yapılmaz. Yalnız sonraki geliştirmeyi mümk
 
 ## İ3 — Cilt ve materyal
 
-- [ ] **A1-İ3-01:** Korunan cilt materyallerini incele; yapay parlama, aşırı pürüzsüz görünüm ve ton geçişlerini düzelt. Önce mevcut kaynak çözünürlüğünü ve UV bölgelerini belirle. **Kaynak:** G2. **Bağımlılık:** İ1 sabit UV; İ7 nötr ışık. **Bitiş:** Burun, yanak ve alın bölgeleri doğal ışık tepkisi verir; mevcut detaylar kaybolmaz.
+- [x] **A1-İ3-01:** Korunan cilt materyallerini incele; yapay parlama, aşırı pürüzsüz görünüm ve ton geçişlerini düzelt. Önce mevcut kaynak çözünürlüğünü ve UV bölgelerini belirle. **Kaynak:** G2. **Bağımlılık:** İ1 sabit UV; İ7 nötr ışık. **Bitiş:** Burun, yanak ve alın bölgeleri doğal ışık tepkisi verir; mevcut detaylar kaybolmaz.
 
 ## İ4 — Saç, kaş ve kirpik
 
