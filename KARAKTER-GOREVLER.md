@@ -270,7 +270,7 @@ Bu aşamada kapsamlı nihai kabul yapılmaz. Yalnız sonraki geliştirmeyi mümk
 
 ## İ7 — Aydınlatma ve sahne
 
-- [ ] **A1-İ7-01:** Aşırı karanlık ve patlamış pozlamayı gider; değişmeyen kamera, poz, ışık ve çözünürlük kullanan bir referans önizleme sahnesi oluştur. **Kaynak:** G2. **Bağımlılık:** High referansı. **Bitiş:** Ön, profil, üç çeyrek, arka ve tam boy çekimlerde saç, yüz, ayak ve giysi detayları güvenle değerlendirilebilir.
+- [x] **A1-İ7-01:** Aşırı karanlık ve patlamış pozlamayı gider; değişmeyen kamera, poz, ışık ve çözünürlük kullanan bir referans önizleme sahnesi oluştur. **Kaynak:** G2. **Bağımlılık:** High referansı. **Bitiş:** Ön, profil, üç çeyrek, arka ve tam boy çekimlerde saç, yüz, ayak ve giysi detayları güvenle değerlendirilebilir.
 
 ## İ8 — Otomatik kalite ve birleştirme
 
