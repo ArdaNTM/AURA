@@ -286,7 +286,7 @@ Bu aşamada kapsamlı nihai kabul yapılmaz. Yalnız sonraki geliştirmeyi mümk
 
 ## İ1 — Ana gövde ve topoloji
 
-- [ ] **A2-İ1-01:** Eklem bölgelerinde geometri akışını ve ağırlıklandırmaya uygun yüzeyleri iyileştir. Anatomik hacmi koruyarak deforme olan bölgeleri düzelt; gerekiyorsa yalnız yerel quad topoloji revizyonu yap. **Kaynak:** C1 + G2. **Bağımlılık:** İ6 kemik eksenleri; İ5 giysi referansı. **Bitiş:** Omuz, dirsek, diz ve kalça hareketlerinde belirgin çökme, şişme veya yüzey yırtılması görülmez.
+- [x] **A2-İ1-01:** Eklem bölgelerinde geometri akışını ve ağırlıklandırmaya uygun yüzeyleri iyileştir. Anatomik hacmi koruyarak deforme olan bölgeleri düzelt; gerekiyorsa yalnız yerel quad topoloji revizyonu yap. **Kaynak:** C1 + G2. **Bağımlılık:** İ6 kemik eksenleri; İ5 giysi referansı. **Bitiş:** Omuz, dirsek, diz ve kalça hareketlerinde belirgin çökme, şişme veya yüzey yırtılması görülmez.
 
 ## İ2 — Yüz, mimik ve konuşma
 
