@@ -266,7 +266,7 @@ Bu aşamada kapsamlı nihai kabul yapılmaz. Yalnız sonraki geliştirmeyi mümk
 
 ## İ6 — İskelet ve animasyon
 
-- [ ] **A1-İ6-01:** Native yüz ve beden sürücülerini aynı zaman tabanında birleştir; mevcut kemik kimliklerini değiştirmeden temel idle, yürüyüş, göz kırpma ve çene hareketlerini birlikte oynat. **Kaynak:** C1 + G1. **Bağımlılık:** İ1 ve İ2 sabit referansları. **Bitiş:** Ayrı animasyon sürücüleri birbirini bozmadan bağımsız High oyun sahnesinde çalışır.
+- [x] **A1-İ6-01:** Native yüz ve beden sürücülerini aynı zaman tabanında birleştir; mevcut kemik kimliklerini değiştirmeden temel idle, yürüyüş, göz kırpma ve çene hareketlerini birlikte oynat. **Kaynak:** C1 + G1. **Bağımlılık:** İ1 ve İ2 sabit referansları. **Bitiş:** Ayrı animasyon sürücüleri birbirini bozmadan bağımsız High oyun sahnesinde çalışır.
 
 ## İ7 — Aydınlatma ve sahne
 
