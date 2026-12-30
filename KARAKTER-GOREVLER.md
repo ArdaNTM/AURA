@@ -262,7 +262,7 @@ Bu aşamada kapsamlı nihai kabul yapılmaz. Yalnız sonraki geliştirmeyi mümk
 
 ## İ5 — Kıyafet ve kumaş
 
-- [ ] **A1-İ5-01:** Mevcut tişört, şort ve bot geometrisini High gövde ölçülerine göre yeniden değerlendir; görünür cilt sızıntılarının temel nedenlerini gider. **Kaynak:** C1 + G1. **Bağımlılık:** İ1 sabit beden ve İ6 temel poz seti. **Bitiş:** Nötr pozda kıyafet ve bot yüzeyleri okunur şekilde oturur; görünür, büyük kesişmeler ortadan kaldırılır.
+- [x] **A1-İ5-01:** Mevcut tişört, şort ve bot geometrisini High gövde ölçülerine göre yeniden değerlendir; görünür cilt sızıntılarının temel nedenlerini gider. **Kaynak:** C1 + G1. **Bağımlılık:** İ1 sabit beden ve İ6 temel poz seti. **Bitiş:** Nötr pozda kıyafet ve bot yüzeyleri okunur şekilde oturur; görünür, büyük kesişmeler ortadan kaldırılır.
 
 ## İ6 — İskelet ve animasyon
 
