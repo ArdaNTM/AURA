@@ -290,7 +290,7 @@ Bu aşamada kapsamlı nihai kabul yapılmaz. Yalnız sonraki geliştirmeyi mümk
 
 ## İ2 — Yüz, mimik ve konuşma
 
-- [ ] **A2-İ2-01:** ARKit/FACS uyumlu yüz kontrol eşlemelerini tamamla; MetaHuman native rig ile çakışan ayrı kontrol sistemleri oluşturma. **Kaynak:** C1 + G2. **Bağımlılık:** İ6 rig sözleşmesi. **Bitiş:** Temel duygular ve asimetrik ifadeler Derin'in kimliği korunarak çalışır.
+- [x] **A2-İ2-01:** ARKit/FACS uyumlu yüz kontrol eşlemelerini tamamla; MetaHuman native rig ile çakışan ayrı kontrol sistemleri oluşturma. **Kaynak:** C1 + G2. **Bağımlılık:** İ6 rig sözleşmesi. **Bitiş:** Temel duygular ve asimetrik ifadeler Derin'in kimliği korunarak çalışır.
 
 - [ ] **A2-İ2-02:** Göz kapağı, kornea, tearline, diş, dil ve ağız içi geometrisini yakın çekimlerde iyileştir. **Kaynak:** G2. **Bağımlılık:** İ3 göz ve ağız materyalleri; İ7 makro ışık. **Bitiş:** Belirgin göz ve ağız kesişmeleri giderilir; açık ve kapalı ağız anatomisi doğal görünür.
 
