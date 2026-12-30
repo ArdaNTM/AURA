@@ -246,7 +246,7 @@ Bu aşamada kapsamlı nihai kabul yapılmaz. Yalnız sonraki geliştirmeyi mümk
 
 ## İ1 — Ana gövde ve topoloji
 
-- [ ] **A1-İ1-01:** Mevcut High gövde geometrisini ve UV'lerini koru; omuz, dirsek, diz, bilek ve ayak deformasyonlarını belirle, yalnız sorunlu bölgeler için düzeltilebilir aday oluştur. **Kaynak:** C1 + kısa G1. **Bağımlılık:** Sabit High referansı; İ6 iskelet sözleşmesi. **Bitiş:** Nötr, yürüyüş ve kol kaldırma pozlarında kimlik, beden oranı ve UV bütünlüğü korunmuş çalışan gövde.
+- [x] **A1-İ1-01:** Mevcut High gövde geometrisini ve UV'lerini koru; omuz, dirsek, diz, bilek ve ayak deformasyonlarını belirle, yalnız sorunlu bölgeler için düzeltilebilir aday oluştur. **Kaynak:** C1 + kısa G1. **Bağımlılık:** Sabit High referansı; İ6 iskelet sözleşmesi. **Bitiş:** Nötr, yürüyüş ve kol kaldırma pozlarında kimlik, beden oranı ve UV bütünlüğü korunmuş çalışan gövde.
 
 ## İ2 — Yüz, mimik ve konuşma
 
