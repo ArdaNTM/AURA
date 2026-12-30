@@ -250,7 +250,7 @@ Bu aşamada kapsamlı nihai kabul yapılmaz. Yalnız sonraki geliştirmeyi mümk
 
 ## İ2 — Yüz, mimik ve konuşma
 
-- [ ] **A1-İ2-01:** Mevcut yüz DNA'sını ve native kontrolleri koruyarak göz kapağı, ağız kapanışı ve belirgin gülümseme kusurlarını düzelt; kayıtlı konuşma sürücüsünü yeni yüz adayına bağla. **Kaynak:** C1 + G1. **Bağımlılık:** İ6 yüz kontrol sözleşmesi. **Bitiş:** Göz kırpma, açık çene, gülümseme ve kısa konuşma gerçek oyun önizlemesinde çalışır; mevcut yüz kimliği bozulmaz.
+- [x] **A1-İ2-01:** Mevcut yüz DNA'sını ve native kontrolleri koruyarak göz kapağı, ağız kapanışı ve belirgin gülümseme kusurlarını düzelt; kayıtlı konuşma sürücüsünü yeni yüz adayına bağla. **Kaynak:** C1 + G1. **Bağımlılık:** İ6 yüz kontrol sözleşmesi. **Bitiş:** Göz kırpma, açık çene, gülümseme ve kısa konuşma gerçek oyun önizlemesinde çalışır; mevcut yüz kimliği bozulmaz.
 
 ## İ3 — Cilt ve materyal
 
